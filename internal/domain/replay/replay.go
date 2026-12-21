@@ -291,7 +291,8 @@ type pendingEphemeralPurge struct {
 type ExclusionCollector func(ledger, account, asset, color string)
 
 // EphemeralPurgeBuffer accumulates transaction postings until the caller reaches
-// the same proposal boundary used by the FSM's WriteSet.Merge().
+// the remaining proposal-boundary purge used by WriteSet.Merge. EPHEMERAL
+// order reductions run separately before the next replayed order.
 type EphemeralPurgeBuffer struct {
 	byLedger map[string]*pendingEphemeralPurge
 	ledgers  []string
@@ -443,6 +444,16 @@ func SimulateEphemeralPurge(
 	ledgerAccountTypes map[string][]accounttype.CompiledType,
 	collector ExclusionCollector,
 ) error {
+	return simulatePurge(ledger, postings, w, ledgerAccountTypes, collector, false)
+}
+
+// SimulateEphemeralOrderPurge closes zero EPHEMERAL cells at an order boundary.
+// TRANSIENT cells retain their proposal-boundary validation and purge behavior.
+func SimulateEphemeralOrderPurge(ledger string, postings []*commonpb.Posting, w Writer, types map[string][]accounttype.CompiledType, collector ExclusionCollector) error {
+	return simulatePurge(ledger, postings, w, types, collector, true)
+}
+
+func simulatePurge(ledger string, postings []*commonpb.Posting, w Writer, ledgerAccountTypes map[string][]accounttype.CompiledType, collector ExclusionCollector, ephemeralOnly bool) error {
 	compiled := ledgerAccountTypes[ledger]
 	if len(compiled) == 0 {
 		return nil
@@ -463,7 +474,7 @@ func SimulateEphemeralPurge(
 			seen[addr] = struct{}{}
 
 			matched := accounttype.FindMatchingType(addr, compiled)
-			if matched == nil || matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
+			if matched == nil || matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL || ephemeralOnly && matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
 				continue
 			}
 

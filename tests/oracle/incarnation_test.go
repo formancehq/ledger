@@ -165,8 +165,8 @@ func TestIncarnation_FingerprintDistinguishesWrites(t *testing.T) {
 	require.NotEqual(t, g.Ledger("L").Fingerprint(), again.Ledger("L").Fingerprint())
 }
 
-// Closed accounts ride on the ledger's last log of the bulk, ascending.
-func TestIncarnation_PurgedAccountsOnLastLogOfBulk(t *testing.T) {
+// Closed ephemeral accounts ride on the order that closed them.
+func TestIncarnation_PurgedAccountsOnClosingOrder(t *testing.T) {
 	t.Parallel()
 
 	g := mustApply(t, NewGlobalState(), oracletest.AddTypeReqP("e", ephemeral), oracletest.AddTypeReqP("a", normal))
@@ -180,14 +180,16 @@ func TestIncarnation_PurgedAccountsOnLastLogOfBulk(t *testing.T) {
 	)
 	rows := g.Ledger("L").LogRows()
 	last := rows[len(rows)-1]
-	require.Equal(t, "e:1,e:2", last.PurgedAccounts)
-	require.Equal(t, []string{"e:1,e:2"}, purgedAccounts(g))
+	require.Empty(t, last.PurgedAccounts)
+	require.Equal(t, "e:2", rows[len(rows)-3].PurgedAccounts)
+	require.Equal(t, "e:1", rows[len(rows)-2].PurgedAccounts)
+	require.Equal(t, []string{"e:2", "e:1"}, purgedAccounts(g))
 
 	g = mustApply(t, g, oracletest.AddAccountMetaReq("e:3", "k", commonpb.NewStringValue("v")))
-	require.Equal(t, []string{"e:1,e:2", "e:3"}, purgedAccounts(g), "a metadata-only birth closes too")
+	require.Equal(t, []string{"e:2", "e:1", "e:3"}, purgedAccounts(g), "a metadata-only birth closes too")
 
 	g = mustApply(t, g, oracletest.AddAccountMetaReq("a:1", "k", commonpb.NewStringValue("w")))
-	require.Equal(t, []string{"e:1,e:2", "e:3"}, purgedAccounts(g), "a NORMAL write closes nothing")
+	require.Equal(t, []string{"e:2", "e:1", "e:3"}, purgedAccounts(g), "a NORMAL write closes nothing")
 }
 
 func purgedAccounts(g GlobalState) []string {
@@ -215,4 +217,71 @@ func TestUsage_EvictedAndTransientCounters(t *testing.T) {
 	g = mustApply(t, g, oracletest.TxReq("world", "t:1", "USD", 5), oracletest.TxReq("t:1", "world", "USD", 5))
 	require.Equal(t, uint64(1), g.Ledger("L").TransientUsed())
 	require.Equal(t, uint64(3), g.Ledger("L").EphemeralEvicted())
+}
+
+func TestIncarnation_EphemeralCanChangePersistenceWithinBulk(t *testing.T) {
+	t.Parallel()
+	for _, persistence := range []commonpb.AccountTypePersistence{normal, transient} {
+		for _, reopen := range []bool{false, true} {
+			name := persistence.String() + "/retained"
+			if reopen {
+				name = persistence.String() + "/reopened"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				g := mustApply(t, NewGlobalState(), oracletest.AddTypeReqP("e", ephemeral), oracletest.TxReq("world", "e:one", "USD", 5))
+				first := oracletest.AddAccountMetaReq("e:one", "owner", commonpb.NewStringValue("old"))
+				if reopen {
+					first = oracletest.TxReq("e:one", "world", "USD", 5)
+				}
+				reqs := []*servicepb.Request{first, oracletest.RemoveTypeReq("e"), oracletest.AddTypeReqP("e", persistence)}
+				if reopen {
+					reqs = append(reqs, oracletest.TxReq("world", "e:one", "USD", 5))
+				}
+				if !reopen || persistence == transient {
+					reqs = append(reqs, oracletest.TxReq("e:one", "world", "USD", 5))
+				}
+				g = mustApply(t, g, reqs...)
+				inc := g.Ledger("L").Incarnation("e:one")
+				if reopen && persistence == transient {
+					require.False(t, inc.Open)
+				} else {
+					require.True(t, inc.Open)
+					require.Equal(t, persistence, inc.Persistence)
+				}
+			})
+		}
+	}
+}
+
+func TestIncarnation_FormerEphemeralAnnotatesOnlyFirstNormalRefund(t *testing.T) {
+	t.Parallel()
+	g := mustApply(t, NewGlobalState(), oracletest.AddTypeReqP("e", ephemeral), oracletest.TxReq("world", "e:seed", "USD", 1))
+	g = mustApply(t, g,
+		oracletest.TxReq("world", "e:one", "USD", 5),
+		oracletest.TxReq("e:one", "world", "USD", 5),
+		oracletest.RemoveTypeReq("e"), oracletest.AddTypeReqP("e", normal),
+		oracletest.TxReq("world", "e:one", "USD", 3),
+		oracletest.TxReq("world", "e:one", "USD", 2),
+	)
+	rows := g.Ledger("L").LogRows()
+	require.Equal(t, "e:one:USD:", rows[len(rows)-2].NewKeptVolumes)
+	require.Empty(t, rows[len(rows)-1].NewKeptVolumes, "the first NORMAL refund already created the new lifetime's cell")
+}
+
+func TestIncarnation_ManagedNormalZeroUsesFinalEphemeralChart(t *testing.T) {
+	t.Parallel()
+	g := mustApply(t, NewGlobalState(), oracletest.AddTypeReqP("e", ephemeral), oracletest.TxReq("world", "e:one", "USD", 5))
+	g = mustApply(t, g,
+		oracletest.AddAccountMetaReq("e:one", "owner", commonpb.NewStringValue("old")),
+		oracletest.RemoveTypeReq("e"), oracletest.AddTypeReqP("e", normal),
+		oracletest.TxReq("e:one", "world", "USD", 5),
+		oracletest.RemoveTypeReq("e"), oracletest.AddTypeReqP("e", ephemeral),
+	)
+	ledger := g.Ledger("L")
+	require.False(t, ledger.Incarnation("e:one").Open)
+	require.Empty(t, ledger.AccountMetadata("e:one"))
+	require.False(t, ledger.volumes.Has(VolumeKey{Address: "e:one", Asset: "USD"}))
+	rows := ledger.LogRows()
+	require.Equal(t, "e:one", rows[len(rows)-1].PurgedAccounts)
 }

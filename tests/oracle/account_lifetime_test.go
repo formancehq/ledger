@@ -91,3 +91,41 @@ func TestAccountLifetimeRemovalAppliesFallbackOnLaterWrite(t *testing.T) {
 	}
 	require.False(t, s.Ledger("L").volumes.Has(VolumeKey{"e:old", "USD", ""}))
 }
+
+func TestEphemeralLifetimeDoesNotDependOnBulkGrouping(t *testing.T) {
+	t.Parallel()
+	for _, grouped := range []bool{false, true} {
+		t.Run(map[bool]string{false: "split", true: "grouped"}[grouped], func(t *testing.T) {
+			t.Parallel()
+			initial := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL), oracletest.TxReq("world", "e:one", "USD", 5), oracletest.AddAccountMetaReq("e:one", "owner", commonpb.NewStringValue("old"))))
+			require.True(t, initial.OK, initial.Reason)
+			drain, refund := oracletest.TxReq("e:one", "world", "USD", 5), oracletest.TxReq("world", "e:one", "USD", 3)
+			result := initial.State.Apply(bulkOf(drain, refund))
+			if !grouped {
+				result = initial.State.Apply(bulkOf(drain))
+				require.True(t, result.OK, result.Reason)
+				result = result.State.Apply(bulkOf(refund))
+			}
+			require.True(t, result.OK, result.Reason)
+			account := result.State.Ledger("L")
+			require.Empty(t, account.AccountMetadata("e:one"))
+			volume := account.vol(VolumeKey{Address: "e:one", Asset: "USD"})
+			require.Equal(t, uint64(3), volume.Input.Uint64())
+			require.True(t, volume.Output.IsZero())
+		})
+	}
+}
+
+func TestAccountTypeChangeDoesNotClosePendingNormalWritesBeforeRefund(t *testing.T) {
+	t.Parallel()
+	result := NewGlobalState().Apply(bulkOf(
+		oracletest.TxReq("world", "e:one", "USD", 0),
+		oracletest.AddAccountMetaReq("e:one", "owner", commonpb.NewStringValue("pending")),
+		oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
+		oracletest.TxReq("world", "e:one", "USD", 3),
+	))
+	require.True(t, result.OK, result.Reason)
+	ledger := result.State.Ledger("L")
+	require.Equal(t, commonpb.NewStringValue("pending"), ledger.AccountMetadata("e:one")["owner"])
+	require.True(t, ledger.Incarnation("e:one").Open)
+}

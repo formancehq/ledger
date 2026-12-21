@@ -257,7 +257,12 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 	firstUsages := make(map[domain.AccountKey]*commonpb.Timestamp)
 	volumeTouched := make(map[domain.AccountKey]struct{})
 	metadataWritten := make(map[domain.AccountKey]map[string]struct{})
-	before := make(map[domain.VolumeKey]volumePresence)
+	// Keep pending normal/transient cells grouped by account so an ephemeral
+	// write can consume its own earlier touches without scanning the proposal.
+	beforeByAccount := make(map[domain.AccountKey]map[domain.VolumeKey]volumePresence)
+	expectedBySequence := make(map[uint64][]string)
+	managed := make(map[domain.AccountKey]struct{})
+	managedBaseline := make(map[domain.AccountKey]map[domain.VolumeKey]volumePresence)
 	deletedHere := make(map[string]struct{})
 	lastByLedger := make(map[string]uint64)
 	storedPurge := make(map[uint64][]string)
@@ -278,9 +283,80 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		if apply := log.GetPayload().GetApply(); apply != nil {
 			lastByLedger[apply.GetLedgerName()] = sequence
 			storedPurge[sequence] = apply.GetLog().GetPurgedAccounts()
+			before := make(map[domain.VolumeKey]volumePresence)
 			if err := f.applyPostings(apply.GetLedgerName(), apply.GetLog().GetData(), touched, volumeTouched, before); err != nil {
 				return err
 			}
+			for key, initial := range before {
+				cells := beforeByAccount[key.AccountKey]
+				if cells == nil {
+					cells = make(map[domain.VolumeKey]volumePresence)
+					beforeByAccount[key.AccountKey] = cells
+				}
+				if _, exists := cells[key]; !exists {
+					cells[key] = initial
+				}
+			}
+			orderAccounts := make(map[domain.AccountKey]struct{})
+			domain.VisitAccountWrites(apply.GetLog().GetData(), entry.GetTimestamp(), func(account string, _ *commonpb.Timestamp) {
+				orderAccounts[domain.AccountKey{LedgerName: apply.GetLedgerName(), Account: account}] = struct{}{}
+			})
+			for key := range orderAccounts {
+				matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName])
+				persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+				if matched != nil {
+					persistence = matched.GetPersistence()
+				}
+				if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+					managed[key] = struct{}{}
+				}
+				if _, handled := managed[key]; !handled {
+					continue
+				}
+				cells := beforeByAccount[key]
+				deltas, liveDeltas, err := f.finalizeVolumesMode(cells, true)
+				if err != nil {
+					return err
+				}
+				_, volumeWrite := volumeTouched[key]
+				if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), firstUsages[key], sequence, persistence, deltas[key], liveDeltas[key], volumeWrite); err != nil {
+					return err
+				}
+				if _, closed := f.closed[key]; persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && closed && f.rows[key] == nil {
+					expectedBySequence[sequence] = append(expectedBySequence[sequence], key.Account)
+				}
+				if f.rows[key] == nil {
+					delete(managedBaseline, key)
+					delete(metadataWritten, key)
+				} else {
+					if managedBaseline[key] == nil {
+						managedBaseline[key] = make(map[domain.VolumeKey]volumePresence)
+					}
+					for cell := range cells {
+						value, err := f.volumes.get(cell)
+						if err != nil {
+							return err
+						}
+						managedBaseline[key][cell] = presenceOf(value)
+					}
+				}
+				delete(beforeByAccount, key)
+				delete(touched, key)
+				delete(firstUsages, key)
+				delete(volumeTouched, key)
+			}
+		}
+	}
+	before := make(map[domain.VolumeKey]volumePresence)
+	for _, cells := range beforeByAccount {
+		maps.Copy(before, cells)
+	}
+	for _, cells := range managedBaseline {
+		maps.Copy(before, cells)
+	}
+	for key := range managed {
+		if f.rows[key] != nil {
+			touched[key] = struct{}{}
 		}
 	}
 	volumeDeltas, liveDeltas, err := f.finalizeVolumes(before)
@@ -309,6 +385,15 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 			if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), firstUsage, success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], false, hasMetadata); err != nil {
 				return err
 			}
+			if _, handled := managed[key]; handled {
+				if row := f.rows[key]; row != nil && row.GetInsertedAt() == nil && row.GetVolumeCount() == 0 && !hasMetadata {
+					delete(f.rows, key)
+					if f.closed == nil {
+						f.closed = make(map[domain.AccountKey]struct{})
+					}
+					f.closed[key] = struct{}{}
+				}
+			}
 
 			continue
 		}
@@ -325,18 +410,12 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		}
 	}
 	for ledger, accounts := range expectedPurge {
-		slices.Sort(accounts)
-		expectedPurge[ledger] = accounts
+		sequence := lastByLedger[ledger]
+		expectedBySequence[sequence] = append(expectedBySequence[sequence], accounts...)
 	}
 	for sequence, actual := range storedPurge {
-		var expected []string
-		for ledger, last := range lastByLedger {
-			if last == sequence {
-				expected = expectedPurge[ledger]
-
-				break
-			}
-		}
+		expected := expectedBySequence[sequence]
+		slices.Sort(expected)
 		if !slices.Equal(actual, expected) {
 			return &PurgeSignalMismatch{Sequence: sequence, Stored: slices.Clone(actual), Expected: slices.Clone(expected)}
 		}
@@ -345,7 +424,7 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 	return nil
 }
 
-// volumePresence captures the first state of a cell in a proposal. Keeping
+// volumePresence captures a cell before its pending writes. Keeping
 // presence and liveness separate preserves NORMAL zero-balance cells.
 type volumePresence struct {
 	present bool
@@ -356,10 +435,14 @@ func presenceOf(value *volumeTotals) volumePresence {
 	return volumePresence{present: value != nil, live: value != nil && value.input.Cmp(value.output) != 0}
 }
 
-// finalizeVolumes applies the final proposal chart and derives count changes
+// finalizeVolumes applies the current chart and derives count changes
 // only from touched cells. No account-wide scan is needed for either postings
 // or metadata-only writes, even when an account retains many colors.
 func (f *folder) finalizeVolumes(before map[domain.VolumeKey]volumePresence) (map[domain.AccountKey]int64, map[domain.AccountKey]int64, error) {
+	return f.finalizeVolumesMode(before, false)
+}
+
+func (f *folder) finalizeVolumesMode(before map[domain.VolumeKey]volumePresence, deferTransient bool) (map[domain.AccountKey]int64, map[domain.AccountKey]int64, error) {
 	volumeDeltas := make(map[domain.AccountKey]int64)
 	liveDeltas := make(map[domain.AccountKey]int64)
 	for key, initial := range before {
@@ -371,7 +454,7 @@ func (f *folder) finalizeVolumes(before map[domain.VolumeKey]volumePresence) (ma
 		if err != nil {
 			return nil, nil, err
 		}
-		if value != nil && ((value.input.Cmp(value.output) == 0 && persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL) || (persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !initial.present)) {
+		if value != nil && (!deferTransient || persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT) && ((value.input.Cmp(value.output) == 0 && persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL) || (persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !initial.present)) {
 			if err := f.volumes.delete(key); err != nil {
 				return nil, nil, err
 			}

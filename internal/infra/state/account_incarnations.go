@@ -34,9 +34,12 @@ func (b *WriteSet) absorbFirstUsages(apply *commonpb.ApplyLedgerLog) {
 	})
 }
 
-// accountClosure identifies an account closed at the proposal boundary.
+// accountClosure identifies a lifetime closed within this proposal.
 type accountClosure struct {
 	domain.AccountKey
+
+	perOrder bool
+	reopened bool
 }
 
 // ensureAccountIncarnations observes the final account write set for this
@@ -106,6 +109,9 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope, birthSequen
 			firstUsage = date
 		}
 		if incarnation, err := b.Derived.AccountIncarnations.Get(key); err == nil {
+			if b.ephemeralAccounts[key] != nil && incarnation.GetPersistence() == persistence {
+				continue
+			}
 			hasDates := incarnation.GetInsertedAt() != nil || persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
 			lowersFirstUsage := hasDates && (incarnation.GetFirstUsage() == nil || firstUsage.GetData() < incarnation.GetFirstUsage().GetData())
 			if incarnation.GetPersistence() != persistence || hasDates && (incarnation.GetInsertedAt() == nil || incarnation.GetUpdatedAt().GetData() != date.GetData()) || lowersFirstUsage {
@@ -152,6 +158,9 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 	type countDelta struct{ rows, live int64 }
 	deltas := make(map[domain.AccountKey]countDelta)
 	for _, update := range part.kept {
+		if state := b.ephemeralAccounts[update.Key.AccountKey]; state != nil {
+			continue
+		}
 		delta := deltas[update.Key.AccountKey]
 		if !update.Old.IsDefined() {
 			delta.rows++
@@ -168,6 +177,18 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 		deltas[update.Key.AccountKey] = delta
 	}
 	for _, update := range part.purged {
+		if state := b.ephemeralAccounts[update.Key.AccountKey]; state != nil {
+			if current := state.volumes[update.Key]; current != nil {
+				delta := deltas[update.Key.AccountKey]
+				delta.rows--
+				if !isVolumeZeroBalance(current) {
+					delta.live--
+				}
+				deltas[update.Key.AccountKey] = delta
+			}
+
+			continue
+		}
 		delta := deltas[update.Key.AccountKey]
 		if update.Old.IsDefined() {
 			delta.rows--
@@ -179,6 +200,18 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 			delta.rows += 0
 		}
 		deltas[update.Key.AccountKey] = delta
+	}
+	if len(b.ephemeralAccounts) > 0 {
+		for _, update := range part.transient {
+			if state := b.ephemeralAccounts[update.Key.AccountKey]; state != nil && state.volumes[update.Key] != nil {
+				delta := deltas[update.Key.AccountKey]
+				delta.rows--
+				if !isVolumeZeroBalance(state.volumes[update.Key]) {
+					delta.live--
+				}
+				deltas[update.Key.AccountKey] = delta
+			}
+		}
 	}
 	// Metadata-only writes can open an ephemeral incarnation with no volume
 	// transition. It must close in this same successful proposal.
@@ -226,6 +259,21 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 			b.closedAccounts = append(b.closedAccounts, accountClosure{AccountKey: key})
 
 			continue
+		}
+		if state := b.ephemeralAccounts[key]; state != nil && row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && row.GetInsertedAt() == nil && count == 0 {
+			hasMetadata := false
+			for metadataKey := range state.metadata {
+				if _, ok := b.Derived.AccountMetadata.DirtyValues()[metadataKey]; ok {
+					hasMetadata = true
+
+					break
+				}
+			}
+			if !hasMetadata {
+				b.Derived.AccountIncarnations.Delete(key)
+
+				continue
+			}
 		}
 		if count != row.GetVolumeCount() || live != row.GetLiveVolumeCount() {
 			updated := row.CloneVT()

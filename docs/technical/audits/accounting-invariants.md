@@ -107,7 +107,7 @@ For NORMAL-to-EPHEMERAL conversion, exercise a metadata-only closing write and
 an earlier write followed by a final chart change. Retained zero-balance cells
 in untouched assets/colors must decrement volume cardinality and increment
 evictions through the persisted per-account usage count remaining after
-proposal-wide deduplicated per-cell purges. Compare closure logs, per-account
+per-order EPHEMERAL purges and proposal-wide TRANSIENT purges. Compare closure logs, per-account
 projection rows and current usage at its exact audit cursor, then refund and
 rebuild to detect double counts or stale lifetime cardinality. Include closure
 and refund both within one usage batch and across batch/restart boundaries;
@@ -179,3 +179,10 @@ Only a separately authorized task after merge runs
 by `bash scripts/ai-audit-challenge <audit-result>` at that same SHA. Product
 probes, fixes and Jira publication are separate phases. Revising this manifest
 does not run the product audit.
+
+## Ephemeral order-boundary accounting
+
+Fold EPHEMERAL new-kept and purged cells on their actual writing orders.
+Grouped and split drain/re-fund must reset the account counter baseline equally,
+without double-counting evictions; retain the existing TRANSIENT proposal-final
+controls. See [account lifecycle](../architecture/subsystems/attributes/account-lifecycle.md).

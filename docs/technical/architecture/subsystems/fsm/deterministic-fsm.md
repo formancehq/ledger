@@ -659,8 +659,9 @@ the normal pipelined path.
 The sentinel's expected-volume reduction follows the durable batch's lifecycle
 order: a successful `WriteSet` deletion cascade invalidates that ledger's
 updates from earlier results and the same result (the cascade is staged after
-projection writes). Account closure invalidates every earlier or same-result
-cell for that account; later re-funding is checked under its new lifetime.
+projection writes). Account closure invalidates earlier lifetimes
+for that account; surviving re-funding in the same result or a later result is
+checked under its new lifetime.
 Ephemeral cell purges invalidate individual keys; surviving keys retain their
 latest expected values. `ApplyResult` owns a copy of the deleted ledger names and closed account keys because the next proposal reuses
 the `WriteSet` backing arrays. Rejected proposals supply no successful deletion
@@ -688,6 +689,10 @@ postings using the full `(ledger, account, asset, color)` identity, including
 have a posting; a balanced but unexplained debit/credit pair fails. Unchanged
 touches and undefined `Old` values (zero baseline) remain valid. These checks
 impose no nonnegative balance requirement on forced transfers or world funding.
+
+Ephemeral order transitions retain their individual logical volume deltas; the
+posting cross-check sums them when a key spans multiple lifetimes in one
+proposal. See [account lifecycle](../attributes/account-lifecycle.md).
 
 `WriteSet.Merge` drains the overlay into the cache before its conservation
 checks. It retains the logical updates before transient cache resets and

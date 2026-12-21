@@ -41,9 +41,14 @@ resolve the current incarnation at apply. Disk-loaded account attribute seeds
 carry their source birth. Apply rejects births at or beyond the next log
 sequence, and reads only reach the current lifetime’s cache slots.
 Account-type-only proposals do not scan or reclassify older accounts.
-Later account writes use the final chart and can convert an existing NORMAL
-incarnation to EPHEMERAL. These changes use the fresh-volume cutover and
-require no capability activation.
+EPHEMERAL account writes close lifetimes at their successful order boundary,
+using that order's chart; a later re-fund in the same proposal opens a fresh
+incarnation. NORMAL and TRANSIENT retain their proposal-final paths, including
+final-chart classification of pending writes. The `purged_accounts` protobuf
+comment names this order boundary; field numbers, wire types and persisted
+formats are unchanged. This apply rule ships with the RC.7 fresh-volume cutover:
+earlier binaries and histories cannot coexist with it. No capability ID or
+activation is required. See [account lifecycle](../attributes/account-lifecycle.md).
 
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.

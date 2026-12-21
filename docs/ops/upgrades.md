@@ -218,6 +218,12 @@ same-version Raft replay, audit verification, or current-format backup restore.
 The RC.1–RC.6 migration and rolling-upgrade procedures later in this guide
 describe those released transitions only. They are not an RC.6→RC.7 procedure.
 
+For RC.7, EPHEMERAL closure follows each successful account-writing order,
+including drain/re-fund inside a bulk; see [account lifecycle](../technical/architecture/subsystems/attributes/account-lifecycle.md).
+NORMAL and TRANSIENT keep their existing batch behavior. This apply rule uses
+the same fresh-storage cutover; no mixed earlier binaries or old history replay
+is supported, and no additional migration or configuration flag is required.
+
 For RC.7, the latest account-type, signing-key, revert-posting-order, and
 transaction-`updatedAt` rules apply to every newly committed order. No old
 capability activation or mixed-version rehearsal is required or supported at

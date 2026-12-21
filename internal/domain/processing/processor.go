@@ -240,6 +240,13 @@ func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scope
 	return p.processOrders(orders, scopeFactory, sink, true)
 }
 
+// EphemeralOrderFinalizer stages lifetime changes after a successful order,
+// before the next order can read its accounts. It must not publish parent-cache
+// or durable mutations: proposal-wide validation can still reject the batch.
+type EphemeralOrderFinalizer interface {
+	FinalizeEphemeralOrder(Scope, *commonpb.Log, []accounttype.CompiledType) domain.Describable
+}
+
 func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
@@ -256,6 +263,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		batchInitialNextTxID: make(map[string]uint64),
 	}
 
+	var ephemeralLedgers map[string]bool
 	ctx.metadataBudget = &commandMetadataBudget{}
 	for _, order := range orders {
 		ctx.metadataBudget.bytes += domain.OrderMetadataSize(order)
@@ -433,6 +441,28 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// log payload and updates whatever cross-order accumulator
 		// the framework needs.
 		sink.Absorb(order, log)
+		if apply := payload.GetApply(); apply != nil && writesAccountState(apply.GetLog().GetData()) {
+			compiled := compiledTypesFor(ctx.CompiledTypes, apply.GetLedgerName(), ctx.LedgerInfo)
+			if !ephemeralLedgers[apply.GetLedgerName()] {
+				for _, typ := range compiled {
+					if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+						if ephemeralLedgers == nil {
+							ephemeralLedgers = make(map[string]bool)
+						}
+						ephemeralLedgers[apply.GetLedgerName()] = true
+
+						break
+					}
+				}
+			}
+			if ephemeralLedgers[apply.GetLedgerName()] {
+				if finalizer, ok := sink.(EphemeralOrderFinalizer); ok {
+					if err := finalizer.FinalizeEphemeralOrder(orderScope, log, compiled); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
 
 		// Accumulate the derivations applyProposal previously rebuilt
 		// by walking the log slice again (createdLogs filter +
@@ -630,5 +660,22 @@ func processSystemScoped(ss *raftcmdpb.SystemScopedOrder, ctx *Context) (*common
 		return processDeleteQueryCheckpointSchedule(ctx)
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", ss.GetPayload())}
+	}
+}
+
+// Configuration logs must not recompile the pre-write ledger reader after a
+// chart handler invalidates it. Only successful account writes need closure.
+func writesAccountState(data *commonpb.LedgerLogPayload) bool {
+	switch data.GetPayload().(type) {
+	case *commonpb.LedgerLogPayload_CreatedTransaction,
+		*commonpb.LedgerLogPayload_RevertedTransaction,
+		*commonpb.LedgerLogPayload_AccountMetadataUpdated:
+		return true
+	case *commonpb.LedgerLogPayload_SavedMetadata:
+		return data.GetSavedMetadata().GetTarget().GetAccount() != nil
+	case *commonpb.LedgerLogPayload_DeletedMetadata:
+		return data.GetDeletedMetadata().GetTarget().GetAccount() != nil
+	default:
+		return false
 	}
 }

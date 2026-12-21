@@ -1290,33 +1290,16 @@ func TestCheckerComprehensive(t *testing.T) {
 	require.Empty(t, errors, "store built from valid operations should have no integrity errors")
 }
 
-func TestCheckerReplaysEphemeralPurgeAtProposalBoundary(t *testing.T) {
+func TestCheckerReplaysEphemeralPurgeAtOrderBoundary(t *testing.T) {
 	t.Parallel()
-
-	engine := newTestEngine(t)
-
-	engine.processAndCommit(createLedgerOrder("ledger"))
-	engine.processAndCommit(addAccountTypeOrder(
-		"ledger",
-		"orders",
-		"orders:{id}",
-		commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-	))
-
-	fund := createTransactionOrder("ledger", true,
-		newPosting("world", "orders:1", "USD", 5),
-	)
-	drain := createTransactionOrder("ledger", true,
-		newPosting("orders:1", "world", "USD", 5),
-	)
-	refund := createTransactionOrder("ledger", true,
-		newPosting("world", "orders:1", "USD", 3),
-	)
-
-	engine.processAndCommit(fund, drain, refund)
-
-	errors := collectCheckErrors(t, engine.store, engine.attrs)
-	require.Empty(t, errors, "ephemeral purge must use the proposal boundary, not each transaction log")
+	machine, store, attrs := newFSMPurgeMachine(t)
+	enableFSMPurgeIncarnationCheck(t, store)
+	applyFSMPurgeProposal(t, machine, store, attrs, 1, fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))
+	applyFSMPurgeProposal(t, machine, store, attrs, 2,
+		fsmPurgeTransactionOrder("world", "t-13:1", "fund"),
+		fsmPurgeTransactionOrder("t-13:1", "world", "drain"),
+		fsmPurgeTransactionOrder("world", "t-13:1", "refund"))
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "same-proposal birth, closure and re-funding must replay at order boundaries")
 }
 
 // TestCheckerDetectsSequenceGap verifies the checker detects missing log entries.

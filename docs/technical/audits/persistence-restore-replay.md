@@ -152,7 +152,14 @@ verdict supports but does not replace the direct parity comparison; verifier
 blind spots belong to `integrity-verifier-soundness`.
 
 An account-type-only proposal leaves older incarnations intact. Later writes
-use the final chart and can convert an older NORMAL account to EPHEMERAL.
+settle EPHEMERAL lifetimes per order; final-chart classification of remaining
+pending writes can still convert an older NORMAL account to EPHEMERAL.
 Capture that change and a later drain in the second checkpoint. Restore and
 compare an untouched older account's retained state with the converted
 account's closure, metadata deletion and historical transactions.
+
+## Ephemeral order-boundary restore evidence
+
+Extend the second-checkpoint witness with drain and re-fund in one proposal.
+Restoring that checkpoint must recover the fresh birth and exact new volumes,
+without old metadata, and pass CheckStore. See [account lifecycle](../architecture/subsystems/attributes/account-lifecycle.md).

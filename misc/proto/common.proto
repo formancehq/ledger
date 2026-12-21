@@ -842,7 +842,7 @@ message LedgerLog {
   //     new_volumes, doubling bytes on ephemeral-heavy workloads).
   repeated TouchedVolume ephemeral_volumes = 6;
   // Accounts whose complete EPHEMERAL current state closed at this log's
-  // proposal boundary. Secondary stores fold this signal before publishing
+  // order boundary. Secondary stores fold this signal before publishing
   // progress; transaction history remains indexed separately.
   repeated string purged_accounts = 7;
 }

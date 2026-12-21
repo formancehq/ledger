@@ -708,21 +708,31 @@ funding must succeed. A steady TRANSIENT account can store metadata under an
 undated owner.
 
 For terminal `EPHEMERAL` closure, compare the live volume-cell count across all
-assets and colors with the final proposal write set. Include metadata-only
+assets and colors at each successful account-writing order, before the next order. Include metadata-only
 writes, same-proposal birth and closure, partial drains, rejected/skipped
 orders, and re-funding after closure. The cache and primary-store deletion must
 be one deterministic transition; FSM apply may not scan Pebble to discover
 metadata or volume keys. Add an EPHEMERAL type or remove a more-specific NORMAL
 type to expose an EPHEMERAL fallback. Require existing incarnations to remain
 unchanged until an account write touches them. Later funding, draining or
-metadata writes use the final chart, including conversion to EPHEMERAL and
+metadata writes settle EPHEMERAL lifetimes at their order boundary; remaining
+pending writes use the final chart, including conversion to EPHEMERAL and
 closure at zero live cells. A newly opened matching account must still close
 at zero live cells. Account-type admission must not enumerate
 stored incarnations or grow its plan with matching account cardinality.
 Checker detection and checkpoint retention belong to their own audit domains.
 
-The model oracle in `tests/oracle/` applies the final chart only to accounts
+The model oracle in `tests/oracle/` settles EPHEMERAL writes per order and
+applies the final chart only to remaining accounts
 written by the successful proposal. Its state forks must preserve untouched
 current state while later writes can convert and close older accounts. The
 deterministic account-lifetime tests cover type-only preservation, final-chart
 selection and terminal metadata cleanup independently of a stochastic run.
+
+## Ephemeral order-boundary evidence
+
+Use [account lifecycle](../architecture/subsystems/attributes/account-lifecycle.md)
+and compare grouped/split drain and re-fund, multiple births in one proposal,
+partial assets/colors, intra-transaction zero, and rejected/skipped orders.
+Sentinel expectations must retain the surviving re-funded lifetime in the same
+result, with gross deltas summed across the key's lifetime transitions.

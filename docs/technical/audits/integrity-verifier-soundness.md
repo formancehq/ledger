@@ -434,8 +434,9 @@ items and logs through account-type changes, volume transitions and
 and live cell counts, closure and later re-funding without taking expected
 values from the primary incarnation row under test. Compare expected and stored
 rows in both directions. An account-type-only proposal must not convert an
-older incarnation or emit a purge for it. Later account writes use the final
-chart and can convert that incarnation to EPHEMERAL. Compare untouched current
+older incarnation or emit a purge for it. EPHEMERAL writes settle at their order
+boundary; final-chart classification of remaining pending writes can still
+convert that incarnation to EPHEMERAL. Compare untouched current
 state with terminal cleanup after a later drain or metadata-only write. A
 forged purge signal for an untouched older account must fail.
 The audit log's purge addresses are evidence to verify, not authority to assume
@@ -473,3 +474,10 @@ zero cells, drain, re-funding, move, per-cell deletion, account purge and ledger
 deletion with another ledger as a control. Membership is disposable scratch,
 refreshed from the independent replay volumes after each proposal's cell purges;
 it must not trust stored incarnation counts or execution annotations.
+
+## Ephemeral order-boundary verification
+
+Independently derive closure on its exact successful writing log and the
+opening sequence of each later birth, including several lifetimes in one
+proposal. Keep normal/transient proposal-final controls, mode changes, and
+forged-signal controls. See [account lifecycle](../architecture/subsystems/attributes/account-lifecycle.md).

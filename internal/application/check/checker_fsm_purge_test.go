@@ -800,3 +800,63 @@ func TestCheckerFSMMetadataClosureWithResidualVolumeCount(t *testing.T) {
 	require.NoError(t, store.Flush())
 	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "usage-only closure annotations must not change the business-log comparison")
 }
+
+func TestCheckerFSMEphemeralDrainAndRefundClosesOldLifetime(t *testing.T) {
+	t.Parallel()
+	machine, store, attrs := newFSMPurgeMachine(t)
+	enableFSMPurgeIncarnationCheck(t, store)
+	applyFSMPurgeProposal(t, machine, store, attrs, 1, fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))
+	applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmPurgeTransactionOrder("world", "t-13:98", "fund"), fsmPurgeSaveMetadataOrder("t-13:98", "owner", "alice"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 3, fsmPurgeTransactionOrder("t-13:98", "world", "drain"), fsmPurgeTransactionOrder("world", "t-13:98", "refund"))
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+}
+
+func TestCheckerFSMEphemeralAccountCanChangePersistenceWithinBatch(t *testing.T) {
+	t.Parallel()
+	for _, persistence := range []commonpb.AccountTypePersistence{commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT} {
+		for _, reopen := range []bool{false, true} {
+			name := persistence.String() + "/retained"
+			if reopen {
+				name = persistence.String() + "/reopened"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				machine, store, attrs := newFSMPurgeMachine(t)
+				enableFSMPurgeIncarnationCheck(t, store)
+				applyFSMPurgeProposal(t, machine, store, attrs, 1, fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))
+				const account = "t-13:one"
+				applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmPurgeTransactionOrder("world", account, "fund"))
+				first := fsmPurgeSaveMetadataOrder(account, "owner", "old")
+				if reopen {
+					first = fsmPurgeTransactionOrder(account, "world", "close")
+				}
+				remove := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RemoveAccountType{RemoveAccountType: &raftcmdpb.RemoveAccountTypeOrder{Name: "t13"}}}}}}}
+				add := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddAccountType{AddAccountType: &raftcmdpb.AddAccountTypeOrder{AccountType: &commonpb.AccountType{Name: "t13", Pattern: "t-13:{sub}", Persistence: persistence}}}}}}}}
+				orders := []*raftcmdpb.Order{first, remove, add}
+				if reopen {
+					orders = append(orders, fsmPurgeTransactionOrder("world", account, "refund"))
+				}
+				if !reopen || persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+					orders = append(orders, fsmPurgeTransactionOrder(account, "world", "drain"))
+				}
+				applyFSMPurgeProposal(t, machine, store, attrs, 3, orders...)
+				row, err := attrs.AccountIncarnation.Get(store, (domain.AccountKey{LedgerName: "ledger", Account: account}).Bytes())
+				require.NoError(t, err)
+				if reopen && persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+					require.Nil(t, row)
+				} else {
+					require.NotNil(t, row)
+					require.Equal(t, persistence, row.GetPersistence())
+				}
+				require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+			})
+		}
+	}
+}
+
+func enableFSMPurgeIncarnationCheck(t *testing.T, store *dal.Store) {
+	t.Helper()
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
+	require.NoError(t, batch.Commit())
+}

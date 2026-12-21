@@ -9,7 +9,9 @@ does not replay history between two checkpoints.
 
 For an ephemeral account whose last live volume drains after the first
 checkpoint, the second checkpoint contains the deletion of its current volume,
-metadata, and incarnation rows. Historical transactions remain. Restore takes
+metadata, and incarnation rows. Historical transactions remain. A drain and re-fund in one proposal must
+restore the fresh lifetime from the second checkpoint, with only its new
+volumes and metadata; grouping does not preserve the old incarnation. Restore takes
 those rows directly from the second checkpoint; Checker independently verifies
 the purge from audited postings, and a later funding write opens a new
 incarnation with a later birth sequence.

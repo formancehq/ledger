@@ -733,19 +733,18 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						}
 						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched)
 
-						// Verify the transaction's post-commit volume snapshot
-						// against the replay state NOW: ReplayLedgerLog has applied
-						// this entry's postings but the buffered ephemeral purge only
-						// flushes at the proposal boundary below, so the replay holds
-						// the exact pre-purge state the FSM captured. The buffered
-						// path is active whenever any transaction exists (every apply
-						// has a successful audit entry → a proposal boundary → a
-						// non-nil buffer); the guard keeps the single-log inline-purge
-						// fallback (post-purge state) from producing false mismatches.
+						// PCVs capture this order before lifecycle reduction. The
+						// buffer defers proposal-final purges; EPHEMERAL reduction
+						// follows this comparison. Single-log replay without a
+						// buffer has already purged its cells, so skip that path.
 						if ephemeralPurgeBuffer != nil {
 							if err := compareTransactionPostCommitVolumes(ledgerName, seq, payload.Apply.GetLog().GetData(), replay, callback); err != nil {
 								return nil, fmt.Errorf("verifying post-commit volumes for log %d: %w", seq, err)
 							}
+						}
+
+						if err := purgeEphemeralOrder(replay, ledgerName, data, ledgerAccountTypes, exclusionCollector); err != nil {
+							return nil, fmt.Errorf("purging replay ephemeral order at log %d: %w", seq, err)
 						}
 
 						// Index registry derivation: every CreateIndex /

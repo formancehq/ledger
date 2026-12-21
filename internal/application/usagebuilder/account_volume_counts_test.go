@@ -149,3 +149,103 @@ func TestAccountVolumeCountsUnderflowDoesNotPublish(t *testing.T) {
 		require.Zero(t, count)
 	}
 }
+
+func TestAccountVolumeCountsRefundWithinProposal(t *testing.T) {
+	t.Parallel()
+	for _, fundedBefore := range []bool{false, true} {
+		name := "new kept purged new kept"
+		if fundedBefore {
+			name = "existing cell drain refund"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			primary, usage := newUsageTestStores(t)
+			const ledger, account = "lifetimes", "alice"
+			cell := []*commonpb.TouchedVolume{touchedVolume(account, "USD", "")}
+			log := func(sequence uint64, newKept, purged []*commonpb.TouchedVolume, closed ...string) seedAuditItem {
+				produced := createdTxLog(sequence, ledger, nil, nil, newKept, purged, nil)
+				produced.GetPayload().GetApply().GetLog().PurgedAccounts = closed
+
+				return seedAuditItem{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: sequence, log: produced}
+			}
+			var entries []seedAuditEntry
+			fund := log(10, cell, nil)
+			drain := log(20, nil, cell, account)
+			refund := log(30, cell, nil)
+			if fundedBefore {
+				entries = []seedAuditEntry{{seq: 1, success: true, items: []seedAuditItem{fund}}, {seq: 2, success: true, items: []seedAuditItem{drain, refund}}}
+			} else {
+				entries = []seedAuditEntry{{seq: 1, success: true, items: []seedAuditItem{fund, drain, refund}}}
+			}
+			seedAuditData(t, primary, entries)
+			builder := newTestBuilder(primary, usage, 200)
+			_, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
+			require.NoError(t, err)
+			volumes, err := usage.GetCounter(ledger, usagestore.CounterVolume)
+			require.NoError(t, err)
+			require.Equal(t, uint64(1), volumes)
+			count, err := usage.GetAccountVolumeCount(ledger, account)
+			require.NoError(t, err)
+			require.Equal(t, uint64(1), count)
+			evictions, err := usage.GetCounter(ledger, usagestore.CounterEphemeralEvicted)
+			require.NoError(t, err)
+			require.Equal(t, uint64(1), evictions)
+		})
+	}
+}
+
+func TestAccountVolumeCountsPartialDrainRefundWithinProposal(t *testing.T) {
+	t.Parallel()
+	primary, usage := newUsageTestStores(t)
+	const ledger, account = "partial", "alice"
+	usd := []*commonpb.TouchedVolume{touchedVolume(account, "USD", "")}
+	cells := append(append([]*commonpb.TouchedVolume(nil), usd...), touchedVolume(account, "EUR", "RED"))
+	item := func(sequence uint64, newKept, purged []*commonpb.TouchedVolume) seedAuditItem {
+		return seedAuditItem{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: sequence, log: createdTxLog(sequence, ledger, nil, nil, newKept, purged, nil)}
+	}
+	// EUR remains held while the USD cell is drained and recreated twice. No
+	// account closes, but the second USD lifetime must still count separately.
+	seedAuditData(t, primary, []seedAuditEntry{
+		{seq: 1, success: true, items: []seedAuditItem{item(10, cells, nil)}},
+		{seq: 2, success: true, items: []seedAuditItem{item(20, nil, usd), item(30, usd, nil), item(40, nil, usd), item(50, usd, nil)}},
+	})
+	_, err := newTestBuilder(primary, usage, 200).processAuditEntries(t.Context(), 0, time.Time{})
+	require.NoError(t, err)
+	count, err := usage.GetAccountVolumeCount(ledger, account)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), count)
+	volumes, err := usage.GetCounter(ledger, usagestore.CounterVolume)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), volumes)
+	evictions, err := usage.GetCounter(ledger, usagestore.CounterEphemeralEvicted)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), evictions)
+}
+
+func TestAccountVolumeCountsPureEphemeralOrdersCountSeparately(t *testing.T) {
+	t.Parallel()
+	primary, usage := newUsageTestStores(t)
+	const ledger, account = "pure", "alice"
+	retained := []*commonpb.TouchedVolume{touchedVolume(account, "EUR", "RED")}
+	usd := touchedVolume(account, "USD", "")
+	item := func(sequence uint64, newKept, ephemeral []*commonpb.TouchedVolume) seedAuditItem {
+		return seedAuditItem{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: sequence, log: createdTxLog(sequence, ledger, nil, nil, newKept, nil, ephemeral)}
+	}
+	// Each order creates then purges the absent USD cell while EUR keeps the
+	// account alive. A repeated tuple within one log still counts only once.
+	seedAuditData(t, primary, []seedAuditEntry{
+		{seq: 1, success: true, items: []seedAuditItem{item(10, retained, nil)}},
+		{seq: 2, success: true, items: []seedAuditItem{item(20, nil, []*commonpb.TouchedVolume{usd, usd}), item(30, nil, []*commonpb.TouchedVolume{usd})}},
+	})
+	_, err := newTestBuilder(primary, usage, 200).processAuditEntries(t.Context(), 0, time.Time{})
+	require.NoError(t, err)
+	count, err := usage.GetAccountVolumeCount(ledger, account)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), count)
+	volumes, err := usage.GetCounter(ledger, usagestore.CounterVolume)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), volumes)
+	evictions, err := usage.GetCounter(ledger, usagestore.CounterEphemeralEvicted)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), evictions)
+}

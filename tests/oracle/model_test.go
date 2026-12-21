@@ -741,7 +741,7 @@ func TestHasAccount_MetadataOnlyMembership(t *testing.T) {
 	require.False(t, ls.HasAccount("z:9"))
 }
 
-// The three end-of-bulk volume annotations must land on exactly the logs whose
+// The three volume annotations must land on exactly the logs whose
 // order touched the cell, split into the same classes partitionVolumes and
 // splitPurged produce.
 func TestGlobalState_Apply_VolumeAnnotations(t *testing.T) {
@@ -766,6 +766,10 @@ func TestGlobalState_Apply_VolumeAnnotations(t *testing.T) {
 		oracletest.TxReq("e:2", "world", "USD", 4), // ...and drains it in the same bulk
 		oracletest.TxReq("world", "t:1", "USD", 2), // steady-state transient:
 		oracletest.TxReq("t:1", "world", "USD", 2), // never persisted, never annotated
+		oracletest.TxReqMulti(false,
+			commonpb.NewPosting("world", "e:3", "USD", big.NewInt(2)),
+			commonpb.NewPosting("e:3", "world", "USD", big.NewInt(2)),
+		), // born and zeroed inside one order: pure ephemeral
 	))
 	require.True(t, got.OK)
 
@@ -783,10 +787,11 @@ func TestGlobalState_Apply_VolumeAnnotations(t *testing.T) {
 		4:  {newKept: "e:1:USD:,world:USD:"},        // both cells born here, both survive
 		5:  {purged: "e:1:USD:"},                    // drained a cell that held 7
 		6:  {newKept: "n:1:USD:,n:2:USD:,n:3:USD:"}, // sorted, and world was already recorded
-		7:  {ephemeral: "e:2:USD:"},                 // born and zeroed inside the bulk,
-		8:  {ephemeral: "e:2:USD:"},                 // so both its orders carry it
+		7:  {newKept: "e:2:USD:"},                   // born in this order,
+		8:  {purged: "e:2:USD:"},                    // drained by this later order
 		9:  {},                                      // transient, absent before the bulk
 		10: {},                                      //
+		11: {ephemeral: "e:3:USD:"},
 	}, have)
 }
 
@@ -1220,4 +1225,21 @@ func TestGlobalState_Apply_HistoricalAddressExclusions(t *testing.T) {
 			require.False(t, ls.HoldsAsset("a:1", "USD", 0), "a cell purged under the final chart is no longer held")
 		})
 	}
+}
+
+func TestGlobalState_MixedEphemeralAnnotationsSortAccountPrefixesAsTuples(t *testing.T) {
+	t.Parallel()
+	ephemeralType := oracletest.AddTypeReqP("ephemeral", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL)
+	ephemeralType.GetAddAccountType().AccountType.Pattern = "e:1"
+	normalType := oracletest.AddTypeReqP("normal", commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL)
+	normalType.GetAddAccountType().AccountType.Pattern = "e:{id}"
+	initial := NewGlobalState().Apply(bulkOf(ephemeralType, normalType))
+	require.True(t, initial.OK, initial.Reason)
+	result := initial.State.Apply(bulkOf(oracletest.TxReqMulti(false,
+		commonpb.NewPosting("world", "e:1", "USD", big.NewInt(1)),
+		commonpb.NewPosting("world", "e:10", "USD", big.NewInt(1)),
+	)))
+	require.True(t, result.OK, result.Reason)
+	rows := result.State.Ledger("L").LogRows()
+	require.Equal(t, "e:1:USD:,e:10:USD:,world:USD:", rows[len(rows)-1].NewKeptVolumes)
 }

@@ -231,9 +231,9 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				return cursor, fmt.Errorf("reading audit items for seq %d: %w", entry.GetSequence(), err)
 			}
 
-			// Fresh dedup sets per audit entry — the entry is the natural
-			// boundary at which a (ledger, account, asset) key can change
-			// persistence class at most once. See applyVolumeAnnotations.
+			// Start with proposal-wide deduplication for legacy annotations.
+			// Explicit EPHEMERAL closures scope subsequent account annotations
+			// to a new lifetime. See applyVolumeAnnotations.
 			entryState := newEntryVolumeState()
 
 			for _, item := range items {
@@ -252,9 +252,9 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state, entryState); err != nil {
 					return cursor, err
 				}
-			}
-			if err := b.closeAccounts(state, entryState); err != nil {
-				return cursor, err
+				if err := b.closeAccounts(state, entryState); err != nil {
+					return cursor, err
+				}
 			}
 		}
 
@@ -353,8 +353,8 @@ func (b *Builder) dispatchOrder(
 		return b.dispatchRevertTransaction(ctx, handle, ledger, logSeq, state, entry)
 	}
 
-	// Closure annotations belong to the proposal's final fresh apply log,
-	// which can be a metadata or account-type change rather than a transaction.
+	// Closure annotations can belong to a metadata order or to the final-chart
+	// fallback log as well as a transaction.
 	ann, err := b.readLog(ctx, handle, logSeq)
 	if err != nil {
 		return err
@@ -417,19 +417,17 @@ func (b *Builder) dispatchMirrorIngest(
 	return nil
 }
 
-// entryVolumeState is the per-audit-entry deduplication scratchpad. Each set
-// records the (account, asset, color) tuples already applied to their
-// respective counter for the current audit entry. VolumeCount, CounterEphemeralEvicted
-// and CounterTransientUsed are per-batch cardinality deltas: a tuple that
-// appears in multiple orders of the same batch (e.g. a shared "bank:main"
-// account touched by three transactions) must contribute at most once to
-// each counter. Postings / references / reverts / numscript executions are
-// per-event and don't need this dedup.
+// entryVolumeState collapses repeated new-kept and purged annotations within
+// a proposal, until an opposite cell transition or account closure. Pure
+// EPHEMERAL evictions are per-order events and deduplicate only within a log.
+// TRANSIENT usage remains a proposal-wide AppliedProposal counter.
 type entryVolumeState struct {
 	closedAccounts map[accountKey]struct{}
 	seenNewKept    map[volumeSetKey]struct{}
 	seenPurged     map[volumeSetKey]struct{}
-	seenEphemeral  map[volumeSetKey]struct{}
+	// Only closed EPHEMERAL accounts get a fresh dedup scope. Never-closed
+	// addresses retain the proposal-wide annotation compatibility path.
+	afterClosure map[accountKey]*entryVolumeState
 }
 
 // volumeSetKey mirrors state.volumeSetKey — kept local to avoid crossing
@@ -450,26 +448,37 @@ func newEntryVolumeState() *entryVolumeState {
 		closedAccounts: make(map[accountKey]struct{}),
 		seenNewKept:    make(map[volumeSetKey]struct{}),
 		seenPurged:     make(map[volumeSetKey]struct{}),
-		seenEphemeral:  make(map[volumeSetKey]struct{}),
 	}
 }
 
-// applyVolumeAnnotations folds the three disjoint per-log volume lists into
-// the batch counter state, deduplicating each tuple within the current audit
-// entry. The audit entry maps 1:1 to an FSM apply batch, so a tuple can only
-// change persistence class (new → kept, draining → evicted, ephemeral in-out)
-// at most once inside it. Without this dedup, an account touched by N orders
-// of the same batch would be counted N times.
+// forAccount keeps dedup sets isolated after an explicit lifetime closure.
+// The common proposal-only path retains the existing sets and tuple keys.
+func (e *entryVolumeState) forAccount(ledger, account string) *entryVolumeState {
+	if e.afterClosure != nil {
+		if scoped := e.afterClosure[accountKey{ledger: ledger, account: account}]; scoped != nil {
+			return scoped
+		}
+	}
+
+	return e
+}
+
+// applyVolumeAnnotations keeps repeated legacy category annotations collapsed
+// until an opposite cell transition or explicit account closure starts afresh.
 func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
 	for _, account := range ann.purgedAccounts {
 		entry.closedAccounts[accountKey{ledger: ledger, account: account}] = struct{}{}
 	}
 	for _, v := range ann.newKept {
+		seen := entry.forAccount(ledger, v.GetAccount())
 		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
-		if _, ok := entry.seenNewKept[k]; ok {
+		if _, ok := seen.seenNewKept[k]; ok {
 			continue
 		}
-		entry.seenNewKept[k] = struct{}{}
+		seen.seenNewKept[k] = struct{}{}
+		if len(seen.seenPurged) > 0 {
+			delete(seen.seenPurged, k)
+		}
 		state.addCounter(ledger, usagestore.CounterVolume, 1)
 		state.addAccountVolumes(accountKey{ledger: ledger, account: v.GetAccount()}, 1)
 	}
@@ -480,22 +489,30 @@ func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batc
 	// event) contribute. The pre-EN-1420 EphemeralEvictedCount tallied
 	// every log-level eviction, not just pure ephemeral tuples.
 	for _, v := range ann.purged {
+		seen := entry.forAccount(ledger, v.GetAccount())
 		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
-		if _, ok := entry.seenPurged[k]; ok {
+		if _, ok := seen.seenPurged[k]; ok {
 			continue
 		}
-		entry.seenPurged[k] = struct{}{}
+		seen.seenPurged[k] = struct{}{}
+		if len(seen.seenNewKept) > 0 {
+			delete(seen.seenNewKept, k)
+		}
 		state.addCounter(ledger, usagestore.CounterVolume, -1)
 		state.addAccountVolumes(accountKey{ledger: ledger, account: v.GetAccount()}, -1)
 		state.addCounter(ledger, usagestore.CounterEphemeralEvicted, 1)
 	}
 
+	var seenEphemeral map[volumeSetKey]struct{}
+	if len(ann.ephemeral) > 0 {
+		seenEphemeral = make(map[volumeSetKey]struct{}, len(ann.ephemeral))
+	}
 	for _, v := range ann.ephemeral {
 		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
-		if _, ok := entry.seenEphemeral[k]; ok {
+		if _, ok := seenEphemeral[k]; ok {
 			continue
 		}
-		entry.seenEphemeral[k] = struct{}{}
+		seenEphemeral[k] = struct{}{}
 		state.addCounter(ledger, usagestore.CounterEphemeralEvicted, 1)
 	}
 }
@@ -519,8 +536,8 @@ func (b *Builder) accountVolumeCount(state *batchState, key accountKey) (uint64,
 	return applyDelta(current, change.delta), nil
 }
 
-// closeAccounts runs after all per-cell transitions in one proposal. This
-// excludes individually purged cells, including duplicates on earlier logs.
+// closeAccounts runs after the closing log's cell transitions and before the
+// next order. Individually purged cells have already been deducted.
 func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) error {
 	for key := range entry.closedAccounts {
 		count, err := b.accountVolumeCount(state, key)
@@ -533,6 +550,11 @@ func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) erro
 		state.addCounter(key.ledger, usagestore.CounterVolume, -counterDelta(count))
 		state.addCounter(key.ledger, usagestore.CounterEphemeralEvicted, counterDelta(count))
 		state.accountVolumes[key] = accountVolumeDelta{reset: true}
+		if entry.afterClosure == nil {
+			entry.afterClosure = make(map[accountKey]*entryVolumeState)
+		}
+		entry.afterClosure[key] = newEntryVolumeState()
+		delete(entry.closedAccounts, key)
 	}
 
 	return nil

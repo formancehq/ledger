@@ -6348,7 +6348,7 @@ type LedgerLog struct {
 	//     new_volumes, doubling bytes on ephemeral-heavy workloads).
 	EphemeralVolumes []*TouchedVolume `protobuf:"bytes,6,rep,name=ephemeral_volumes,json=ephemeralVolumes,proto3" json:"ephemeral_volumes,omitempty"`
 	// Accounts whose complete EPHEMERAL current state closed at this log's
-	// proposal boundary. Secondary stores fold this signal before publishing
+	// order boundary. Secondary stores fold this signal before publishing
 	// progress; transaction history remains indexed separately.
 	PurgedAccounts []string `protobuf:"bytes,7,rep,name=purged_accounts,json=purgedAccounts,proto3" json:"purged_accounts,omitempty"`
 	unknownFields  protoimpl.UnknownFields

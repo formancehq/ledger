@@ -64,9 +64,11 @@ func (e *ErrVolumeCachePebbleDivergence) Error() string {
 func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] {
 	lastDeletion := make(map[string]int)
 	lastClosure := make(map[domain.AccountKey]int)
+	reopened := make(map[domain.AccountKey]bool)
 	for i, r := range results {
 		for _, account := range r.closedAccounts {
 			lastClosure[account.AccountKey] = i
+			reopened[account.AccountKey] = account.reopened
 		}
 		for _, ledger := range r.deletedLedgerNames {
 			lastDeletion[ledger] = i
@@ -78,8 +80,8 @@ func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.
 
 	for i, r := range results {
 		for _, update := range r.volumeUpdates {
-			if closedAt, ok := lastClosure[update.Key.AccountKey]; ok && i <= closedAt {
-				continue // Account-wide closure is staged after this result's writes.
+			if closedAt, ok := lastClosure[update.Key.AccountKey]; ok && (i < closedAt || i == closedAt && !reopened[update.Key.AccountKey]) {
+				continue // This expected cell belongs to a closed lifetime.
 			}
 			if deletedAt, ok := lastDeletion[update.Key.LedgerName]; ok && i <= deletedAt {
 				continue // This expected write is intentionally removed by the cascade.
@@ -375,7 +377,12 @@ func verifyVolumeDeltasMatchPostings(
 		inputDelta := new(big.Int).Sub(newInput, oldInput)
 		outputDelta := new(big.Int).Sub(newOutput, oldOutput)
 
-		actual[update.Key] = &delta{input: inputDelta, output: outputDelta}
+		if previous := actual[update.Key]; previous != nil {
+			previous.input.Add(previous.input, inputDelta)
+			previous.output.Add(previous.output, outputDelta)
+		} else {
+			actual[update.Key] = &delta{input: inputDelta, output: outputDelta}
+		}
 	}
 
 	// Both scans range a map, so they collect every offender and report the

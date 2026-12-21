@@ -16,9 +16,9 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
 | `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
-| `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with per-cell deduplication per proposal |
+| `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with duplicate annotations collapsed until an opposite cell transition or account closure |
 | `0x06` | `CounterTransientUsed` | `len(AppliedProposal.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
-| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` minus `PurgedVolumes` per proposal, minus remaining cells of closed accounts | net change in live volume-key cardinality |
+| `0x07` | `CounterVolume` | `NewKeptVolumes` minus `PurgedVolumes`, deduplicated between cell transitions, minus remaining cells of closed accounts | net change in live volume-key cardinality |
 
 Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
 
@@ -42,7 +42,7 @@ Read path: `GET /v3/{ledger}/numscripts/{name}/usage` (`internal/adapter/http/ha
 Six of the seven counters plus template usage need FSM-side annotations on the log or the audit chain. Two categories:
 
 - **From orders and their produced logs** (posting, revert, numscript-exec, reference, template usage): the order supplies intent such as library references; the produced log supplies resolved postings, success/skip classification, and fallback dates. Scripted posting counts cannot be derived from raw orders alone.
-- **Volume annotations on the log** (ephemeral evicted, volume count): the FSM computes three DISJOINT per-log lists during `WriteSet.Merge` and injects them into the `LedgerLog` message.
+- **Volume annotations on the log** (ephemeral evicted, volume count): the FSM stages three DISJOINT per-log lists at each ephemeral order boundary; ordinary proposal-final annotations are injected during `WriteSet.Merge`.
 
 ### `LedgerLog` volume annotations
 
@@ -54,17 +54,20 @@ message LedgerLog {
   Timestamp        date       = 2;
   fixed64          id         = 3;
   repeated TouchedVolume purged_volumes    = 4;  // DRAINING only
-  repeated TouchedVolume new_kept_volumes  = 5;  // new + survives
+  repeated TouchedVolume new_kept_volumes  = 5;  // new + retained at boundary
   repeated TouchedVolume ephemeral_volumes = 6;  // new + purged same log
   repeated string purged_accounts = 7;           // complete account closure
 }
 ```
 
-The three sets partition every volume update the log touched into DISJOINT categories:
+The three sets classify cells into DISJOINT categories at their lifecycle
+boundary: after each successful EPHEMERAL order, or at proposal finalization
+for the ordinary merge path. A later order can produce a new transition for
+the same cell.
 
-| Category | Prior value | Post-commit state | Field |
+| Category | Prior value | State after transition | Field |
 |----------|-------------|-------------------|-------|
-| Draining | defined in Pebble | evicted (zero balance) | `purged_volumes` |
+| Draining | defined in the current lifetime | evicted (zero balance) | `purged_volumes` |
 | New + kept | undefined/tombstoned | persisted | `new_kept_volumes` |
 | Pure ephemeral | undefined/tombstoned | evicted (zero balance) | `ephemeral_volumes` |
 | Normal update | defined, including `{0, 0}` | still persisted (updated value) | (none — no annotation needed) |
@@ -77,21 +80,27 @@ an account-type change, a later metadata-only write can convert and close it as
 EPHEMERAL without touching those cells. Per-cell annotations cannot enumerate
 this range deletion without expanding proposal coverage or scanning storage.
 
-The FSM emits `purged_accounts` once per ledger proposal on its final fresh
-apply log. That log may represent metadata, an account-type change, a skipped
-order or mirrored metadata. The usagebuilder maintains a persisted cell count
-per `(ledger, account)` from the same deduplicated `new_kept_volumes` (+1) and
-`purged_volumes` (−1) transitions used for the ledger volume counter. Pure
-ephemeral cells contribute no persisted count.
+The FSM emits `purged_accounts` on the successful order that closes an
+EPHEMERAL account. Final-chart fallback closures remain on the proposal's final
+fresh apply log. The usagebuilder maintains a persisted cell count per
+`(ledger, account)` from `new_kept_volumes` (+1) and `purged_volumes` (−1).
+Pure ephemeral cells contribute no persisted count and count as eviction
+events once per distinct cell in each order log, including repeated zero-amount
+orders while another asset keeps the account open.
 
-After folding every log in a successful proposal, the builder resolves each
-closed account's remaining count from its usage-store baseline plus batch-local
+The builder folds each log's cell annotations first, then resolves each closed
+account's remaining count from its usage-store baseline plus batch-local
 changes. It subtracts that count from VolumeCount, adds it to
-EphemeralEvictedCount, and clears the account count. Individually purged cells
-have already been deducted, so closure cannot count them twice. Later proposals
-may recreate the same address; the new lifetime starts at zero, including when
-closure and recreation share one usage-builder batch. Ledger deletion clears
-its account counts and accumulated changes before any same-name recreation.
+EphemeralEvictedCount, and clears the account count before the next order.
+Individually purged cells have already been deducted, so closure cannot count
+them twice. A later order in the same proposal may recreate the address; its
+annotations use fresh deduplication sets and its projected count starts at zero.
+Repeated new-kept and purged annotations within one lifetime remain
+deduplicated for compatibility with proposal-final logs. An opposite new-kept/purged cell transition permits
+that cell's next transition even when another asset keeps the account open.
+TRANSIENT usage remains proposal-wide, and never-closed NORMAL and TRANSIENT
+addresses retain the existing proposal deduplication path. Ledger deletion
+clears its account counts and accumulated changes before any same-name recreation.
 The builder never consults current primary account state to derive this count:
 that state may be ahead of the replay cursor, deleted, or from a newer lifetime.
 
@@ -135,7 +144,11 @@ The disjoint encoding pays exactly `len(ephemeral)` per log instead of `2 × len
 
 ### FSM emission
 
-`internal/infra/state/write_set.go` computes the three sets during `Merge`:
+For ordinary proposal-final annotations, `internal/infra/state/write_set.go`
+computes the three sets during `Merge`. EPHEMERAL order transitions are staged
+separately by `internal/infra/state/ephemeral_orders.go`, using each order's
+prior and resulting cells; the usage fold consumes them in log order.
+The proposal-final path is:
 
 1. `partitionVolumes(volumeUpdates)` (existing) yields `partResult.{kept, purged, transient}`.
 2. `splitPurged(partResult.purged)` (new, in `write_set_new_volumes.go`) partitions `purged` further into:

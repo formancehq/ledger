@@ -72,9 +72,9 @@ flowchart TB
     H --> I[dispatchOrder — switch on Apply payload]
     I --> J[Fetch log via ReadLogBySequence for posting / volume counts]
     J --> K[Accumulate ledger/account/template changes in batchState]
-    K --> G
-    G -->|EOF for entry| P[Derive remaining counts and clear purged accounts]
-    P --> C
+    K --> P[Derive remaining counts and clear this log's purged accounts]
+    P --> G
+    G -->|EOF for entry| C
     C -->|batchCount reached OR EOF| L[commitBatch: apply deltas + advance cursor]
 ```
 
