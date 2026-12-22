@@ -700,7 +700,7 @@ func TestCacheSnapshotter_PersistAndRestoreCurrentGeneration(t *testing.T) {
 
 // TestCacheSnapshotter_RestorePreRotation simulates a crash before any cache
 // rotation has occurred: per-entry rows are written every batch by
-// mergeSimpleWithCache, but [0xFF][CacheMetaKey] and [0xFF][gen][CacheGenMeta]
+// flushAttribute, but [0xFF][CacheMetaKey] and [0xFF][gen][CacheGenMeta]
 // are produced only by writeCacheRotation. Recovery must still rebuild the
 // cache from the per-entry rows that exist on disk.
 func TestCacheSnapshotter_RestorePreRotation(t *testing.T) {
@@ -708,7 +708,7 @@ func TestCacheSnapshotter_RestorePreRotation(t *testing.T) {
 
 	snapshotter, dataStore, registry := newTestCacheSnapshotter(t, nil)
 
-	// Simulate the writes mergeSimpleWithCache emits during normal apply,
+	// Simulate the writes flushAttribute emits during normal apply,
 	// without invoking writeCacheRotation. genByte=0 is the natural choice
 	// pre-rotation because CurrentGeneration() defaults to 0.
 	const genByte byte = 0

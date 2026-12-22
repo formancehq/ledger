@@ -80,7 +80,7 @@ func (c *CacheAwareEntry[K, V]) KeyStore() *attributes.KeyStore[K, V] {
 }
 
 // Attr returns the inner Attribute for the WriteSet.Merge() pipeline.
-// Used by mergeAndTrackBloom and mergeSimpleWithCache.
+// Used by mergeAndTrackBloom and flushAttribute.
 func (c *CacheAwareEntry[K, V]) Attr() *attributes.Attribute[V] {
 	return c.attr
 }

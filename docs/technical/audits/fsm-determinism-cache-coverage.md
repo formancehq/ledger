@@ -210,6 +210,11 @@ initial cache histories, but their own durability defects belong to adjacent
 domains. This audit owns the defect when the next committed apply fails to
 normalize or safely tolerate an otherwise valid local history.
 
+For a staged cache flush, compare distinct values and collision tags after
+attribute marshal-buffer reuse. Verify that a tombstone following an update
+to the same cache key wins when the batch commits. Start with
+`TestFlushAttributeStagesIndependentCacheValues`.
+
 ### Bloom projection provenance and commit boundary
 
 Canonical cache IDs must reconstruct canonical Bloom membership at recovery.

@@ -424,7 +424,7 @@ func persistLeanProtoEntries[V interface {
 //
 // The cache-level meta key ([0xFF][CacheMetaKey]) and per-generation meta keys
 // ([0xFF][gen][CacheGenMeta]) are written only on rotation, but per-entry rows
-// ([0xFF][gen][cacheType][U128]) are written every batch by mergeSimpleWithCache.
+// ([0xFF][gen][cacheType][U128]) are written every batch by flushAttribute.
 // Recovery therefore must iterate the entry rows directly and treat any missing
 // meta as "no rotation has happened yet" (currentGeneration=0, BaseIndex=0)
 // rather than gating restoration on the meta sentinel.
@@ -569,7 +569,7 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 //
 // The per-generation meta key ([0xFF][gen][CacheGenMeta]) is only written on
 // rotation. When absent, BaseIndex defaults to 0 (the pre-rotation value) and
-// we still iterate the per-entry rows that mergeSimpleWithCache emits every
+// we still iterate the per-entry rows that flushAttribute emits every
 // batch.
 func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte byte, genIndex int) error {
 	// Read generation metadata if present.
