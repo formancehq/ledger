@@ -25,12 +25,8 @@ func (m *AccountIncarnation) CloneVT() *AccountIncarnation {
 		return (*AccountIncarnation)(nil)
 	}
 	r := new(AccountIncarnation)
-	r.Persistence = m.Persistence
 	r.InsertedAt = m.InsertedAt.CloneVT()
 	r.UpdatedAt = m.UpdatedAt.CloneVT()
-	r.VolumeCount = m.VolumeCount
-	r.BirthSequence = m.BirthSequence
-	r.LiveVolumeCount = m.LiveVolumeCount
 	r.FirstUsage = m.FirstUsage.CloneVT()
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
@@ -49,22 +45,10 @@ func (this *AccountIncarnation) EqualVT(that *AccountIncarnation) bool {
 	} else if this == nil || that == nil {
 		return false
 	}
-	if this.Persistence != that.Persistence {
-		return false
-	}
 	if !this.InsertedAt.EqualVT(that.InsertedAt) {
 		return false
 	}
 	if !this.UpdatedAt.EqualVT(that.UpdatedAt) {
-		return false
-	}
-	if this.VolumeCount != that.VolumeCount {
-		return false
-	}
-	if this.BirthSequence != that.BirthSequence {
-		return false
-	}
-	if this.LiveVolumeCount != that.LiveVolumeCount {
 		return false
 	}
 	if !this.FirstUsage.EqualVT(that.FirstUsage) {
@@ -118,22 +102,7 @@ func (m *AccountIncarnation) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x3a
-	}
-	if m.LiveVolumeCount != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.LiveVolumeCount))
-		i--
-		dAtA[i] = 0x30
-	}
-	if m.BirthSequence != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BirthSequence))
-		i--
-		dAtA[i] = 0x28
-	}
-	if m.VolumeCount != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.VolumeCount))
-		i--
-		dAtA[i] = 0x20
+		dAtA[i] = 0x1a
 	}
 	if m.UpdatedAt != nil {
 		size, err := m.UpdatedAt.MarshalToSizedBufferVT(dAtA[:i])
@@ -143,7 +112,7 @@ func (m *AccountIncarnation) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x1a
+		dAtA[i] = 0x12
 	}
 	if m.InsertedAt != nil {
 		size, err := m.InsertedAt.MarshalToSizedBufferVT(dAtA[:i])
@@ -153,12 +122,7 @@ func (m *AccountIncarnation) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x12
-	}
-	if m.Persistence != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Persistence))
-		i--
-		dAtA[i] = 0x8
+		dAtA[i] = 0xa
 	}
 	return len(dAtA) - i, nil
 }
@@ -169,9 +133,6 @@ func (m *AccountIncarnation) SizeVT() (n int) {
 	}
 	var l int
 	_ = l
-	if m.Persistence != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.Persistence))
-	}
 	if m.InsertedAt != nil {
 		l = m.InsertedAt.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
@@ -179,15 +140,6 @@ func (m *AccountIncarnation) SizeVT() (n int) {
 	if m.UpdatedAt != nil {
 		l = m.UpdatedAt.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	if m.VolumeCount != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.VolumeCount))
-	}
-	if m.BirthSequence != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.BirthSequence))
-	}
-	if m.LiveVolumeCount != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.LiveVolumeCount))
 	}
 	if m.FirstUsage != nil {
 		l = m.FirstUsage.SizeVT()
@@ -227,25 +179,6 @@ func (m *AccountIncarnation) UnmarshalVT(dAtA []byte) error {
 		}
 		switch fieldNum {
 		case 1:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Persistence", wireType)
-			}
-			m.Persistence = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.Persistence |= ledgerpb.AccountTypePersistence(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 2:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field InsertedAt", wireType)
 			}
@@ -281,7 +214,7 @@ func (m *AccountIncarnation) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 3:
+		case 2:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field UpdatedAt", wireType)
 			}
@@ -317,64 +250,7 @@ func (m *AccountIncarnation) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 4:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field VolumeCount", wireType)
-			}
-			m.VolumeCount = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.VolumeCount |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 5:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field BirthSequence", wireType)
-			}
-			m.BirthSequence = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.BirthSequence |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 6:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field LiveVolumeCount", wireType)
-			}
-			m.LiveVolumeCount = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.LiveVolumeCount |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 7:
+		case 3:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field FirstUsage", wireType)
 			}

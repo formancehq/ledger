@@ -28,6 +28,17 @@ check-markdown-links:
 doc-issue-keys-check:
     bash scripts/check-repo-invariants --doc-issue-keys
 
+# Refresh the current worktree's initialized CodeGraph index.
+codegraph-refresh:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # CodeGraph can otherwise resolve an uninitialized worktree to an indexed parent.
+    if ! codegraph status . --json | jq -e --arg root "$(pwd -P)" '.initialized and .projectPath == $root' >/dev/null; then
+        echo 'No CodeGraph index for this worktree. Run: codegraph init . </dev/null' >&2
+        exit 1
+    fi
+    codegraph sync .
+
 # Compare the service contract with the current PR or merge-queue target.
 check-protocol-version:
     go -C scripts run ./checkprotocolversion --base "$PROTOCOL_BASE_SHA" --base-ref "${PROTOCOL_BASE_REF:-}"
@@ -563,8 +574,8 @@ generate-proto:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "Generating gRPC code from proto files..."
-    rm -f internal/proto/rafttransportpb/*.pb.go internal/proto/commonpb/*.pb.go internal/proto/servicepb/*.pb.go internal/proto/raftcmdpb/*.pb.go internal/proto/snapshotpb/*.pb.go internal/proto/clusterpb/*.pb.go internal/proto/clusterbootstrappb/*.pb.go internal/proto/auditpb/*.pb.go internal/proto/signaturepb/*.pb.go internal/proto/eventspb/*.pb.go internal/proto/restorepb/*.pb.go internal/proto/proposalpb/*.pb.go || true
-    mkdir -p build internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb internal/proto/proposalpb
+    rm -f internal/proto/rafttransportpb/*.pb.go internal/proto/commonpb/*.pb.go internal/proto/servicepb/*.pb.go internal/proto/raftcmdpb/*.pb.go internal/proto/snapshotpb/*.pb.go internal/proto/clusterpb/*.pb.go internal/proto/clusterbootstrappb/*.pb.go internal/proto/auditpb/*.pb.go internal/proto/signaturepb/*.pb.go internal/proto/eventspb/*.pb.go internal/proto/restorepb/*.pb.go || true
+    mkdir -p build internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb
     pids=()
     for plugin in protoc-gen-dethash protoc-gen-reader; do
         (cd "tools/$plugin" && go build -o "../../build/$plugin" .) &
@@ -600,7 +611,6 @@ generate-proto:
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.EventsSinkUpdate \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.MirrorSyncUpdate \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/pkg/proto/v3/ledgerpb.AuditEntry \
-        --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/proposalpb.AppliedProposal \
         --plugin=protoc-gen-dethash=build/protoc-gen-dethash \
         --dethash_out=. \
         --dethash_opt=module=github.com/formancehq/ledger/v3 \
@@ -614,8 +624,7 @@ generate-proto:
         misc/proto/cluster_bootstrap.proto \
         misc/proto/raft_cmd.proto \
         misc/proto/snapshot.proto \
-        misc/proto/events.proto \
-        misc/proto/proposal.proto
+        misc/proto/events.proto
     go run ./scripts/fix-vtproto-capability-length.go -- internal/proto/raftcmdpb/raft_cmd_vtproto.pb.go
 
 # Generate the public protobuf projection from the canonical server schemas.

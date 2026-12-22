@@ -655,7 +655,7 @@ func (l newVolumeCountListReadonly) Range(yield func(int, NewVolumeCountReader) 
 
 // NewNewVolumeCountListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewNewVolumeCountListReader(s []*NewVolumeCount) NewVolumeCountListReader {
+func NewNewVolumeCountListReader(s []*NewVolumeCount) newVolumeCountListReadonly {
 	return newVolumeCountListReadonly(s)
 }
 

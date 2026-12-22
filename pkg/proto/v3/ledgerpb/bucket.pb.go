@@ -99,20 +99,13 @@ const (
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_UNKNOWN_LEDGER              CheckStoreErrorType = 5
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH CheckStoreErrorType = 6
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH           CheckStoreErrorType = 7
-	// Emitted when the (ledger, account, asset) tuples persisted in
-	// AppliedProposal.TransientVolumes or LedgerLog.PurgedVolumes do not
-	// match the set the replay-time SimulateEphemeralPurge derived for the
-	// same proposal. Surfaces corruption on the unhashed projection caches
-	// the index builder consumes — the audit hash chain itself is
-	// verified separately by HASH_MISMATCH.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH CheckStoreErrorType = 8
 	// Emitted when a frozen idempotency outcome persisted under SubIdempKeys (the
 	// proposal hash, the failure reason/message/metadata, or the success log
 	// range) does not match the value re-derived from the hash-chained
 	// AuditEntry that froze it. The idempotency store is a replay cache; a
 	// tampered frozen outcome would otherwise replay an arbitrary error or wrong
 	// log range to a duplicate caller. The audit chain is the source of truth.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH CheckStoreErrorType = 9
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH CheckStoreErrorType = 8
 	// Emitted when the SubAttrIndex registry entries (bucket-scoped Index zone)
 	// diverge from the set the checker re-derived by replaying CreateIndex /
 	// DropIndex / RemovedMetadataFieldType / DeleteLedger log payloads. The
@@ -121,7 +114,7 @@ const (
 	// ledger deletion) is tampering. The verifier covers presence + identity
 	// (Ledger, Id); per-replica build progress lives in IndexVersionState,
 	// which legitimately differs across nodes and is not compared.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH CheckStoreErrorType = 10
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH CheckStoreErrorType = 9
 	// Emitted when a LedgerLogPayload.OrderSkipped projection records a reason
 	// that the audit-bound Order.skippable_reasons whitelist does not allow, or
 	// a reason classified as KindInternal (structural failure). The OrderSkippedLog
@@ -129,7 +122,7 @@ const (
 	// skip log would otherwise let a duplicate caller observe a fabricated outcome
 	// for an order that should have been rejected hard. The skippable_reasons
 	// whitelist on the audit-bound Order is the source of truth.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INVALID_SKIP CheckStoreErrorType = 11
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INVALID_SKIP CheckStoreErrorType = 10
 	// Emitted when a mirror ledger's stored LedgerBoundaries.last_mirror_v2_log_id
 	// does NOT equal the maximum audited MirrorIngest.v2_log_id for that ledger.
 	// last_mirror_v2_log_id is the idempotent-replay high-water mark (EN-1550): the
@@ -138,46 +131,45 @@ const (
 	// have consumed a source v2 log no audit entry recorded (future ingests wrongly
 	// skipped); a value BELOW means the persisted projection lost applied ground —
 	// both are corruption. This is a full invariant-#8 equality check, not a bound.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH CheckStoreErrorType = 12
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH CheckStoreErrorType = 11
 	// Emitted when a ledger's stored metadata schema (LedgerInfo.MetadataSchema)
 	// diverges from the field-type declarations the checker re-derived by
 	// replaying CreateLedger.initial_schema + SetMetadataFieldType /
 	// RemovedMetadataFieldType log payloads. The schema is a projection of those
 	// audit-bound orders.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH CheckStoreErrorType = 13
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH CheckStoreErrorType = 12
 	// Emitted when a ledger's stored account types (LedgerInfo.AccountTypes)
 	// diverge from the set the checker re-derived by replaying AddAccountType /
 	// RemoveAccountType log payloads. The account-type chart is a projection of
 	// those audit-bound orders.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH CheckStoreErrorType = 14
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH CheckStoreErrorType = 13
 	// Emitted when the audit says a ledger is live (a CreateLedger event with no
 	// later DeleteLedger) but the store has no live LedgerInfo for it — the entry is either
 	// absent or tampered to a soft-deleted tombstone. The stored-ledger loops in
 	// compareSchema / compareAccountTypes only visit live ledgers Pebble returns,
 	// so both shapes would otherwise escape every projection check. This is the
 	// reverse of UNKNOWN_LEDGER.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MISSING_LEDGER CheckStoreErrorType = 15
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MISSING_LEDGER CheckStoreErrorType = 14
 	// Emitted when the store holds a live LedgerInfo for a ledger the audit never
 	// created (no CreateLedger event). Such a row exposes an unaudited ledger through ListLedgers while
 	// carrying no schema/account types the projection passes could otherwise flag.
 	// The audit-derived ledger set is never seeded from the live store, so this
 	// comparison stays honest.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER CheckStoreErrorType = 16
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER CheckStoreErrorType = 15
 	// Emitted when the reference→txID uniqueness index (SubAttrReference)
 	// diverges from the references the checker re-derived by replaying
 	// CreatedTransaction / RevertedTransaction log payloads: a stored reference the audit never assigned, a missing
 	// reference the audit did assign, or a reference pointing at a different
 	// transaction. The index enforces reference idempotency, so a tampered row
 	// silently changes which duplicates get rejected.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH CheckStoreErrorType = 17
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH CheckStoreErrorType = 16
 	// Emitted when a ledger's stored LedgerBoundaries diverge from the checker's
 	// re-derivation: NextTransactionId / NextLogId / PostingCount / RevertCount
 	// from the replayed logs (mirror fill-gap advances and NumscriptExecutionCount
 	// decoded from the chain-bound AuditItem orders), and VolumeCount / MetadataCount / ReferenceCount against a
 	// recount of the stored attribute rows those counters summarize — the rows
 	// themselves are verified entry-by-entry by their own passes.
-	// EphemeralEvictedCount / TransientUsedCount are informational and excluded.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH CheckStoreErrorType = 18
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH CheckStoreErrorType = 17
 	// Emitted when the numscript library projections (SubAttrNumscriptContent
 	// immutable version entries and SubAttrNumscriptVersion latest pointers)
 	// diverge from the state the checker re-derived by replaying SavedNumscript /
@@ -186,10 +178,10 @@ const (
 	// content row that has no matching SavedNumscript, an altered content entry,
 	// or a latest pointer that is not the greatest saved semver is tampering. The
 	// audit chain is the source of truth.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH CheckStoreErrorType = 19
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH CheckStoreErrorType = 18
 	// Retired finding type. Kept for wire compatibility; CheckStore no longer
 	// scans the peer readstore for reverse-map orphans.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN CheckStoreErrorType = 20
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN CheckStoreErrorType = 19
 	// Emitted when the persisted signing-key projection (SubGlobSigningKey)
 	// diverges from the key set the checker re-derived from chain-bound
 	// RegisterSigningKey / RevokeSigningKey orders: a stored key the audit never
@@ -199,29 +191,29 @@ const (
 	// accept or reject every signed write, so a tampered row changes who may
 	// write. Row absence is the only representation of revocation, so a missing
 	// key and a resurrected key are both integrity failures.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH CheckStoreErrorType = 21
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH CheckStoreErrorType = 20
 	// Emitted when the persisted require-signatures flag (SubGlobSigningConfig)
 	// differs from the value re-derived from chain-bound SetSigningConfig orders.
 	// The flag is a single byte that gates signature enforcement cluster-wide, so
 	// flipping it silently disables request authenticity. An absent row decodes as
 	// false, which is also the checker's initial expected value.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH CheckStoreErrorType = 22
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH CheckStoreErrorType = 21
 	// Emitted when signing verification could not cover the whole history: the
 	// live audit range was cut short by a hash chain break, so every signing
 	// order recorded after the break is unread. The pass reports this rather
 	// than presenting a partial replay as a clean comparison. Signing
 	// expectations are never seeded from the live projection -- that would
 	// verify old, never-touched keys against a copy of themselves.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE CheckStoreErrorType = 23
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE CheckStoreErrorType = 22
 	// Historical result retained for wire compatibility. Operational cluster
 	// policy is no longer compared against business audit history.
 	//
 	// Deprecated: Marked as deprecated in bucket.proto.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH CheckStoreErrorType = 24
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH CheckStoreErrorType = 23
 	// Historical result retained for wire compatibility; no longer emitted.
 	//
 	// Deprecated: Marked as deprecated in bucket.proto.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE CheckStoreErrorType = 25
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE CheckStoreErrorType = 24
 	// Emitted when the persisted query-checkpoint rows (SubGlobQueryCheckpoint)
 	// diverge from the set the checker re-derived from chain-bound
 	// CreatedQueryCheckpoint / DeletedQueryCheckpoint logs: a stored row the audit
@@ -229,12 +221,12 @@ const (
 	// row whose max_sequence / created_at differs from the audited value. The rows
 	// back point-in-time query reads and the FSM's live-count cap, so a tampered
 	// row changes which checkpoints exist. See EN-1501.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH CheckStoreErrorType = 26
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH CheckStoreErrorType = 25
 	// Emitted when LedgerInfo.default_enforcement_mode differs from the policy
 	// re-derived from CreateLedger and UpdateDefaultEnforcementMode logs. This
 	// persisted field controls whether unmatched accounts are accepted, so a
 	// divergence can change write admission semantics.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH CheckStoreErrorType = 27
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH CheckStoreErrorType = 26
 	// Emitted when a Log row's `sequence` field disagrees with the sequence
 	// encoded in its Pebble key. Log rows are not hash-bound, so the two copies
 	// of the sequence are held together by convention alone, and
@@ -246,7 +238,7 @@ const (
 	// not an input to replay, and skipping the row would suppress the elision
 	// check and emit a cascade of volume, boundary and transaction findings that
 	// misdescribe a store whose log is present and readable. See EN-1526.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH CheckStoreErrorType = 28
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH CheckStoreErrorType = 27
 	// Emitted when the expected log range could not be derived over the whole
 	// history, so the stored log bound cannot be compared. Three causes: the live
 	// audit walk was cut short by a hash chain break, leaving every success range
@@ -258,7 +250,7 @@ const (
 	// comparison -- against a truncated store a partial bound would report the
 	// surviving logs above it as unaudited and every log below the break as
 	// missing, both false. See EN-1526.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE CheckStoreErrorType = 29
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE CheckStoreErrorType = 28
 	// Emitted when the store holds a Log row at a position no chain-verified
 	// AuditSuccess range accounts for. Log rows are not hash-bound, so nothing
 	// but the audit ranges says which positions the FSM ever allocated: a row
@@ -278,18 +270,18 @@ const (
 	// at 1 and nothing the FSM allocated can land there. The sequence-0 row is otherwise invisible, sitting below both
 	// the interior gap scan (seeded at 1) and the bound comparison (which bounds
 	// the interval from above only). See EN-1526.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED CheckStoreErrorType = 30
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED CheckStoreErrorType = 29
 	// Emitted when a persisted Log payload differs from the log deterministically
 	// re-derived by replaying the chain-verified AuditItem orders. Logs are a
 	// projection of the audit chain and never an input to expected-state replay.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH CheckStoreErrorType = 31
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH CheckStoreErrorType = 30
 	// A ledger projection has a different key/name, deletion state, mode or
 	// mirror source than the state replayed from verified audit orders. Applies
 	// independently to canonical FSM attributes and global ledger information.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH CheckStoreErrorType = 32
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH CheckStoreErrorType = 31
 	// A stored account incarnation row differs from the projection reconstructed
 	// from audited history. The message identifies the first divergent row key.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH CheckStoreErrorType = 33
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH CheckStoreErrorType = 32
 )
 
 // Enum value maps for CheckStoreErrorType.
@@ -303,32 +295,31 @@ var (
 		5:  "CHECK_STORE_ERROR_TYPE_UNKNOWN_LEDGER",
 		6:  "CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH",
 		7:  "CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH",
-		8:  "CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH",
-		9:  "CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH",
-		10: "CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH",
-		11: "CHECK_STORE_ERROR_TYPE_INVALID_SKIP",
-		12: "CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH",
-		13: "CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH",
-		14: "CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH",
-		15: "CHECK_STORE_ERROR_TYPE_MISSING_LEDGER",
-		16: "CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER",
-		17: "CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH",
-		18: "CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH",
-		19: "CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH",
-		20: "CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN",
-		21: "CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH",
-		22: "CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH",
-		23: "CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE",
-		24: "CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH",
-		25: "CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE",
-		26: "CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH",
-		27: "CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH",
-		28: "CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH",
-		29: "CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE",
-		30: "CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED",
-		31: "CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH",
-		32: "CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH",
-		33: "CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH",
+		8:  "CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH",
+		9:  "CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH",
+		10: "CHECK_STORE_ERROR_TYPE_INVALID_SKIP",
+		11: "CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH",
+		12: "CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH",
+		13: "CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH",
+		14: "CHECK_STORE_ERROR_TYPE_MISSING_LEDGER",
+		15: "CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER",
+		16: "CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH",
+		17: "CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH",
+		18: "CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH",
+		19: "CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN",
+		20: "CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH",
+		21: "CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH",
+		22: "CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE",
+		23: "CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH",
+		24: "CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE",
+		25: "CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH",
+		26: "CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH",
+		27: "CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH",
+		28: "CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE",
+		29: "CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED",
+		30: "CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH",
+		31: "CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH",
+		32: "CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH",
 	}
 	CheckStoreErrorType_value = map[string]int32{
 		"CHECK_STORE_ERROR_TYPE_UNSPECIFIED":                            0,
@@ -339,32 +330,31 @@ var (
 		"CHECK_STORE_ERROR_TYPE_UNKNOWN_LEDGER":                         5,
 		"CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH":            6,
 		"CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH":                      7,
-		"CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH":              8,
-		"CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH":                   9,
-		"CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH":                         10,
-		"CHECK_STORE_ERROR_TYPE_INVALID_SKIP":                           11,
-		"CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH":                12,
-		"CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH":                        13,
-		"CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH":                  14,
-		"CHECK_STORE_ERROR_TYPE_MISSING_LEDGER":                         15,
-		"CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER":                       16,
-		"CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH":                     17,
-		"CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH":                      18,
-		"CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH":                     19,
-		"CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN":                     20,
-		"CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH":                   21,
-		"CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH":                22,
-		"CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE":        23,
-		"CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH":                24,
-		"CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE": 25,
-		"CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH":              26,
-		"CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH":      27,
-		"CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH":                  28,
-		"CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE":            29,
-		"CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED":                          30,
-		"CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH":                   31,
-		"CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH":                   32,
-		"CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH":           33,
+		"CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH":                   8,
+		"CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH":                         9,
+		"CHECK_STORE_ERROR_TYPE_INVALID_SKIP":                           10,
+		"CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH":                11,
+		"CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH":                        12,
+		"CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH":                  13,
+		"CHECK_STORE_ERROR_TYPE_MISSING_LEDGER":                         14,
+		"CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER":                       15,
+		"CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH":                     16,
+		"CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH":                      17,
+		"CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH":                     18,
+		"CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN":                     19,
+		"CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH":                   20,
+		"CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH":                21,
+		"CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE":        22,
+		"CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH":                23,
+		"CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE": 24,
+		"CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH":              25,
+		"CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH":      26,
+		"CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH":                  27,
+		"CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE":            28,
+		"CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED":                          29,
+		"CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH":                   30,
+		"CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH":                   31,
+		"CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH":           32,
 	}
 )
 
@@ -9928,7 +9918,7 @@ const file_bucket_proto_rawDesc = "" +
 	"!NUMSCRIPT_DIAGNOSTIC_KIND_VERSION\x10\x01\x12$\n" +
 	" NUMSCRIPT_DIAGNOSTIC_KIND_SYNTAX\x10\x02\x12%\n" +
 	"!NUMSCRIPT_DIAGNOSTIC_KIND_FEATURE\x10\x03\x12%\n" +
-	"!NUMSCRIPT_DIAGNOSTIC_KIND_COMPILE\x10\x04*\x9e\r\n" +
+	"!NUMSCRIPT_DIAGNOSTIC_KIND_COMPILE\x10\x04*\xe8\f\n" +
 	"\x13CheckStoreErrorType\x12&\n" +
 	"\"CHECK_STORE_ERROR_TYPE_UNSPECIFIED\x10\x00\x12(\n" +
 	"$CHECK_STORE_ERROR_TYPE_HASH_MISMATCH\x10\x01\x12'\n" +
@@ -9937,34 +9927,33 @@ const file_bucket_proto_rawDesc = "" +
 	"(CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH\x10\x04\x12)\n" +
 	"%CHECK_STORE_ERROR_TYPE_UNKNOWN_LEDGER\x10\x05\x126\n" +
 	"2CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH\x10\x06\x12,\n" +
-	"(CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH\x10\a\x124\n" +
-	"0CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH\x10\b\x12/\n" +
-	"+CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH\x10\t\x12)\n" +
-	"%CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH\x10\n" +
-	"\x12'\n" +
-	"#CHECK_STORE_ERROR_TYPE_INVALID_SKIP\x10\v\x122\n" +
-	".CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH\x10\f\x12*\n" +
-	"&CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH\x10\r\x120\n" +
-	",CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH\x10\x0e\x12)\n" +
-	"%CHECK_STORE_ERROR_TYPE_MISSING_LEDGER\x10\x0f\x12+\n" +
-	"'CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER\x10\x10\x12-\n" +
-	")CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH\x10\x11\x12,\n" +
-	"(CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH\x10\x12\x12-\n" +
-	")CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH\x10\x13\x12-\n" +
-	")CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN\x10\x14\x12/\n" +
-	"+CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH\x10\x15\x122\n" +
-	".CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH\x10\x16\x12:\n" +
-	"6CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE\x10\x17\x126\n" +
-	".CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH\x10\x18\x1a\x02\b\x01\x12E\n" +
-	"=CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE\x10\x19\x1a\x02\b\x01\x124\n" +
-	"0CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH\x10\x1a\x12<\n" +
-	"8CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH\x10\x1b\x120\n" +
-	",CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH\x10\x1c\x126\n" +
-	"2CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE\x10\x1d\x12(\n" +
-	"$CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED\x10\x1e\x12/\n" +
-	"+CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH\x10\x1f\x12/\n" +
-	"+CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH\x10 \x127\n" +
-	"3CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH\x10!*W\n" +
+	"(CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH\x10\a\x12/\n" +
+	"+CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH\x10\b\x12)\n" +
+	"%CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH\x10\t\x12'\n" +
+	"#CHECK_STORE_ERROR_TYPE_INVALID_SKIP\x10\n" +
+	"\x122\n" +
+	".CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH\x10\v\x12*\n" +
+	"&CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH\x10\f\x120\n" +
+	",CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH\x10\r\x12)\n" +
+	"%CHECK_STORE_ERROR_TYPE_MISSING_LEDGER\x10\x0e\x12+\n" +
+	"'CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER\x10\x0f\x12-\n" +
+	")CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH\x10\x10\x12,\n" +
+	"(CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH\x10\x11\x12-\n" +
+	")CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH\x10\x12\x12-\n" +
+	")CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN\x10\x13\x12/\n" +
+	"+CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH\x10\x14\x122\n" +
+	".CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH\x10\x15\x12:\n" +
+	"6CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE\x10\x16\x126\n" +
+	".CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH\x10\x17\x1a\x02\b\x01\x12E\n" +
+	"=CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE\x10\x18\x1a\x02\b\x01\x124\n" +
+	"0CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH\x10\x19\x12<\n" +
+	"8CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH\x10\x1a\x120\n" +
+	",CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH\x10\x1b\x126\n" +
+	"2CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE\x10\x1c\x12(\n" +
+	"$CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED\x10\x1d\x12/\n" +
+	"+CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH\x10\x1e\x12/\n" +
+	"+CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH\x10\x1f\x127\n" +
+	"3CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH\x10 *W\n" +
 	"\x12PatternSegmentType\x12\x1e\n" +
 	"\x1aPATTERN_SEGMENT_TYPE_FIXED\x10\x00\x12!\n" +
 	"\x1dPATTERN_SEGMENT_TYPE_VARIABLE\x10\x01*\x9c\x01\n" +

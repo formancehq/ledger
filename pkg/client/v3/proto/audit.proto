@@ -63,8 +63,7 @@ message AuditEntry {
   // tamper-evident. idempotency is the batch dedup key; signature is the
   // client's proof over the whole ApplyBatch (nil for unsigned batches).
   // This is the authoritative, chain-verified home for batch non-repudiation;
-  // the AppliedProposal projection carries a copy of the idempotency key for
-  // event consumers, which the checker verifies against this entry.
+  // event consumers read batch identity from this entry.
   common.Idempotency idempotency = 12;
   signature.SignedApplyBatch signature = 13;
   // Proposal-level semantic requirements, preserved after Raft WAL compaction.
@@ -93,15 +92,20 @@ message AuditItem {
 }
 
 // AuditSuccess records the log sequence range created by a successful proposal.
-// Batch-level side effects (transient accounts, purged ephemeral accounts) live
-// in proposalpb.AppliedProposal and on each Log directly — the audit log keeps
-// only the integrity-relevant outcome data.
+// Consumers use these bounds when they need proposal-level grouping.
 message AuditSuccess {
   // Contiguous log sequence range [min_log_sequence, max_log_sequence] produced
   // by this proposal. Both are inclusive. When a proposal produces a single log,
   // min == max. When it produces no logs (all idempotent), both are 0.
   fixed64 min_log_sequence = 1;
   fixed64 max_log_sequence = 2;
+  // Newly retained volume cells, counted once per ledger at proposal commit.
+  repeated NewVolumeCount new_volume_counts = 3;
+}
+
+message NewVolumeCount {
+  string ledger = 1;
+  fixed64 count = 2;
 }
 
 // AuditFailure records the typed details of a failed proposal. The details arm

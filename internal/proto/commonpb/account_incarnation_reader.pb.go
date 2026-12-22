@@ -10,21 +10,13 @@ import (
 // AccountIncarnationReader provides read-only access to AccountIncarnation.
 // Call Mutate() to obtain a mutable clone.
 type AccountIncarnationReader interface {
-	GetPersistence() ledgerpb.AccountTypePersistence
 	GetInsertedAt() ledgerpb.TimestampReader
 	GetUpdatedAt() ledgerpb.TimestampReader
-	GetVolumeCount() uint64
-	GetBirthSequence() uint64
-	GetLiveVolumeCount() uint64
 	GetFirstUsage() ledgerpb.TimestampReader
 	Mutate() *AccountIncarnation
 }
 
 type accountIncarnationReadonly AccountIncarnation
-
-func (r *accountIncarnationReadonly) GetPersistence() ledgerpb.AccountTypePersistence {
-	return (*AccountIncarnation)(r).GetPersistence()
-}
 
 func (r *accountIncarnationReadonly) GetInsertedAt() ledgerpb.TimestampReader {
 	v := (*AccountIncarnation)(r).GetInsertedAt()
@@ -40,18 +32,6 @@ func (r *accountIncarnationReadonly) GetUpdatedAt() ledgerpb.TimestampReader {
 		return nil
 	}
 	return v.AsReader()
-}
-
-func (r *accountIncarnationReadonly) GetVolumeCount() uint64 {
-	return (*AccountIncarnation)(r).GetVolumeCount()
-}
-
-func (r *accountIncarnationReadonly) GetBirthSequence() uint64 {
-	return (*AccountIncarnation)(r).GetBirthSequence()
-}
-
-func (r *accountIncarnationReadonly) GetLiveVolumeCount() uint64 {
-	return (*AccountIncarnation)(r).GetLiveVolumeCount()
 }
 
 func (r *accountIncarnationReadonly) GetFirstUsage() ledgerpb.TimestampReader {

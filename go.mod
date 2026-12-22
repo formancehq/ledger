@@ -33,7 +33,7 @@ require (
 	github.com/formancehq/invariants v0.11.0
 	github.com/formancehq/ledger/pkg/client/v3 v3.0.0
 	github.com/formancehq/ledger/pkg/proto/v3 v3.0.0
-	github.com/formancehq/numscript v1.0.0 // #199 compiler+VM, #211 Exec releases the store on return, #215/#216 typed errors, #241/#244 capacity errors
+	github.com/formancehq/numscript v0.1.6-0.20261217105549-39b9049a212a // Typed VM metadata origins
 	github.com/fsnotify/fsnotify v1.5.4
 	github.com/getkin/kin-openapi v0.149.0
 	github.com/go-chi/chi/v5 v5.4.0
@@ -94,6 +94,7 @@ require (
 	golang.org/x/mod v0.42.0
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sync v0.25.0
+	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260803160001-6ac0973c030d
 	google.golang.org/grpc v1.83.2
@@ -308,7 +309,6 @@ require (
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20260312153236-7ab1446f8b90 // indirect
 	golang.org/x/net v0.64.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261009151841-97e8ea77aa2a // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect

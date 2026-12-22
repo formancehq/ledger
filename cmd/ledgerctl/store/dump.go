@@ -14,8 +14,7 @@ import (
 	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
-	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -218,10 +217,6 @@ func decodeValue(key, val []byte) string {
 
 		if len(key) >= 2 && key[1] == dal.SubHistoryAudit {
 			return tryProtoJSON(val, &auditpb.AuditEntry{})
-		}
-
-		if len(key) >= 2 && key[1] == dal.SubHistoryAppliedProposal {
-			return tryProtoJSON(val, &proposalpb.AppliedProposal{})
 		}
 
 		return tryProtoJSON(val, &ledgerpb.Log{})
@@ -440,14 +435,6 @@ func describeColdKey(key []byte) string {
 		}
 
 		return "AUDIT_ITEM (short key)"
-	case dal.SubHistoryAppliedProposal:
-		if len(key) >= 10 {
-			seq := binary.BigEndian.Uint64(key[2:10])
-
-			return fmt.Sprintf("APPLIED_PROPOSAL seq=%d", seq)
-		}
-
-		return "APPLIED_PROPOSAL (short key)"
 	default:
 		return fmt.Sprintf("COLD(sub=0x%02X)", key[1])
 	}

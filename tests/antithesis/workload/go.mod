@@ -108,7 +108,7 @@ require (
 	github.com/fatih/color v1.18.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/formancehq/ledger/pkg/proto/v3 v3.0.0 // indirect
-	github.com/formancehq/numscript v1.0.0 // indirect
+	github.com/formancehq/numscript v0.1.6-0.20261217105549-39b9049a212a // indirect
 	github.com/fsnotify/fsnotify v1.5.4 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.0 // indirect
 	github.com/getkin/kin-openapi v0.149.0 // indirect

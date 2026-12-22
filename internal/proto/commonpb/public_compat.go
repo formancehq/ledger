@@ -26,8 +26,6 @@ var (
 	SegmentTypeFromJSON                      = ledgerpb.SegmentTypeFromJSON
 	SegmentTypeToJSON                        = ledgerpb.SegmentTypeToJSON
 	MetadataFromAnyMap                       = ledgerpb.MetadataFromAnyMap
-	ParsePersistence                         = ledgerpb.ParsePersistence
-	PersistenceToString                      = ledgerpb.PersistenceToString
 	MetadataToAnyMap                         = ledgerpb.MetadataToAnyMap
 	ParseBigUint                             = ledgerpb.ParseBigUint
 	AccountMetadataToAnyMap                  = ledgerpb.AccountMetadataToAnyMap
@@ -75,7 +73,6 @@ var (
 	LogTypeFromString                        = ledgerpb.LogTypeFromString
 	GetLogType                               = ledgerpb.GetLogType
 	NewTransactionListReader                 = ledgerpb.NewTransactionListReader
-	NewTouchedVolumeListReader               = ledgerpb.NewTouchedVolumeListReader
 	NewSetMetadataFieldTypeCommandListReader = ledgerpb.NewSetMetadataFieldTypeCommandListReader
 )
 

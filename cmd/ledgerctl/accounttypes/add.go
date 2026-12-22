@@ -32,8 +32,6 @@ Examples:
 	}
 
 	cmdutil.AddLedgerFlag(cmd)
-	cmd.Flags().String("persistence", "normal", "Volume persistence mode: normal, ephemeral (purge on zero), transient (never persisted, must be zero at batch end)")
-	cmdutil.RegisterEnumCompletion(cmd, "persistence", "normal", "ephemeral", "transient")
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
 	return cmd
@@ -44,12 +42,6 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	pattern := args[1]
 
 	ledgerName, _ := cmd.Flags().GetString(cmdutil.LedgerFlagName)
-	persistence, _ := cmd.Flags().GetString("persistence")
-
-	persistenceEnum, err := ParsePersistence(persistence)
-	if err != nil {
-		return err
-	}
 
 	client, conn, err := cmdutil.GetClient(cmd)
 	if err != nil {
@@ -68,9 +60,8 @@ func runAdd(cmd *cobra.Command, args []string) error {
 				AddAccountType: &servicepb.AddAccountTypeLedgerRequest{
 					Ledger: ledgerName,
 					AccountType: &ledgerpb.AccountType{
-						Name:        name,
-						Pattern:     pattern,
-						Persistence: persistenceEnum,
+						Name:    name,
+						Pattern: pattern,
 					},
 				},
 			},
@@ -96,7 +87,6 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	pterm.Println()
 	pterm.Printf("Name:      %s\n", pterm.Cyan(name))
 	pterm.Printf("Pattern:   %s\n", pattern)
-	pterm.Printf("Persistence: %s\n", FormatPersistence(persistenceEnum))
 	pterm.Printf("Ledger:    %s\n", pterm.Gray(ledgerName))
 
 	return nil

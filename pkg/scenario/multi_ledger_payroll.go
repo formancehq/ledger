@@ -6,8 +6,6 @@ import (
 	"math/big"
 	"strconv"
 
-	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
-
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 )
@@ -66,7 +64,7 @@ func payrollPaySalary(ctx context.Context, client servicepb.BucketServiceClient,
 	dept := departments[RandIntN(r, len(departments))]
 	empID := 1 + RandIntN(r, dept.Employees)
 
-	// Fund pool and pay in the same batch so payroll:pool (transient) nets to zero.
+	// Fund the pool and pay salaries in the same batch.
 	return ApplyActions(ctx, client,
 		actions.CreateScriptRefTransactionAction(dept.Ledger, "fund_payroll", "1.0.0", map[string]string{
 			"amount": fmt.Sprintf("USD/2 %d", MultiLedgerPayrollBaseSalary),
@@ -161,7 +159,7 @@ send $amount (
 	for _, dept := range departments {
 		reqs = append(reqs,
 			actions.CreateLedgerAction(dept.Ledger, nil),
-			actions.AddAccountTypeWithPersistenceAction(dept.Ledger, "payroll", "payroll:{type}", ledgerpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
+			actions.AddAccountTypeAction(dept.Ledger, "payroll", "payroll:{type}"),
 			actions.AddAccountTypeAction(dept.Ledger, "employee", "employee:{id}"),
 			actions.AddAccountTypeAction(dept.Ledger, "expense", "expense:{type}"),
 			actions.SaveNumscriptWithVersionAction(dept.Ledger, "fund_payroll", `vars {
