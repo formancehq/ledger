@@ -85,6 +85,37 @@ func RestoreSeedExists(dataDir string) (bool, error) {
 	return found, nil
 }
 
+// RemoveRestoreSeed releases the staging image after live and its Raft boundary
+// are durable. A previously removed seed is valid on a retry.
+func (s *Store) RemoveRestoreSeed() error {
+	root, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return fmt.Errorf("opening data directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := root.RemoveAll(filepath.Join(checkpointsDir, "0")); err != nil {
+		return fmt.Errorf("removing checkpoints/0: %w", err)
+	}
+
+	checkpoints, err := root.Open(checkpointsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("opening checkpoints directory: %w", err)
+	}
+	defer func() { _ = checkpoints.Close() }()
+
+	if runtime.GOOS != "windows" {
+		if err := checkpoints.Sync(); err != nil {
+			return fmt.Errorf("syncing checkpoints directory: %w", err)
+		}
+	}
+
+	return nil
+}
+
 // PendingRestoreCheckpoint reports whether normal startup would seed the live
 // store from checkpoint 0. An existing live store or its rollback copy wins
 // over a checkpoint, just as in NewStore.

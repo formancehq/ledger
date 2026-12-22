@@ -526,51 +526,38 @@ func NewNode(
 		return nil, fmt.Errorf("reading snapshot: %w", err)
 	}
 
+	marker, err := ReadRestoredMarker(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("reading restored marker: %w", err)
+	}
+	if marker != nil {
+		if marker.LastAppliedIndex == 0 {
+			return nil, errors.New("invariant: RESTORED marker carries lastAppliedIndex 0; the restored genesis must occupy index >= 1 so joiners are forced through checkpoint sync — re-run restore finalize / store bootstrap to regenerate the marker")
+		}
+		if marker.LastAppliedIndex == math.MaxUint64 {
+			return nil, errors.New("invariant: RESTORED marker carries lastAppliedIndex MaxUint64 — corrupt marker; re-run restore finalize / store bootstrap to regenerate it")
+		}
+		if err := recovery.RecoverState(); err != nil {
+			return nil, fmt.Errorf("recovering FSM state from store: %w", err)
+		}
+		if applied := fsm.LastAppliedIndex(); applied < marker.LastAppliedIndex {
+			return nil, fmt.Errorf("live applied index %d is behind restored boundary %d", applied, marker.LastAppliedIndex)
+		}
+	}
+
+	snapshotIndex := snapshot.GetMetadata().GetIndex()
 	var initialConfState *raftpb.ConfState
 
 	if len(snapshot.GetMetadata().GetConfState().GetVoters()) == 0 {
 		logger.Infof("Fresh start: WAL has no ConfState voters, creating initial snapshot")
 
-		// Check for RESTORED marker from a completed backup restore
-		marker, err := ReadRestoredMarker(cfg.DataDir)
-		if err != nil {
-			return nil, fmt.Errorf("reading restored marker: %w", err)
-		}
-
 		if marker != nil {
-			// Restore mode: bootstrap from restored data. The restored store
-			// carries the genesis boundary PrepareForBackup established (the
-			// checkpoint's applied index, >= 1), so the WAL snapshot below
-			// lands there and the new log starts just above it: raft then has
-			// to route any fresh peer through the snapshot → checkpoint-sync
-			// path instead of "catching it up" by replaying the log onto an
-			// empty store, which would miss the entire restored FSM genesis.
-			// FSM counters (nextLedgerID, nextSequenceID, etc.) are recovered
-			// from Pebble before creating the WAL snapshot.
+			// Start the new log above the restored genesis so a joining peer
+			// fetches the business state before applying the retained log.
 			logger.WithFields(map[string]any{
 				"lastAppliedIndex":     marker.LastAppliedIndex,
 				"lastAppliedTimestamp": marker.LastAppliedTimestamp,
 			}).Infof("Detected RESTORED marker, bootstrapping from restored data")
-
-			if err := recovery.RecoverState(); err != nil {
-				return nil, fmt.Errorf("recovering FSM state from store: %w", err)
-			}
-
-			// A snapshot at 0 is no snapshot: the new log would claim
-			// completeness from index 1 and a fresh learner could be caught
-			// up by plain log replay onto an empty store, missing the whole
-			// restored genesis. PrepareForBackup guarantees a boundary >= 1;
-			// a 0 here means a marker written by another tool or by hand.
-			if marker.LastAppliedIndex == 0 {
-				return nil, errors.New("invariant: RESTORED marker carries lastAppliedIndex 0; the restored genesis must occupy index >= 1 so joiners are forced through checkpoint sync — re-run restore finalize / store bootstrap to regenerate the marker")
-			}
-
-			// Raft paths compute boundary+1 (WAL FirstIndex, FSM gap check),
-			// which would wrap. PrepareForBackup refuses this at finalize;
-			// here it means a hand-written or corrupt marker.
-			if marker.LastAppliedIndex == math.MaxUint64 {
-				return nil, errors.New("invariant: RESTORED marker carries lastAppliedIndex MaxUint64 — corrupt marker; re-run restore finalize / store bootstrap to regenerate it")
-			}
 
 			initialConfState = &raftpb.ConfState{
 				Voters: []uint64{cfg.NodeID},
@@ -584,11 +571,7 @@ func NewNode(
 				return nil, fmt.Errorf("creating restore snapshot: %w", err)
 			}
 
-			if err := RemoveRestoredMarker(cfg.DataDir); err != nil {
-				return nil, fmt.Errorf("removing restored marker: %w", err)
-			}
-
-			logger.Infof("Restored bootstrap complete, marker removed")
+			snapshotIndex = marker.LastAppliedIndex
 		} else {
 			var (
 				voters   []uint64
@@ -702,6 +685,21 @@ func NewNode(
 				cfg.NodeID, initialConfState.GetVoters(), initialConfState.GetLearners(),
 			)
 		}
+	}
+
+	if marker != nil {
+		if snapshotIndex < marker.LastAppliedIndex {
+			return nil, fmt.Errorf("restored boundary %d exceeds Raft snapshot index %d", marker.LastAppliedIndex, snapshotIndex)
+		}
+		// Keep the marker until removal is durable. A restart with an
+		// existing Raft snapshot still completes this cleanup.
+		if err := applier.Store().RemoveRestoreSeed(); err != nil {
+			return nil, fmt.Errorf("removing restore seed: %w", err)
+		}
+		if err := RemoveRestoredMarker(cfg.DataDir); err != nil {
+			return nil, err
+		}
+		logger.Infof("Restored bootstrap complete, seed and marker removed")
 	}
 
 	// Force removal bypasses the Raft log. Its Pebble intent names the identity to

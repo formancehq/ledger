@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/big"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -671,9 +672,11 @@ var _ = Describe("Restore", Ordered, func() {
 			_ = os.RemoveAll(restoreDataDir)
 		})
 
-		It("should have consumed the RESTORED marker", func() {
-			_, err := os.Stat(restoreDataDir + "/RESTORED")
-			Expect(os.IsNotExist(err)).To(BeTrue(), "RESTORED marker should be removed after bootstrap")
+		It("should have consumed the restore seed and marker", func() {
+			_, err := os.Stat(filepath.Join(restoreDataDir, "checkpoints", "0"))
+			Expect(os.IsNotExist(err)).To(BeTrue())
+			_, err = os.Stat(filepath.Join(restoreDataDir, "RESTORED"))
+			Expect(os.IsNotExist(err)).To(BeTrue())
 		})
 
 		It("should have both ledgers", func() {

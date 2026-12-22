@@ -32,6 +32,11 @@ returns. Install two successive donor images and verify each transfer is
 released, no numbered checkpoint is allocated, and the live store exposes
 each image. On fetch failure, verify transfer cleanup without installation.
 
+After a finalized backup restore, verify startup durably initializes the Raft
+snapshot before deleting `checkpoints/0` and consumes `RESTORED` last. Restart
+with the snapshot already published and with the seed respectively present and
+absent. Both restarts must clear the marker and preserve the restored live data.
+
 ## Evidence boundary
 
 A successful backup captures a flushed Pebble checkpoint. The manifest points to
