@@ -322,3 +322,12 @@ Pair initial creation with repeated writes to one cell, distinct colors, a drain
 ## Account balance filters
 
 Balance backfill must not receive newer live pending-version writes before older replay. Challenge replay resumption, a primary log ahead of the live-fold cursor, zero crossings, and a read pinned before a later drain. Check `internal/application/indexbuilder/balance_test.go` and `internal/application/ctrl/account_balance_filter_test.go`; distinguish pending-version readiness from projection certification.
+
+The log-derived balance writer reconstructs previous values from post-commit
+balances minus posting deltas aggregated per account/asset/color. Challenge
+self transfers, offsetting postings, reverts, sign crossings, fresh orphan
+`DEL(0)`, first and repeated zero touches, failed-batch retry and GC under pins.
+No balance reverse-map lookup or update may be required. Value and existence
+events must commit with fold progress; rollback to a lookup-based writer requires
+the documented drop/recreate procedure. Use the readstore balance-event tests
+alongside builder replay and checkpoint tests as evidence.

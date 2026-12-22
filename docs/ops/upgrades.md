@@ -305,6 +305,18 @@ otherwise supported binary downgrade. If an older binary has folded logs while
 a balance index was declared, drop and recreate that index after returning to
 the new binary; an existing READY marker does not repair skipped updates.
 
+The log-derived balance builder can continue an existing lookup-based balance
+projection without a primary-state migration or an event-format change. It stops
+updating balance reverse-map rows; existing bookkeeping remains unused until
+index deletion. Before rolling back to a build that uses balance reverse-map
+lookups, drop each balance index while every replica still runs the log-derived
+builder and wait for every replica to fold the drop. Deploy the lookup-based
+build everywhere, then recreate the indexes and wait for readiness. Balance
+queries are unavailable during this rebuild. Do not reuse stale reverse-map rows
+or roll back while the balance index remains declared. Frozen query checkpoints
+keep their original membership events and remain readable by either balance-capable
+builder; they do not supply live reverse bookkeeping.
+
 After a prepared-query create or update containing a balance predicate commits,
 downgrade to a binary without that predicate is unsupported. Deleting the
 prepared query does not remove its audited history. Upgrade every replica before

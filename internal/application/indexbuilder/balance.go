@@ -1,8 +1,8 @@
 package indexbuilder
 
 import (
-	"bytes"
 	"fmt"
+	"math/big"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
@@ -33,10 +33,25 @@ func (b *Builder) indexBalances(kb *dal.KeyBuilder, cfg *ledgerIndexConfig, ledg
 		return fmt.Errorf("invariant: balance indexing transaction %d without post-commit volumes", txn.GetId())
 	}
 	type cell struct{ account, asset, color string }
-	expected := make(map[cell]struct{})
+	deltas := make(map[cell]*big.Int)
+	accumulate := func(key cell, amount *big.Int, subtract bool) {
+		if deltas[key] == nil {
+			deltas[key] = new(big.Int)
+		}
+		if subtract {
+			deltas[key].Sub(deltas[key], amount)
+		} else {
+			deltas[key].Add(deltas[key], amount)
+		}
+	}
 	for _, posting := range txn.GetPostings() {
-		expected[cell{posting.GetSource(), posting.GetAsset(), posting.GetColor()}] = struct{}{}
-		expected[cell{posting.GetDestination(), posting.GetAsset(), posting.GetColor()}] = struct{}{}
+		amount := posting.GetAmount().ToBigInt()
+		accumulate(cell{posting.GetSource(), posting.GetAsset(), posting.GetColor()}, amount, true)
+		accumulate(cell{posting.GetDestination(), posting.GetAsset(), posting.GetColor()}, amount, false)
+	}
+	expected := make(map[cell]struct{}, len(deltas))
+	for key := range deltas {
+		expected[key] = struct{}{}
 	}
 	for account, entries := range txn.GetPostCommitVolumes().GetVolumesByAccount() {
 		for _, entry := range entries.GetVolumes() {
@@ -58,13 +73,8 @@ func (b *Builder) indexBalances(kb *dal.KeyBuilder, cfg *ledgerIndexConfig, ledg
 				return err
 			}
 			field := readstore.BalanceIndexField(base, precision, entry.GetColor())
-			reverse := bytes.Clone(readstore.BalanceReverseMapKeyV(kb, ledger, account, field, current))
-			old, err := b.reverseMapValue(reverse)
-			if err != nil {
-				return err
-			}
-			encoded := readstore.EncodeBalance(nil, value)
-			if err := b.wb.ReplaceMetadataIndexV(kb, reverse, ledger, readstore.NamespaceBalance, field, current, encoded, old, []byte(account)); err != nil {
+			previous := new(big.Int).Sub(value, deltas[cell{account, entry.GetAsset(), entry.GetColor()}])
+			if err := b.wb.WriteBalanceIndexV(kb, ledger, account, field, current, previous, value); err != nil {
 				return err
 			}
 		}
@@ -74,7 +84,7 @@ func (b *Builder) indexBalances(kb *dal.KeyBuilder, cfg *ledgerIndexConfig, ledg
 }
 
 // deleteBalanceIndexes clears all assets, colors and versions at one lifecycle
-// boundary, including the reverse-map overlay's uncommitted values.
+// boundary, including reverse-map bookkeeping left by the lookup-based builder.
 func (b *Builder) deleteBalanceIndexes(ledger string) error {
 	for _, zone := range []byte{readstore.PrefixMetadataIndex, readstore.PrefixEntityExists, readstore.PrefixReverseMap} {
 		prefix := b.kb.Reset().PutByte(zone).PutLedgerNameFixed(ledger).PutNamespace(readstore.NamespaceBalance).Consume()

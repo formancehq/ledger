@@ -339,7 +339,7 @@ do not populate these rows; the [upgrade procedure](../../../../ops/upgrades.md#
 describes rollout and downgrade constraints.
 
 The index is a rebuildable peer projection in the read store, outside the
-primary-store checker scope. Its source is the immutable post-commit volumes
+primary-store checker scope. Its source is the immutable postings and post-commit volumes
 on created and revert transactions. It changes no primary volume arithmetic or
 existing transaction encoding. The new predicate can also be stored in a
 prepared-query order; every replica must understand it before that order commits,
@@ -355,16 +355,27 @@ The field encodes asset, precision and color. Values use a string envelope
 containing a sign, a fixed-width hexadecimal magnitude length and hexadecimal
 magnitude; negative lengths and magnitudes are complemented. Byte ordering
 therefore preserves signed integer ordering without an int64 restriction.
-The reverse map tracks the last encoded value for each account/cell/version.
-A changed value appends `DEL(old)` and `ADD(new)` at the transaction's native
-sequence, with reverse bookkeeping and fold progress in the same commit.
-Zero remains an indexed value. An unchanged value needs no membership change.
+The builder derives each previous balance from the immutable transaction:
+`previous = postCommitBalance - netPostingDelta`. Posting deltas are aggregated
+per account, exact asset and color, including both sides of self transfers.
+The balance path performs no previous-value Pebble reads and writes no reverse
+map. Metadata indexes retain their own reverse maps.
 
-The builder resolves previous values from its batch overlay before reading the
-committed read store. It never fetches primary balance cells. Failed batches
-cancel durable writes and discard their overlays; the cursor stays at the
+A changed balance appends `DEL(previous)` and `ADD(new)` at the transaction's
+native sequence. A fresh cell's computed previous balance is zero: its orphan
+`DEL(0)` preserves absence and is reclaimed by ordinary event GC. An unchanged
+nonzero balance emits nothing. An unchanged zero emits `ADD(0)`, preserving
+first-zero-touch visibility without needing an existence lookup. Whenever the
+previous balance is zero, the builder also appends a non-null existence `ADD`;
+this preserves the existing existence projection for fresh cells and can be
+redundant for retained zero cells. All writes and fold progress share one batch.
+
+The builder never fetches primary balance cells. Failed batches cancel durable
+writes; no balance-specific overlay survives, and the cursor stays at the
 previous committed boundary. Existing event leases and GC protect pinned
-membership and reclaim obsolete events.
+membership and reclaim obsolete events. The event encoding is unchanged;
+[rollback to a lookup-based builder](../../../../ops/upgrades.md#account-balance-filtering)
+requires rebuilding its reverse bookkeeping.
 
 A late creation builds its pending version by ordered audit-entry replay. Live
 folding does not write that pending version: a newer value arriving before an
@@ -372,7 +383,7 @@ older replayed value would create incorrect historical transitions. Replay is
 bounded by the committed live-fold audit cursor before promotion. Complete
 audit entries, projection writes and replay progress commit together; restart resumes that cursor. Promotion uses the
 existing commit/flush readiness gate. Dropping the index clears its private
-namespace and reverse bookkeeping; recreation uses the version high-water mark.
+namespace and any legacy reverse bookkeeping; recreation uses the version high-water mark.
 
 ### Query cost
 
@@ -385,9 +396,14 @@ algebra, without a cost-based planner.
 
 With E event rows in the selected interval and M matching accounts, a range
 costs O(E + M log M) time and O(M) result memory; equality avoids the range
-materialization. An update performs a previous-value lookup per touched cell
-and a bounded number of projection writes. This work runs only when the balance
-index is declared. Broad predicates can still be expensive, especially before
+materialization. An update aggregates P postings into C touched cells in O(P + C)
+map operations and O(C) temporary memory, with arbitrary-precision arithmetic
+proportional to operand size and a bounded number of projection writes per cell.
+This work runs only when the balance index is declared. Removing lookup and
+reverse-map writes trades those costs for arithmetic, fresh-cell orphan deletes,
+and redundant zero/existence events. Measure hot cells, large working sets,
+fresh cells and repeated zero balances before claiming a throughput improvement;
+include bytes written and GC/compaction work alongside throughput and index lag. Broad predicates can still be expensive, especially before
 history GC. The existing range engine has no hard match-cardinality cap or
 balance-specific backpressure; page size does not bound this materialization.
 Review measured peak memory against the deployment query-concurrency budget

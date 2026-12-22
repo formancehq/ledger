@@ -27,9 +27,13 @@ func TestBalanceProjectionWriteCostScalesWithTouchedCells(t *testing.T) {
 		txn := &commonpb.Transaction{PostCommitVolumes: &commonpb.PostCommitVolumes{VolumesByAccount: make(map[string]*commonpb.VolumesByAssets)}}
 		for i := range size {
 			src, dst := fmt.Sprintf("a%06d", i), fmt.Sprintf("b%06d", i)
-			txn.Postings = append(txn.Postings, &commonpb.Posting{Source: src, Destination: dst, Asset: "USD/2"})
+			txn.Postings = append(txn.Postings, &commonpb.Posting{Source: src, Destination: dst, Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(1)})
 			for _, account := range []string{src, dst} {
-				txn.PostCommitVolumes.VolumesByAccount[account] = &commonpb.VolumesByAssets{Volumes: []*commonpb.VolumeEntry{{Asset: "USD/2", Volumes: &commonpb.Volumes{Input: commonpb.NewBigUintFromUint64(1), Output: commonpb.NewBigUintFromUint64(0)}}}}
+				input, output := uint64(0), uint64(1)
+				if account == dst {
+					input, output = 1, 0
+				}
+				txn.PostCommitVolumes.VolumesByAccount[account] = &commonpb.VolumesByAssets{Volumes: []*commonpb.VolumeEntry{{Asset: "USD/2", Volumes: &commonpb.Volumes{Input: commonpb.NewBigUintFromUint64(input), Output: commonpb.NewBigUintFromUint64(output)}}}}
 			}
 		}
 		batch := builder.seedActiveBatch(t)
