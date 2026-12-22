@@ -54,7 +54,7 @@ func TestAuditReadersRejectEntryWithoutSequence(t *testing.T) {
 
 	store := newAuditStore(t, 1)
 	batch := store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
 	require.NoError(t, batch.SetProto(key, &auditpb.AuditEntry{}))
 	require.NoError(t, batch.Commit())
 

@@ -29,8 +29,8 @@ type AuditReplayCursor struct {
 }
 
 func ReadAuditReplayRecords(reader dal.PebbleReader, after uint64) (*AuditReplayCursor, error) {
-	lower := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(after + 1).Build()
-	upper := dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryAudit)
+	lower := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(after + 1).Build()
+	upper := dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryAudit)
 	if after == math.MaxUint64 {
 		lower = upper
 	}
@@ -63,7 +63,7 @@ func (c *AuditReplayCursor) Next(ctx context.Context) (AuditReplayRecord, error)
 		return AuditReplayRecord{}, io.EOF
 	}
 
-	key := c.iter.Key()
+	key := dal.StripBucketPrefix(c.iter.Key())
 	if len(key) != 10 {
 		return AuditReplayRecord{}, errors.New("invalid audit replay key")
 	}

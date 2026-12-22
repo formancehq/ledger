@@ -28,7 +28,7 @@ type auditLogIteratorFault struct {
 }
 
 func (r auditLogIteratorFault) NewIter(opts *pebble.IterOptions) (*pebble.Iterator, error) {
-	if opts != nil && bytes.Equal(opts.LowerBound, []byte{dal.ZoneHistory, dal.SubHistoryLog}) {
+	if opts != nil && bytes.Equal(opts.LowerBound, dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryLog)) {
 		return nil, r.err
 	}
 

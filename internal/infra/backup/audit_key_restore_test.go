@@ -122,7 +122,7 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 		sourceLog, err := query.ReadLogBySequence(ctx, sourceHandle, log.GetSequence())
 		require.NoError(t, err)
 		require.True(t, sourceLog.EqualVT(log), "the second backup restores every committed log")
-		logKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
+		logKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
 		stored, err := dal.ReadProto[*commonpb.Log](restoredHandle, logKey)
 		require.NoError(t, err)
 		require.NotNil(t, stored)

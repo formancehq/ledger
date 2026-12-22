@@ -24,7 +24,7 @@ func TestAuditReplayRejoinsIndependentLogRows(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	kb := dal.NewKeyBuilder()
 	key := func(sub byte, sequence uint64) []byte {
-		return kb.PutZonePrefix(dal.ZoneHistory, sub).PutUint64(sequence).Build()
+		return kb.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, sub).PutUint64(sequence).Build()
 	}
 
 	const auditSequence = 11
@@ -99,7 +99,7 @@ func TestIndependentLogCoordinates(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	key := func(sub byte, sequence uint64) []byte {
-		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(sequence).Build()
+		return dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, sub).PutUint64(sequence).Build()
 	}
 
 	date := &commonpb.Timestamp{Data: 123}
@@ -225,10 +225,10 @@ func TestReadLastHistorySequencesUseKeysWithoutLoadingEffects(t *testing.T) {
 	batch := store.OpenWriteSession()
 	for seq := uint64(1); seq <= logCount; seq++ {
 		effects.Logs = append(effects.Logs, &commonpb.Log{})
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
 		require.NoError(t, batch.SetProtoDeterministic(key, &commonpb.Log{}))
 	}
-	auditKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(auditSeq).Build()
+	auditKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(auditSeq).Build()
 	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditEntry{Sequence: auditSeq, Outcome: &auditpb.AuditEntry_Success{
 		Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
 	},
@@ -258,7 +258,7 @@ func TestReadLastHistorySequenceRejectsMalformedKeys(t *testing.T) {
 
 	batch := store.OpenWriteSession()
 	for _, sub := range []byte{dal.SubHistoryLog, dal.SubHistoryAudit} {
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint32(1).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, sub).PutUint32(1).Build()
 		require.NoError(t, batch.SetBytes(key, []byte{0x80}))
 	}
 	require.NoError(t, batch.Commit())

@@ -39,7 +39,7 @@ func appendAuditedTestLogs(batch *dal.WriteSession, logs []*commonpb.Log) error 
 		if date == nil {
 			date = &commonpb.Timestamp{}
 		}
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
 		effects := &auditpb.AuditEffectsPreimage{Logs: []*commonpb.Log{log.WithoutSequence()}}
 		entry := &auditpb.AuditEntry{Sequence: sequence, Timestamp: date, OrderCount: 1, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: sequence, MaxLogSequence: sequence},
@@ -48,7 +48,7 @@ func appendAuditedTestLogs(batch *dal.WriteSession, logs []*commonpb.Log) error 
 		if err := batch.SetProto(key, entry); err != nil {
 			return err
 		}
-		itemKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(sequence).PutUint32(0).Build()
+		itemKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).PutUint64(sequence).PutUint32(0).Build()
 		if err := batch.SetProto(itemKey, &auditpb.AuditItem{LogSequence: sequence}); err != nil {
 			return err
 		}
@@ -115,8 +115,8 @@ func TestAuditEntryCursorCommitsWholeProjection(t *testing.T) {
 	// Removing a log also fails closed without advancing either watermark.
 	b.batchSize = 1
 	b.auditBatchSize = 1
-	itemKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(1).PutUint32(1).Build()
-	logKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(1).Build()
+	itemKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).PutUint64(1).PutUint32(1).Build()
+	logKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(1).Build()
 	primary := b.pebbleStore.OpenWriteSession()
 	handle, err := b.pebbleStore.NewReadHandle()
 	require.NoError(t, err)
@@ -226,7 +226,7 @@ func newAuditCursorMachine(t *testing.T, b *Builder) *state.Machine {
 	t.Helper()
 	store := b.pebbleStore
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, batch.Commit())
 
 	meters := noop.NewMeterProvider()

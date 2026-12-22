@@ -106,7 +106,7 @@ func TestDigestRangeRestoresSequenceFromLogKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(3).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(3).Build()
 	require.NoError(t, implicit.Delete(key, pebble.Sync))
 	_, err = digestDB(t, implicit, 2, 5)
 	var missing *MissingLogError

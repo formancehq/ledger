@@ -19,10 +19,10 @@ func TestBackfillConsumesWholeAuditEntryOrRetriesIt(t *testing.T) {
 	effects := &auditpb.AuditEffectsPreimage{Logs: []*commonpb.Log{{}, {}}}
 	session := b.pebbleStore.OpenWriteSession()
 	for i, log := range effects.GetLogs() {
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(uint64(i + 1)).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(uint64(i + 1)).Build()
 		require.NoError(t, session.SetProtoDeterministic(key, log))
 	}
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
 	require.NoError(t, session.SetProtoDeterministic(key, &auditpb.AuditEntry{Sequence: 1, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
 		Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 2},
 	},

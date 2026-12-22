@@ -92,7 +92,7 @@ func TestRegisteredLogSequenceBackfillRetriesWithoutCertifyingPartialBatch(t *te
 		writeRegisteredFieldsTestAudit(t, primary, &auditpb.AuditEntry{Sequence: seq, OrderCount: 1})
 	}
 	itemKey := func(seq uint64) []byte {
-		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(seq).PutUint32(0).Build()
+		return dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).PutUint64(seq).PutUint32(0).Build()
 	}
 	batch := primary.OpenWriteSession()
 	require.NoError(t, batch.SetProto(itemKey(1), &auditpb.AuditItem{LogSequence: 10}))
@@ -157,7 +157,7 @@ func processRegisteredFieldsTest(t *testing.T, primary *dal.Store, projection re
 func writeRegisteredFieldsTestAudit(t *testing.T, primary *dal.Store, entry *auditpb.AuditEntry) {
 	t.Helper()
 	batch := primary.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence()).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence()).Build()
 	require.NoError(t, batch.SetProto(key, entry))
 	require.NoError(t, batch.Commit())
 }
