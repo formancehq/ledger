@@ -50,8 +50,8 @@ func TestPromoteLearner_ProposesCompleteRegisteredIdentity(t *testing.T) {
 	t.Parallel()
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return n.membership.WriteConfChange(entry, session)
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
+		return n.membership.ValidateConfChange(entry)
 	})
 	n.fsm = setup.fsm
 	n.applier = setup.applier
@@ -113,9 +113,9 @@ func TestCheckAndPromoteLearnersMissingRowStopsRun(t *testing.T) {
 		seedRecoveredClusterConfig(t, setup, 1)
 		require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{
 			Voters: []uint64{1}, Learners: []uint64{2},
-		}))
+		}, nil))
 		m := newTestMembership(t)
-		require.NoError(t, m.Register(2, "node-2:7000", "node-2:8000", []byte("0000000000000002"), nil))
+		require.NoError(t, m.Set(2, "node-2:7000", "node-2:8000", []byte("0000000000000002"), nil))
 		n, err := NewNode(
 			NodeConfig{
 				NodeID:                 1,

@@ -174,9 +174,8 @@ func UnmarshalConfChangeV2(entry *raftpb.Entry) (*raftpb.ConfChangeV2, bool, err
 //     instanceID (see JoinAsLearner path).
 //   - UpdateNode carries the same payload as Add/AddLearner and refreshes
 //     an existing peer row only while that learner has no replicated progress.
-//   - RemoveNode carries the removed peer's instanceID so the FSM apply
-//     path lands the corresponding RemovedMemberEntry atomically with the
-//     peer row delete (EN-1045). The RaftAddress / ServiceAddress fields
+//   - RemoveNode carries the removed peer's instanceID so the WAL commits
+//     its retirement fence with the configuration and route change (EN-1045). The RaftAddress / ServiceAddress fields
 //     on the RemoveNode ctx are empty by convention.
 //   - PromoteLearner sends AddNode with the registered learner identity and
 //     addresses, plus ProposalID for an explicit administrative promotion.
@@ -188,9 +187,7 @@ func UnmarshalConfChangeV2(entry *raftpb.Entry) (*raftpb.ConfChangeV2, bool, err
 // error per invariant #7 so the FSM apply aborts before a divergent state
 // leaks downstream.
 //
-// Used by both Membership.WriteConfChange (FSM Pebble write, incl. the
-// RemovedMemberEntry write) and Node.finishReady (post-commit cache +
-// transport wiring) so the decode + dispatch shape stays in one place.
+// The WAL, FSM validator, and live Raft routing use the same decoder.
 func WalkConfChangeContexts(cc *raftpb.ConfChangeV2, fn func(raftpb.ConfChangeType, uint64, *ConfChangeContext) error) error {
 	if cc == nil {
 		return nil

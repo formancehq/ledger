@@ -990,6 +990,7 @@ func (w *WAL) cut() error {
 			MembershipIndex:     w.membership.GetMembershipIndex(),
 			ConfState:           w.membership.GetConfState(),
 			Peers:               w.membership.GetPeers(),
+			RemovedMembers:      w.membership.GetRemovedMembers(),
 			ForcedSnapshotIndex: w.membership.ForcedSnapshotIndex,
 		}); err != nil {
 			return err

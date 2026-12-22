@@ -82,11 +82,11 @@ data/
 └── runtime/ (Pebble)
 ```
 
-The WAL generation records its format in segment metadata. Ledger synchronizes
-ordinary membership changes when their entries become committed. Startup rebuilds
-membership from a snapshot or local force-removal checkpoint and the configuration
-entries through the durable commit. The checkpoint requires a `ConfState`
-submessage and accepts an explicitly empty configuration. See the
+The Raft WAL is the durable authority for membership. Commit records carry
+the configuration, routes and retired identities, and snapshot records preserve
+that state through rotation and compaction. Out-of-band force removal writes
+the same membership data without HardState. Startup loads the selected
+snapshot and any newer membership record. See the
 [consensus recovery contract](../consensus/raft-consensus.md#recovering-committed-membership-after-restart).
 
 > **⚡ Performance Recommendation**: The WAL directory (`data/raft/`) should be placed on a fast disk (SSD/NVMe) for optimal performance. WAL writes are synchronous and on the critical path of every write operation. Using a slow disk (HDD) will significantly impact write latency and throughput. In production environments, consider using a dedicated fast disk for the WAL directory separate from the data directory.

@@ -33,18 +33,18 @@ func TestHistoricalRemovalFollowerReplay(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var m *membership.Membership
 				setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-					return m.WriteConfChange(entry, session)
+					return m.ValidateConfChange(entry)
 				})
 				var err error
-				m, err = membership.NewMembership(membership.NewPeerStore(setup.store), noopMemTransport{}, noopMemPool{},
-					3, "self:7777", "self:8888", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+				m, err = membership.NewMembership(setup.wal, noopMemTransport{}, noopMemPool{},
+					3, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 				require.NoError(t, err)
 				oldIdentity := []byte("old-instance-id-")
 				newIdentity := []byte("new-instance-id-")
-				require.NoError(t, m.Register(2, "old:7777", "old:8888", oldIdentity, nil))
+				require.NoError(t, m.Set(2, "old:7777", "old:8888", oldIdentity, nil))
 
 				confState := &raftpb.ConfState{Voters: []uint64{1, 3}, Learners: []uint64{2}}
-				require.NoError(t, setup.wal.PersistForcedConfState(confState))
+				require.NoError(t, setup.wal.PersistForcedConfState(confState, nil))
 				rawNode, err := raft.NewRawNode(&raft.Config{
 					ID: 3, ElectionTick: 10, HeartbeatTick: 1, Storage: setup.wal,
 					MaxSizePerMsg: 1024 * 1024, MaxInflightMsgs: 256, Logger: NewLoggerAdapter(logging.Testing()),
@@ -124,8 +124,6 @@ func TestHistoricalRemovalFollowerReplay(t *testing.T) {
 					require.Equal(t, last, n.fsm.LastPersistedIndex())
 					rawNode.Advance(rd)
 					synctest.Wait()
-					require.False(t, n.isRemovalPending(2, oldIdentity) || n.isRemovalPending(2, newIdentity),
-						"durable tombstones must release the verified barriers")
 				}
 
 				for _, identity := range [][]byte{oldIdentity, newIdentity} {

@@ -22,7 +22,7 @@ func TestFinishReadyCommittedUpdatePublishesPeerRegistration(t *testing.T) {
 
 	setup := newTestApplierSetup(t)
 	confState := &raftpb.ConfState{Voters: []uint64{1, 2}}
-	require.NoError(t, setup.wal.PersistForcedConfState(confState))
+	require.NoError(t, setup.wal.PersistForcedConfState(confState, nil))
 
 	rawNode, err := raft.NewRawNode(&raft.Config{
 		ID:              1,

@@ -26,12 +26,13 @@ const (
 // A local WAL record. A missing HardState denotes an out-of-band membership
 // change that leaves the Raft commit, term and vote intact.
 type MembershipState struct {
-	state               protoimpl.MessageState   `protogen:"open.v1"`
-	HardState           *raftpb.HardState        `protobuf:"bytes,1,opt,name=hard_state,json=hardState,proto3" json:"hard_state,omitempty"`
-	MembershipIndex     uint64                   `protobuf:"varint,2,opt,name=membership_index,json=membershipIndex,proto3" json:"membership_index,omitempty"`
-	ConfState           *raftpb.ConfState        `protobuf:"bytes,3,opt,name=conf_state,json=confState,proto3" json:"conf_state,omitempty"`
-	Peers               []*raftcmdpb.PeerAddress `protobuf:"bytes,4,rep,name=peers,proto3" json:"peers,omitempty"`
-	ForcedSnapshotIndex *uint64                  `protobuf:"varint,5,opt,name=forced_snapshot_index,json=forcedSnapshotIndex,proto3,oneof" json:"forced_snapshot_index,omitempty"`
+	state               protoimpl.MessageState          `protogen:"open.v1"`
+	HardState           *raftpb.HardState               `protobuf:"bytes,1,opt,name=hard_state,json=hardState,proto3" json:"hard_state,omitempty"`
+	MembershipIndex     uint64                          `protobuf:"varint,2,opt,name=membership_index,json=membershipIndex,proto3" json:"membership_index,omitempty"`
+	ConfState           *raftpb.ConfState               `protobuf:"bytes,3,opt,name=conf_state,json=confState,proto3" json:"conf_state,omitempty"`
+	Peers               []*raftcmdpb.PeerAddress        `protobuf:"bytes,4,rep,name=peers,proto3" json:"peers,omitempty"`
+	ForcedSnapshotIndex *uint64                         `protobuf:"varint,5,opt,name=forced_snapshot_index,json=forcedSnapshotIndex,proto3,oneof" json:"forced_snapshot_index,omitempty"`
+	RemovedMembers      []*raftcmdpb.RemovedMemberEntry `protobuf:"bytes,6,rep,name=removed_members,json=removedMembers,proto3" json:"removed_members,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -101,12 +102,20 @@ func (x *MembershipState) GetForcedSnapshotIndex() uint64 {
 	return 0
 }
 
+func (x *MembershipState) GetRemovedMembers() []*raftcmdpb.RemovedMemberEntry {
+	if x != nil {
+		return x.RemovedMembers
+	}
+	return nil
+}
+
 // Payload carried in the opaque data of a Ledger Raft snapshot.
 type SnapshotRoutes struct {
-	state         protoimpl.MessageState   `protogen:"open.v1"`
-	Peers         []*raftcmdpb.PeerAddress `protobuf:"bytes,1,rep,name=peers,proto3" json:"peers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState          `protogen:"open.v1"`
+	Peers          []*raftcmdpb.PeerAddress        `protobuf:"bytes,1,rep,name=peers,proto3" json:"peers,omitempty"`
+	RemovedMembers []*raftcmdpb.RemovedMemberEntry `protobuf:"bytes,2,rep,name=removed_members,json=removedMembers,proto3" json:"removed_members,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SnapshotRoutes) Reset() {
@@ -142,6 +151,13 @@ func (*SnapshotRoutes) Descriptor() ([]byte, []int) {
 func (x *SnapshotRoutes) GetPeers() []*raftcmdpb.PeerAddress {
 	if x != nil {
 		return x.Peers
+	}
+	return nil
+}
+
+func (x *SnapshotRoutes) GetRemovedMembers() []*raftcmdpb.RemovedMemberEntry {
+	if x != nil {
+		return x.RemovedMembers
 	}
 	return nil
 }
@@ -219,7 +235,7 @@ var File_wal_membership_proto protoreflect.FileDescriptor
 
 const file_wal_membership_proto_rawDesc = "" +
 	"\n" +
-	"\x14wal_membership.proto\x12\x0ewal_membership\x1a\x11raftpb/raft.proto\x1a\x0eraft_cmd.proto\"\x9c\x02\n" +
+	"\x14wal_membership.proto\x12\x0ewal_membership\x1a\x11raftpb/raft.proto\x1a\x0eraft_cmd.proto\"\xdf\x02\n" +
 	"\x0fMembershipState\x120\n" +
 	"\n" +
 	"hard_state\x18\x01 \x01(\v2\x11.raftpb.HardStateR\thardState\x12)\n" +
@@ -227,10 +243,12 @@ const file_wal_membership_proto_rawDesc = "" +
 	"\n" +
 	"conf_state\x18\x03 \x01(\v2\x11.raftpb.ConfStateR\tconfState\x12'\n" +
 	"\x05peers\x18\x04 \x03(\v2\x11.raft.PeerAddressR\x05peers\x127\n" +
-	"\x15forced_snapshot_index\x18\x05 \x01(\x04H\x00R\x13forcedSnapshotIndex\x88\x01\x01B\x18\n" +
-	"\x16_forced_snapshot_index\"9\n" +
+	"\x15forced_snapshot_index\x18\x05 \x01(\x04H\x00R\x13forcedSnapshotIndex\x88\x01\x01\x12A\n" +
+	"\x0fremoved_members\x18\x06 \x03(\v2\x18.raft.RemovedMemberEntryR\x0eremovedMembersB\x18\n" +
+	"\x16_forced_snapshot_index\"|\n" +
 	"\x0eSnapshotRoutes\x12'\n" +
-	"\x05peers\x18\x01 \x03(\v2\x11.raft.PeerAddressR\x05peers\"\xc1\x01\n" +
+	"\x05peers\x18\x01 \x03(\v2\x11.raft.PeerAddressR\x05peers\x12A\n" +
+	"\x0fremoved_members\x18\x02 \x03(\v2\x18.raft.RemovedMemberEntryR\x0eremovedMembers\"\xc1\x01\n" +
 	"\x0eSnapshotRecord\x12\x19\n" +
 	"\x05index\x18\x01 \x01(\x04H\x00R\x05index\x88\x01\x01\x12\x17\n" +
 	"\x04term\x18\x02 \x01(\x04H\x01R\x04term\x88\x01\x01\x120\n" +
@@ -254,25 +272,28 @@ func file_wal_membership_proto_rawDescGZIP() []byte {
 
 var file_wal_membership_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_wal_membership_proto_goTypes = []any{
-	(*MembershipState)(nil),       // 0: wal_membership.MembershipState
-	(*SnapshotRoutes)(nil),        // 1: wal_membership.SnapshotRoutes
-	(*SnapshotRecord)(nil),        // 2: wal_membership.SnapshotRecord
-	(*raftpb.HardState)(nil),      // 3: raftpb.HardState
-	(*raftpb.ConfState)(nil),      // 4: raftpb.ConfState
-	(*raftcmdpb.PeerAddress)(nil), // 5: raft.PeerAddress
+	(*MembershipState)(nil),              // 0: wal_membership.MembershipState
+	(*SnapshotRoutes)(nil),               // 1: wal_membership.SnapshotRoutes
+	(*SnapshotRecord)(nil),               // 2: wal_membership.SnapshotRecord
+	(*raftpb.HardState)(nil),             // 3: raftpb.HardState
+	(*raftpb.ConfState)(nil),             // 4: raftpb.ConfState
+	(*raftcmdpb.PeerAddress)(nil),        // 5: raft.PeerAddress
+	(*raftcmdpb.RemovedMemberEntry)(nil), // 6: raft.RemovedMemberEntry
 }
 var file_wal_membership_proto_depIdxs = []int32{
 	3, // 0: wal_membership.MembershipState.hard_state:type_name -> raftpb.HardState
 	4, // 1: wal_membership.MembershipState.conf_state:type_name -> raftpb.ConfState
 	5, // 2: wal_membership.MembershipState.peers:type_name -> raft.PeerAddress
-	5, // 3: wal_membership.SnapshotRoutes.peers:type_name -> raft.PeerAddress
-	4, // 4: wal_membership.SnapshotRecord.conf_state:type_name -> raftpb.ConfState
-	1, // 5: wal_membership.SnapshotRecord.routes:type_name -> wal_membership.SnapshotRoutes
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	6, // 3: wal_membership.MembershipState.removed_members:type_name -> raft.RemovedMemberEntry
+	5, // 4: wal_membership.SnapshotRoutes.peers:type_name -> raft.PeerAddress
+	6, // 5: wal_membership.SnapshotRoutes.removed_members:type_name -> raft.RemovedMemberEntry
+	4, // 6: wal_membership.SnapshotRecord.conf_state:type_name -> raftpb.ConfState
+	1, // 7: wal_membership.SnapshotRecord.routes:type_name -> wal_membership.SnapshotRoutes
+	8, // [8:8] is the sub-list for method output_type
+	8, // [8:8] is the sub-list for method input_type
+	8, // [8:8] is the sub-list for extension type_name
+	8, // [8:8] is the sub-list for extension extendee
+	0, // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_wal_membership_proto_init() }

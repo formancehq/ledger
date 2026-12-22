@@ -74,7 +74,8 @@ func TestForcedSnapshotBarrierSurvivesOrdinaryMembershipCommit(t *testing.T) {
 	data, err := EncodeSnapshotRoutes(seed)
 	require.NoError(t, err)
 	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, data))
-	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}},
+		&raftcmdpb.RemovedMemberEntry{NodeId: 2, InstanceId: seed[1].GetInstanceId(), Reason: "force"}))
 	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{membershipLogEntry(t, 1, raftpb.ConfChangeAddLearnerNode, 3)}))
 	require.NoError(t, w.Close())
 
@@ -116,4 +117,49 @@ func TestReceivedSnapshotRejectsUnrecognizedRoutingPayload(t *testing.T) {
 	require.ErrorContains(t, w.ApplySnapshot(snapshot, nil, nil), "unrecognized Raft snapshot routing payload")
 	require.Zero(t, w.SnapshotMetadata().GetIndex())
 	require.NoFileExists(t, filepath.Join(w.dataDir, snapDir, snapFileName(1, 5)))
+}
+
+func TestSnapshotReplacementRetainsLocalForceRemovalAndLearnsDonorHistory(t *testing.T) {
+	t.Parallel()
+	donor := newTestWAL(t)
+	dir := t.TempDir()
+	receiver := newTestWALAt(t, dir)
+	cs := &raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+	require.NoError(t, donor.CreateSnapshot(0, cs, nil))
+	require.NoError(t, receiver.CreateSnapshot(0, cs, nil))
+	localIdentity := []byte("0000000000000002")
+	donorIdentity := []byte("0000000000000003")
+	require.NoError(t, receiver.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 3}},
+		&raftcmdpb.RemovedMemberEntry{NodeId: 2, InstanceId: localIdentity, Reason: "force"}))
+	require.NoError(t, donor.Append(hs(1, 1, 1), []*raftpb.Entry{
+		removedIncarnationEntry(t, 1, 3, donorIdentity),
+	}))
+	require.NoError(t, donor.CreateSnapshot(1, nil, nil))
+	incoming, err := donor.Snapshot()
+	require.NoError(t, err)
+
+	require.NoError(t, receiver.ApplySnapshot(incoming, nil, nil))
+	require.NoError(t, receiver.Close())
+	require.NoError(t, os.Remove(filepath.Join(dir, snapDir, snapFileName(1, 1))))
+
+	reopened := newTestWALAt(t, dir)
+	_, recovered, err := reopened.InitialState()
+	require.NoError(t, err)
+	require.NoError(t, incoming.GetMetadata().GetConfState().Equivalent(recovered))
+	for _, identity := range []struct {
+		id       uint64
+		instance []byte
+	}{{2, localIdentity}, {3, donorIdentity}} {
+		retired, err := reopened.IsRemoved(identity.id, identity.instance)
+		require.NoError(t, err)
+		require.True(t, retired)
+	}
+	fresh, err := reopened.IsRemoved(2, []byte("next-instance-id"))
+	require.NoError(t, err)
+	require.False(t, fresh)
+	forwarded, err := reopened.Snapshot()
+	require.NoError(t, err)
+	routes, err := decodeSnapshotRoutes(forwarded)
+	require.NoError(t, err)
+	require.Len(t, routes.GetRemovedMembers(), 2)
 }

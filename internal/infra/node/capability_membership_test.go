@@ -25,12 +25,12 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 			t.Parallel()
 			raftNode := newConfiguredPeersTestNode(t)
 			raftNode.logger = logging.Testing()
-			raftNode.config = NodeConfig{NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id")}
+			raftNode.config = NodeConfig{AdvertisedCapabilities: []uint32{1}, NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id")}
 			setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-				return raftNode.membership.WriteConfChange(entry, session)
+				return raftNode.membership.ValidateConfChange(entry)
 			})
 			var err error
-			raftNode.membership, err = membership.NewMembership(membership.NewPeerStore(setup.store), noopMemTransport{}, noopMemPool{}, 1, "self:7777", "self:8888", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+			raftNode.membership, err = membership.NewMembership(raftNode.wal, noopMemTransport{}, noopMemPool{}, 1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 			require.NoError(t, err)
 			raftNode.fsm = setup.fsm
 			raftNode.applier = setup.applier
@@ -39,8 +39,8 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 				confState.Learners = []uint64{2}
 			}
 			raftNode.confState.Store(confState)
-			require.NoError(t, raftNode.membership.Register(2, "peer:7777", "peer:8888", []byte("peer-instance-id"), []uint32{1}))
-			require.NoError(t, raftNode.membership.Register(1, "self:7777", "self:8888", []byte("self-instance-id"), []uint32{1}))
+			require.NoError(t, raftNode.installWALPeerRoutes(confState))
+			require.NoError(t, raftNode.membership.Set(2, "peer:7777", "peer:8888", []byte("peer-instance-id"), []uint32{1}))
 			ready, err := capabilities.Ready([]capabilities.CapabilityID{1}, raftNode.CapabilityMembers())
 			require.NoError(t, err)
 			require.Empty(t, ready, "local self registration cannot arm activation")
@@ -74,9 +74,7 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 			require.NoError(t, err)
 			_, err = setup.fsm.ApplyEntries(t.Context(), setup.store, append(prefix, change)...)
 			require.NoError(t, err)
-			persisted, err := membership.NewPeerStore(setup.store).LoadAll()
-			require.NoError(t, err)
-			require.Equal(t, []uint32{1}, persisted[1].Capabilities)
+			require.Equal(t, []uint32{1}, raftNode.wal.PeerRoutes()[0].GetCapabilities())
 			payload, err := membership.UnmarshalConfChangeContext(confChange.GetContext())
 			require.NoError(t, err)
 			require.NoError(t, raftNode.membership.Set(1, payload.RaftAddress, payload.ServiceAddress, payload.InstanceID, payload.Capabilities))
@@ -96,7 +94,7 @@ func TestSelfMembershipRefreshCancellationReleasesConfChangeLock(t *testing.T) {
 	raftNode.runDone = make(chan struct{})
 	t.Cleanup(func() { close(raftNode.runDone) })
 	raftNode.logger = logging.Testing()
-	raftNode.config = NodeConfig{NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id")}
+	raftNode.config = NodeConfig{AdvertisedCapabilities: []uint32{1}, NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id")}
 	raftNode.confState.Store(&raftpb.ConfState{Voters: []uint64{1}})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

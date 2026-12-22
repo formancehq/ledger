@@ -31,8 +31,8 @@ func testPromoteLearnerDuringConfStateVerification(t *testing.T, cancelDuringVer
 
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return n.membership.WriteConfChange(entry, session)
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
+		return n.membership.ValidateConfChange(entry)
 	})
 	n.fsm = setup.fsm
 	n.applier = setup.applier
@@ -152,8 +152,8 @@ func TestConfChangeRetriesAfterRaftAppendsNoOp(t *testing.T) {
 
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return n.membership.WriteConfChange(entry, session)
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
+		return n.membership.ValidateConfChange(entry)
 	})
 	n.fsm = setup.fsm
 	n.applier = setup.applier

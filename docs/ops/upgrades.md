@@ -200,15 +200,14 @@ upgrade the chart:
 The move from RC.6 to RC.7 is a separate step that requires
 [fresh volumes](#release-requirement-from-v300-rc1).
 
-## Local Raft membership checkpoints
+## Local Raft membership
 
 RC.7 starts on fresh volumes and checks the Ledger WAL generation format before
 opening it for recovery. Retain the old volumes and use their matching binary
 for rollback under the fresh-volume cutover.
 
-When moving a node's WAL volume within RC.7 or a later supported release, keep
-any `MEMBERSHIP_CHECKPOINT` marker and `membership/` directory with the WAL
-generation. These files record force removals local to that node.
+When moving a node's WAL volume within RC.7 or a later supported release, retain its entire WAL volume. The selected WAL generation includes the node's
+Raft configuration, peer routes, and locally durable retirement history.
 
 ## Release requirement from v3.0.0-rc.1
 

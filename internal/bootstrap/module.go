@@ -252,27 +252,21 @@ func Module() fx.Option {
 			func(machine *state.Machine, recovery *state.Recovery, store *dal.Store) *state.Synchronizer {
 				return state.NewSynchronizer(machine, recovery, dal.NewIncomingRestoreFactory(store))
 			},
-			// PeerStore persists Raft cluster membership in Pebble under
-			// [ZoneClusterPersistent][SubGlobPeers] (EN-1413). Membership wraps it
-			// with the in-memory cache, owns the transport / service-pool
-			// wiring, and is injected into Applier and Machine via their
-			// constructors.
-			raftmembership.NewPeerStore,
+			// Membership wires the durable WAL routes to the transport and service pool.
 			fx.Annotate(func(
-				peerStore *raftmembership.PeerStore,
+				registry *wal.DefaultWAL,
 				defaultTransport *node.DefaultTransport,
 				servicePool *transport.ConnectionPool,
 				cfg node.NodeConfig,
 				durableStore *dal.Store,
-				appCfg Config,
 				logger logging.Logger,
 			) (*raftmembership.Membership, error) {
 				policyProvider := func() (*commonpb.CapabilityState, error) {
 					return query.ReadCapabilityState(durableStore)
 				}
 
-				return raftmembership.NewMembership(peerStore, defaultTransport, servicePool, cfg.NodeID, cfg.AdvertiseAddr, appCfg.PeerServiceAdvertiseAddr(), cfg.InstanceID, logger, policyProvider)
-			}, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``, ``)),
+				return raftmembership.NewMembership(registry, defaultTransport, servicePool, cfg.NodeID, cfg.InstanceID, logger, policyProvider)
+			}, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``)),
 			// Provide events.Proposer from the Raft node (used by event emitter to replicate cursor).
 			// Events go through Builder.Run, which already holds the IndexTracker
 			// mutex around its proposer.Propose call. Wrapping the node in a
@@ -333,13 +327,13 @@ func Module() fx.Option {
 					bloomFilters,
 					"", // Audit key is loaded from replicated state during recovery.
 					cfg.NumscriptCacheSize,
-					func(entry *raftpb.Entry, session *dal.WriteSession) error {
+					func(entry *raftpb.Entry, _ *dal.WriteSession) error {
 						var policy *commonpb.CapabilityState
 						if machine != nil {
 							policy = machine.CapabilityState()
 						}
 
-						return membership.WriteConfChange(entry, session, policy)
+						return membership.ValidateConfChange(entry, policy)
 					},
 				)
 				if err != nil {

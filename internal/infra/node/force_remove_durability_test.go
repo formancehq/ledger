@@ -5,16 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
@@ -27,107 +23,12 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
 type forceRemoveFailureStage int
-
-// pebbleWALFaultFS injects an error into Pebble's real WAL write or sync.
-// It is installed only by this test.
-type pebbleWALFaultFS struct {
-	vfs.FS
-
-	path  string
-	stage string
-	armed atomic.Bool
-	hits  atomic.Int32
-	err   error
-}
-
-func (fs *pebbleWALFaultFS) wrap(name string, file vfs.File) vfs.File {
-	if strings.HasSuffix(name, ".log") {
-		return &pebbleWALFaultFile{File: file, fault: fs, name: name}
-	}
-
-	return file
-}
-
-func (fs *pebbleWALFaultFS) Create(name string, category vfs.DiskWriteCategory) (vfs.File, error) {
-	file, err := fs.FS.Create(name, category)
-	if err != nil {
-		return nil, err
-	}
-
-	return fs.wrap(name, file), nil
-}
-
-func (fs *pebbleWALFaultFS) OpenReadWrite(name string, category vfs.DiskWriteCategory, opts ...vfs.OpenOption) (vfs.File, error) {
-	file, err := fs.FS.OpenReadWrite(name, category, opts...)
-	if err != nil {
-		return nil, err
-	}
-
-	return fs.wrap(name, file), nil
-}
-
-func (fs *pebbleWALFaultFS) ReuseForWrite(oldname, newname string, category vfs.DiskWriteCategory) (vfs.File, error) {
-	file, err := fs.FS.ReuseForWrite(oldname, newname, category)
-	if err != nil {
-		return nil, err
-	}
-
-	return fs.wrap(newname, file), nil
-}
-
-type pebbleWALFaultFile struct {
-	vfs.File
-
-	fault *pebbleWALFaultFS
-	name  string
-}
-
-func (f *pebbleWALFaultFile) fail(stage string) error {
-	if f.fault.stage == stage && strings.HasPrefix(f.name, f.fault.path) && f.fault.armed.CompareAndSwap(true, false) {
-		f.fault.hits.Add(1)
-
-		return f.fault.err
-	}
-
-	return nil
-}
-
-func (f *pebbleWALFaultFile) Write(p []byte) (int, error) {
-	if err := f.fail("write"); err != nil {
-		return 0, err
-	}
-
-	return f.File.Write(p)
-}
-
-func (f *pebbleWALFaultFile) Sync() error {
-	if err := f.fail("sync"); err != nil {
-		return err
-	}
-
-	return f.File.Sync()
-}
-
-func (f *pebbleWALFaultFile) SyncData() error {
-	if err := f.fail("sync"); err != nil {
-		return err
-	}
-
-	return f.File.SyncData()
-}
-
-func (f *pebbleWALFaultFile) SyncTo(length int64) (bool, error) {
-	if err := f.fail("sync"); err != nil {
-		return false, err
-	}
-
-	return f.File.SyncTo(length)
-}
 
 const (
 	forceRemoveNoFailure forceRemoveFailureStage = iota
@@ -147,7 +48,6 @@ type forceRemoveWAL struct {
 	startOnce    sync.Once
 	release      chan struct{}
 	releaseOnce  sync.Once
-	afterUpdate  func()
 }
 
 type admissionLockProbeTransport struct {
@@ -165,7 +65,7 @@ func (transport *admissionLockProbeTransport) RemovePeer(context.Context, uint64
 	transport.observed <- held
 }
 
-func (w *forceRemoveWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
+func (w *forceRemoveWAL) PersistForcedConfState(cs *raftpb.ConfState, retired *raftcmdpb.RemovedMemberEntry) error {
 	w.mu.Lock()
 	w.updates++
 	w.mu.Unlock()
@@ -177,11 +77,8 @@ func (w *forceRemoveWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
 
 	switch w.failureStage {
 	case forceRemoveNoFailure:
-		if err := w.WAL.PersistForcedConfState(cs); err != nil {
+		if err := w.WAL.PersistForcedConfState(cs, retired); err != nil {
 			return err
-		}
-		if w.afterUpdate != nil {
-			w.afterUpdate()
 		}
 
 		return nil
@@ -192,7 +89,7 @@ func (w *forceRemoveWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
 		if err := os.Rename(dir, moved); err != nil {
 			return fmt.Errorf("moving the WAL for failure injection: %w", err)
 		}
-		err := w.WAL.PersistForcedConfState(cs)
+		err := w.WAL.PersistForcedConfState(cs, retired)
 		if restoreErr := os.Rename(moved, dir); restoreErr != nil {
 			return fmt.Errorf("restoring the WAL after failure injection: %w", restoreErr)
 		}
@@ -202,7 +99,7 @@ func (w *forceRemoveWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
 
 		return fmt.Errorf("%w before WAL persistence: %w", w.updateErr, err)
 	case forceRemoveAfterWALPersistence:
-		if err := w.WAL.PersistForcedConfState(cs); err != nil {
+		if err := w.WAL.PersistForcedConfState(cs, retired); err != nil {
 			return err
 		}
 
@@ -228,7 +125,6 @@ type forceRemoveHarness struct {
 	injectedWAL     *forceRemoveWAL
 	membership      *membership.Membership
 	membershipStore *dal.Store
-	membershipPath  string
 	walDir          string
 	baselineCommit  uint64
 	stagedIndex     uint64
@@ -259,7 +155,7 @@ func newForceRemoveHarness(
 
 	setup := newTestApplierSetup(t)
 	initial := &raftpb.ConfState{Voters: voters}
-	require.NoError(t, setup.wal.PersistForcedConfState(initial))
+	require.NoError(t, setup.wal.PersistForcedConfState(initial, nil))
 
 	rawNode, err := raft.NewRawNode(&raft.Config{
 		ID:              1,
@@ -321,9 +217,10 @@ func newForceRemoveHarness(
 			"two acknowledgements are not a quorum of four")
 	}
 
-	m, membershipStore, membershipPath := newTestMembershipWithStore(t, peerTransports...)
+	m := newTestMembershipWithRegistry(t, setup.wal, peerTransports...)
+	membershipStore := setup.store
 	for _, id := range voters {
-		require.NoError(t, m.Register(
+		require.NoError(t, m.Set(
 			id,
 			fmt.Sprintf("node-%d:7000", id),
 			fmt.Sprintf("node-%d:8000", id),
@@ -369,7 +266,6 @@ func newForceRemoveHarness(
 		injectedWAL:     injectedWAL,
 		membership:      m,
 		membershipStore: membershipStore,
-		membershipPath:  membershipPath,
 		walDir:          setup.walDir,
 		baselineCommit:  baselineCommit,
 		stagedIndex:     stagedIndex,
@@ -502,125 +398,6 @@ func (h *forceRemoveHarness) restartedState(t *testing.T) (*raftpb.HardState, ma
 	return hardState, restarted.Status().Config.Voters.IDs()
 }
 
-func TestForceRemoveNodePebbleFailureRepairsOnRestart(t *testing.T) {
-	if stage := os.Getenv("LEDGER_FORCE_REMOVE_PEBBLE_FAULT"); stage != "" {
-		injected := errors.New("injected Pebble WAL " + stage + " failure")
-		originalFS := vfs.Default
-		fault := &pebbleWALFaultFS{FS: originalFS, stage: stage, err: injected}
-		vfs.Default = fault
-		h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false)
-		fault.path = filepath.Join(h.membershipPath, "live") + string(filepath.Separator)
-		manifest := os.Getenv("LEDGER_FORCE_REMOVE_PEBBLE_PATHS")
-		// #nosec G703 -- the parent test supplies this private temp-file path to its child process.
-		require.NoError(t, os.WriteFile(manifest, []byte(h.walDir+"\n"+h.membershipPath), 0600))
-		h.injectedWAL.afterUpdate = func() { fault.armed.Store(true) }
-		// Pebble treats a real WAL I/O error as fatal and invokes Logger.Fatalf.
-		// This kills the process before ForceRemoveNode can return an error.
-		_ = h.n.ForceRemoveNode(context.Background(), 3)
-		t.Fatal("Pebble accepted the injected WAL failure")
-	}
-
-	for _, stage := range []struct{ name, operation string }{
-		{"WAL write", "write"},
-		{"WAL sync", "sync"},
-	} {
-		t.Run(stage.name, func(t *testing.T) {
-			childDir := t.TempDir()
-			manifest := filepath.Join(childDir, "paths")
-			binary, err := os.Executable()
-			require.NoError(t, err)
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, binary, "-test.run=^TestForceRemoveNodePebbleFailureRepairsOnRestart$")
-			cmd.Env = append(os.Environ(), "LEDGER_FORCE_REMOVE_PEBBLE_FAULT="+stage.operation,
-				"LEDGER_FORCE_REMOVE_PEBBLE_PATHS="+manifest, "TMPDIR="+childDir)
-			output, err := cmd.CombinedOutput()
-			require.Error(t, err, "faulted Pebble process must terminate")
-			require.NoError(t, ctx.Err(), "faulted child timed out")
-			require.Contains(t, string(output), "pebble: fatal commit error: injected Pebble WAL "+stage.operation+" failure")
-			if stage.operation == "sync" {
-				require.Contains(t, string(output), "(*WriteSession).commit",
-					"the sync fault must occur in the durable peer batch")
-			}
-			paths, err := os.ReadFile(manifest)
-			require.NoError(t, err)
-			parts := strings.SplitN(string(paths), "\n", 2)
-			require.Len(t, parts, 2)
-			requireForceRemoveRepairOnRestart(t, parts[0], parts[1])
-		})
-	}
-}
-
-func requireForceRemoveRepairOnRestart(t *testing.T, walDir, membershipPath string) {
-	t.Helper()
-
-	reopenedWAL, err := wal.New(walDir, logging.Testing(),
-		noop.NewMeterProvider().Meter("force-remove-restart"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reopenedWAL.Close()) })
-	_, recoveredConfState, err := reopenedWAL.InitialState()
-	require.NoError(t, err)
-	require.Equal(t, []uint64{1, 2}, recoveredConfState.GetVoters())
-	store, err := dal.NewStore(membershipPath, logging.Testing(),
-		noop.NewMeterProvider().Meter("force-remove-restart"), dal.DefaultConfig())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	restarted, err := membership.NewMembership(membership.NewPeerStore(store),
-		noopMemTransport{}, noopMemPool{}, 42, "self:7777", "self:8888",
-		[]byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
-	require.NoError(t, err)
-	setup := newTestApplierSetup(t)
-	_, err = NewNode(NodeConfig{
-		NodeID: 1, WalDir: walDir, AdvertiseAddr: "self:7777",
-		ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id"),
-	}, newForceRemoveTransport(t), setup.applier, logging.Testing(),
-		noop.NewMeterProvider().Meter("force-remove-restart"), reopenedWAL,
-		setup.fsm, setup.applier.recovery, setup.applier.synchronizer,
-		restarted, make(LocalResponses, 16))
-	require.NoError(t, err)
-	require.NotContains(t, restarted.PeerAddresses(), uint64(3))
-	removed, err := restarted.IsRemoved(3, []byte("0000000000000003"))
-	require.NoError(t, err)
-	require.True(t, removed)
-	intent, err := restarted.PeerStore().ReadForceRemoveIntent()
-	require.NoError(t, err)
-	require.Nil(t, intent)
-	persisted, err := restarted.PeerStore().LoadAll()
-	require.NoError(t, err)
-	require.NotContains(t, persisted, uint64(3), "repair must delete the durable peer row")
-}
-
-func TestForceRemoveNodeReturnedCleanupErrorRepairsOnRestart(t *testing.T) {
-	t.Parallel()
-
-	synctest.Test(t, func(t *testing.T) {
-		h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false)
-		var closeErr error
-		h.injectedWAL.afterUpdate = func() {
-			// Close only the membership store. The durable intent remains, but
-			// the cleanup's point read returns an error to ForceRemoveNode.
-			closeErr = h.membershipStore.Close()
-		}
-
-		ctx := context.Background()
-		err := h.n.ForceRemoveNode(ctx, 3)
-		require.NoError(t, closeErr)
-		require.ErrorIs(t, err, dal.ErrStoreClosed)
-		require.ErrorContains(t, err, "force-remove atomic batch: reading force-remove intent")
-		require.Equal(t, []uint64{1, 2}, h.n.confState.Load().GetVoters())
-		require.Contains(t, h.membership.PeerAddresses(), uint64(3), "cleanup failed before removing the peer")
-
-		require.ErrorIs(t, h.waitForTerminal(t), dal.ErrStoreClosed)
-		_, err = h.n.GetClusterState(ctx)
-		require.ErrorIs(t, err, dal.ErrStoreClosed)
-		_, err = h.n.Propose(ctx, newProposal(100, []byte("must not be admitted"), nil))
-		require.ErrorIs(t, err, dal.ErrStoreClosed)
-
-		require.NoError(t, h.durableWAL.Close())
-		requireForceRemoveRepairOnRestart(t, h.walDir, h.membershipPath)
-	})
-}
-
 func TestForceRemoveNodeKeepsVoterOutAfterOlderPebbleCheckpointRestore(t *testing.T) {
 	t.Parallel()
 
@@ -628,9 +405,8 @@ func TestForceRemoveNodeKeepsVoterOutAfterOlderPebbleCheckpointRestore(t *testin
 	const removedNodeID uint64 = 2
 	removedInstanceID := []byte("0000000000000002")
 
-	donor, donorStore, _ := newTestMembershipWithStore(t)
+	donorStore := newTestApplierSetup(t).store
 	seedApplierAuditKey(t, donorStore)
-	require.NoError(t, donor.Register(removedNodeID, "node-2:7000", "node-2:8000", removedInstanceID, nil))
 	batch := donorStore.OpenWriteSession()
 	require.NoError(t, state.SetAppliedIndex(batch, h.baselineCommit))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig},
@@ -651,19 +427,11 @@ func TestForceRemoveNodeKeepsVoterOutAfterOlderPebbleCheckpointRestore(t *testin
 	require.NoError(t, err)
 	require.NoError(t, os.CopyFS(incomingPath, os.DirFS(donorPath)))
 	require.NoError(t, h.membershipStore.RestoreCheckpoint(checkpointID))
-	peerStore := membership.NewPeerStore(h.membershipStore)
-	peers, err := peerStore.LoadAll()
-	require.NoError(t, err)
-	require.Equal(t, removedInstanceID, peers[removedNodeID].InstanceID, "the donor checkpoint must restore the old peer row")
-	removed, err = peerStore.IsRemoved(removedNodeID, removedInstanceID)
-	require.NoError(t, err)
-	require.False(t, removed, "the donor checkpoint predates the force-removal tombstone")
-
 	reopened := reopenJoinApplier(t, &testApplierSetup{
 		store: h.membershipStore, wal: h.durableWAL, walDir: h.walDir, spool: h.setup.spool,
 	}, 1000)
-	restartedMembership, err := membership.NewMembership(membership.NewPeerStore(reopened.store),
-		noopMemTransport{}, noopMemPool{}, 1, "node-1:7000", "node-1:8000", []byte("0000000000000001"),
+	restartedMembership, err := membership.NewMembership(reopened.wal,
+		noopMemTransport{}, noopMemPool{}, 1, []byte("0000000000000001"),
 		logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 	n, err := NewNode(NodeConfig{
@@ -672,6 +440,13 @@ func TestForceRemoveNodeKeepsVoterOutAfterOlderPebbleCheckpointRestore(t *testin
 	}, newForceRemoveTransport(t), reopened.applier, logging.Testing(), noop.Meter{}, reopened.wal,
 		reopened.fsm, reopened.applier.recovery, reopened.applier.synchronizer, restartedMembership, reopened.responseSink)
 	require.NoError(t, err)
+	require.NotContains(t, restartedMembership.PeerAddresses(), removedNodeID)
+	removed, err = restartedMembership.IsRemoved(removedNodeID, removedInstanceID)
+	require.NoError(t, err)
+	require.True(t, removed, "the older business checkpoint must not erase the WAL retirement")
+	removed, err = restartedMembership.IsRemoved(removedNodeID, []byte("next-instance-id"))
+	require.NoError(t, err)
+	require.False(t, removed, "a new incarnation can reuse the same node ID")
 	raw, err := n.newRawNode(reopened.fsm.LastAppliedIndex())
 	require.NoError(t, err)
 	require.Equal(t, map[uint64]struct{}{1: {}}, raw.Status().Config.Voters.IDs(), "the restored peer must stay out of the quorum")
@@ -730,7 +505,7 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 			require.Contains(t, h.membership.PeerAddresses(), uint64(3))
 			removed, lookupErr := h.membership.IsRemoved(3, []byte("0000000000000003"))
 			require.NoError(t, lookupErr)
-			require.False(t, removed, "peer cleanup must not write the tombstone after persistence fails")
+			require.False(t, removed, "a failure before WAL persistence leaves the old incarnation active")
 
 			runErr := h.waitForTerminal(t)
 			require.ErrorIs(t, runErr, injected)
@@ -761,7 +536,7 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 				"peer cleanup must not run after a persistence error")
 			removed, lookupErr := h.membership.IsRemoved(3, []byte("0000000000000003"))
 			require.NoError(t, lookupErr)
-			require.False(t, removed, "peer cleanup must not write the tombstone after persistence fails")
+			require.True(t, removed, "the WAL already contains the retirement fence before the injected error")
 			require.ErrorIs(t, h.waitForTerminal(t), injected)
 
 			_, restartedVoters := h.restartedState(t)

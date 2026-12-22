@@ -128,7 +128,7 @@ func TestFreshJoinRejectsPreConfigCheckpointThenReplaysAfterRetry(t *testing.T) 
 	setup.applier.snapshotFetcherProvider = provider
 	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{
 		Voters: []uint64{2}, Learners: []uint64{1},
-	}))
+	}, nil))
 	n := newSyncDonorTestNode(t, setup, []uint64{2}, 2)
 	require.EqualValues(t, statusOutOfSync, setup.applier.Status())
 	require.True(t, setup.applier.requireJoinConfig)
@@ -240,7 +240,7 @@ func TestNewNodeFreshLearnerRequiresCheckpointBeforeRetainedLogReplay(t *testing
 	setup := newTestApplierSetup(t)
 	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{
 		Voters: []uint64{2}, Learners: []uint64{1},
-	}))
+	}, nil))
 
 	proposal := rotationPolicyProposal(2, 1000)
 	data, err := proposal.MarshalVT()
@@ -289,7 +289,7 @@ func TestNewNodeFirstJoinRequiresCheckpoint(t *testing.T) {
 func TestNewNodePromotedBeforeCheckpointStillRequiresSync(t *testing.T) {
 	t.Parallel()
 	setup := newTestApplierSetup(t)
-	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}))
+	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
 
 	n, err := NewNode(NodeConfig{
 		NodeID: 1, AdvertiseAddr: "node-1:7000", ServiceAdvertiseAddr: "node-1:8000",
@@ -310,7 +310,7 @@ func TestNewNodeSynchronizedLearnerRestartsWithoutCheckpoint(t *testing.T) {
 	setup := newTestApplierSetup(t)
 	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{
 		Voters: []uint64{2}, Learners: []uint64{1},
-	}))
+	}, nil))
 	seedRecoveredClusterConfig(t, setup, 2)
 
 	n, err := NewNode(NodeConfig{

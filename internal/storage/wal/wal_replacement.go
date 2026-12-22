@@ -103,7 +103,7 @@ func syncDirectory(path string) error {
 
 // prepareReplacementWAL writes a complete candidate while etcd/ remains the
 // recovery source. The incoming snapshot supplies the candidate's membership.
-func (s *DefaultWAL) prepareReplacementWAL(snap *walmembershippb.SnapshotRecord, state *raftpb.HardState, suffix []*raftpb.Entry, cs *raftpb.ConfState, routes []*raftcmdpb.PeerAddress, membershipIndex uint64) error {
+func (s *DefaultWAL) prepareReplacementWAL(snap *walmembershippb.SnapshotRecord, state *raftpb.HardState, suffix []*raftpb.Entry, cs *raftpb.ConfState, routes []*raftcmdpb.PeerAddress, removed removalHistory, membershipIndex uint64) error {
 	dir := filepath.Join(s.dataDir, replacementWALDir)
 	w, err := wal.Create(s.zapLogger, dir, []byte(walFormat))
 	if err != nil {
@@ -120,7 +120,7 @@ func (s *DefaultWAL) prepareReplacementWAL(snap *walmembershippb.SnapshotRecord,
 	}
 	if cs != nil {
 		err = w.SaveWithMembership(&walmembershippb.MembershipState{
-			HardState: state, MembershipIndex: membershipIndex, ConfState: cs, Peers: routes,
+			HardState: state, MembershipIndex: membershipIndex, ConfState: cs, Peers: routes, RemovedMembers: removed.records,
 		}, suffix)
 	} else {
 		err = w.Save(state, suffix)

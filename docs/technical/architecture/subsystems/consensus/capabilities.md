@@ -172,17 +172,15 @@ same declaration to the admission gate.
 
 ## Admission and membership
 
-During bootstrap, restored bootstrap, and initial join, Pebble syncs the
-peer directory before the initial WAL ConfState snapshot makes its node IDs
-durable. A new genesis includes the local member's validated capability
-evidence in that batch. Restart reconciliation also
-syncs local address refreshes and stale peer deletions against the recovered
-ConfState. Force removal has a different order. It syncs the intent, persists
-the reduced ConfState, then syncs the Pebble cleanup batch.
+During bootstrap and restored bootstrap, the initial WAL snapshot publishes
+the local member's validated capability evidence with the peer directory and
+ConfState. A restart or snapshot install can refresh the local endpoints in
+memory and retain support evidence already committed for this incarnation.
+Raft persists changes to the evidence with the commit that carries them.
 
 These changes preserve the membership payload and Raft/FSM semantics, so they
-require no new capability ID or coordinated activation. Writes in FSM apply
-remain replayable from the committed WAL and continue to use NoSync.
+require no new capability ID or coordinated activation. The FSM still validates
+committed membership evidence against the policy at the entry's position.
 
 The pure decision contract in `internal/infra/capabilities` evaluates every
 current voter and learner. A member is represented by `(node_id, instance_id)`;
@@ -726,8 +724,7 @@ policy, then proposes a
 `ConfChangeUpdateNode` containing the current endpoints and capabilities.
 
 Only the committed change is authoritative. The update is replicated through
-Raft and applied to every member's peer store; a local restart-time upsert is
-not sufficient to activate a capability for admission. A fresh WAL instead
+Raft and persisted to every member's WAL. Activation requires committed support evidence. A fresh WAL instead
 uses `JoinAsLearner` and `ConfChangeAddLearnerNode`.
 
 The cluster-policy reconciler cannot write capability activations while

@@ -23,7 +23,7 @@ func TestForcedMembershipRetainsCoverageWithoutSnapshotFile(t *testing.T) {
 	entry := membershipLogEntry(t, 1, raftpb.ConfChangeAddNode, 2)
 	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{entry}))
 	require.NoError(t, w.VerifyAppliedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}, 1))
-	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, nil))
 	require.NoError(t, w.Close())
 	require.NoError(t, os.Remove(filepath.Join(dir, snapDir, snapFileName(0, 0))))
 
@@ -59,7 +59,7 @@ func TestForcedMembershipWriteFailureKeepsOldConfiguration(t *testing.T) {
 	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
 	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{ent(1, 1, nil)}))
 	require.NoError(t, w.Close())
-	err := w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}})
+	err := w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, nil)
 	require.ErrorContains(t, err, "closed WAL")
 
 	restarted := newTestWALAt(t, dir)
@@ -75,7 +75,7 @@ func TestForcedMembershipPreservesEmptyConfState(t *testing.T) {
 	dir := t.TempDir()
 	w := newTestWALAt(t, dir)
 	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1}}, nil))
-	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{}, nil))
 	require.NoError(t, w.Close())
 
 	reopened := newTestWALAt(t, dir)
@@ -120,7 +120,7 @@ func TestSnapshotAheadOfCommitKeepsPreviousForcedMembership(t *testing.T) {
 	w := newTestWALAt(t, dir)
 	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
 	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{ent(1, 1, nil), ent(2, 1, nil)}))
-	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, nil))
 	require.ErrorIs(t, w.CreateSnapshot(2, nil, nil), raft.ErrSnapshotTemporarilyUnavailable)
 	require.NoError(t, w.Close())
 

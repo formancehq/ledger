@@ -120,13 +120,13 @@ func TestWALReplacementCrashChild(t *testing.T) {
 		ent(3, 2, nil), ent(4, 2, nil), ent(5, 6, nil),
 	}))
 	require.NoError(t, w.VerifyAppliedConfState(&raftpb.ConfState{Voters: []uint64{1, 2, 4}}, 2))
-	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
 	snap := &raftpb.Snapshot{Metadata: snapshotMeta(4, 2, cs), Data: testSnapshotRouteData(t, "received")}
 	require.NoError(t, w.snapshotter.Save(snap))
 	if stage != "snapshot file only" {
 		routes, err := decodeSnapshotRoutes(snap)
 		require.NoError(t, err)
-		require.NoError(t, w.prepareReplacementWAL(snapshotRecord(snap, routes), hs(6, 2, 5), []*raftpb.Entry{ent(5, 6, nil)}, nil, nil, 0))
+		require.NoError(t, w.prepareReplacementWAL(snapshotRecord(snap, routes), hs(6, 2, 5), []*raftpb.Entry{ent(5, 6, nil)}, nil, nil, removalHistory{}, 0))
 	}
 	if stage == "old directory retired" || stage == "candidate lost after retire" || stage == "new directory published" {
 		require.NoError(t, os.Rename(filepath.Join(dir, etcdWalDir), filepath.Join(dir, previousWALDir))) // #nosec G703 -- The parent test process passes its temporary WAL directory.

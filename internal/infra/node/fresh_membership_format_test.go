@@ -19,9 +19,9 @@ func TestNewNodePreservesDistinctPeerEndpoints(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, freshWAL.Close()) })
 	setup.applier.wal = freshWAL
-	store := membership.NewPeerStore(setup.store)
-	m, err := membership.NewMembership(store, noopMemTransport{}, noopMemPool{},
-		1, "self:7777", "self:8889", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+
+	m, err := membership.NewMembership(freshWAL, noopMemTransport{}, noopMemPool{},
+		1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 
 	n, err := NewNode(NodeConfig{
@@ -32,14 +32,17 @@ func TestNewNodePreservesDistinctPeerEndpoints(t *testing.T) {
 		setup.fsm, setup.applier.recovery, setup.applier.synchronizer, m, setup.responseSink)
 	require.NoError(t, err)
 	require.NotNil(t, n)
-	require.NoError(t, m.Rehydrate())
 	require.Equal(t, "peer:8891", m.PeerAddresses()[2].ServiceAddress)
-	stored, err := store.LoadAll()
+	require.Equal(t, "peer:8891", freshWAL.PeerRoutes()[1].GetServiceAddress())
+
+	restarted, err := membership.NewMembership(freshWAL, noopMemTransport{}, noopMemPool{},
+		1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
-	require.Equal(t, "peer:8891", stored[2].ServiceAddress)
-	// A subsequent constructor must preserve the distinct peer endpoint too.
-	restarted, err := membership.NewMembership(store, noopMemTransport{}, noopMemPool{},
-		1, "self:7777", "self:8889", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+	_, err = NewNode(NodeConfig{
+		NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8889",
+		InstanceID: []byte("self-instance-id"),
+	}, nil, setup.applier, logging.Testing(), noop.Meter{}, freshWAL,
+		setup.fsm, setup.applier.recovery, setup.applier.synchronizer, restarted, setup.responseSink)
 	require.NoError(t, err)
 	require.Equal(t, "peer:8891", restarted.PeerAddresses()[2].ServiceAddress)
 	require.Equal(t, []byte("peer-instance-id"), restarted.PeerAddresses()[2].InstanceID)

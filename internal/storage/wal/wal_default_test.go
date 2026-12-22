@@ -1245,7 +1245,7 @@ func TestPersistForcedConfStateSerializesSnapshotPersistence(t *testing.T) {
 			errs <- w.PersistForcedConfState(&raftpb.ConfState{
 				Voters:   []uint64{1},
 				Learners: []uint64{uint64(i + 2)},
-			})
+			}, nil)
 		}()
 	}
 

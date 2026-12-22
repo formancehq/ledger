@@ -127,19 +127,12 @@ Removal of an absent node must succeed only when no unapplied entry would add
 it; check that neither path reports a node removed while its learner addition
 is pending, and that the operator relies on that result only for servers that
 verify it.
-Trace its synced Pebble force-removal intent before the live tracker mutation,
-then the synchronized local WAL membership record and the synchronized
-Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or
-sync must stop the process; restart repairs the named identity if
-durable ConfState excludes it, or clears an aborted intent if it includes it. A snapshot ConfState that
-lags a later committed add must not cause an unmarked peer to be tombstoned.
-Compare the old and fresh identities at the reused ordinal after restart.
-Separately, close the membership store after the reduced ConfState is durable
-so cleanup returns an error to Ledger. Verify that the node stops accepting
-commands and proposals, then reopen the same stores and verify peer deletion,
-tombstone creation, and consumption of the intent. Keep the fatal Pebble WAL
-write and sync cases as separate evidence in
-`internal/infra/node/force_remove_durability_test.go`.
+Trace the live tracker transition and the synchronized WAL membership record
+that includes the reduced configuration, routes and exact-incarnation fence.
+Inject failures before and after the sync and require terminal rejection of
+commands and proposals in both cases. Restart and compare the old and fresh
+identities at the reused ordinal. Install an older business checkpoint and
+confirm it cannot restore either the peer or its admission eligibility.
 Self routing refreshes on restart or snapshot install must not add positive
 support evidence. Require the leader's own ConfChange refresh before automatic
 activation, including single-member recovery and transient refresh failures.
@@ -172,14 +165,12 @@ future activations on the RC.7 storage epoch.
 ### Normal membership changes
 
 Tear the combined WAL record that commits a removal and prove reopen retains
-both the previous durable commit and its configuration. With the full
-record durable, interrupt a follower before the live tracker sees the change,
-then start with and without the removal already applied to Pebble. Require
-startup to load the committed configuration and apply the removal to
-Pebble exactly once. Compare the voter set, peer row and incarnation tombstone
-after restart. Check rotation, compaction that purges the original change, an
-installed snapshot with a committed membership suffix, and failure when the
-retained suffix ends before the durable commit.
+the previous commit, configuration and retirement history. With the full
+record durable, stop before the live tracker sees the change and recover
+the correct configuration, routes and exact-incarnation tombstone before
+admission, regardless of FSM progress. Check rotation, compaction that purges
+the original change, replacement by a snapshot with a committed suffix, and
+failure when the retained suffix ends before the durable commit.
 
 Recover the membership cursor when the standard snapshot file is absent.
 Verify that a local WAL removal supersedes earlier membership at the same
@@ -191,8 +182,8 @@ Verify that WAL recovery recreates the snapshot routes even without the file
 and excludes an uncommitted address refresh. Check that the forced snapshot send
 fence survives a later ordinary membership commit and a restart.
 Check that rotation carries the local record, that a covering snapshot
-survives purging the original segment, and that generation replacement discards
-the retired WAL's local record. A proposed snapshot ahead of durable commit
+survives purging the original segment, and that generation replacement retains
+local retirement fences even if the donor snapshot never saw them. A proposed snapshot ahead of durable commit
 must preserve the local removal. A snapshot sent to peers must
 cover its ConfState at its own index. For a node that needs checkpoint
 synchronization, prove its serving RawNode redelivers the retained FSM suffix
@@ -283,21 +274,16 @@ drain-state reconstruction and the cross-cluster restore discard rule.
 Force removal is not a quorum-safe alternative to normal removal. Verify its
 documented preconditions and the exact sequence:
 
-1. synced identity-specific recovery intent in Pebble;
-2. leader-local live `ApplyConfChange`;
-3. synchronized local WAL membership record for the reduced `ConfState`,
-   with no HardState or new Raft index;
-4. atomic peer deletion, tombstone write, and intent deletion in one
-   synchronized Pebble batch;
-5. follower convergence through a later Raft snapshot.
+1. leader-local live `ApplyConfChange`;
+2. synchronized local WAL membership record for the reduced `ConfState`, routes,
+   and exact-incarnation retirement, with no HardState or new Raft index;
+3. unwire the local peer;
+4. follower convergence through a later Raft snapshot.
 
-At each injectable failure, compare live state, snapshot-file authority, WAL
-authority, Pebble membership/tombstone/intent state, queued command results, process
-terminal state, and restart result. Because the live tracker transition cannot
-be rolled back safely, any persistence-error path that continues serving is
-material. The documented short window with reduced durable ConfState but stale
-peer/tombstone data is not independently a defect unless the implementation
-exceeds its stated operator-owned risk or fails to converge on retry/snapshot.
+At each injectable failure, compare the live tracker, WAL configuration, routes,
+retirement history, queued command results, terminal state and restart result.
+A successful restart recovers either the complete previous state or the complete
+new state. A persistence error after the irreversible transition stops the node.
 
 ### Transport, forwarding, and ReadIndex
 
@@ -375,16 +361,11 @@ regression. Verify that legacy eight-byte and new UUID contexts are echoed
 unchanged by the pinned Raft implementation; only upgraded callers gain the
 restart protection, with no persisted-state or service-revision migration.
 
-A committed `ConfChangeUpdateNode` with a peer-registration payload first
-refreshes the membership cache plus the operational Raft and service connection
-pools when `finishReady` observes the commit. The committed entry is submitted
-to the asynchronous FSM applier afterward, and `WriteConfChange` then persists
-the row in Pebble without a transport side effect. During that interval the
-cache and pools contain the new endpoint while Pebble may still contain the old
-row; a crash is repaired by committed-WAL replay followed by `Rehydrate`. Prove
-that the next Raft dial uses the committed endpoint while the existing peer
-identity, role, send loop, and queues remain intact, and that Pebble eventually
-converges to the same registration.
+A committed `ConfChangeUpdateNode` publishes the route in the WAL before
+`finishReady` updates the membership cache, Raft transport, and service pool.
+A restart recovers the committed route from the WAL regardless of business FSM
+progress. Prove that the next Raft dial uses the committed endpoint while the
+existing peer identity, role, send loop, and queues remain intact.
 A transient optional-TLS probe failure during endpoint refresh must preserve
 the committed target address as the retry owner for the existing send loop and must
 not strand the peer in a state where no active retry exists until the next leader restart.

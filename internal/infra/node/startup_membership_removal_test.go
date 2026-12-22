@@ -12,6 +12,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -37,16 +38,16 @@ func assertStartupRemoval(t *testing.T, pebbleAlreadyApplied bool) {
 	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
 		applications++
 
-		return m.WriteConfChange(entry, session)
+		return m.ValidateConfChange(entry)
 	})
 	seedRecoveredClusterConfig(t, setup, 1)
 	var err error
-	m, err = membership.NewMembership(membership.NewPeerStore(setup.store), noopMemTransport{}, noopMemPool{},
-		1, "self:7777", "self:8888", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+	m, err = membership.NewMembership(setup.wal, noopMemTransport{}, noopMemPool{},
+		1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 	identity := []byte("peer-instance-id")
-	require.NoError(t, m.Register(2, "peer:7777", "peer:8888", identity, nil))
-	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}))
+	require.NoError(t, m.Set(2, "peer:7777", "peer:8888", identity, nil))
+	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
 	context, err := membership.MarshalConfChangeContext(membership.ConfChangeContext{InstanceID: identity})
 	require.NoError(t, err)
 	data, err := proto.Marshal(&raftpb.ConfChange{Type: new(raftpb.ConfChangeRemoveNode), NodeId: new(uint64(2)), Context: context})
@@ -90,20 +91,19 @@ func assertStartupRemoval(t *testing.T, pebbleAlreadyApplied bool) {
 func TestStartupKeepsForcedVoterOut(t *testing.T) {
 	t.Parallel()
 	var m *membership.Membership
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return m.WriteConfChange(entry, session)
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
+		return m.ValidateConfChange(entry)
 	})
 	seedRecoveredClusterConfig(t, setup, 1)
 	var err error
-	m, err = membership.NewMembership(membership.NewPeerStore(setup.store), noopMemTransport{}, noopMemPool{},
-		1, "self:7777", "self:8888", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+	m, err = membership.NewMembership(setup.wal, noopMemTransport{}, noopMemPool{},
+		1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 
 	old := startupMembershipEntry(t, 1, raftpb.ConfChangeAddNode, 2, "old--instance-id")
 	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(1))}, []*raftpb.Entry{old}))
 	require.NoError(t, setup.wal.VerifyAppliedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}, 1))
-	require.NoError(t, m.PeerStore().WriteForceRemoveIntent(2, []byte("old--instance-id"), 1))
-	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, &raftcmdpb.RemovedMemberEntry{NodeId: 2, InstanceId: []byte("old--instance-id"), Reason: "force"}))
 	learner := startupMembershipEntry(t, 2, raftpb.ConfChangeAddLearnerNode, 3, "new--instance-id")
 	pending := startupMembershipEntry(t, 3, raftpb.ConfChangeAddNode, 4, "next-instance-id")
 	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(2))}, []*raftpb.Entry{learner, pending}))
@@ -143,8 +143,8 @@ func startupMembershipEntry(t *testing.T, index uint64, kind raftpb.ConfChangeTy
 func TestStartupLeavesCheckpointEntriesForServingRaft(t *testing.T) {
 	t.Parallel()
 	setup := newTestApplierSetup(t)
-	m, err := membership.NewMembership(membership.NewPeerStore(setup.store), noopMemTransport{}, noopMemPool{},
-		1, "self:7777", "self:8888", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+	m, err := membership.NewMembership(setup.wal, noopMemTransport{}, noopMemPool{},
+		1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 	entry := startupMembershipEntry(t, 1, raftpb.ConfChangeAddLearnerNode, 2, "peer-instance-id")
 	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(1))}, []*raftpb.Entry{entry}))

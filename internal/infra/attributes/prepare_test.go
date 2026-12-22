@@ -179,7 +179,7 @@ func TestPrepareForBackupResetsClusterPersistentZone(t *testing.T) {
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy}, &commonpb.ClusterPolicy{
 		Revision: 2, TechnicalConfigPresent: true, RotationThreshold: 500,
 	}))
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobRemovedMembers, 0x01}, []byte("source-tombstone")))
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, 0x12, 0x01}, []byte("source-tombstone")))
 	checkpointKey := dal.NewKeyBuilder().
 		PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint).
 		PutUint64(7).
@@ -188,11 +188,9 @@ func TestPrepareForBackupResetsClusterPersistentZone(t *testing.T) {
 		CheckpointId: 7,
 		AppliedIndex: 190,
 	}))
-	// EN-1413: a peer entry left over from the source cluster — the
-	// restore path must drop these so the booting node does not dial
-	// the wrong pods.
+	// Former Pebble topology key. This fixture verifies the whole local zone is purged.
 	require.NoError(t, batch.SetBytes(
-		append([]byte{dal.ZoneClusterPersistent, dal.SubGlobPeers},
+		append([]byte{dal.ZoneClusterPersistent, 0x11},
 			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07),
 		[]byte("stale-peer-7"),
 	))
@@ -225,10 +223,10 @@ func TestPrepareForBackupResetsClusterPersistentZone(t *testing.T) {
 	require.Equal(t, uint64(2), policy.GetRevision())
 	require.True(t, policy.GetTechnicalConfigPresent())
 	require.Equal(t, uint64(500), policy.GetRotationThreshold())
-	_, _, err = s.Get([]byte{dal.ZoneClusterPersistent, dal.SubGlobRemovedMembers, 0x01})
+	_, _, err = s.Get([]byte{dal.ZoneClusterPersistent, 0x12, 0x01})
 	require.ErrorIs(t, err, pebble.ErrNotFound, "source removed-member tombstones must not survive")
 
-	_, _, err = s.Get(append([]byte{dal.ZoneClusterPersistent, dal.SubGlobPeers},
+	_, _, err = s.Get(append([]byte{dal.ZoneClusterPersistent, 0x11},
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07))
 	require.ErrorIs(t, err, pebble.ErrNotFound, "persisted Raft peers must be dropped (EN-1413)")
 

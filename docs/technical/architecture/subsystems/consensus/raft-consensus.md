@@ -60,17 +60,11 @@ intent remains explicit: administrative `AddLearner` and fresh-WAL
 `JoinAsLearner` are separate paths even though both carry the same identity
 payload. See [Removed-Member Registry](removed-member-registry.md).
 
-Fresh bootstrap and join stage the discovered peer directory in one Pebble
-batch and commit it synchronously before writing the initial WAL ConfState
-snapshot. An early startup failure, including failed OIDC discovery, can
-terminate the process without closing Pebble: a NoSync peer batch would then disappear while
-the WAL snapshot survives, leaving the restarted node with voter IDs but no
-outbound peer addresses. Other membership lifecycle writes that bypass Raft
-apply (self refresh, explicit deletion, force-remove and its tombstone) also
-commit synchronously. ConfChange writes in FSM apply continue to use NoSync;
-their committed WAL entries can be replayed before membership is rehydrated.
-This changes write durability, not the stored layout or wire protocol; no
-upgrade migration is required.
+Fresh bootstrap and join stage the discovered peer directory in memory and
+publish it with the initial ConfState in the WAL snapshot record. An early
+startup failure, including failed OIDC discovery, can terminate the process
+without closing Pebble. An already published initial snapshot still contains
+the routes a restarted member needs to dial its peers.
 
 ```mermaid
 stateDiagram-v2
@@ -669,11 +663,12 @@ no-op to apply before admitting membership changes.
 
 #### Recovering committed membership after restart
 
-A Raft snapshot records the configuration and peer routes at its own index.
-Ledger encodes the routes in the Raft snapshot payload and persists the typed
+A Raft snapshot records the configuration, peer routes and retirement history
+at its own index.
+Ledger encodes the routes and retirement history in the Raft snapshot payload and persists the typed
 `SnapshotRoutes` in field 4 of the WAL snapshot record, alongside the existing
-snapshot metadata. Recovery re-encodes those routes if the snapshot file is
-missing. A nonempty Raft payload with an unrecognized routing encoding is
+snapshot metadata. Recovery re-encodes the same payload from the authoritative WAL record if
+the snapshot file is missing or differs. A nonempty Raft payload with an unrecognized routing encoding is
 rejected before snapshot installation.
 Ordinary snapshots remain usable after later consensus membership
 changes. A recipient can apply the later changes through the retained Raft
@@ -682,7 +677,7 @@ log. The storage's `Snapshot` method returns the published snapshot directly.
 When a commit advances across a membership change, Ledger derives the
 resulting configuration with etcd/raft's configuration transitions and updates
 the routes from the committed entry contexts. It writes any new entries, then
-publishes the HardState, ConfState, peer routes, and membership coverage index
+publishes the HardState, ConfState, peer routes, retirement history, and membership coverage index
 in a single checksummed WAL record. Ledger synchronizes the WAL before
 publishing the new in-memory configuration. The live tracker still applies
 each committed change through `ApplyConfChange` and must agree when it reaches
@@ -690,7 +685,8 @@ that coverage index. Snapshot creation requires a durable commit covering its
 index, except on initial restore into empty storage.
 
 A force removal applies the local transition in memory, then synchronizes the
-reduced configuration and routes in a WAL membership record. The record
+reduced configuration, routes and exact-incarnation tombstone in one WAL
+membership record. The record
 carries no HardState and does not create a Raft log entry. It records the
 index of the pre-removal snapshot as a send fence. Later membership records
 and segment headers carry that fence forward until a covering snapshot at a
@@ -699,12 +695,15 @@ old snapshot from storage. Creating a replacement requires an actual later
 entry to commit and apply under the reduced quorum.
 
 A received snapshot seeds the configuration and routes of a replacement WAL.
+The replacement retains already durable local retirement fences and imports
+those carried by the donor snapshot.
 Any committed membership changes in the same Ready extend that configuration
 and those routes before the replacement is published. Installing the old
 snapshot together with uncommitted suffix entries leaves their routes
 unpublished. The recipient uses WAL routes before downloading a Pebble
 checkpoint, including on restart when Pebble cannot apply its WAL suffix yet.
-A replacement generation discards membership local to the retired WAL.
+The received configuration supersedes the old tracker configuration. The
+retirement history survives generation replacement.
 
 Startup loads the selected snapshot and the latest WAL membership record that
 it does not cover. An incomplete combined record leaves both the previous
@@ -776,7 +775,7 @@ a dead learner would then cost the quorum the removal just restored.
 
 Apply cannot skip such an entry: the force-removal tombstone stays local to the
 leader until a snapshot carries it, so followers would apply the same entry
-differently. `ForceRemoveNode` therefore checks before it writes its intent.
+differently. `ForceRemoveNode` therefore checks before it applies and persists the removal.
 On the orchestrate goroutine, while holding the membership lock, it scans:
 
 1. the WAL from the Raft applied index, which follows FSM application, to its
@@ -804,7 +803,7 @@ A term change restarts the scan. `BenchmarkForceRemoveConflictPass` spends
 the whole budget on 1 KiB WAL entries or on small Ready entries; on an Intel
 i7-6700 one pass took about 1 ms for either source. Larger entries or slower
 storage take longer. Only the pass that reaches the end
-of the log writes the intent, in the same orchestrate pass as its last check.
+of the log applies and persists the removal, in the same orchestrate pass as its last check.
 The `raft.force_remove.conflict_scan.duration` histogram records each pass.
 
 If an `AddNode` or `AddLearnerNode` entry targets the node, the call fails
@@ -813,33 +812,12 @@ with `ErrForceRemovePendingConfChange`, which gRPC maps to
 
 Two other change types targeting the node do not block the call:
 
-- A late `RemoveNode`: Raft ignores removing an absent member, and its
-  tombstone uses the same `(nodeID, instanceID)` key, so only the
-  informational reason changes.
-- A late `UpdateNode`: Raft leaves the configuration unchanged. FSM apply still
-  writes the peer row, but `finishReady` keeps a node absent from the live
-  configuration out of the cache and transport, and startup drops the row
-  through `ReconcileAgainstConfState`. WAL replay can rewrite that row through
-  FSM apply after this reconcile, and `Rehydrate` would then load it into the
-  cache and transport. After replay, `DropRemovedPeersAbsentFrom` therefore
-  deletes every Pebble row that is absent from the durable ConfState when its
-  exact identity has a removal tombstone, or when its node has a tombstone for
-  another identity and no replayed `AddNode` or `AddLearnerNode` registered
-  it. The second case covers a refresh that changed the instance ID: an
-  `AddLearner` retry with a new identity queues an `UpdateNode`, and the
-  tombstone names the identity at removal time. Replay records the nodes its
-  entries added. Startup recovers logged membership before it reconciles
-  peer rows. The cleanup keeps every other row.
-  This cleanup runs only when startup replays
-  the WAL. A node that synchronizes from a leader checkpoint instead replays
-  its spool afterwards, and a late refresh in that spool can still rewrite the
-  row before the post-install rehydration. Raft never counts that peer; the
-  node may dial its dead address until it restarts. A checkpoint
-  taken before that restart carries the row to followers, which may dial the
-  dead address until they restart; Raft never counts it. Refusing instead could block recovery forever:
-  a voter refreshes its own row after a restart, and if it dies before the
-  refresh commits while the quorum depends on it, no other removal lets the
-  refresh commit.
+- A late `RemoveNode` is a no-op in Raft for an absent member. The exact
+  incarnation remains retired.
+- A late `UpdateNode` can only refresh a route for a member in the Raft
+  configuration. The WAL and live routing view keep an absent node absent.
+  Refusing the update could block recovery when a now-unreachable voter
+  proposed a refresh and the cluster needs that voter for quorum.
 
 The refusal does not block recovery. Only promotions and learner additions are
 refused. A promotion targets a learner, which does not count toward the quorum.
@@ -865,9 +843,8 @@ The consensus path checks locally first, even while the target addition holds
 the ordinary reservation, so a pending addition fails fast without a quorum. A clean check could still come from a partitioned former
 leader whose peers have since added the node, so it then confirms its
 leadership with a quorum `ReadIndex`, waits until the read index and every entry
-committed at the first check are applied locally, and checks again. The wait
-also makes a removal of its own that committed just before the check write its
-tombstone first. The force path stays leader-local: it is the emergency path
+committed at the first check are applied locally, and checks again. A removal
+that committed before this check already published its WAL retirement fence. The force path stays leader-local: it is the emergency path
 for a lost quorum and already trusts raw Raft leadership. Neither path returns
 `ErrNodeNotInCluster` any more; servers before `v3.0.0-rc.7` returned it as
 `NotFound`.

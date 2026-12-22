@@ -21,10 +21,9 @@ func TestForceRemoveNodeDurabilityFailureStopsRun(t *testing.T) {
 		setup := newTestApplierSetup(t)
 		// A sole voter can elect itself through the real Run loops. Removing its
 		// learner exercises the terminal lifecycle independently of quorum sizing.
-		require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{
-			Voters:   []uint64{1},
-			Learners: []uint64{2},
-		}))
+		entry := historicalRemovalLifecycleEntry(t, 1, raftpb.ConfChangeAddLearnerNode, []byte("0000000000000002"))
+		require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(1))}, []*raftpb.Entry{entry}))
+		seedRecoveredClusterConfig(t, setup, 1)
 		injected := errors.New("force-remove snapshot persistence failed")
 		w := &forceRemoveWAL{
 			WAL:          setup.wal,
@@ -33,8 +32,7 @@ func TestForceRemoveNodeDurabilityFailureStopsRun(t *testing.T) {
 			updateErr:    injected,
 			started:      make(chan struct{}),
 		}
-		m := newTestMembership(t)
-		require.NoError(t, m.Register(2, "node-2:7000", "node-2:8000", []byte("0000000000000002"), nil))
+		m := newTestMembershipWithRegistry(t, setup.wal)
 		n, err := NewNode(
 			NodeConfig{
 				NodeID:                 1,

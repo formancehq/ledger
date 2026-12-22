@@ -94,10 +94,11 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 func startForceRemoveLateCommitNode(ctx context.Context, t *testing.T) (*Node, *testApplierSetup, *membership.Membership) {
 	t.Helper()
 
-	m := newTestMembership(t)
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return m.WriteConfChange(entry, session)
+	var m *membership.Membership
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
+		return m.ValidateConfChange(entry)
 	})
+	m = newTestMembershipWithRegistry(t, setup.wal)
 	n, err := NewNode(
 		NodeConfig{
 			NodeID:                 1,

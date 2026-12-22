@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
 // noopMemTransport / noopMemPool satisfy membership.Transport /
@@ -31,31 +32,20 @@ func (noopMemPool) RemovePeer(uint64) error      { return nil }
 // by Node-level tests that need a *membership.Membership to plug into
 // a Node struct (recovery / maintenance / confstate suites).
 func newTestMembership(t *testing.T, transports ...membership.Transport) *membership.Membership {
-	m, _, _ := newTestMembershipWithStore(t, transports...)
-
-	return m
+	return newTestMembershipWithRegistry(t, nil, transports...)
 }
 
-func newTestMembershipWithStore(t *testing.T, transports ...membership.Transport) (*membership.Membership, *dal.Store, string) {
+func newTestMembershipWithRegistry(t *testing.T, registry membership.RemovalRegistry, transports ...membership.Transport) *membership.Membership {
 	t.Helper()
 	var peerTransport membership.Transport = noopMemTransport{}
 	if len(transports) > 0 {
 		peerTransport = transports[0]
 	}
 
-	ctx := logging.TestingContext()
-	logger := logging.FromContext(ctx)
-	meter := noop.NewMeterProvider().Meter("test")
-
-	path := t.TempDir()
-	store, err := dal.NewStore(path, logger, meter, dal.DefaultConfig())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = store.Close() })
-
 	m, err := membership.NewMembership(
-		membership.NewPeerStore(store),
+		registry,
 		peerTransport, noopMemPool{},
-		42, "self:7777", "self:8888",
+		42,
 		[]byte("self-instance-id"),
 		logging.Testing(),
 		membership.NoopClusterPolicyProvider,
@@ -63,16 +53,18 @@ func newTestMembershipWithStore(t *testing.T, transports ...membership.Transport
 	require.NoError(t, err)
 	m.Start()
 
-	return m, store, path
+	return m
 }
 
-func TestRegisterInitialPeersPersistsInstanceIDs(t *testing.T) {
+func TestInitialMembershipSnapshotPersistsInstanceIDs(t *testing.T) {
 	t.Parallel()
 
-	m := newTestMembership(t)
+	storage, err := wal.New(t.TempDir(), logging.Testing(), noop.Meter{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, storage.Close()) })
 	instanceID := []byte("peer-instance-id")
 	selfInstanceID := []byte("self-instance-id")
-	err := registerInitialPeers(m, NodeConfig{
+	err = createInitialMembershipSnapshot(storage, NodeConfig{
 		NodeID:                 42,
 		AdvertiseAddr:          "self:7777",
 		ServiceAdvertiseAddr:   "self:8888",
@@ -85,35 +77,33 @@ func TestRegisterInitialPeersPersistsInstanceIDs(t *testing.T) {
 			InstanceID:     instanceID,
 			Capabilities:   []uint32{7, 9},
 		}},
-	}, true)
+	}, 0, &raftpb.ConfState{Voters: []uint64{1, 42}}, true)
 	require.NoError(t, err)
 
-	stored, ok := m.GetInstanceID(1)
-	require.True(t, ok)
-	require.Equal(t, instanceID, stored)
-	storedSelf, ok := m.GetInstanceID(42)
-	require.True(t, ok)
-	require.Equal(t, selfInstanceID, storedSelf)
-	require.Equal(t, []uint32{7, 9}, m.PeerAddresses()[1].Capabilities)
-	require.Equal(t, []uint32{1, 2}, m.PeerAddresses()[42].Capabilities)
+	routes := storage.PeerRoutes()
+	require.Len(t, routes, 2)
+	require.Equal(t, instanceID, routes[0].GetInstanceId())
+	require.Equal(t, []uint32{7, 9}, routes[0].GetCapabilities())
+	require.Equal(t, selfInstanceID, routes[1].GetInstanceId())
+	require.Equal(t, []uint32{1, 2}, routes[1].GetCapabilities())
 }
 
-func TestRegisterInitialPeersRejectsMissingInstanceID(t *testing.T) {
+func TestInitialMembershipSnapshotRejectsMissingInstanceID(t *testing.T) {
 	t.Parallel()
 
-	m := newTestMembership(t)
-	err := registerInitialPeers(m, NodeConfig{
+	storage, err := wal.New(t.TempDir(), logging.Testing(), noop.Meter{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, storage.Close()) })
+	err = createInitialMembershipSnapshot(storage, NodeConfig{
 		NodeID: 42, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888",
 		InstanceID: []byte("self-instance-id"), Peers: []Peer{{
 			ID:             1,
 			Address:        "peer:7777",
 			ServiceAddress: "peer:8888",
-		}}}, true)
+		}}}, 0, &raftpb.ConfState{Voters: []uint64{1, 42}}, true)
 	require.ErrorContains(t, err, "instance_id must be 16 bytes")
-	// An invalid later peer must cancel the entire initial batch, including
-	// the otherwise valid self row, before any ConfState is written to the WAL.
-	stored, err := m.PeerStore().LoadAll()
+	require.Empty(t, storage.PeerRoutes())
+	_, cs, err := storage.InitialState()
 	require.NoError(t, err)
-	require.Empty(t, stored)
-	require.Empty(t, m.PeerAddresses())
+	require.Empty(t, cs.GetVoters(), "invalid seed routes must prevent publication of the configuration")
 }

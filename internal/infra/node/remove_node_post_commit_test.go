@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -13,10 +12,11 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-func TestWaitForRemovalAppliedKeepsAdmissionBarrierAfterCallerStopsWaiting(t *testing.T) {
+func TestWaitForRemovalAppliedKeepsWALFenceAfterCallerStopsWaiting(t *testing.T) {
 	t.Parallel()
 
 	setup := newTestApplierSetup(t)
@@ -25,12 +25,15 @@ func TestWaitForRemovalAppliedKeepsAdmissionBarrierAfterCallerStopsWaiting(t *te
 
 	n := &Node{
 		fsm:        setup.fsm,
-		membership: newTestMembership(t),
+		membership: newTestMembershipWithRegistry(t, setup.wal),
 		logger:     logging.Testing(),
 		runDone:    runDone,
 	}
 
 	instanceID := []byte("0123456789abcdef")
+	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, &raftcmdpb.RemovedMemberEntry{
+		NodeId: 3, InstanceId: instanceID, Reason: "force",
+	}))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -46,68 +49,14 @@ func TestWaitForRemovalAppliedKeepsAdmissionBarrierAfterCallerStopsWaiting(t *te
 		committedErr.Error(),
 	)
 
-	pending, ok := n.pendingRemovals.load(3, 42)
-	require.True(t, ok)
-	require.Equal(t, instanceID, pending.instanceID)
-	require.Equal(t, uint64(42), pending.committedIndex)
-	require.True(t, n.isRemovalPending(3, instanceID),
-		"the removed live pod must remain blocked until the tombstone's FSM index is durable")
+	removed, err := n.membership.IsRemoved(3, instanceID)
+	require.NoError(t, err)
+	require.True(t, removed, "the WAL must fence the removed pod before FSM apply")
+	removed, err = n.membership.IsRemoved(3, []byte("fedcba9876543210"))
+	require.NoError(t, err)
+	require.False(t, removed, "a new incarnation can reuse the same node ID")
 
-	otherInstance := []byte("fedcba9876543210")
-	require.False(t, n.isRemovalPending(3, otherInstance),
-		"a fresh pod identity at the reused ordinal is not covered by the old removal barrier")
-	require.False(t, errors.Is(err, ErrNodeNotInCluster))
-}
-
-func TestTrackCommittedRemovalClearsBarrierAfterDurableApplyWithoutCaller(t *testing.T) {
-	t.Parallel()
-
-	synctest.Test(t, func(t *testing.T) {
-		setup := newTestApplierSetup(t)
-		runDone := make(chan struct{})
-		t.Cleanup(func() { close(runDone) })
-		m := newTestMembership(t)
-		instanceID := []byte("0123456789abcdef")
-		require.NoError(t, m.UnregisterAndBlacklist(3, instanceID, 1))
-
-		n := &Node{
-			fsm:        setup.fsm,
-			membership: m,
-			logger:     logging.Testing(),
-			runDone:    runDone,
-		}
-
-		_, err := n.trackCommittedRemoval(3, instanceID, 1)
-		require.NoError(t, err)
-		require.True(t, n.isRemovalPending(3, instanceID))
-
-		entry, _ := makeCreateLedgerEntry(t, 1, "removal-barrier-cleanup")
-		setup.applyEntry(t, context.Background(), entry)
-
-		// The background waiter has either cleared the barrier or is parked.
-		synctest.Wait()
-		_, pending := n.pendingRemovals.load(3, 1)
-		require.False(t, pending, "the node-local barrier must be cleared after the committed index is durable")
-	})
-}
-
-func TestVerifyAndClearPendingRemovalRetainsBarrierWithoutTombstone(t *testing.T) {
-	t.Parallel()
-
-	n := &Node{
-		membership: newTestMembership(t),
-	}
-	pending := &pendingRemoval{
-		instanceID:     []byte("0123456789abcdef"),
-		committedIndex: 1,
-	}
-	n.pendingRemovals.loadOrStore(3, pending)
-
-	cleared, err := n.verifyAndClearPendingRemoval(3, pending)
-	require.ErrorContains(t, err, "invariant")
-	require.False(t, cleared)
-	require.True(t, n.isRemovalPending(3, pending.instanceID),
-		"a missing tombstone must retain the admission barrier")
+	require.False(t, errors.Is(committedErr, ErrNodeNotInCluster))
 }
 
 func TestWaitForRemovalAppliedWithoutInstanceIDFailsLoudly(t *testing.T) {
@@ -116,7 +65,7 @@ func TestWaitForRemovalAppliedWithoutInstanceIDFailsLoudly(t *testing.T) {
 	setup := newTestApplierSetup(t)
 	n := &Node{
 		fsm:        setup.fsm,
-		membership: newTestMembership(t),
+		membership: newTestMembershipWithRegistry(t, setup.wal),
 		logger:     logging.Testing(),
 	}
 
@@ -128,18 +77,15 @@ func TestWaitForRemovalAppliedWithoutInstanceIDFailsLoudly(t *testing.T) {
 	require.Equal(t, uint64(3), committedErr.NodeID)
 	require.Equal(t, uint64(42), committedErr.CommittedIndex)
 	require.ErrorContains(t, committedErr.Cause, "instance_id must be 16 bytes")
-
-	_, pending := n.pendingRemovals.load(3, 42)
-	require.False(t, pending, "an invalid committed removal must not install an unusable barrier")
 }
 
 func TestWaitForRemovalAppliedVerifiesTombstoneAfterDurableApply(t *testing.T) {
 	t.Parallel()
 
 	setup := newTestApplierSetup(t)
-	m := newTestMembership(t)
+	m := newTestMembershipWithRegistry(t, setup.wal)
 	instanceID := []byte("0123456789abcdef")
-	require.NoError(t, m.UnregisterAndBlacklist(3, instanceID, 1))
+	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, &raftcmdpb.RemovedMemberEntry{NodeId: 3, InstanceId: instanceID, Reason: "force"}))
 
 	n := &Node{
 		fsm:        setup.fsm,
@@ -148,9 +94,6 @@ func TestWaitForRemovalAppliedVerifiesTombstoneAfterDurableApply(t *testing.T) {
 	}
 
 	require.NoError(t, n.waitForRemovalApplied(context.Background(), 3, instanceID, 0))
-
-	_, pending := n.pendingRemovals.load(3, 0)
-	require.False(t, pending, "the admission barrier is cleared after durable tombstone verification")
 }
 
 func TestWaitForRemovalAppliedRejectsMissingTombstoneAfterDurableApply(t *testing.T) {
@@ -159,7 +102,7 @@ func TestWaitForRemovalAppliedRejectsMissingTombstoneAfterDurableApply(t *testin
 	setup := newTestApplierSetup(t)
 	n := &Node{
 		fsm:        setup.fsm,
-		membership: newTestMembership(t),
+		membership: newTestMembershipWithRegistry(t, setup.wal),
 		logger:     logging.Testing(),
 	}
 
@@ -173,42 +116,6 @@ func TestWaitForRemovalAppliedRejectsMissingTombstoneAfterDurableApply(t *testin
 	require.ErrorAs(t, err, &committedErr)
 	require.Equal(t, uint64(0), committedErr.CommittedIndex)
 	require.ErrorContains(t, committedErr.Cause, "missing its removed-member tombstone")
-	require.True(t, n.isRemovalPending(3, []byte("0123456789abcdef")),
-		"an invariant failure must retain the admission barrier")
-}
-
-func TestTrackCommittedRemovalReusesExactBarrierAndRejectsConflictingIdentity(t *testing.T) {
-	t.Parallel()
-
-	instanceID := []byte("0123456789abcdef")
-	pending := &pendingRemoval{
-		instanceID:     instanceID,
-		committedIndex: 42,
-	}
-	n := &Node{}
-	n.pendingRemovals.loadOrStore(3, pending)
-
-	actual, err := n.trackCommittedRemoval(3, instanceID, 42)
-	require.NoError(t, err)
-	require.Same(t, pending, actual)
-
-	for name, conflict := range map[string]struct {
-		instanceID     []byte
-		committedIndex uint64
-	}{
-		"instance identity": {
-			instanceID:     []byte("fedcba9876543210"),
-			committedIndex: 42,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			actual, err := n.trackCommittedRemoval(3, conflict.instanceID, conflict.committedIndex)
-			require.Nil(t, actual)
-			require.ErrorContains(t, err, "conflicts with pending removal at index 42")
-		})
-	}
 }
 
 func TestRemoveNodeKeepsCommitDetailWhenCallerCancelsBeforeApply(t *testing.T) {
@@ -218,18 +125,17 @@ func TestRemoveNodeKeepsCommitDetailWhenCallerCancelsBeforeApply(t *testing.T) {
 	n.config.NodeID = 1
 	n.runDone = make(chan struct{})
 	t.Cleanup(func() { close(n.runDone) })
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return n.membership.WriteConfChange(entry, session)
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
+		return n.membership.ValidateConfChange(entry)
 	})
 	n.fsm = setup.fsm
 	n.applier = setup.applier
 	addresses := n.membership.PeerAddresses()
 	var err error
-	n.membership, err = membership.NewMembership(membership.NewPeerStore(setup.store), noopMemTransport{}, noopMemPool{}, 1,
-		"self:7777", "self:8888", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+	n.membership, err = membership.NewMembership(n.wal, noopMemTransport{}, noopMemPool{}, 1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 	for id, peer := range addresses {
-		require.NoError(t, n.membership.Register(id, peer.RaftAddress, peer.ServiceAddress, peer.InstanceID, peer.Capabilities))
+		require.NoError(t, n.membership.Set(id, peer.RaftAddress, peer.ServiceAddress, peer.InstanceID, peer.Capabilities))
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

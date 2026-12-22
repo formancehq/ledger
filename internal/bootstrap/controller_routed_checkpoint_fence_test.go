@@ -300,7 +300,7 @@ func startCheckpointFenceNode(t *testing.T, ctx context.Context, store *dal.Stor
 		serviceAddr = raftAddr
 	}
 	instanceID := []byte(fmt.Sprintf("%016d", id))
-	member, err := membership.NewMembership(membership.NewPeerStore(store), raftTransport, pool, id, raftAddr, serviceAddr, instanceID, logger, membership.NoopClusterPolicyProvider)
+	member, err := membership.NewMembership(w, raftTransport, pool, id, instanceID, logger, membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 	responses := node.NewLocalResponses()
 	applier, err := node.NewApplier(machine, recovery, synchronizer, sp, store, w, logger, meter, 1000, 1000, nil, member, responses)

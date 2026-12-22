@@ -30,9 +30,7 @@ func TestWriteConfChangeAllowsRegistrationBeforeInitialPolicy(t *testing.T) {
 	encoded, err := proto.Marshal(cc)
 	require.NoError(t, err)
 
-	session := m.store.OpenWriteSession()
-	require.NoError(t, m.WriteConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}, session))
-	require.NoError(t, session.Commit())
+	require.NoError(t, m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}))
 }
 
 func TestWriteConfChangeFailsClosedOnPolicyReadError(t *testing.T) {
@@ -54,20 +52,18 @@ func TestWriteConfChangeFailsClosedOnPolicyReadError(t *testing.T) {
 	encoded, err := proto.Marshal(cc)
 	require.NoError(t, err)
 
-	session := m.store.OpenWriteSession()
-	require.ErrorContains(t, m.WriteConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}, session), "pebble unavailable")
-	require.NoError(t, session.Commit())
+	require.ErrorContains(t, m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}), "pebble unavailable")
 }
 
 func TestValidateCapabilityEvidenceRequiresActiveCapabilities(t *testing.T) {
 	ctx := &ConfChangeContext{
-		InstanceID:   bytesN(0x42),
+		InstanceID:   fixedInstanceID(0x42),
 		Capabilities: []uint32{1, 2},
 	}
 
 	require.NoError(t, ValidateCapabilityEvidence(ctx, []uint32{1, 2}))
 	require.ErrorContains(t, ValidateCapabilityEvidence(ctx, []uint32{1, 3}), "capability 3")
-	require.NoError(t, ValidateCapabilityEvidence(&ConfChangeContext{InstanceID: bytesN(0x42)}, nil))
+	require.NoError(t, ValidateCapabilityEvidence(&ConfChangeContext{InstanceID: fixedInstanceID(0x42)}, nil))
 }
 
 func TestValidateTransitionEvidenceReadsCommittedPolicyBeforeCachedGate(t *testing.T) {
@@ -107,10 +103,8 @@ func TestWriteConfChangeRejectsCapabilitiesMissingFromCommittedPolicy(t *testing
 	encoded, err := proto.Marshal(cc)
 	require.NoError(t, err)
 
-	session := m.store.OpenWriteSession()
-	err = m.WriteConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}, session)
+	err = m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded})
 	require.ErrorContains(t, err, "capability 7 is required")
-	require.NoError(t, session.Commit())
 }
 
 func TestWriteConfChangeRejectsIncompleteRegistration(t *testing.T) {
@@ -135,8 +129,8 @@ func TestWriteConfChangeRejectsIncompleteRegistration(t *testing.T) {
 				}
 				data, err := proto.Marshal(cc)
 				require.NoError(t, err)
-				session := m.store.OpenWriteSession()
-				err = m.WriteConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: data}, session)
+
+				err = m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: data})
 				switch name {
 				case "absent":
 					require.EqualError(t, err, "invariant: ConfChange registration for peer 9 has no payload")
@@ -145,11 +139,7 @@ func TestWriteConfChangeRejectsIncompleteRegistration(t *testing.T) {
 				default:
 					require.EqualError(t, err, "invariant: ConfChange registration for peer 9 requires raft and service addresses")
 				}
-				// Commit even after rejection: the validator must have staged no row.
-				require.NoError(t, session.Commit())
-				rows, err := m.store.LoadAll()
-				require.NoError(t, err)
-				require.Empty(t, rows)
+				require.Empty(t, m.PeerAddresses())
 			})
 		}
 	}
@@ -194,19 +184,18 @@ func TestActiveCapabilityFencesMembershipRegistration(t *testing.T) {
 						Changes: []*raftpb.ConfChangeSingle{{Type: new(kind), NodeId: new(uint64(9))}}, Context: context,
 					})
 					require.NoError(t, err)
-					session := member.store.OpenWriteSession()
+
 					entry := &raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}
 					if source == "effective apply policy" {
-						err = member.WriteConfChange(entry, session, policy)
+						err = member.ValidateConfChange(entry, policy)
 					} else {
-						err = member.WriteConfChange(entry, session)
+						err = member.ValidateConfChange(entry)
 					}
 					if supported {
 						require.NoError(t, err)
 					} else {
 						require.ErrorContains(t, err, "capability 7 is required")
 					}
-					require.NoError(t, session.Commit())
 				}
 			})
 		}

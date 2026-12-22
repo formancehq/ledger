@@ -22,6 +22,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
@@ -31,7 +32,7 @@ const (
 	walCreationCompletedFile = "WAL_CREATION_COMPLETED"
 	etcdWalDir               = "etcd"
 	snapDir                  = "snap"
-	walFormat                = "ledger-wal-v6"
+	walFormat                = "ledger-wal-v7"
 
 	defaultPurgeInterval = 30 * time.Second
 )
@@ -58,6 +59,7 @@ type DefaultWAL struct {
 	confState           *raftpb.ConfState
 	confStateIndex      uint64
 	peerRoutes          []*raftcmdpb.PeerAddress
+	removedMembers      removalHistory
 	forcedSnapshotIndex *uint64
 
 	// compactedIndex is the last entry incorporated into the compacted log
@@ -294,7 +296,8 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		}
 
 		recovered := recoverSnapshotFromWAL(walSnaps)
-		if recovered.GetMetadata().GetIndex() > loadedSnap.GetMetadata().GetIndex() {
+		if recovered != nil && recovered.GetMetadata().GetIndex() >= loadedSnap.GetMetadata().GetIndex() &&
+			!proto.Equal(recovered, loadedSnap) {
 			loadedSnap = nil
 		}
 
@@ -331,6 +334,10 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			return nil, err
 		}
 		s.peerRoutes = routes.GetPeers()
+		s.removedMembers, err = s.removedMembers.with(routes.GetRemovedMembers())
+		if err != nil {
+			return nil, err
+		}
 
 		walOpenStart := time.Now()
 		s.wal, err = wal.Open(zapLogger, s.etcdWalDir, snap)
@@ -434,6 +441,10 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		s.confState = membership.GetConfState()
 		s.confStateIndex = membership.GetMembershipIndex()
 		s.peerRoutes = membership.GetPeers()
+		s.removedMembers, err = s.removedMembers.with(membership.GetRemovedMembers())
+		if err != nil {
+			return nil, errors.Join(err, s.wal.Close())
+		}
 		s.forcedSnapshotIndex = membership.ForcedSnapshotIndex
 		if err := validatePeerRoutes(s.confState, s.peerRoutes); err != nil {
 			return nil, errors.Join(err, s.wal.Close())
@@ -714,6 +725,19 @@ func (s *DefaultWAL) PeerRoutes() []*raftcmdpb.PeerAddress {
 	return s.peerRoutes
 }
 
+// IsRemoved reports whether the given incarnation was durably retired.
+func (s *DefaultWAL) IsRemoved(nodeID uint64, instanceID []byte) (bool, error) {
+	if err := membership.ValidateInstanceID(instanceID); err != nil {
+		return false, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	_, exists := s.removedMembers.byIdentity[removedIdentity{nodeID, [membership.InstanceIDLen]byte(instanceID)}]
+
+	return exists, nil
+}
+
 // Append appends entries to the log.
 func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry) error {
 	s.walWriteMu.Lock()
@@ -806,7 +830,7 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 	if !raft.IsEmptyHardState(hardState) {
 		newHardState = hardState
 	}
-	cs, routes, membershipIndex, err := membershipAtCommit(s.confState, s.peerRoutes, cached, max(previousCommit, s.confStateIndex), newHardState.GetCommit())
+	cs, routes, removed, membershipIndex, err := membershipAtCommit(s.confState, s.peerRoutes, s.removedMembers, cached, max(previousCommit, s.confStateIndex), newHardState.GetCommit())
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -817,7 +841,7 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 	if cs != nil {
 		err = s.wal.SaveWithMembership(&walmembershippb.MembershipState{
 			HardState: newHardState, MembershipIndex: membershipIndex, ConfState: cs,
-			Peers: routes, ForcedSnapshotIndex: s.forcedSnapshotIndex,
+			Peers: routes, ForcedSnapshotIndex: s.forcedSnapshotIndex, RemovedMembers: removed.records,
 		}, entries)
 	} else {
 		err = s.wal.Save(newHardState, entries)
@@ -837,7 +861,7 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 	s.hardState = newHardState
 	s.entries = cached
 	if cs != nil {
-		s.confState, s.confStateIndex, s.peerRoutes = cs, membershipIndex, routes
+		s.confState, s.confStateIndex, s.peerRoutes, s.removedMembers = cs, membershipIndex, routes, removed
 	}
 	s.mu.Unlock()
 
@@ -905,13 +929,23 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	if cs == nil {
 		cs = s.confState
 	}
-	if data == nil {
-		data, err = EncodeSnapshotRoutes(s.peerRoutes)
+	routes := &walmembershippb.SnapshotRoutes{
+		Peers: s.peerRoutes, RemovedMembers: s.removedMembers.records,
+	}
+	if data != nil {
+		supplied, err := wal.DecodeSnapshotRoutes(data)
 		if err != nil {
 			s.mu.Unlock()
 
 			return err
 		}
+		routes.Peers = supplied.GetPeers()
+	}
+	data, err = wal.EncodeSnapshotRoutes(routes)
+	if err != nil {
+		s.mu.Unlock()
+
+		return err
 	}
 	snap := &raftpb.Snapshot{
 		Metadata: &raftpb.SnapshotMetadata{
@@ -927,8 +961,7 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	becomesCompactedBoundary := len(s.entries) == 0
 	s.mu.Unlock()
 
-	routes, err := decodeSnapshotRoutes(snap)
-	if err != nil {
+	if err := validatePeerRoutes(cs, routes.GetPeers()); err != nil {
 		return err
 	}
 
@@ -1002,7 +1035,7 @@ func (s *DefaultWAL) VerifyAppliedConfState(cs *raftpb.ConfState, index uint64) 
 
 // PersistForcedConfState records a local removal without moving the snapshot
 // or the commit index.
-func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
+func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState, retired *raftcmdpb.RemovedMemberEntry) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
 
@@ -1015,16 +1048,32 @@ func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
 	s.mu.RLock()
 	index := s.confStateIndex
 	snapshotIndex := s.snapshot.GetMetadata().GetIndex()
-	routes := slices.DeleteFunc(slices.Clone(s.peerRoutes), func(peer *raftcmdpb.PeerAddress) bool {
+	removed := s.removedMembers
+	currentRoutes := s.peerRoutes
+	s.mu.RUnlock()
+	routes := slices.DeleteFunc(slices.Clone(currentRoutes), func(peer *raftcmdpb.PeerAddress) bool {
 		return !confStateHasPeer(cs, peer.GetNodeId())
 	})
-	s.mu.RUnlock()
+	if retired == nil && len(routes) != len(currentRoutes) {
+		return errors.New("force removal of a registered peer requires its retired identity")
+	}
+	if retired != nil {
+		if confStateHasPeer(cs, retired.GetNodeId()) {
+			return errors.New("force-removed member is still in the emergency configuration")
+		}
+		var err error
+		removed, err = removed.with([]*raftcmdpb.RemovedMemberEntry{proto.CloneOf(retired)})
+		if err != nil {
+			return err
+		}
+	}
 
 	if err := s.wal.SaveWithMembership(&walmembershippb.MembershipState{
 		MembershipIndex:     index,
 		ConfState:           cs,
 		Peers:               routes,
 		ForcedSnapshotIndex: &snapshotIndex,
+		RemovedMembers:      removed.records,
 	}, nil); err != nil {
 		return fmt.Errorf("saving local WAL membership: %w", err)
 	}
@@ -1035,6 +1084,7 @@ func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
 	s.mu.Lock()
 	s.confState = cs
 	s.peerRoutes = routes
+	s.removedMembers = removed
 	s.forcedSnapshotIndex = &snapshotIndex
 	s.mu.Unlock()
 
@@ -1128,7 +1178,23 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err != nil {
 		return err
 	}
-	cs, routes, membershipIndex, err := membershipAtCommit(snap.GetMetadata().GetConfState(), snapshotRoutes.GetPeers(), suffix, snapIndex, state.GetCommit())
+	baseHistory, err := s.removedMembers.with(snapshotRoutes.GetRemovedMembers())
+	if err != nil {
+		return err
+	}
+	// A replacement snapshot supplies the configuration. Preserve retirement
+	// fences already durable here even if its donor never observed them.
+	if len(baseHistory.records) != 0 {
+		snapshotRoutes = &walmembershippb.SnapshotRoutes{
+			Peers: snapshotRoutes.GetPeers(), RemovedMembers: baseHistory.records,
+		}
+		snap = proto.CloneOf(snap)
+		snap.Data, err = wal.EncodeSnapshotRoutes(snapshotRoutes)
+		if err != nil {
+			return err
+		}
+	}
+	cs, routes, removed, membershipIndex, err := membershipAtCommit(snap.GetMetadata().GetConfState(), snapshotRoutes.GetPeers(), baseHistory, suffix, snapIndex, state.GetCommit())
 	if err != nil {
 		return err
 	}
@@ -1138,7 +1204,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err := s.snapshotter.Save(snap); err != nil {
 		return fmt.Errorf("saving snapshot file: %w", err)
 	}
-	if err := s.prepareReplacementWAL(snapshotRecord(snap, snapshotRoutes), state, suffix, cs, routes, membershipIndex); err != nil {
+	if err := s.prepareReplacementWAL(snapshotRecord(snap, snapshotRoutes), state, suffix, cs, routes, removed, membershipIndex); err != nil {
 		return err
 	}
 	close(s.stopPurge)
@@ -1172,9 +1238,10 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	s.confState = snap.GetMetadata().GetConfState()
 	s.confStateIndex = snapIndex
 	s.peerRoutes = snapshotRoutes.GetPeers()
+	s.removedMembers = baseHistory
 	s.forcedSnapshotIndex = nil
 	if cs != nil {
-		s.confState, s.confStateIndex, s.peerRoutes = cs, membershipIndex, routes
+		s.confState, s.confStateIndex, s.peerRoutes, s.removedMembers = cs, membershipIndex, routes, removed
 	}
 	s.hardState = state
 	s.entries = append([]*raftpb.Entry(nil), suffix...)

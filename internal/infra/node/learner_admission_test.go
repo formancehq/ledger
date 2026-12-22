@@ -12,6 +12,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -21,11 +22,9 @@ func TestAddLearnerRejectsRemovedAndActiveIncarnations(t *testing.T) {
 		name    string
 		boot    bool
 		fresh   bool
-		pending bool
 		removed bool
 		want    error
 	}{
-		{name: "committed removal awaiting apply", pending: true, want: ErrNodeRemoved},
 		{name: "durable removed identity", removed: true, want: ErrNodeRemoved},
 		{name: "administrative retry of active identity", want: ErrNodeAlreadyInCluster},
 		{name: "administrative replacement with stale progress", fresh: true, want: ErrNodeStaleProgress},
@@ -41,15 +40,15 @@ func TestAddLearnerRejectsRemovedAndActiveIncarnations(t *testing.T) {
 				if tc.fresh {
 					identity = []byte("next-instance-id")
 				}
-				if tc.pending {
-					n.pendingRemovals.loadOrStore(2, &pendingRemoval{instanceID: identity, committedIndex: 42})
-					removed, err := n.membership.IsRemoved(2, identity)
-					require.NoError(t, err)
-					require.False(t, removed, "pending admission must reject before a tombstone exists")
-				}
 				if tc.removed {
-					require.NoError(t, n.membership.UnregisterAndBlacklist(2, identity, 1))
+					_, cs, err := n.wal.InitialState()
+					require.NoError(t, err)
+					cs.Learners = nil
+					require.NoError(t, n.wal.PersistForcedConfState(cs, &raftcmdpb.RemovedMemberEntry{
+						NodeId: 2, InstanceId: identity, Reason: "force",
+					}))
 				}
+
 				ack := msgWithIndex(raftpb.MsgAppResp, 2, 1, 1)
 				ack.Term = new(n.rawNode.Status().GetTerm())
 				require.NoError(t, n.rawNode.Step(ack))
@@ -83,7 +82,7 @@ func TestAddLearnerZeroProgressRefreshProposesCompleteReplacement(t *testing.T) 
 		n := newConfiguredPeersTestNode(t)
 		n.logger = logging.Testing()
 		setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-			return n.membership.WriteConfChange(entry, session)
+			return n.membership.ValidateConfChange(entry)
 		})
 		n.fsm = setup.fsm
 		n.applier = setup.applier
@@ -142,8 +141,8 @@ func TestRefreshMembershipProposesUpdateForExistingIdentity(t *testing.T) {
 
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return n.membership.WriteConfChange(entry, session)
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
+		return n.membership.ValidateConfChange(entry)
 	})
 	n.fsm = setup.fsm
 	n.applier = setup.applier

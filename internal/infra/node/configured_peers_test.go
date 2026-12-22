@@ -10,6 +10,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
@@ -40,7 +41,7 @@ func newConfiguredPeersTestNode(t *testing.T) *Node {
 		rawNode.Advance(ready)
 	}
 	require.Equal(t, raft.StateLeader, rawNode.Status().RaftState)
-	m := newTestMembership(t)
+	m := newTestMembershipWithRegistry(t, w)
 	require.NoError(t, m.Set(1, "self:7777", "self:8888", []byte("self-instance-id"), nil))
 	require.NoError(t, m.Set(2, "old:7777", "old:8888", []byte("peer-instance-id"), nil))
 	// A cached row alone is not evidence of a configured member.
@@ -211,10 +212,8 @@ func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRehydrate_Dete
 	// Persist all configured members to Pebble so Rehydrate does not drop
 	// voter 1 from the cache. Set() updates only the in-memory cache;
 	// Rehydrate replaces the whole cache from LoadAll.
-	require.NoError(t, n.membership.PeerStore().Put(1, "self:7777", "self:8888", []byte("self-instance-id"), nil))
 	// Persist the new incarnation for peer 2 so Rehydrate loads it.
 	// The in-memory Membership cache still holds the old row.
-	require.NoError(t, n.membership.PeerStore().Put(2, "new:7777", "new:8888", []byte("next-instance-id"), nil))
 	type result struct {
 		peers []Peer
 		err   error
@@ -229,7 +228,10 @@ func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRehydrate_Dete
 	// the two operations so only one complete view is observable.
 	rehydrateDone := make(chan error, 1)
 	go func() {
-		rehydrateDone <- n.membership.Rehydrate()
+		rehydrateDone <- n.membership.ReplaceRoutes(map[uint64]membership.ConfChangeContext{
+			1: {RaftAddress: "self:7777", ServiceAddress: "self:8888", InstanceID: []byte("self-instance-id")},
+			2: {RaftAddress: "new:7777", ServiceAddress: "new:8888", InstanceID: []byte("next-instance-id")},
+		})
 	}()
 	err := cmd.fn()
 	require.NoError(t, err)
@@ -276,9 +278,10 @@ func TestGetConfiguredPeers_RehydrateBeforeSnapshotIsVisibleInCapture(t *testing
 	// Persist all configured members to Pebble before Rehydrate.
 	// Set() updates only the in-memory cache; Rehydrate reloads from Pebble.
 	// Both voter-1 (self) and the updated peer-2 row must be present.
-	require.NoError(t, n.membership.PeerStore().Put(1, "self:7777", "self:8888", []byte("self-instance-id"), nil))
-	require.NoError(t, n.membership.PeerStore().Put(2, "new:7777", "new:8888", []byte("next-instance-id"), nil))
-	require.NoError(t, n.membership.Rehydrate())
+	require.NoError(t, n.membership.ReplaceRoutes(map[uint64]membership.ConfChangeContext{
+		1: {RaftAddress: "self:7777", ServiceAddress: "self:8888", InstanceID: []byte("self-instance-id")},
+		2: {RaftAddress: "new:7777", ServiceAddress: "new:8888", InstanceID: []byte("next-instance-id")},
+	}))
 
 	results := make(chan []Peer, 1)
 	errors := make(chan error, 1)

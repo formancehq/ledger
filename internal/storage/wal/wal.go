@@ -18,8 +18,10 @@ type WAL interface {
 	CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error
 	SnapshotMetadata() *raftpb.SnapshotMetadata
 	PeerRoutes() []*raftcmdpb.PeerAddress
-	// PersistForcedConfState persists an emergency configuration without adding a Raft log entry.
-	PersistForcedConfState(cs *raftpb.ConfState) error
+	IsRemoved(nodeID uint64, instanceID []byte) (bool, error)
+	// PersistForcedConfState persists an emergency configuration and the retired
+	// incarnation without adding a Raft log entry.
+	PersistForcedConfState(cs *raftpb.ConfState, retired *raftcmdpb.RemovedMemberEntry) error
 	// VerifyAppliedConfState checks live Raft against durable membership coverage.
 	VerifyAppliedConfState(cs *raftpb.ConfState, index uint64) error
 	// MembershipIndex is the index covered by the configuration in InitialState.

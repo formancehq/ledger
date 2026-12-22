@@ -347,6 +347,45 @@ func (c *MockWALInitialStateCall) DoAndReturn(f func() (*raftpb.HardState, *raft
 	return c
 }
 
+// IsRemoved mocks base method.
+func (m *MockWAL) IsRemoved(nodeID uint64, instanceID []byte) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IsRemoved", nodeID, instanceID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IsRemoved indicates an expected call of IsRemoved.
+func (mr *MockWALMockRecorder) IsRemoved(nodeID, instanceID any) *MockWALIsRemovedCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsRemoved", reflect.TypeOf((*MockWAL)(nil).IsRemoved), nodeID, instanceID)
+	return &MockWALIsRemovedCall{Call: call}
+}
+
+// MockWALIsRemovedCall wrap *gomock.Call
+type MockWALIsRemovedCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALIsRemovedCall) Return(arg0 bool, arg1 error) *MockWALIsRemovedCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALIsRemovedCall) Do(f func(uint64, []byte) (bool, error)) *MockWALIsRemovedCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALIsRemovedCall) DoAndReturn(f func(uint64, []byte) (bool, error)) *MockWALIsRemovedCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // LastIndex mocks base method.
 func (m *MockWAL) LastIndex() (uint64, error) {
 	m.ctrl.T.Helper()
@@ -501,17 +540,17 @@ func (c *MockWALPeerRoutesCall) DoAndReturn(f func() []*raftcmdpb.PeerAddress) *
 }
 
 // PersistForcedConfState mocks base method.
-func (m *MockWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
+func (m *MockWAL) PersistForcedConfState(cs *raftpb.ConfState, retired *raftcmdpb.RemovedMemberEntry) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PersistForcedConfState", cs)
+	ret := m.ctrl.Call(m, "PersistForcedConfState", cs, retired)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // PersistForcedConfState indicates an expected call of PersistForcedConfState.
-func (mr *MockWALMockRecorder) PersistForcedConfState(cs any) *MockWALPersistForcedConfStateCall {
+func (mr *MockWALMockRecorder) PersistForcedConfState(cs, retired any) *MockWALPersistForcedConfStateCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PersistForcedConfState", reflect.TypeOf((*MockWAL)(nil).PersistForcedConfState), cs)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PersistForcedConfState", reflect.TypeOf((*MockWAL)(nil).PersistForcedConfState), cs, retired)
 	return &MockWALPersistForcedConfStateCall{Call: call}
 }
 
@@ -527,13 +566,13 @@ func (c *MockWALPersistForcedConfStateCall) Return(arg0 error) *MockWALPersistFo
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockWALPersistForcedConfStateCall) Do(f func(*raftpb.ConfState) error) *MockWALPersistForcedConfStateCall {
+func (c *MockWALPersistForcedConfStateCall) Do(f func(*raftpb.ConfState, *raftcmdpb.RemovedMemberEntry) error) *MockWALPersistForcedConfStateCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockWALPersistForcedConfStateCall) DoAndReturn(f func(*raftpb.ConfState) error) *MockWALPersistForcedConfStateCall {
+func (c *MockWALPersistForcedConfStateCall) DoAndReturn(f func(*raftpb.ConfState, *raftcmdpb.RemovedMemberEntry) error) *MockWALPersistForcedConfStateCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

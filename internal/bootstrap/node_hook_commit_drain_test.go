@@ -204,8 +204,8 @@ func newHookCommitDrainNode(t *testing.T, notifier state.Notifier, options ...no
 		require.NoError(t, raftTransport.Stop(stopCtx))
 	})
 	instanceID := []byte("0000000000000001")
-	member, err := membership.NewMembership(membership.NewPeerStore(store), raftTransport, servicePool,
-		1, "node-1:7000", "node-1:8000", instanceID, logger, membership.NoopClusterPolicyProvider)
+	member, err := membership.NewMembership(w, raftTransport, servicePool,
+		1, instanceID, logger, membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 	responses := node.NewLocalResponses()
 	applier, err := node.NewApplier(machine, recovery, synchronizer, sp, store, w, logger, meter, 1000, 1000, nil, member, responses)
