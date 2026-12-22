@@ -30,7 +30,7 @@ const (
 	walCreationCompletedFile = "WAL_CREATION_COMPLETED"
 	etcdWalDir               = "etcd"
 	snapDir                  = "snap"
-	walFormat                = "ledger-wal-v2"
+	walFormat                = "ledger-wal-v3"
 
 	defaultPurgeInterval = 30 * time.Second
 )
@@ -163,7 +163,7 @@ func walDirPopulated(walDir string) (bool, error) {
 			if !raft.IsEmptyHardState(&hs) {
 				populated = true
 			}
-		case wal.EntryType, wal.CommittedMembershipType:
+		case wal.EntryType, wal.MembershipType:
 			// Any log entry or committed membership means real consensus activity.
 			populated = true
 		case wal.SnapshotType:
@@ -265,7 +265,6 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 
 	snap := &walpb.Snapshot{}
 	fresh := err != nil
-	var checkpointMarker string
 
 	if !fresh {
 		s.logger.Infof("WAL creation completed, opening existing DefaultWAL")
@@ -291,10 +290,6 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			return nil, fmt.Errorf("loading snapshot matching WAL: %w", err)
 		}
 
-		marker, err := s.snapshotter.readMembershipCheckpointMarker()
-		if err != nil {
-			return nil, fmt.Errorf("reading membership checkpoint marker: %w", err)
-		}
 		recovered := recoverConfStateFromWALRecords(walSnaps)
 		if recovered.GetIndex() > loadedSnap.GetMetadata().GetIndex() {
 			// A surviving older file does not supersede the latest WAL
@@ -352,30 +347,15 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		}
 
 		if loadedSnap == nil && s.snapshot.GetMetadata() != nil {
-			// Regenerate the standard file before applying a local overlay.
+			// Regenerate the standard file from the WAL snapshot record.
 			if err := s.snapshotter.Save(s.snapshot); err != nil {
 				s.logger.WithFields(map[string]any{"error": err}).
 					Errorf("Failed to persist recovered snapshot (node will retry recovery on next restart)")
 			}
 		}
 		meta := s.snapshot.GetMetadata()
-		name := snapFileName(meta.GetTerm(), meta.GetIndex())
-		if _, anchor, ok := parseSnapFileName(marker); ok && (anchor > meta.GetIndex() || (anchor == meta.GetIndex() && marker != name)) {
-			return nil, errors.New("membership checkpoint marker has no matching snapshot")
-		}
-		cs, index, err := s.snapshotter.loadMembershipCheckpoint(s.snapshot, marker == name)
-		if err != nil {
-			return nil, err
-		}
 		s.confState = meta.GetConfState()
 		s.confStateIndex = meta.GetIndex()
-		if index != nil {
-			s.confState = cs
-			s.confStateIndex = *index
-			if marker != name {
-				checkpointMarker = name
-			}
-		}
 
 		walOpenStart := time.Now()
 		s.wal, err = wal.Open(zapLogger, s.etcdWalDir, snap)
@@ -434,11 +414,6 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			s.logger.Infof("existing WAL directory verified empty (bootstrap remnant), recreating")
 		}
 
-		marker, err := s.snapshotter.readMembershipCheckpointMarker()
-		if err != nil || marker != "" {
-			return nil, errors.Join(errors.New("refusing to delete WAL with a membership checkpoint marker or an unreadable marker"), err)
-		}
-
 		if err := os.RemoveAll(s.etcdWalDir); err != nil { // #nosec G703 -- A fixed etcd subdirectory under the locally configured WAL path.
 			return nil, fmt.Errorf("removing existing DefaultWAL directory: %w", err)
 		}
@@ -469,30 +444,20 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 	}
 	snapshotIndex := s.snapshot.GetMetadata().GetIndex()
 	commit := s.hardState.GetCommit()
-	if s.confStateIndex < snapshotIndex || s.confStateIndex > max(snapshotIndex, commit) {
-		return nil, errors.Join(fmt.Errorf("membership checkpoint index %d outside durable WAL", s.confStateIndex), s.wal.Close())
-	}
 	if commit > snapshotIndex {
 		if len(s.entries) == 0 || s.entries[len(s.entries)-1].GetIndex() < commit {
 			return nil, errors.Join(fmt.Errorf("WAL suffix does not reach durable commit %d", commit), s.wal.Close())
 		}
 	}
 	membership := s.wal.RecoveredMembership()
-	if membership.GetMembershipIndex() > commit {
-		return nil, errors.Join(fmt.Errorf("WAL membership index %d exceeds durable commit %d", membership.GetMembershipIndex(), commit), s.wal.Close())
+	if membership.GetMembershipIndex() > max(snapshotIndex, commit) {
+		return nil, errors.Join(fmt.Errorf("WAL membership index %d exceeds durable coverage", membership.GetMembershipIndex()), s.wal.Close())
 	}
-	// At an equal index the snapshot or local force removal already covers
-	// the WAL entry, and can supersede its configuration.
-	if membership.GetMembershipIndex() > s.confStateIndex {
+	// A record at the same index as the snapshot may describe a later
+	// forced removal. ReadAll already dropped records covered by the snapshot.
+	if membership != nil && membership.GetMembershipIndex() >= snapshotIndex {
 		s.confState = membership.GetConfState()
 		s.confStateIndex = membership.GetMembershipIndex()
-	}
-	// A crash can publish the checkpoint before its marker. Complete the
-	// publication only after validating the selected WAL and coverage.
-	if checkpointMarker != "" {
-		if err := s.snapshotter.writeMembershipCheckpointMarker(checkpointMarker); err != nil {
-			return nil, errors.Join(err, s.wal.Close())
-		}
 	}
 	// etcd WAL replay starts immediately after the latest durable full
 	// snapshot. That snapshot is therefore the compacted-prefix boundary after
@@ -887,7 +852,7 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 	// Save to DefaultWAL
 	saveStart := time.Now()
 	if cs != nil {
-		err = s.wal.SaveWithMembership(&walmembershippb.CommittedMembership{
+		err = s.wal.SaveWithMembership(&walmembershippb.MembershipState{
 			HardState: newHardState, MembershipIndex: membershipIndex, ConfState: cs,
 		}, entries)
 	} else {
@@ -1023,7 +988,6 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	// Safe to clean up old snap files now — the WAL record guarantees that
 	// LoadNewestAvailable will match the new snap file on restart.
 	s.snapshotter.CleanupOlderThan(snap.GetMetadata().GetIndex())
-	s.snapshotter.cleanupMembershipCheckpoints(snap.GetMetadata().GetIndex())
 
 	s.logger.WithFields(map[string]any{"index": index}).Infof("Snapshot created")
 
@@ -1057,31 +1021,43 @@ func (s *DefaultWAL) VerifyAppliedConfState(cs *raftpb.ConfState, index uint64) 
 	return nil
 }
 
-// UpdateSnapshotConfState persists an emergency configuration without moving
-// the snapshot or its coverage.
-func (s *DefaultWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
+// PersistForcedConfState records a local removal without moving the snapshot
+// or the commit index.
+func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
 
-	s.mu.RLock()
-	previous := s.snapshot
-	indexAtForce := s.confStateIndex
-	s.mu.RUnlock()
-	if previous.GetMetadata() == nil {
-		return nil
+	if s.walClosed {
+		return errors.New("cannot persist membership in a closed WAL")
 	}
-
-	if err := s.snapshotter.saveMembershipCheckpoint(previous.GetMetadata(), cs, indexAtForce); err != nil {
+	if err := s.checkForcedMembershipDirectory(); err != nil {
 		return err
 	}
-	marker := snapFileName(previous.GetMetadata().GetTerm(), previous.GetMetadata().GetIndex())
-	if err := s.snapshotter.writeMembershipCheckpointMarker(marker); err != nil {
+	s.mu.RLock()
+	index := s.confStateIndex
+	s.mu.RUnlock()
+
+	if err := s.wal.SaveWithMembership(&walmembershippb.MembershipState{
+		MembershipIndex: index,
+		ConfState:       cs,
+	}, nil); err != nil {
+		return fmt.Errorf("saving local WAL membership: %w", err)
+	}
+	if err := s.checkForcedMembershipDirectory(); err != nil {
 		return err
 	}
 
 	s.mu.Lock()
 	s.confState = cs
 	s.mu.Unlock()
+
+	return nil
+}
+
+func (s *DefaultWAL) checkForcedMembershipDirectory() error {
+	if err := s.wal.CheckDirectory(); err != nil {
+		return fmt.Errorf("%w: checking WAL segment directory: %w", ErrWALDirectoryMissing, err)
+	}
 
 	return nil
 }

@@ -21,7 +21,7 @@ func TestForceRemoveNodeDurabilityFailureStopsRun(t *testing.T) {
 		setup := newTestApplierSetup(t)
 		// A sole voter can elect itself through the real Run loops. Removing its
 		// learner exercises the terminal lifecycle independently of quorum sizing.
-		require.NoError(t, setup.wal.UpdateSnapshotConfState(&raftpb.ConfState{
+		require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{
 			Voters:   []uint64{1},
 			Learners: []uint64{2},
 		}))
@@ -29,7 +29,7 @@ func TestForceRemoveNodeDurabilityFailureStopsRun(t *testing.T) {
 		w := &forceRemoveWAL{
 			WAL:          setup.wal,
 			walDir:       setup.walDir,
-			failureStage: forceRemoveBeforeCheckpointPersistence,
+			failureStage: forceRemoveBeforeWALPersistence,
 			updateErr:    injected,
 			started:      make(chan struct{}),
 		}

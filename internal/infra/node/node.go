@@ -4048,7 +4048,7 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 		// up but the raft state machine ignores. The opposite order
 		// would leave a configured voter with no dialable address.
 		// EN-1413.
-		err := node.wal.UpdateSnapshotConfState(cs)
+		err := node.wal.PersistForcedConfState(cs)
 		if err != nil {
 			// ApplyConfChange has already replaced etcd/raft's active tracker
 			// and removed the peer's Progress. The library has no rollback

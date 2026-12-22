@@ -44,7 +44,7 @@ func TestHistoricalRemovalFollowerReplay(t *testing.T) {
 				require.NoError(t, m.Register(2, "old:7777", "old:8888", oldIdentity, nil))
 
 				confState := &raftpb.ConfState{Voters: []uint64{1, 3}, Learners: []uint64{2}}
-				require.NoError(t, setup.wal.UpdateSnapshotConfState(confState))
+				require.NoError(t, setup.wal.PersistForcedConfState(confState))
 				rawNode, err := raft.NewRawNode(&raft.Config{
 					ID: 3, ElectionTick: 10, HeartbeatTick: 1, Storage: setup.wal,
 					MaxSizePerMsg: 1024 * 1024, MaxInflightMsgs: 256, Logger: NewLoggerAdapter(logging.Testing()),

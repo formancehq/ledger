@@ -18,7 +18,8 @@ changes motivate maintaining the WAL implementation locally.
    separate durable writes, a crash between those writes can leave recovery
    with a newer commit and an older configuration. Ledger publishes the
    `HardState`, `ConfState`, and membership coverage index in one typed WAL
-   record for ordinary membership changes.
+   record for ordinary membership changes. A forced removal uses the same
+   local record without HardState, leaving the Raft commit intact.
    [Ledger membership durability change](https://github.com/formancehq/ledger/pull/2800)
 
 ## Decision

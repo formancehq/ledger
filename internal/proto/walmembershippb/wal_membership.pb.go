@@ -22,77 +22,9 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Local to a single WAL generation and snapshot. Never sent to a peer.
-type MembershipCheckpoint struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	SnapshotIndex   *uint64                `protobuf:"varint,1,opt,name=snapshot_index,json=snapshotIndex,proto3,oneof" json:"snapshot_index,omitempty"`
-	SnapshotTerm    *uint64                `protobuf:"varint,2,opt,name=snapshot_term,json=snapshotTerm,proto3,oneof" json:"snapshot_term,omitempty"`
-	MembershipIndex *uint64                `protobuf:"varint,3,opt,name=membership_index,json=membershipIndex,proto3,oneof" json:"membership_index,omitempty"`
-	ConfState       *raftpb.ConfState      `protobuf:"bytes,4,opt,name=conf_state,json=confState,proto3" json:"conf_state,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *MembershipCheckpoint) Reset() {
-	*x = MembershipCheckpoint{}
-	mi := &file_wal_membership_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *MembershipCheckpoint) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*MembershipCheckpoint) ProtoMessage() {}
-
-func (x *MembershipCheckpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_wal_membership_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use MembershipCheckpoint.ProtoReflect.Descriptor instead.
-func (*MembershipCheckpoint) Descriptor() ([]byte, []int) {
-	return file_wal_membership_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *MembershipCheckpoint) GetSnapshotIndex() uint64 {
-	if x != nil && x.SnapshotIndex != nil {
-		return *x.SnapshotIndex
-	}
-	return 0
-}
-
-func (x *MembershipCheckpoint) GetSnapshotTerm() uint64 {
-	if x != nil && x.SnapshotTerm != nil {
-		return *x.SnapshotTerm
-	}
-	return 0
-}
-
-func (x *MembershipCheckpoint) GetMembershipIndex() uint64 {
-	if x != nil && x.MembershipIndex != nil {
-		return *x.MembershipIndex
-	}
-	return 0
-}
-
-func (x *MembershipCheckpoint) GetConfState() *raftpb.ConfState {
-	if x != nil {
-		return x.ConfState
-	}
-	return nil
-}
-
-// One WAL record publishes the commit and the configuration it makes durable.
-type CommittedMembership struct {
+// A local WAL record. A missing HardState denotes an out-of-band membership
+// change that leaves the Raft commit, term and vote intact.
+type MembershipState struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	HardState       *raftpb.HardState      `protobuf:"bytes,1,opt,name=hard_state,json=hardState,proto3" json:"hard_state,omitempty"`
 	MembershipIndex uint64                 `protobuf:"varint,2,opt,name=membership_index,json=membershipIndex,proto3" json:"membership_index,omitempty"`
@@ -101,21 +33,21 @@ type CommittedMembership struct {
 	sizeCache       protoimpl.SizeCache
 }
 
-func (x *CommittedMembership) Reset() {
-	*x = CommittedMembership{}
-	mi := &file_wal_membership_proto_msgTypes[1]
+func (x *MembershipState) Reset() {
+	*x = MembershipState{}
+	mi := &file_wal_membership_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *CommittedMembership) String() string {
+func (x *MembershipState) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*CommittedMembership) ProtoMessage() {}
+func (*MembershipState) ProtoMessage() {}
 
-func (x *CommittedMembership) ProtoReflect() protoreflect.Message {
-	mi := &file_wal_membership_proto_msgTypes[1]
+func (x *MembershipState) ProtoReflect() protoreflect.Message {
+	mi := &file_wal_membership_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -126,26 +58,26 @@ func (x *CommittedMembership) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CommittedMembership.ProtoReflect.Descriptor instead.
-func (*CommittedMembership) Descriptor() ([]byte, []int) {
-	return file_wal_membership_proto_rawDescGZIP(), []int{1}
+// Deprecated: Use MembershipState.ProtoReflect.Descriptor instead.
+func (*MembershipState) Descriptor() ([]byte, []int) {
+	return file_wal_membership_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *CommittedMembership) GetHardState() *raftpb.HardState {
+func (x *MembershipState) GetHardState() *raftpb.HardState {
 	if x != nil {
 		return x.HardState
 	}
 	return nil
 }
 
-func (x *CommittedMembership) GetMembershipIndex() uint64 {
+func (x *MembershipState) GetMembershipIndex() uint64 {
 	if x != nil {
 		return x.MembershipIndex
 	}
 	return 0
 }
 
-func (x *CommittedMembership) GetConfState() *raftpb.ConfState {
+func (x *MembershipState) GetConfState() *raftpb.ConfState {
 	if x != nil {
 		return x.ConfState
 	}
@@ -156,17 +88,8 @@ var File_wal_membership_proto protoreflect.FileDescriptor
 
 const file_wal_membership_proto_rawDesc = "" +
 	"\n" +
-	"\x14wal_membership.proto\x12\x0ewal_membership\x1a\x11raftpb/raft.proto\"\x88\x02\n" +
-	"\x14MembershipCheckpoint\x12*\n" +
-	"\x0esnapshot_index\x18\x01 \x01(\x04H\x00R\rsnapshotIndex\x88\x01\x01\x12(\n" +
-	"\rsnapshot_term\x18\x02 \x01(\x04H\x01R\fsnapshotTerm\x88\x01\x01\x12.\n" +
-	"\x10membership_index\x18\x03 \x01(\x04H\x02R\x0fmembershipIndex\x88\x01\x01\x120\n" +
-	"\n" +
-	"conf_state\x18\x04 \x01(\v2\x11.raftpb.ConfStateR\tconfStateB\x11\n" +
-	"\x0f_snapshot_indexB\x10\n" +
-	"\x0e_snapshot_termB\x13\n" +
-	"\x11_membership_index\"\xa4\x01\n" +
-	"\x13CommittedMembership\x120\n" +
+	"\x14wal_membership.proto\x12\x0ewal_membership\x1a\x11raftpb/raft.proto\"\xa0\x01\n" +
+	"\x0fMembershipState\x120\n" +
 	"\n" +
 	"hard_state\x18\x01 \x01(\v2\x11.raftpb.HardStateR\thardState\x12)\n" +
 	"\x10membership_index\x18\x02 \x01(\x04R\x0fmembershipIndex\x120\n" +
@@ -185,22 +108,20 @@ func file_wal_membership_proto_rawDescGZIP() []byte {
 	return file_wal_membership_proto_rawDescData
 }
 
-var file_wal_membership_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_wal_membership_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_wal_membership_proto_goTypes = []any{
-	(*MembershipCheckpoint)(nil), // 0: wal_membership.MembershipCheckpoint
-	(*CommittedMembership)(nil),  // 1: wal_membership.CommittedMembership
-	(*raftpb.ConfState)(nil),     // 2: raftpb.ConfState
-	(*raftpb.HardState)(nil),     // 3: raftpb.HardState
+	(*MembershipState)(nil),  // 0: wal_membership.MembershipState
+	(*raftpb.HardState)(nil), // 1: raftpb.HardState
+	(*raftpb.ConfState)(nil), // 2: raftpb.ConfState
 }
 var file_wal_membership_proto_depIdxs = []int32{
-	2, // 0: wal_membership.MembershipCheckpoint.conf_state:type_name -> raftpb.ConfState
-	3, // 1: wal_membership.CommittedMembership.hard_state:type_name -> raftpb.HardState
-	2, // 2: wal_membership.CommittedMembership.conf_state:type_name -> raftpb.ConfState
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	1, // 0: wal_membership.MembershipState.hard_state:type_name -> raftpb.HardState
+	2, // 1: wal_membership.MembershipState.conf_state:type_name -> raftpb.ConfState
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_wal_membership_proto_init() }
@@ -208,14 +129,13 @@ func file_wal_membership_proto_init() {
 	if File_wal_membership_proto != nil {
 		return
 	}
-	file_wal_membership_proto_msgTypes[0].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wal_membership_proto_rawDesc), len(file_wal_membership_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   1,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

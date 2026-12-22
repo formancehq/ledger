@@ -183,7 +183,7 @@ func TestNewNodeReplaysHistoricalRemovalCycles(t *testing.T) {
 	require.NoError(t, fixture.membership.Register(2, "peer:7777", "peer:8888", oldIdentity, nil))
 	// Retain the pre-crash ConfState: all committed changes exist only in the
 	// WAL, so NewNode must recover their durable membership effects by replay.
-	require.NoError(t, setup.wal.UpdateSnapshotConfState(&raftpb.ConfState{Voters: []uint64{1}, Learners: []uint64{2}}))
+	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}, Learners: []uint64{2}}))
 	entries := []*raftpb.Entry{
 		historicalRemovalLifecycleEntry(t, 1, raftpb.ConfChangeRemoveNode, oldIdentity),
 		historicalRemovalLifecycleEntry(t, 2, raftpb.ConfChangeAddLearnerNode, newIdentity),

@@ -131,8 +131,8 @@ func (f *pebbleWALFaultFile) SyncTo(length int64) (bool, error) {
 
 const (
 	forceRemoveNoFailure forceRemoveFailureStage = iota
-	forceRemoveBeforeCheckpointPersistence
-	forceRemoveAfterCheckpointPersistence
+	forceRemoveBeforeWALPersistence
+	forceRemoveAfterWALPersistence
 )
 
 type forceRemoveWAL struct {
@@ -165,7 +165,7 @@ func (transport *admissionLockProbeTransport) RemovePeer(context.Context, uint64
 	transport.observed <- held
 }
 
-func (w *forceRemoveWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
+func (w *forceRemoveWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
 	w.mu.Lock()
 	w.updates++
 	w.mu.Unlock()
@@ -177,7 +177,7 @@ func (w *forceRemoveWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
 
 	switch w.failureStage {
 	case forceRemoveNoFailure:
-		if err := w.WAL.UpdateSnapshotConfState(cs); err != nil {
+		if err := w.WAL.PersistForcedConfState(cs); err != nil {
 			return err
 		}
 		if w.afterUpdate != nil {
@@ -185,41 +185,29 @@ func (w *forceRemoveWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
 		}
 
 		return nil
-	case forceRemoveBeforeCheckpointPersistence:
-		// Block the temporary file without modifying the previous checkpoint.
-		snapshot, err := w.Snapshot()
-		if err != nil {
-			return fmt.Errorf("reading snapshot for failure injection: %w", err)
+	case forceRemoveBeforeWALPersistence:
+		// Move the real WAL out of the configured path before the write.
+		dir := filepath.Join(w.walDir, "etcd")
+		moved := dir + ".moved"
+		if err := os.Rename(dir, moved); err != nil {
+			return fmt.Errorf("moving the WAL for failure injection: %w", err)
 		}
-		tmpPath := filepath.Join(w.walDir, "etcd", "membership", fmt.Sprintf("%016x-%016x.snap.tmp",
-			snapshot.GetMetadata().GetTerm(), snapshot.GetMetadata().GetIndex()))
-		if err := os.Mkdir(tmpPath, 0700); err != nil {
-			return fmt.Errorf("blocking snapshot file creation: %w", err)
+		err := w.WAL.PersistForcedConfState(cs)
+		if restoreErr := os.Rename(moved, dir); restoreErr != nil {
+			return fmt.Errorf("restoring the WAL after failure injection: %w", restoreErr)
 		}
-		err = w.WAL.UpdateSnapshotConfState(cs)
-		if cleanupErr := os.Remove(tmpPath); cleanupErr != nil {
-			return fmt.Errorf("removing snapshot failure injection: %w", cleanupErr)
-		}
-		if err == nil {
-			return errors.New("invariant: snapshot write accepted a directory")
+		if !errors.Is(err, wal.ErrWALDirectoryMissing) {
+			return fmt.Errorf("invariant: write to moved WAL returned %w", err)
 		}
 
-		return fmt.Errorf("%w before checkpoint persistence: %w", w.updateErr, err)
-	case forceRemoveAfterCheckpointPersistence:
-		// The checkpoint becomes durable before its marker is published.
-		tmpPath := filepath.Join(w.walDir, "etcd", "MEMBERSHIP_CHECKPOINT.tmp")
-		if err := os.Mkdir(tmpPath, 0700); err != nil {
-			return fmt.Errorf("blocking membership marker: %w", err)
-		}
-		err := w.WAL.UpdateSnapshotConfState(cs)
-		if cleanupErr := os.Remove(tmpPath); cleanupErr != nil {
-			return fmt.Errorf("removing membership marker failure injection: %w", cleanupErr)
-		}
-		if err == nil {
-			return errors.New("invariant: membership marker write accepted a directory")
+		return fmt.Errorf("%w before WAL persistence: %w", w.updateErr, err)
+	case forceRemoveAfterWALPersistence:
+		if err := w.WAL.PersistForcedConfState(cs); err != nil {
+			return err
 		}
 
-		return fmt.Errorf("%w after checkpoint persistence: %w", w.updateErr, err)
+		// Model an error reported after the sync has made the record durable.
+		return w.updateErr
 	default:
 		return errors.New("invariant: unknown force-remove failure stage")
 	}
@@ -271,7 +259,7 @@ func newForceRemoveHarness(
 
 	setup := newTestApplierSetup(t)
 	initial := &raftpb.ConfState{Voters: voters}
-	require.NoError(t, setup.wal.UpdateSnapshotConfState(initial))
+	require.NoError(t, setup.wal.PersistForcedConfState(initial))
 
 	rawNode, err := raft.NewRawNode(&raft.Config{
 		ID:              1,
@@ -451,7 +439,7 @@ func (h *forceRemoveHarness) waitForUpdate(t *testing.T) {
 	select {
 	case <-h.injectedWAL.started:
 	case <-time.After(time.Second):
-		t.Fatal("ForceRemoveNode did not reach UpdateSnapshotConfState")
+		t.Fatal("ForceRemoveNode did not reach PersistForcedConfState")
 	}
 }
 
@@ -721,18 +709,18 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 		})
 	})
 
-	t.Run("failure before checkpoint persistence fail-stops and restarts old membership", func(t *testing.T) {
+	t.Run("failure before WAL persistence fail-stops and restarts old membership", func(t *testing.T) {
 		t.Parallel()
 
 		synctest.Test(t, func(t *testing.T) {
-			injected := errors.New("injected before snapshot persistence")
+			injected := errors.New("injected before WAL persistence")
 			h := newForceRemoveHarness(
-				t, []uint64{1, 2, 3}, forceRemoveBeforeCheckpointPersistence, injected, false,
+				t, []uint64{1, 2, 3}, forceRemoveBeforeWALPersistence, injected, false,
 			)
 
 			err := h.n.ForceRemoveNode(context.Background(), 3)
 			require.ErrorIs(t, err, injected)
-			require.ErrorContains(t, err, "creating temp membership checkpoint")
+			require.ErrorContains(t, err, "WAL directory")
 			require.Equal(t, 1, h.injectedWAL.updateCount())
 			require.NotContains(t, h.rawNode.Status().Progress, uint64(3))
 			require.Equal(t, []uint64{1, 2}, h.n.confState.Load().GetVoters())
@@ -756,13 +744,13 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 		})
 	})
 
-	t.Run("failure after checkpoint persistence fail-stops and restarts new membership", func(t *testing.T) {
+	t.Run("failure after WAL persistence fail-stops and restarts new membership", func(t *testing.T) {
 		t.Parallel()
 
 		synctest.Test(t, func(t *testing.T) {
-			injected := errors.New("injected membership marker failure")
+			injected := errors.New("injected after WAL persistence")
 			h := newForceRemoveHarness(
-				t, []uint64{1, 2, 3}, forceRemoveAfterCheckpointPersistence, injected, false,
+				t, []uint64{1, 2, 3}, forceRemoveAfterWALPersistence, injected, false,
 			)
 
 			err := h.n.ForceRemoveNode(context.Background(), 3)
@@ -778,7 +766,7 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 
 			_, restartedVoters := h.restartedState(t)
 			require.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, restartedVoters,
-				"the atomically replaced local checkpoint is the restart authority for its existing term/index")
+				"the synced local WAL record is the restart authority at the existing index")
 		})
 	})
 
@@ -786,9 +774,9 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 		t.Parallel()
 
 		synctest.Test(t, func(t *testing.T) {
-			injected := errors.New("blocked snapshot persistence failure")
+			injected := errors.New("blocked WAL persistence failure")
 			h := newForceRemoveHarness(
-				t, []uint64{1, 2, 3}, forceRemoveBeforeCheckpointPersistence, injected, true,
+				t, []uint64{1, 2, 3}, forceRemoveBeforeWALPersistence, injected, true,
 			)
 
 			forceCtx, cancelForce := context.WithCancel(context.Background())
@@ -852,16 +840,19 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		stage           forceRemoveFailureStage
+		memoryVoters    []uint64
 		restartedVoters map[uint64]struct{}
 	}{
 		{
-			name:            "before checkpoint persistence",
-			stage:           forceRemoveBeforeCheckpointPersistence,
+			name:            "before WAL persistence",
+			stage:           forceRemoveBeforeWALPersistence,
+			memoryVoters:    []uint64{1, 2, 3, 4},
 			restartedVoters: map[uint64]struct{}{1: {}, 2: {}, 3: {}, 4: {}},
 		},
 		{
-			name:            "after checkpoint persistence",
-			stage:           forceRemoveAfterCheckpointPersistence,
+			name:            "after WAL persistence",
+			stage:           forceRemoveAfterWALPersistence,
+			memoryVoters:    []uint64{1, 2, 3},
 			restartedVoters: map[uint64]struct{}{1: {}, 2: {}, 3: {}},
 		},
 	} {
@@ -892,7 +883,7 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 				durableHardState, memoryVoters := walState(t, h.durableWAL)
 				require.Equal(t, baselineHardState.GetCommit(), durableHardState.GetCommit(),
 					"the live-only commit must not reach durable HardState")
-				require.Equal(t, []uint64{1, 2, 3, 4}, memoryVoters,
+				require.Equal(t, tc.memoryVoters, memoryVoters,
 					"the WAL only publishes its in-memory configuration after successful persistence")
 
 				restartedHardState, restartedVoters := h.restartedState(t)

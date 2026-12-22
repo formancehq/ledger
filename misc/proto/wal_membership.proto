@@ -6,16 +6,9 @@ import "raftpb/raft.proto";
 
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/walmembershippb";
 
-// Local to a single WAL generation and snapshot. Never sent to a peer.
-message MembershipCheckpoint {
-  optional uint64 snapshot_index = 1;
-  optional uint64 snapshot_term = 2;
-  optional uint64 membership_index = 3;
-  raftpb.ConfState conf_state = 4;
-}
-
-// One WAL record publishes the commit and the configuration it makes durable.
-message CommittedMembership {
+// A local WAL record. A missing HardState denotes an out-of-band membership
+// change that leaves the Raft commit, term and vote intact.
+message MembershipState {
   raftpb.HardState hard_state = 1;
   uint64 membership_index = 2;
   raftpb.ConfState conf_state = 3;

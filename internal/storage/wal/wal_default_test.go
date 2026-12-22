@@ -1218,7 +1218,7 @@ func TestCreateSnapshot_DoesNotPublishBeforeWALRecord(t *testing.T) {
 	require.Equal(t, uint64(2), snap.GetMetadata().GetIndex())
 }
 
-func TestUpdateSnapshotConfStateSerializesSnapshotPersistence(t *testing.T) {
+func TestPersistForcedConfStateSerializesSnapshotPersistence(t *testing.T) {
 	t.Parallel()
 
 	w := newTestWAL(t)
@@ -1241,7 +1241,7 @@ func TestUpdateSnapshotConfStateSerializesSnapshotPersistence(t *testing.T) {
 		go func() {
 			ready.Done()
 			<-start
-			errs <- w.UpdateSnapshotConfState(&raftpb.ConfState{
+			errs <- w.PersistForcedConfState(&raftpb.ConfState{
 				Voters:   []uint64{1},
 				Learners: []uint64{uint64(i + 2)},
 			})

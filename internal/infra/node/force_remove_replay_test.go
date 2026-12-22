@@ -39,7 +39,7 @@ func TestNewNodeDropsReplayedRefreshOfForceRemovedNode(t *testing.T) {
 			// its row deleted, and a tombstone for the identity it had.
 			require.NoError(t, fixture.membership.Register(2, "peer:7777", "peer:8888", removedIdentity, nil))
 			require.NoError(t, fixture.membership.UnregisterAndBlacklist(2, removedIdentity, 1))
-			require.NoError(t, setup.wal.UpdateSnapshotConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+			require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
 			require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(1))},
 				[]*raftpb.Entry{historicalRemovalLifecycleEntry(t, 1, tc.kind, newIdentity)}))
 

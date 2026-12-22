@@ -78,7 +78,6 @@ func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 				require.Equal(t, uint64(4), loaded.GetMetadata().GetIndex())
 				require.Equal(t, []uint64{1, 2, 3}, cs.GetVoters())
 				require.Equal(t, uint64(4), covered)
-				require.NoFileExists(t, filepath.Join(dir, etcdWalDir, membershipCheckpointMarker))
 			}
 			_, err = os.Stat(filepath.Join(dir, replacementWALDir))
 			require.ErrorIs(t, err, os.ErrNotExist)
@@ -120,7 +119,7 @@ func TestWALReplacementCrashChild(t *testing.T) {
 		ent(3, 2, nil), ent(4, 2, nil), ent(5, 6, nil),
 	}))
 	require.NoError(t, w.VerifyAppliedConfState(&raftpb.ConfState{Voters: []uint64{1, 2, 4}}, 2))
-	require.NoError(t, w.UpdateSnapshotConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}))
 	snap := &raftpb.Snapshot{Metadata: snapshotMeta(4, 2, cs), Data: []byte("received")}
 	require.NoError(t, w.snapshotter.Save(snap))
 	if stage != "snapshot file only" {

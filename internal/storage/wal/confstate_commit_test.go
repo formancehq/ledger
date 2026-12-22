@@ -68,10 +68,10 @@ func membershipRecordOffsets(t *testing.T, path string) (int64, int64) {
 		start := decoder.LastOffset()
 		var record walpb.Record
 		require.NoError(t, decoder.Decode(&record))
-		if record.GetType() != etcdwal.CommittedMembershipType {
+		if record.GetType() != etcdwal.MembershipType {
 			continue
 		}
-		var membership walmembershippb.CommittedMembership
+		var membership walmembershippb.MembershipState
 		require.NoError(t, proto.Unmarshal(record.GetData(), &membership))
 		require.EqualValues(t, 1, membership.GetHardState().GetCommit())
 		require.EqualValues(t, 1, membership.GetMembershipIndex())
@@ -124,14 +124,14 @@ func TestMembershipReconstructionSurvivesSegmentRotationAndLaterCommit(t *testin
 	require.Equal(t, []uint64{1}, cs.GetVoters())
 }
 
-func TestMembershipReconstructionStartsFromForceCheckpoint(t *testing.T) {
+func TestCommittedMembershipIncludesEarlierForcedRemoval(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	w := newTestWALAt(t, dir)
 	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1}}, nil))
 	add := membershipLogEntry(t, 1, raftpb.ConfChangeAddNode, 2)
 	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{add}))
-	require.NoError(t, w.UpdateSnapshotConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
 	learner := membershipLogEntry(t, 2, raftpb.ConfChangeAddLearnerNode, 3)
 	require.NoError(t, w.Append(hs(1, 1, 2), []*raftpb.Entry{learner}))
 	require.NoError(t, w.Close())
@@ -145,14 +145,14 @@ func TestMembershipReconstructionStartsFromForceCheckpoint(t *testing.T) {
 	require.Equal(t, []uint64{3}, cs.GetLearners())
 }
 
-func TestForceCheckpointSupersedesWALMembershipAtSameIndex(t *testing.T) {
+func TestForcedMembershipSupersedesOrdinaryCommitAtSameIndex(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	w := newTestWALAt(t, dir)
 	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1}}, nil))
 	add := membershipLogEntry(t, 1, raftpb.ConfChangeAddNode, 2)
 	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{add}))
-	require.NoError(t, w.UpdateSnapshotConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
 	require.NoError(t, w.Close())
 
 	reopened := newTestWALAt(t, dir)
@@ -161,6 +161,93 @@ func TestForceCheckpointSupersedesWALMembershipAtSameIndex(t *testing.T) {
 	require.EqualValues(t, 1, state.GetCommit())
 	require.EqualValues(t, 1, reopened.MembershipIndex())
 	require.Equal(t, []uint64{1}, cs.GetVoters())
+}
+
+func TestTornForcedMembershipLeavesCommitAndConfigurationIntact(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	w := newTestWALAt(t, dir)
+	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
+	require.NoError(t, w.Append(hs(3, 1, 1), []*raftpb.Entry{ent(1, 3, nil), ent(2, 3, nil)}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+	require.NoError(t, w.Close())
+
+	path := filepath.Join(w.etcdWalDir, "0000000000000000-0000000000000000.wal")
+	start, end := localMembershipRecordOffsets(t, path)
+	require.NoError(t, os.Truncate(path, start+(end-start)/2))
+
+	reopened := newTestWALAt(t, dir)
+	state, cs, err := reopened.InitialState()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(hs(3, 1, 1), state))
+	require.Equal(t, []uint64{1, 2}, cs.GetVoters())
+	require.Zero(t, reopened.MembershipIndex())
+}
+
+func TestForcedMembershipIsCarriedAcrossRotationAndCoveredBeforePurge(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	w := newTestWALAt(t, dir)
+	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
+	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{ent(1, 1, nil)}))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+	payload := make([]byte, etcdwal.SegmentSizeBytes)
+	for index := uint64(2); index <= 4; index++ {
+		require.NoError(t, w.Append(hs(1, 1, index), []*raftpb.Entry{ent(index, 1, payload)}))
+	}
+	lastSegment := filepath.Join(w.etcdWalDir, "0000000000000003-0000000000000005.wal")
+	localMembershipRecordOffsets(t, lastSegment)
+	require.NoError(t, w.Close())
+
+	reopened := newTestWALAt(t, dir, withPurgeInterval(100*time.Millisecond))
+	state, cs, err := reopened.InitialState()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(hs(1, 1, 4), state))
+	require.Equal(t, []uint64{1}, cs.GetVoters())
+	require.Zero(t, reopened.MembershipIndex())
+	require.NoError(t, reopened.CreateSnapshot(4, nil, nil))
+	require.NoError(t, reopened.Compact(4))
+	firstSegment := filepath.Join(w.etcdWalDir, "0000000000000000-0000000000000000.wal")
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(firstSegment)
+
+		return os.IsNotExist(err)
+	}, 10*time.Second, 100*time.Millisecond)
+	require.NoError(t, reopened.Close())
+
+	afterPurge := newTestWALAt(t, dir)
+	state, cs, err = afterPurge.InitialState()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(hs(1, 1, 4), state))
+	require.Equal(t, []uint64{1}, cs.GetVoters())
+	require.EqualValues(t, 4, afterPurge.MembershipIndex())
+	require.Nil(t, afterPurge.wal.RecoveredMembership(), "snapshot now contains the forced removal")
+}
+
+func localMembershipRecordOffsets(t *testing.T, path string) (int64, int64) {
+	t.Helper()
+	file, err := os.Open(path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, file.Close()) }()
+	decoder := etcdwal.NewDecoder(fileutil.NewFileReader(file))
+	for {
+		start := decoder.LastOffset()
+		var record walpb.Record
+		require.NoError(t, decoder.Decode(&record))
+		if record.GetType() == etcdwal.CrcType {
+			decoder.UpdateCRC(record.GetCrc())
+		}
+		if record.GetType() != etcdwal.MembershipType {
+			continue
+		}
+		var membership walmembershippb.MembershipState
+		require.NoError(t, proto.Unmarshal(record.GetData(), &membership))
+		require.Nil(t, membership.GetHardState())
+		require.Zero(t, membership.GetMembershipIndex())
+		require.Equal(t, []uint64{1}, membership.GetConfState().GetVoters())
+
+		return start, decoder.LastOffset()
+	}
 }
 
 func TestMembershipReconstructionAfterCompactedSegmentsArePurged(t *testing.T) {

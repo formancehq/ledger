@@ -619,10 +619,9 @@ The force path applies the local etcd/raft configuration before it can persist
 the resulting ConfState. That live tracker transition has no safe rollback. If
 ConfState persistence fails, the node fail-stops and rejects further commands
 and proposals. Work queued while persistence is in flight is failed during
-terminal publication. Restart selects the old configuration if the checkpoint
-file never reached disk. If the file reached disk before the marker, startup
-validates the checkpoint against the selected WAL and completes publication.
-The node must never continue serving with the reduced, unpersisted quorum.
+terminal publication. Restart uses the reduced configuration if its complete
+WAL record reached disk. An incomplete record leaves the previous configuration
+in effect. The node must never continue serving with an unpersisted quorum.
 
 For normal consensus operations, the guarantee applies to committed state,
 which is the boundary visible to a successful write response. A request that
@@ -682,26 +681,24 @@ that coverage index. Snapshot creation and sending wait for an index that
 covers the configuration. Creation also requires a durable commit at that index,
 except on initial restore into empty storage.
 
-A force removal applies the local transition in memory, then persists the
-reduced configuration and its existing coverage in a local
-`MembershipCheckpoint` before the node resumes processing.
-A generation marker beside the WAL segments identifies the snapshot that
-requires this checkpoint. If the required file is missing, startup fails.
-A newer coherent snapshot supersedes the older checkpoint. A received snapshot
-seeds a replacement WAL with the snapshot record and the Ready suffix.
-If that suffix commits membership changes, the replacement publishes the
-combined membership record.
+A force removal applies the local transition in memory, then synchronizes the
+reduced configuration and its existing coverage in a WAL membership record
+before the node resumes processing. This record carries no HardState and
+does not create a Raft log entry. WAL rotation copies the current membership
+record into the new segment header before publication. A durable local snapshot
+that covers the configuration supersedes the earlier record. A received
+snapshot opens a replacement WAL generation and drops the old local record.
+The replacement publishes a combined membership record if its Ready suffix
+commits membership changes.
 
-Startup chooses the configuration with the greatest coverage index among the
-snapshot, its local force-removal checkpoint, and the latest committed WAL
-membership record. At equal coverage, the force-removal checkpoint takes
-precedence over the snapshot and WAL record, and the snapshot takes precedence
-over the WAL record. An incomplete combined record leaves both the previous
-durable commit and its configuration in effect. Startup fails if the retained
-WAL does not reach that commit. Ledger initializes the serving RawNode directly
-with the selected configuration and uses the independent FSM cursor for its
-applied position. The local WAL record format changes for RC.7's fresh-volume
-cutover. The Raft wire protocol is unchanged.
+Startup loads the selected snapshot and the latest WAL membership record
+that it does not cover. A local removal after the snapshot can supersede its
+configuration at the same index. An incomplete combined record leaves both
+the previous durable commit and its configuration in effect. Startup fails
+if the retained WAL does not reach that commit. Ledger initializes the serving
+RawNode with the recovered configuration and uses the independent FSM cursor
+for its applied position. The local WAL record format changes for RC.7's
+fresh-volume cutover. The Raft wire protocol is unchanged.
 
 Peer reconciliation and FSM replay run with the recovered configuration.
 Entries already covered by Pebble need no FSM work. A node that needs a donor

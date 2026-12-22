@@ -128,7 +128,7 @@ it; check that neither path reports a node removed while its learner addition
 is pending, and that the operator relies on that result only for servers that
 verify it.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
-then the Ledger membership checkpoint, generation marker publication, and synchronized
+then the synchronized local WAL membership record and the synchronized
 Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or
 sync must stop the process; restart repairs the named identity if
 durable ConfState excludes it, or clears an aborted intent if it includes it. A snapshot ConfState that
@@ -182,12 +182,13 @@ installed snapshot with a committed membership suffix, and failure when the
 retained suffix ends before the durable commit.
 
 Recover the membership cursor when the standard snapshot file is absent.
-Verify that a local force-removal checkpoint supersedes a WAL membership
-record at the same index and that a newer committed record includes the
-forced removal. Prove
-a failed force checkpoint write keeps the previous configuration and verify
-that the checkpoint follows its WAL generation. A snapshot ahead of the durable
-commit must not clean up the previous checkpoint. A snapshot sent to peers must
+Verify that a local WAL removal supersedes earlier membership at the same
+index and that a newer committed record includes the forced removal. Tear
+the local WAL record and verify that the previous voter set and HardState
+survive. Check that rotation carries the local record, that a covering snapshot
+survives purging the original segment, and that generation replacement discards
+the retired WAL's local record. A proposed snapshot ahead of durable commit
+must preserve the local removal. A snapshot sent to peers must
 cover its ConfState at its own index. For a node that needs checkpoint
 synchronization, prove its serving RawNode redelivers the retained FSM suffix
 without applying the same configuration twice, and that retained committed
@@ -279,8 +280,8 @@ documented preconditions and the exact sequence:
 
 1. synced identity-specific recovery intent in Pebble;
 2. leader-local live `ApplyConfChange`;
-3. durable Ledger membership checkpoint and generation marker publication for the
-   reduced `ConfState`;
+3. synchronized local WAL membership record for the reduced `ConfState`,
+   with no HardState or new Raft index;
 4. atomic peer deletion, tombstone write, and intent deletion in one
    synchronized Pebble batch;
 5. follower convergence through a later Raft snapshot.

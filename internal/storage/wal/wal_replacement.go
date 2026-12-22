@@ -118,7 +118,7 @@ func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.
 		return cleanup(fmt.Errorf("saving replacement WAL snapshot: %w", err))
 	}
 	if cs != nil {
-		err = w.SaveWithMembership(&walmembershippb.CommittedMembership{
+		err = w.SaveWithMembership(&walmembershippb.MembershipState{
 			HardState: state, MembershipIndex: membershipIndex, ConfState: cs,
 		}, suffix)
 	} else {
