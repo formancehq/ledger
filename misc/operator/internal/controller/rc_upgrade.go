@@ -69,6 +69,12 @@ func predatesRC7Storage(v rcVersion) bool {
 		v.version.Patch() == 0 && v.ordinal < 7
 }
 
+func pinnedVersionTag(value string) bool {
+	version, err := semver.StrictNewVersion(strings.TrimPrefix(value, "v"))
+
+	return err == nil && "v"+version.String() == value
+}
+
 func ledgerImageTag(sts *appsv1.StatefulSet) (string, error) {
 	return ledgerContainerTag(sts.Spec.Template.Spec.Containers)
 }
@@ -99,10 +105,14 @@ func ledgerContainerTag(containers []corev1.Container) (string, error) {
 // remain when Pods have already gone. Verify the source for RC targets and
 // for any image that could need the newer storage schema.
 func (r *ClusterReconciler) validateRCUpgradeWithoutStatefulSet(ctx context.Context, ledger *ledgerv1alpha1.Cluster) error {
+	return validateRCUpgradeWithoutStatefulSet(ctx, r.Client, r.storageAPIReader(), ledger)
+}
+
+func validateRCUpgradeWithoutStatefulSet(ctx context.Context, c client.Client, storageReader client.Reader, ledger *ledgerv1alpha1.Cluster) error {
 	target := ledger.Spec.Image.Tag
 	name := resourceName(ledger.Name)
 	pods := &corev1.PodList{}
-	if err := r.List(ctx, pods, client.InNamespace(ledger.Namespace)); err != nil {
+	if err := c.List(ctx, pods, client.InNamespace(ledger.Namespace)); err != nil {
 		return fmt.Errorf("listing Pods for RC upgrade validation: %w", err)
 	}
 	matchingPod := false
@@ -131,10 +141,10 @@ func (r *ClusterReconciler) validateRCUpgradeWithoutStatefulSet(ctx context.Cont
 		return errors.New("cannot establish fresh hostPath storage for RC.7 without a StatefulSet or matching Pod; use a fresh PVC-backed Cluster")
 	}
 
-	// PVCs are read uncached: the operator has no watch RBAC on them, so a
-	// cached List starts an informer that never syncs.
+	// Read PVCs directly from the API server so this storage safety check uses
+	// current state rather than the controller cache.
 	claims := &corev1.PersistentVolumeClaimList{}
-	if err := r.storageAPIReader().List(ctx, claims, client.InNamespace(ledger.Namespace)); err != nil {
+	if err := storageReader.List(ctx, claims, client.InNamespace(ledger.Namespace)); err != nil {
 		return fmt.Errorf("listing PVCs for RC upgrade validation: %w", err)
 	}
 	for _, claim := range claims.Items {

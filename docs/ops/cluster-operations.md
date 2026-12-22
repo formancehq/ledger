@@ -585,8 +585,10 @@ A consensus-based membership change waiting for quorum leaves emergency
 admission available. If force removal restores quorum, the original
 membership request can finish when its entry commits and applies. A cluster
 policy activation waiting for its membership barrier is cancelled before
-submitting its activation entry. Once the activation submits, the force path
-waits for its result.
+submitting its activation entry. Once the activation submits, force removal
+can pass it while retaining its fence for ordinary membership changes and WAL
+maintenance. If the policy applies during force removal, its fence remains
+held until removal finishes.
 
 The force path refuses with `FailedPrecondition` while an unapplied membership
 change in the leader's log would add or promote the target, for example a

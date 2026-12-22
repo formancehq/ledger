@@ -22,6 +22,8 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
@@ -748,4 +750,18 @@ func TestForceRemoveNodeSerializesPeerRemovalWithAdmission(t *testing.T) {
 		require.True(t, <-peerTransport.observed)
 		require.NotContains(t, h.membership.PeerAddresses(), uint64(3))
 	})
+}
+
+func TestForceRemoveNodeRestoresQuorumDuringPendingPolicyApply(t *testing.T) {
+	h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false)
+	policyRelease, err := h.n.confChangeMu.AcquireClusterPolicy(t.Context())
+	require.NoError(t, err)
+	future := futures.New[state.ApplyResult]()
+	policyRelease(future)
+	defer future.Resolve(state.ApplyResult{}, nil)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	require.NoError(t, h.n.ForceRemoveNode(ctx, 3))
+	require.NotContains(t, h.membership.PeerAddresses(), uint64(3))
 }

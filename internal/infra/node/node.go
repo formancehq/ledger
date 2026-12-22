@@ -3563,9 +3563,11 @@ func (node *Node) verifyRemovalTombstone(nodeID uint64, instanceID []byte) error
 // nil without any mutation once the same scan finds no unapplied entry that
 // would add it.
 func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
-	if err := node.confChangeMu.LockPreempting(ctx); err != nil {
+	release, err := node.confChangeMu.AcquireForceRemoval(ctx)
+	if err != nil {
 		return err
 	}
+	defer release()
 	var scan forceRemoveScan
 	var removed bool
 	err := scanLogTail(ctx, func() error {
@@ -3574,7 +3576,6 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 
 		return err
 	})
-	node.confChangeMu.Unlock()
 	if removed {
 		node.observer.Emit(ForcedRemovalPersistedEvent{})
 	}

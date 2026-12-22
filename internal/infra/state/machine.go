@@ -1620,7 +1620,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		if planLimit != nil {
 			err = domain.ExecutionPlanLimitVerdict(planLimit)
 		} else {
-			ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
+			ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer, buffer.mirrorPromotionProgress)
 		}
 	}
 

@@ -38,10 +38,22 @@ func TestMirrorSync_AtomicWithIngestAfterPromotion(t *testing.T) {
 			require.NoError(t, result.Results[0].Error)
 
 			if promoted {
+				caughtUp := makeProposal(3, &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+					Ledger: "mirror", Payload: &raftcmdpb.LedgerScopedOrder_MirrorIngest{MirrorIngest: &raftcmdpb.MirrorIngestOrder{
+						Entry: &raftcmdpb.MirrorLogEntry{V2LogId: 1, Data: &raftcmdpb.MirrorLogEntry_FillGap{FillGap: &raftcmdpb.MirrorFillGap{}}},
+					}},
+				}}})
+				caughtUp.ExecutionPlan.Attributes = []*raftcmdpb.AttributeCoverage{declareTestPlan(id, dal.SubAttrLedger), declareTestPlan(id, dal.SubAttrBoundary)}
+				caughtUp.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{
+					MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "mirror", SourceLogCount: 1, ClearError: true},
+				}}}
+				result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, caughtUp))
+				require.NoError(t, err)
+				require.NoError(t, result.Results[0].Error)
 				promotion := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 					Ledger: "mirror", Payload: &raftcmdpb.LedgerScopedOrder_PromoteLedger{PromoteLedger: &raftcmdpb.PromoteLedgerOrder{}},
 				}}}
-				result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, makeProposal(3, promotion)))
+				result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 4, makeProposal(4, promotion)))
 				require.NoError(t, err)
 				require.NoError(t, result.Results[0].Error)
 			}
@@ -57,7 +69,7 @@ func TestMirrorSync_AtomicWithIngestAfterPromotion(t *testing.T) {
 			}}}
 			index := uint64(3)
 			if promoted {
-				index = 4
+				index = 5
 			}
 			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, index, proposal))
 			require.NoError(t, err)
@@ -65,7 +77,7 @@ func TestMirrorSync_AtomicWithIngestAfterPromotion(t *testing.T) {
 			if promoted {
 				var rejection *domain.ErrLedgerNotInMirrorMode
 				require.ErrorAs(t, result.Results[0].Error, &rejection)
-				wantHead, wantPosition = 7, 0
+				wantHead, wantPosition = 1, 1
 			} else {
 				require.NoError(t, result.Results[0].Error)
 			}
@@ -82,11 +94,7 @@ func TestMirrorSync_AtomicWithIngestAfterPromotion(t *testing.T) {
 				require.Equal(t, wantHead, head)
 				status, err := query.ReadMirrorStatus(store, "mirror")
 				require.NoError(t, err)
-				if promoted {
-					require.Equal(t, "previous error", status.GetMessage())
-				} else {
-					require.Nil(t, status)
-				}
+				require.Nil(t, status)
 			}
 		})
 	}

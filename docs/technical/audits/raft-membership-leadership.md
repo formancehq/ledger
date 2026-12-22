@@ -115,7 +115,9 @@ or exit on cancellation. Check that the original live caller succeeds after
 quorum recovery and that leadership loss ends the old leader's ownership
 without discarding a retained log entry. A capability activation or drain is preemptible only until it submits
 its entry: its barrier and drain preflight waits must not block the force path,
-and a submitted activation must keep the lock until it applies. A drain
+and a submitted activation keeps its fence for ordinary changes until it
+applies. Force removal may pass the submitted activation while preserving that
+fence. A drain
 releases the lock once its marker is queued; check that the queued or applied
 marker still rejects every consensus-based membership change, and that a
 force removal during the marker's consensus wait fails the old all-member
@@ -140,6 +142,8 @@ Inject failures before and after the sync and require terminal rejection of
 commands and proposals in both cases. Restart and compare the old and fresh
 identities at the reused ordinal. Install an older business checkpoint and
 confirm it cannot restore either the peer or its admission eligibility.
+Check that a preempted ConfChange committing later, against the reduced
+configuration, still passes its idempotency and identity checks.
 Self routing refreshes on restart or snapshot install must not add positive
 support evidence. Require the leader's own ConfChange refresh before automatic
 activation, including single-member recovery and transient refresh failures.
