@@ -27,9 +27,9 @@ import (
 // Fixture-seeding harness
 //
 // processAuditEntries reads, per audit sequence, from the PRIMARY pebble store:
-//   - the auditpb.AuditEntry             ([ZoneHistory][SubHistoryAudit][seq BE8])
-//   - its auditpb.AuditItem(s)           ([ZoneHistory][SubHistoryAuditItem][seq BE8][idx BE4])
-//   - each referenced commonpb.Log      ([ZoneHistory][SubHistoryLog][logSeq BE8])
+//   - the auditpb.AuditEntry             ([BucketZoneHistory][SubHistoryAudit][seq BE8])
+//   - its auditpb.AuditItem(s)           ([BucketZoneHistory][SubHistoryAuditItem][seq BE8][idx BE4])
+//   - each referenced commonpb.Log      ([BucketZoneHistory][SubHistoryLog][logSeq BE8])
 //
 // The FSM write helpers that produce these rows (state.batch.go) are
 // unexported, so we mirror their key layouts here with the DAL key builder —
@@ -61,14 +61,14 @@ func newUsageTestStores(t *testing.T) (*dal.Store, *usagestore.Store) {
 
 func usageColdAuditKey(seq uint64) []byte {
 	return dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).
 		PutUint64(seq).
 		Build()
 }
 
 func usageColdAuditItemKey(seq uint64, idx uint32) []byte {
 	return dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 		PutUint64(seq).
 		PutUint32(idx).
 		Build()
@@ -76,7 +76,7 @@ func usageColdAuditItemKey(seq uint64, idx uint32) []byte {
 
 func usageColdLogKey(seq uint64) []byte {
 	return dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).
 		PutUint64(seq).
 		Build()
 }

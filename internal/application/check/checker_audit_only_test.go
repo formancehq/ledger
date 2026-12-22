@@ -356,7 +356,7 @@ func TestCheck_EmptyHistory_ReportsMalformedIdempotencyKey(t *testing.T) {
 	t.Parallel()
 
 	store := createTestStore(t)
-	malformedKey := dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys, 0x01)
+	malformedKey := dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys, 0x01)
 	value, err := (&commonpb.IdempotencyKeyValue{CreatedAt: 1700000001}).MarshalVT()
 	require.NoError(t, err)
 	batch := store.OpenWriteSession()
@@ -386,7 +386,7 @@ func rewriteLogSequenceField(t *testing.T, store *dal.Store, keySequence, valueS
 
 	batch := store.OpenWriteSession()
 	batch.KeyBuilder.
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).
 		PutUint64(keySequence)
 	require.NoError(t, batch.SetProtoDeterministic(batch.KeyBuilder.Consume(), log))
 	require.NoError(t, batch.Commit())

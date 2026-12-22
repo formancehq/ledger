@@ -395,13 +395,13 @@ func writeAuditEntryForCheck(t *testing.T, store *dal.Store, entry *auditpb.Audi
 	t.Helper()
 	batch := store.OpenWriteSession()
 	batch.KeyBuilder.
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).
 		PutUint64(entry.GetSequence())
 	require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), entry))
 
 	for _, item := range items {
 		batch.KeyBuilder.
-			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+			PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 			PutUint64(entry.GetSequence()).
 			PutUint32(item.GetOrderIndex())
 		require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), item))
@@ -530,7 +530,7 @@ func writeIdempotencyEntry(t *testing.T, store *dal.Store, key string, value *co
 	keyHash := state.HashIdempotencyKey(key)
 
 	pebbleKey := make([]byte, 2+16)
-	pebbleKey[0] = dal.ZoneIdempotency
+	pebbleKey[0] = dal.BucketZoneIdempotency
 	pebbleKey[1] = dal.SubIdempKeys
 	copy(pebbleKey[2:], keyHash[:])
 
@@ -538,7 +538,7 @@ func writeIdempotencyEntry(t *testing.T, store *dal.Store, key string, value *co
 	require.NoError(t, err)
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes(dal.MainKey(pebbleKey...), data))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(pebbleKey...), data))
 	require.NoError(t, batch.Commit())
 }
 

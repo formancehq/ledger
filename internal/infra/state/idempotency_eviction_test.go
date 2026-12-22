@@ -96,8 +96,8 @@ func TestIdempotencyEviction_SameTimestampSiblingsNeverOrphaned(t *testing.T) {
 	timeIndexRemaining := 0
 
 	mainIter, err := postHandle.NewIter(&pebble.IterOptions{
-		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys),
-		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys+1),
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys+1),
 	})
 	require.NoError(t, err)
 	for mainIter.First(); mainIter.Valid(); mainIter.Next() {
@@ -106,8 +106,8 @@ func TestIdempotencyEviction_SameTimestampSiblingsNeverOrphaned(t *testing.T) {
 	require.NoError(t, mainIter.Close())
 
 	timeIter, err := postHandle.NewIter(&pebble.IterOptions{
-		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx),
-		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx+1),
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx+1),
 	})
 	require.NoError(t, err)
 
@@ -161,8 +161,8 @@ func TestIdempotencyEviction_LastScannedKeyExcludesSiblingsLexically(t *testing.
 
 	// Inspect every unscanned time-index key and assert rangeEnd < it.
 	iter, err := handle.NewIter(&pebble.IterOptions{
-		LowerBound: dal.MainKey(rangeEnd...),
-		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx+1),
+		LowerBound: dal.DefaultBucketKey(rangeEnd...),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx+1),
 	})
 	require.NoError(t, err)
 	defer func() { _ = iter.Close() }()
@@ -172,7 +172,7 @@ func TestIdempotencyEviction_LastScannedKeyExcludesSiblingsLexically(t *testing.
 	for iter.First(); iter.Valid(); iter.Next() {
 		unscannedCount++
 
-		k := dal.MainKeyBody(iter.Key())
+		k := dal.StripBucketPrefix(iter.Key())
 		require.Equal(t, 1, bytes.Compare(k, lastScannedKey),
 			"every key past rangeEnd must be lex-greater than lastScannedKey")
 	}
@@ -322,8 +322,8 @@ func TestIdempotencyEviction_MultiBatchConvergence(t *testing.T) {
 	defer func() { _ = post.Close() }()
 
 	mainIter, err := post.NewIter(&pebble.IterOptions{
-		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys),
-		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys+1),
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys+1),
 	})
 	require.NoError(t, err)
 
@@ -339,8 +339,8 @@ func TestIdempotencyEviction_MultiBatchConvergence(t *testing.T) {
 			"survivor here is an orphaned key the in-memory dedup leaked")
 
 	timeIter, err := post.NewIter(&pebble.IterOptions{
-		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx),
-		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx+1),
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx+1),
 	})
 	require.NoError(t, err)
 
@@ -443,8 +443,8 @@ func countIdemTimeIndexRows(t *testing.T, reader dal.PebbleReader, keyHash []byt
 	t.Helper()
 
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx),
-		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx+1),
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx+1),
 	})
 	require.NoError(t, err)
 
@@ -453,7 +453,7 @@ func countIdemTimeIndexRows(t *testing.T, reader dal.PebbleReader, keyHash []byt
 	n := 0
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		k := dal.MainKeyBody(iter.Key())
+		k := dal.StripBucketPrefix(iter.Key())
 		if len(k) == 2+8+16 && bytes.Equal(k[10:26], keyHash) {
 			n++
 		}

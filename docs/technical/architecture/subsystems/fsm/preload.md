@@ -285,7 +285,7 @@ func (s *CacheSnapshotter) MirrorPreload(
 ) error
 ```
 
-It populates **both** in-memory generations and mirrors to `ZoneCache` (`0x02`) at both byte positions. `attrCode` picks the slot; `value.raw_value` carries the vtproto-marshalled bytes; `attrID` carries the U128 plus the xxh3 collision tag.
+It populates **both** in-memory generations and mirrors to `BucketZoneCache` (`0x02`) at both byte positions. `attrCode` picks the slot; `value.raw_value` carries the vtproto-marshalled bytes; `attrID` carries the U128 plus the xxh3 collision tag.
 
 There is **also** a slot-level `MirrorPreload` on `protoSnapshotSlot[V]` — the inner call the `CacheSnapshotter` method dispatches to once `attrCode` has selected the slot. It takes the two generation bytes, the `attrID` and the marshalled bytes directly, with no `attrCode` and no `*raftcmdpb.AttributeValue`, because the slot already knows its own type.
 
@@ -389,7 +389,7 @@ sequenceDiagram
     else match
         FSM->>FSM: Machine.Preload: pre-validate ALL AttributeCoverage
         alt entry carries a value
-            FSM->>C: MirrorPreload → both generations + ZoneCache mirror
+            FSM->>C: MirrorPreload → both generations + BucketZoneCache mirror
         else coverage-only
             FSM->>FSM: authorize the read, write nothing
         end

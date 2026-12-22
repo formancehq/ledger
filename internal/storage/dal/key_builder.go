@@ -47,16 +47,9 @@ func (kb *KeyBuilder) PutBucketZonePrefix(bucketID uint64, zone, sub byte) *KeyB
 	return kb
 }
 
-// PutZonePrefix appends a main-store zone header. Bucket-owned headers are
-// scoped to the default bucket until the caller can select another bucket.
-func (kb *KeyBuilder) PutZonePrefix(zone, sub byte) *KeyBuilder {
-	if bucketOwned(zone, sub) {
-		return kb.PutBucketZonePrefix(InitialBucketID, zone, sub)
-	}
-
-	kb.buf = append(kb.buf, zone, sub)
-
-	return kb
+// PutDefaultBucketZonePrefix appends a zone header inside the default bucket.
+func (kb *KeyBuilder) PutDefaultBucketZonePrefix(zone, sub byte) *KeyBuilder {
+	return kb.PutBucketZonePrefix(InitialBucketID, zone, sub)
 }
 
 // PutBytes appends raw bytes.

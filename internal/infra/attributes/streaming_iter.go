@@ -42,7 +42,7 @@ func (a *Attribute[V]) NewStreamingIter(reader dal.PebbleReader, canonicalPrefix
 	// Bounds include the attrType byte so Pebble only scans entries of this type.
 	// Lower: [0xF1][attrType][canonicalPrefix]
 	lowerBound := make([]byte, 2+len(canonicalPrefix))
-	lowerBound[0] = dal.ZoneAttributes
+	lowerBound[0] = dal.BucketZoneAttributes
 	lowerBound[1] = a.prefix
 	copy(lowerBound[2:], canonicalPrefix)
 
@@ -51,16 +51,16 @@ func (a *Attribute[V]) NewStreamingIter(reader dal.PebbleReader, canonicalPrefix
 	var upperBound []byte
 	if incPrefix := IncrementBytes(canonicalPrefix); incPrefix != nil {
 		upperBound = make([]byte, 2+len(incPrefix))
-		upperBound[0] = dal.ZoneAttributes
+		upperBound[0] = dal.BucketZoneAttributes
 		upperBound[1] = a.prefix
 		copy(upperBound[2:], incPrefix)
-		upperBound = dal.MainKey(upperBound...)
+		upperBound = dal.DefaultBucketKey(upperBound...)
 	} else {
-		upperBound = dal.MainKey(dal.ZoneAttributes, a.prefix+1)
+		upperBound = dal.DefaultBucketKey(dal.BucketZoneAttributes, a.prefix+1)
 	}
 
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: dal.MainKey(lowerBound...),
+		LowerBound: dal.DefaultBucketKey(lowerBound...),
 		UpperBound: upperBound,
 	})
 	if err != nil {
@@ -110,7 +110,7 @@ func (si *StreamingIter[V]) Next() bool {
 			return false
 		}
 
-		key := dal.MainKeyBody(si.iter.Key())
+		key := dal.StripBucketPrefix(si.iter.Key())
 		if len(key) <= si.minKeyLen {
 			continue
 		}

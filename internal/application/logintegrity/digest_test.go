@@ -28,7 +28,7 @@ func newLogDB(t *testing.T) *pebble.DB {
 
 func putLog(t *testing.T, db *pebble.DB, keySeq uint64, log *commonpb.Log) {
 	t.Helper()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(keySeq).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(keySeq).Build()
 	value, err := log.MarshalVT()
 	require.NoError(t, err)
 	require.NoError(t, db.Set(key, value, pebble.Sync))
@@ -176,7 +176,7 @@ func BenchmarkDigestRange(b *testing.B) {
 			batch := db.NewBatch()
 			defer func() { _ = batch.Close() }() // Benchmark cleanup.
 			for seq := uint64(1); seq <= count; seq++ {
-				key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+				key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
 				value, err := ledgerLog(seq, "result").MarshalVT()
 				if err != nil {
 					b.Fatal(err)

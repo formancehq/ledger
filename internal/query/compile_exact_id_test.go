@@ -29,7 +29,7 @@ func TestExactIDFilterPlansAndPaginates(t *testing.T) {
 	kb := dal.NewKeyBuilder()
 	for _, id := range []uint64{0, 7, math.MaxUint64} {
 		require.NoError(t, store.DB().Set(readstore.LedgerLogKey(kb, ledger, id), nil, pebble.NoSync))
-		require.NoError(t, store.DB().Set((domain.TransactionKey{LedgerName: ledger, ID: id}).AppendBytes(dal.MainKey(dal.ZoneAttributes, dal.SubAttrTransaction)), nil, pebble.NoSync))
+		require.NoError(t, store.DB().Set((domain.TransactionKey{LedgerName: ledger, ID: id}).AppendBytes(dal.DefaultBucketKey(dal.BucketZoneAttributes, dal.SubAttrTransaction)), nil, pebble.NoSync))
 	}
 
 	for _, target := range []commonpb.QueryTarget{commonpb.QueryTarget_QUERY_TARGET_LOGS, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS} {

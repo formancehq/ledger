@@ -63,8 +63,8 @@ func ReadLogHeadSequence(reader dal.PebbleReader) (uint64, error) {
 }
 
 func readLastHistorySequence(reader dal.PebbleReader, sub byte) (uint64, error) {
-	lower := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).Build()
-	iter, err := dal.NewBoundedIter(reader, lower, dal.ZonePrefixUpperBound(dal.ZoneHistory, sub))
+	lower := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, sub).Build()
+	iter, err := dal.NewBoundedIter(reader, lower, dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, sub))
 	if err != nil {
 		return 0, fmt.Errorf("opening history sequence iterator for subzone %#x: %w", sub, err)
 	}
@@ -95,7 +95,7 @@ func ReadLogBySequence(ctx context.Context, reader dal.PebbleReader, sequence ui
 }
 
 func readLogByKey(reader dal.PebbleReader, sequence uint64) (*commonpb.Log, error) {
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
 	value, closer, err := reader.Get(key)
 	if errors.Is(err, pebble.ErrNotFound) {
 		return nil, nil
@@ -118,6 +118,7 @@ func readLogByKey(reader dal.PebbleReader, sequence uint64) (*commonpb.Log, erro
 }
 
 func logIndexSequence(key []byte) (uint64, error) {
+	key = dal.StripBucketPrefix(key)
 	if len(key) != 10 {
 		return 0, fmt.Errorf("malformed log key of %d bytes", len(key))
 	}
@@ -276,8 +277,8 @@ func (i *RawLogIterator) DecodeLog(log *commonpb.Log) error {
 }
 
 func openLogIndex(reader dal.PebbleReader, after uint64) (*pebble.Iterator, error) {
-	kb := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog)
-	upper := dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog)
+	kb := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog)
+	upper := dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryLog)
 	lower := upper
 	if after != math.MaxUint64 {
 		if after != 0 {

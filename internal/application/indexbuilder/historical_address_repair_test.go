@@ -105,7 +105,7 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				if route == "generic" {
 					process = b.processBackfill
 				}
-				corruptKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(3).Build()
+				corruptKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(3).Build()
 				corrupt := b.pebbleStore.OpenWriteSession()
 				require.NoError(t, corrupt.SetBytes(corruptKey, []byte{0x80}))
 				require.NoError(t, corrupt.Commit())

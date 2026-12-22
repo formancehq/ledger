@@ -1480,12 +1480,12 @@ func pebbleAccountExists(reader dal.PebbleReader, ledgerName string, address str
 	copy(canonicalBase[dal.LedgerNameFixedSize:], address)
 
 	volPrefix := make([]byte, 2+len(canonicalBase)+1)
-	volPrefix[0] = dal.ZoneAttributes
+	volPrefix[0] = dal.BucketZoneAttributes
 	volPrefix[1] = dal.SubAttrVolume
 	copy(volPrefix[2:], canonicalBase)
 	volPrefix[2+len(canonicalBase)] = dal.CanonicalKeySepVolume
 
-	volPrefix = dal.MainKey(volPrefix...)
+	volPrefix = dal.DefaultBucketKey(volPrefix...)
 	volUpper := dal.PrefixUpperBound(volPrefix)
 
 	vIter, err := dal.NewBoundedIter(reader, volPrefix, volUpper)
@@ -1500,12 +1500,12 @@ func pebbleAccountExists(reader dal.PebbleReader, ledgerName string, address str
 
 	// Check Metadata keys: [0xF1][M][ledgerName padded 64B][address][sepMetadata].
 	metaPrefix := make([]byte, 2+len(canonicalBase)+1)
-	metaPrefix[0] = dal.ZoneAttributes
+	metaPrefix[0] = dal.BucketZoneAttributes
 	metaPrefix[1] = dal.SubAttrMetadata
 	copy(metaPrefix[2:], canonicalBase)
 	metaPrefix[2+len(canonicalBase)] = dal.CanonicalKeySepMetadata
 
-	metaPrefix = dal.MainKey(metaPrefix...)
+	metaPrefix = dal.DefaultBucketKey(metaPrefix...)
 	metaUpper := dal.PrefixUpperBound(metaPrefix)
 
 	mIter, err := dal.NewBoundedIter(reader, metaPrefix, metaUpper)
@@ -1520,12 +1520,12 @@ func pebbleAccountExists(reader dal.PebbleReader, ledgerName string, address str
 // transaction in Pebble. Key prefix: [0xF1][T][ledgerName padded 64B][sepTransaction][txID(8B)].
 func pebbleTxExists(reader dal.PebbleReader, ledgerName string, txID uint64) (bool, error) {
 	prefix := make([]byte, 2+dal.LedgerNameFixedSize+1+8)
-	prefix[0] = dal.ZoneAttributes
+	prefix[0] = dal.BucketZoneAttributes
 	prefix[1] = dal.SubAttrTransaction
 	copy(prefix[2:2+dal.LedgerNameFixedSize], ledgerName)
 	prefix[2+dal.LedgerNameFixedSize] = dal.CanonicalKeySepTransaction
 	binary.BigEndian.PutUint64(prefix[2+dal.LedgerNameFixedSize+1:], txID)
-	prefix = dal.MainKey(prefix...)
+	prefix = dal.DefaultBucketKey(prefix...)
 
 	upperBound := dal.PrefixUpperBound(prefix)
 

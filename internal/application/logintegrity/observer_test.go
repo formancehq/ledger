@@ -203,7 +203,7 @@ func TestObserverRechecksDeferredSuffixAfterAppliedCatchUp(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	batch := store.OpenWriteSession()
 	for seq := uint64(1); seq <= 50; seq++ {
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
 		require.NoError(t, batch.SetProto(key, &commonpb.Log{Sequence: seq}))
 	}
 	require.NoError(t, state.SetAppliedIndex(batch, 5))

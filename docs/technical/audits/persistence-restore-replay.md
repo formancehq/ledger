@@ -35,6 +35,13 @@ For recovery, give the final log an explicit sequence below its key. Verify
 that recovery rejects the row before swapping the FSM state or deriving a
 next sequence that would reuse the committed key.
 
+## Main-store ownership
+
+The bucket envelope bounds one physical key range. Verify that a range deletion
+in an isolated fixture leaves another bucket and the cluster's configuration,
+applied index and backup state intact. This is a key-layout check. Prove
+checkpoint restore parity separately through the production restore path.
+
 ## Evidence boundary
 
 A successful backup captures a flushed Pebble checkpoint. The manifest points to
@@ -102,7 +109,7 @@ admission or query behavior when a wrong restored value could remain latent.
 
 ### Signing-key format and recovery
 
-Every signing key uses the `SubGlobSigningKey` row, which frames the algorithm,
+Every signing key uses the `SubBucketSigningKey` row, which frames the algorithm,
 complete public key and parent key ID. The audit must compare all three fields,
 including the full key bytes. Current admission accepts only Ed25519; a test
 may apply a synthetic nonzero-algorithm order through the FSM to exercise the

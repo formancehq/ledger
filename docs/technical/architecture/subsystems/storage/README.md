@@ -3,10 +3,10 @@
 The persistence layer (`internal/storage/dal`, `internal/storage/wal`, `internal/storage/spool`, `internal/storage/pebblecfg`). One Pebble database backs the main store (WAL enabled); separate Pebble databases back the read and usage stores (WAL disabled,
 rebuildable projections). The spool sits between Raft commit and FSM apply.
 
-The main-store key map distinguishes `ZoneGlobal` (`0x06`, retained business and
-governance state), `ZoneClusterTransient` (`0x07`, backup jobs), and
+The [main-store key map](storage-drivers.md#key-schema) separates the bucket
+zone (`0x09`) from `ZoneClusterRetained` (`0x06`, governance and allocation state), `ZoneClusterTransient` (`0x07`, backup jobs), and
 `ZoneClusterPersistent` (`0x08`, durable cluster-local identity, topology,
-applied index and Bloom blocks). Cross-cluster restore clears both cluster-only
+applied index and Bloom blocks). Cross-cluster restore clears the transient and persistent
 zones and re-seeds the persistent zone for the destination; ordinary restart and
 in-cluster snapshot installation retain it. See the [restore classification](../backup/README.md#global-key-lifetimes).
 

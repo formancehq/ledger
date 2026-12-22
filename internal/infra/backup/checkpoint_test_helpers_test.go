@@ -7,11 +7,11 @@ import (
 )
 
 func coldLogKey(seq uint64) []byte {
-	return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+	return dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
 }
 
 func coldAuditKey(seq uint64) []byte {
-	return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(seq).Build()
+	return dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(seq).Build()
 }
 
 func createLedgerLog(seq uint64, name string, id uint32) *commonpb.Log {

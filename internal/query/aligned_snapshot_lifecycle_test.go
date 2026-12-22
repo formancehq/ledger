@@ -100,7 +100,7 @@ func TestAlignedIndexSnapshotFailsLoudlyWhenPinnedLedgerRowVanishes(t *testing.T
 	defer func() { _ = handle.Close() }()
 
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobLedgerInfo).PutLedgerName("l")
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketLedgerInfo).PutLedgerName("l")
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.DeleteKey(kb.Build()))
 	require.NoError(t, batch.Commit())

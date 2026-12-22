@@ -118,8 +118,8 @@ func (s *IdempotencyStore) Reset() {
 // deterministic cutoff embedded in the proposal.
 func (s *IdempotencyStore) RestoreFromStore(reader dal.PebbleReader) error {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys),
-		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys+1),
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys+1),
 	})
 	if err != nil {
 		return fmt.Errorf("creating idempotency main-key iterator: %w", err)
@@ -131,7 +131,7 @@ func (s *IdempotencyStore) RestoreFromStore(reader dal.PebbleReader) error {
 	const mainKeyLen = 2 + 16
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		k := dal.MainKeyBody(iter.Key())
+		k := dal.StripBucketPrefix(iter.Key())
 		if len(k) != mainKeyLen {
 			continue
 		}
@@ -165,8 +165,8 @@ func (s *IdempotencyStore) RestoreFromStore(reader dal.PebbleReader) error {
 // hashes are embedded in the Raft proposal so the FSM apply is write-only.
 func (s *IdempotencyStore) ScanExpiredKeyHashes(reader dal.PebbleReader, cutoffMicros uint64, maxKeys int) ([][]byte, []byte, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx),
-		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx+1),
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx+1),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating idempotency time index iterator: %w", err)
@@ -181,7 +181,7 @@ func (s *IdempotencyStore) ScanExpiredKeyHashes(reader dal.PebbleReader, cutoffM
 
 	// Time index key format: [0x05][0x02][expires_at BE 8 bytes][key_hash 16 bytes]
 	for iter.First(); iter.Valid(); iter.Next() {
-		k := dal.MainKeyBody(iter.Key())
+		k := dal.StripBucketPrefix(iter.Key())
 		// Minimum key length: 2 (zone+sub) + 8 (expires_at) + 16 (key hash)
 		if len(k) < 26 {
 			continue
@@ -292,11 +292,11 @@ func (s *IdempotencyStore) Evict(batch *dal.WriteSession, cutoffMicros uint64, l
 		// ordinary tombstone accumulation until compaction, in exchange for a
 		// correct lifecycle.
 		mainKey := make([]byte, 2+16)
-		mainKey[0] = dal.ZoneIdempotency
+		mainKey[0] = dal.BucketZoneIdempotency
 		mainKey[1] = dal.SubIdempKeys
 		copy(mainKey[2:], keyHash)
 
-		if err := batch.DeleteKey(dal.MainKey(mainKey...)); err != nil {
+		if err := batch.DeleteKey(dal.DefaultBucketKey(mainKey...)); err != nil {
 			return evicted, fmt.Errorf("deleting idempotency key: %w", err)
 		}
 	}
@@ -319,8 +319,8 @@ func (s *IdempotencyStore) Evict(batch *dal.WriteSession, cutoffMicros uint64, l
 		// rangeEnd[len(lastScannedTimeIndexKey)] is already 0x00 from make.
 
 		if err := batch.DeleteRangeNoSync(
-			dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx),
-			dal.MainKey(rangeEnd...),
+			dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempTimeIdx),
+			dal.DefaultBucketKey(rangeEnd...),
 		); err != nil {
 			return evicted, fmt.Errorf("deleting idempotency time index range: %w", err)
 		}
@@ -340,7 +340,7 @@ func SaveIdempotencyKey(batch *dal.WriteSession, key string, value *commonpb.Ide
 
 	// Main entry: [0x05][0x01][key_hash 16 bytes] -> marshaled IdempotencyKeyValue
 	mainKey := make([]byte, 2+16)
-	mainKey[0] = dal.ZoneIdempotency
+	mainKey[0] = dal.BucketZoneIdempotency
 	mainKey[1] = dal.SubIdempKeys
 	copy(mainKey[2:], keyHash[:])
 
@@ -351,7 +351,7 @@ func SaveIdempotencyKey(batch *dal.WriteSession, key string, value *commonpb.Ide
 		return fmt.Errorf("marshaling idempotency value: %w", err)
 	}
 
-	if err := batch.SetBytes(dal.MainKey(mainKey...), data); err != nil {
+	if err := batch.SetBytes(dal.DefaultBucketKey(mainKey...), data); err != nil {
 		return fmt.Errorf("writing idempotency key: %w", err)
 	}
 
@@ -361,12 +361,12 @@ func SaveIdempotencyKey(batch *dal.WriteSession, key string, value *commonpb.Ide
 	// written and stays live until product semantics change.
 	if value.GetExpiresAt() != 0 {
 		timeKey := make([]byte, 2+8+16)
-		timeKey[0] = dal.ZoneIdempotency
+		timeKey[0] = dal.BucketZoneIdempotency
 		timeKey[1] = dal.SubIdempTimeIdx
 		binary.BigEndian.PutUint64(timeKey[2:10], value.GetExpiresAt())
 		copy(timeKey[10:], keyHash[:])
 
-		if err := batch.SetBytes(dal.MainKey(timeKey...), nil); err != nil {
+		if err := batch.SetBytes(dal.DefaultBucketKey(timeKey...), nil); err != nil {
 			return fmt.Errorf("writing idempotency time index: %w", err)
 		}
 	}
@@ -380,11 +380,11 @@ func LoadIdempotencyKey(reader dal.PebbleReader, key string) (*commonpb.Idempote
 	keyHash := HashIdempotencyKey(key)
 
 	pebbleKey := make([]byte, 2+16)
-	pebbleKey[0] = dal.ZoneIdempotency
+	pebbleKey[0] = dal.BucketZoneIdempotency
 	pebbleKey[1] = dal.SubIdempKeys
 	copy(pebbleKey[2:], keyHash[:])
 
-	val, closer, err := reader.Get(dal.MainKey(pebbleKey...))
+	val, closer, err := reader.Get(dal.DefaultBucketKey(pebbleKey...))
 	if err != nil {
 		if errors.Is(err, pebble.ErrNotFound) {
 			return nil, nil

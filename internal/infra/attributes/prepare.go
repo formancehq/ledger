@@ -88,7 +88,7 @@ func PrepareForBackup(s *dal.Store) error {
 
 		return fmt.Errorf("opening query checkpoints for restore preparation: %w", err)
 	}
-	checkpoints, err := dal.CollectZone[*raftcmdpb.QueryCheckpointState](checkpointReader, dal.ZoneGlobal, dal.SubGlobQueryCheckpoint)
+	checkpoints, err := dal.CollectProtoPrefix[*raftcmdpb.QueryCheckpointState](checkpointReader, dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint))
 	closeErr := checkpointReader.Close()
 	if err != nil {
 		_ = batch.Cancel()
@@ -103,7 +103,7 @@ func PrepareForBackup(s *dal.Store) error {
 	for _, checkpoint := range checkpoints {
 		checkpoint.RestoredFromBackup = true
 		key := dal.NewKeyBuilder().
-			PutZonePrefix(dal.ZoneGlobal, dal.SubGlobQueryCheckpoint).
+			PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint).
 			PutUint64(checkpoint.GetCheckpointId()).
 			Build()
 		if err := batch.SetProto(key, checkpoint); err != nil {
@@ -158,8 +158,8 @@ func PrepareForBackup(s *dal.Store) error {
 	// generation. RestoreFromStore could load them as CacheHits; clearing them
 	// makes the destination seed from the checkpoint's attribute zone.
 	if err := batch.DeleteRange(
-		dal.MainKey(dal.ZoneCache),
-		dal.PrefixUpperBound(dal.MainKey(dal.ZoneCache)),
+		dal.DefaultBucketKey(dal.BucketZoneCache),
+		dal.PrefixUpperBound(dal.DefaultBucketKey(dal.BucketZoneCache)),
 		pebble.NoSync,
 	); err != nil {
 		_ = batch.Cancel()

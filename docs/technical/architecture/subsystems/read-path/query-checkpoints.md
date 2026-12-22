@@ -226,7 +226,7 @@ The number of *live* query checkpoints is bounded by the Raft-replicated cluster
 - **`CreateQueryCheckpoint`** is rejected with `ErrCheckpointLimitReached` (`CHECKPOINT_LIMIT_REACHED`) when the live count is already at the limit. Creation never evicts; an operator deletes a checkpoint to free a slot. A limit of `0` (the unset default before any policy is committed) means uncapped — write readiness holds business writes until a policy is committed, so a real create sees a configured limit.
 - **`DeleteQueryCheckpoint`** is rejected with `ErrCheckpointNotFound` (`CHECKPOINT_NOT_FOUND`) for an id that is not live, and with `ErrCheckpointIDRequired` for id `0`.
 
-The live-id set is deterministic FSM state (`FSMState.LiveQueryCheckpointIDs`), rehydrated at boot by scanning the `SubGlobQueryCheckpoint` rows and updated by the create/delete handlers, so apply enforces the cap and existence without a Pebble read. The rows are a checker-verified projection: `compareQueryCheckpoints` re-derives the live set (with each row's `max_sequence`, `created_at`, and `applied_index`) from the `CreatedQueryCheckpoint` / `DeletedQueryCheckpoint` logs and diffs it against the stored rows, and the audit-rebuild path recreates the rows from those logs.
+The live-id set is deterministic FSM state (`FSMState.LiveQueryCheckpointIDs`), rehydrated at boot by scanning the `SubBucketQueryCheckpoint` rows and updated by the create/delete handlers, so apply enforces the cap and existence without a Pebble read. The rows are a checker-verified projection: `compareQueryCheckpoints` re-derives the live set (with each row's `max_sequence`, `created_at`, and `applied_index`) from the `CreatedQueryCheckpoint` / `DeletedQueryCheckpoint` logs and diffs it against the stored rows, and the audit-rebuild path recreates the rows from those logs.
 
 Because enforcement sits after the idempotency gate, a keyed retry replays the first apply's frozen outcome: a create that filled the cap replays its original success, and a create that hit the limit replays that rejection (`ErrCheckpointLimitReached` is a definitive, freezable outcome) even after a slot later frees — one outcome per idempotency key.
 
@@ -298,7 +298,7 @@ leader's scheduler fires, not FSM apply.
 
 The `QueryCheckpointScheduler` runs on every node but only triggers checkpoint creation on the **Raft leader**. When the cron fires, the leader proposes a `CreateQueryCheckpoint` order through the admission layer directly, as a leader-internal system actor. That is not a gRPC handler, so it is outside the Apply-only rule; `ledgerctl query-checkpoint create` reaches the same order through `Apply`.
 
-1. The schedule is persisted in Pebble (key `{0x06, 0x0D}` (`ZoneGlobal` / `SubGlobQueryCheckpointSchedule`)) and replicated via Raft.
+1. The schedule is persisted in Pebble (key `{0x06, 0x0D}` (`ZoneClusterRetained` / `SubBucketQueryCheckpointSchedule`)) and replicated via Raft.
 2. When the schedule changes, a notification signal wakes the scheduler goroutine to recompute the next fire time.
 3. On leader change, the new leader's scheduler is already running and will fire at the next scheduled time.
 
@@ -387,9 +387,9 @@ ledgerctl query-checkpoint get-schedule
 
 | Prefix | Key | Value |
 |--------|-----|-------|
-| `0x06, 0x0A` | `[ZoneGlobal][SubGlobQueryCheckpoint][checkpointID BE]` | `QueryCheckpointState` protobuf (`max_sequence`, `created_at`, `applied_index`, plus technical `restored_from_backup` provenance) |
-| `0x06, 0x0B` | `[ZoneGlobal][SubGlobNextQueryCheckpointID]` | `uint64` — next checkpoint ID counter |
-| `0x06, 0x0D` | `[ZoneGlobal][SubGlobQueryCheckpointSchedule]` | Cron expression string (empty = disabled) |
+| `0x06, 0x0A` | `[BucketZoneSettings][SubBucketQueryCheckpoint][checkpointID BE]` | `QueryCheckpointState` protobuf (`max_sequence`, `created_at`, `applied_index`, plus technical `restored_from_backup` provenance) |
+| `0x06, 0x0B` | `[BucketZoneSettings][SubBucketNextQueryCheckpointID]` | `uint64` — next checkpoint ID counter |
+| `0x06, 0x0D` | `[BucketZoneSettings][SubBucketQueryCheckpointSchedule]` | Cron expression string (empty = disabled) |
 
 Physical checkpoint data is stored outside Pebble:
 

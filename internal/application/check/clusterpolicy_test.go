@@ -15,7 +15,7 @@ func writeClusterPolicyRow(t *testing.T, store *dal.Store, policy *commonpb.Clus
 	t.Helper()
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, policy))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy}, policy))
 	require.NoError(t, batch.Commit())
 }
 
@@ -40,7 +40,7 @@ func TestCheckClusterPolicyIsOperationalState(t *testing.T) {
 	writeClusterPolicyRow(t, store, &commonpb.ClusterPolicy{Revision: 99, MetadataMaxValueBytes: 1})
 	require.Empty(t, runFSMCheck(t, store, attrs))
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}))
+	require.NoError(t, batch.DeleteKey([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy}))
 	require.NoError(t, batch.Commit())
 	require.Empty(t, runFSMCheck(t, store, attrs))
 }

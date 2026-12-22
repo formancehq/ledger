@@ -40,7 +40,7 @@ const (
 func fillCacheKey(genByte, cacheType byte, id attributes.U128) [dal.BucketPrefixSize + 3 + 16]byte {
 	var buf [dal.BucketPrefixSize + 3 + 16]byte
 	key := dal.AppendBucketPrefix(buf[:0], dal.InitialBucketID)
-	key = append(key, dal.ZoneCache, genByte, cacheType)
+	key = append(key, dal.BucketZoneCache, genByte, cacheType)
 	copy(buf[len(key):], id[:])
 
 	return buf
@@ -109,7 +109,7 @@ func mergeSimpleWithCache[K attributes.Key, V proto.Message](
 }
 
 // flushAttributeAndCache writes a pre-computed batch of attribute updates and
-// deletions to ZoneAttributes (0xF1) + ZoneCache (0xFF), and tracks the
+// deletions to BucketZoneAttributes (0xF1) + BucketZoneCache (0xFF), and tracks the
 // canonical keys for bloom updates when bloomSlice is non-nil. It is the
 // Pebble-write half of mergeAndTrackBloom — the in-memory overlay merge
 // (derived.Merge()) is the caller's responsibility, so callers can interleave
@@ -154,8 +154,8 @@ func writeCacheRotation(batch *dal.WriteSession, currentGeneration uint64, baseI
 	gen1Byte := byte((currentGeneration + 1) % 2)
 
 	// 1. Purge old gen1 data (same byte position as new gen0).
-	clearStart := dal.MainKey(dal.ZoneCache, newGenByte)
-	clearEnd := dal.MainKey(dal.ZoneCache, newGenByte+1)
+	clearStart := dal.DefaultBucketKey(dal.BucketZoneCache, newGenByte)
+	clearEnd := dal.DefaultBucketKey(dal.BucketZoneCache, newGenByte+1)
 
 	if err := batch.DeleteRangeNoSync(clearStart, clearEnd); err != nil {
 		return fmt.Errorf("clearing old gen1 cache data: %w", err)
@@ -163,7 +163,7 @@ func writeCacheRotation(batch *dal.WriteSession, currentGeneration uint64, baseI
 
 	// 2. Global cache snapshot meta.
 	if err := batch.SetProto(
-		dal.MainKey(dal.ZoneCache, dal.SubCacheMeta),
+		dal.DefaultBucketKey(dal.BucketZoneCache, dal.SubCacheMeta),
 		&raftcmdpb.CacheSnapshotMeta{CurrentGeneration: currentGeneration},
 	); err != nil {
 		return fmt.Errorf("updating cache snapshot meta: %w", err)
@@ -171,7 +171,7 @@ func writeCacheRotation(batch *dal.WriteSession, currentGeneration uint64, baseI
 
 	// 3. New gen0 metadata (empty generation).
 	if err := batch.SetProto(
-		dal.MainKey(dal.ZoneCache, newGenByte, dal.SubCacheGenMeta),
+		dal.DefaultBucketKey(dal.BucketZoneCache, newGenByte, dal.SubCacheGenMeta),
 		&raftcmdpb.CacheGenerationMeta{BaseIndex: baseIndexGen0},
 	); err != nil {
 		return fmt.Errorf("updating gen0 meta: %w", err)
@@ -179,7 +179,7 @@ func writeCacheRotation(batch *dal.WriteSession, currentGeneration uint64, baseI
 
 	// 4. Gen1 metadata (old gen0 entries, now at gen1Byte).
 	if err := batch.SetProto(
-		dal.MainKey(dal.ZoneCache, gen1Byte, dal.SubCacheGenMeta),
+		dal.DefaultBucketKey(dal.BucketZoneCache, gen1Byte, dal.SubCacheGenMeta),
 		&raftcmdpb.CacheGenerationMeta{BaseIndex: baseIndexGen1},
 	); err != nil {
 		return fmt.Errorf("updating gen1 meta: %w", err)

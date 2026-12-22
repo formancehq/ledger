@@ -7,15 +7,15 @@ import (
 
 // Keep compaction bounded to one data family at a time.
 var allCompactPrefixes = [][]byte{
-	MainKey(ZoneHistory),
-	MainKey(ZoneAttributes),
-	MainKey(ZoneCache),
-	MainKey(ZonePerLedger),
-	MainKey(ZoneIdempotency),
-	append(AppendBucketPrefix(nil, InitialBucketID), ZoneGlobal),
-	MainKey(ZoneGlobal),
-	MainKey(ZoneClusterTransient),
-	MainKey(ZoneClusterPersistent),
+	DefaultBucketKey(BucketZoneHistory),
+	DefaultBucketKey(BucketZoneAttributes),
+	DefaultBucketKey(BucketZoneCache),
+	DefaultBucketKey(BucketZonePerLedger),
+	DefaultBucketKey(BucketZoneIdempotency),
+	DefaultBucketKey(BucketZoneSettings),
+	{ZoneClusterRetained},
+	{ZoneClusterTransient},
+	{ZoneClusterPersistent},
 }
 
 // compactRange compacts the single key range [start, end) under dbMu.RLock,

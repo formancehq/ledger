@@ -47,7 +47,7 @@ duplicate staged earlier in the same batch. A durable historical key-ID reuse
 fence is required if key IDs must remain unique after revocation.
 
 This change does **not** enable another algorithm. Every key, including Ed25519,
-uses `SubGlobSigningKey` with a versioned, length-framed algorithm, complete
+uses `SubBucketSigningKey` with a versioned, length-framed algorithm, complete
 public key and parent ID. Recovery and listing read only this format, retain
 unknown algorithm bytes without authorizing their use, and report malformed
 rows to the checker. The checker compares algorithm and bytes against audited
@@ -184,8 +184,8 @@ Public keys and signing config live under Pebble zone `Global`:
 
 | Sub | Content |
 |-----|---------|
-| `SubGlobSigningKey` | Versioned algorithm, complete public key and parent per active key ID. |
-| `SubGlobSigningConfig` | Cluster-wide `require_signatures` flag. |
+| `SubBucketSigningKey` | Versioned algorithm, complete public key and parent per active key ID. |
+| `SubBucketSigningConfig` | Cluster-wide `require_signatures` flag. |
 
 An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during admission. Recovery reads the single key prefix; checkpoint-only cross-cluster restore carries its rows and audit history.
 

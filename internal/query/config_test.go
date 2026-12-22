@@ -29,10 +29,10 @@ func TestReadSeparateControlStateIntegrity(t *testing.T) {
 			batch := store.OpenWriteSession()
 			require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
 			if testCase.policy != nil {
-				require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, testCase.policy))
+				require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy}, testCase.policy))
 			}
 			if testCase.capabilities != nil {
-				require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobCapabilityState}, testCase.capabilities))
+				require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobCapabilityState}, testCase.capabilities))
 			}
 			require.NoError(t, batch.Commit())
 			policy, err := query.ReadClusterPolicy(store)

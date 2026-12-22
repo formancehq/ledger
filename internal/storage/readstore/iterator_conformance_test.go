@@ -250,13 +250,13 @@ func conformancePairs() []iterPair {
 				s := newTestStore(t)
 
 				prefix := make([]byte, 2+dal.LedgerNameFixedSize)
-				prefix[0] = dal.ZoneAttributes
+				prefix[0] = dal.BucketZoneAttributes
 				prefix[1] = dal.SubAttrVolume
 				copy(prefix[2:], "l")
 
 				for _, addr := range []string{"a:1", "a:2", "a:3"} {
 					key := append(append(append([]byte{}, prefix...), addr...), dal.CanonicalKeySepVolume)
-					require.NoError(t, s.DB().Set(dal.MainKey(key...), nil, pebble.NoSync))
+					require.NoError(t, s.DB().Set(dal.DefaultBucketKey(key...), nil, pebble.NoSync))
 				}
 
 				fwd, err := newSingleTypeAccountIterator(s.DB(), dal.SubAttrVolume, "l", "")

@@ -28,11 +28,11 @@ import (
 // way rather than through the value's `sequence` field.
 func logRowKey(sequence uint64) []byte {
 	key := make([]byte, 10)
-	key[0] = dal.ZoneHistory
+	key[0] = dal.BucketZoneHistory
 	key[1] = dal.SubHistoryLog
 	binary.BigEndian.PutUint64(key[2:], sequence)
 
-	return dal.MainKey(key...)
+	return dal.DefaultBucketKey(key...)
 }
 
 // highestStoredLogKey returns the greatest Log KEY sequence in the store, and
@@ -59,7 +59,7 @@ func highestStoredLogKey(t *testing.T, store *dal.Store) (uint64, int) {
 	)
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		highest = binary.BigEndian.Uint64(dal.MainKeyBody(iter.Key())[2:10])
+		highest = binary.BigEndian.Uint64(dal.StripBucketPrefix(iter.Key())[2:10])
 		rows++
 	}
 

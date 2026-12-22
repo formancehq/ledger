@@ -141,7 +141,7 @@ func writeReference(t *testing.T, admission *Admission, ledger, reference string
 
 // writeReverted seeds the reversion bitset for a ledger so the given tx reads as
 // already reverted. The key layout matches query.ReadReversionBitset:
-// [ZonePerLedger][SubPLReversions][ledgerName padded 64B][wordIndex BE] → word LE.
+// [BucketZonePerLedger][SubPLReversions][ledgerName padded 64B][wordIndex BE] → word LE.
 func writeReverted(t *testing.T, admission *Admission, ledger string, txID uint64) {
 	t.Helper()
 
@@ -149,7 +149,7 @@ func writeReverted(t *testing.T, admission *Admission, ledger string, txID uint6
 	wordIndex := bs.Set(txID)
 
 	batch := admission.store.OpenWriteSession()
-	batch.KeyBuilder.PutZonePrefix(dal.ZonePerLedger, dal.SubPLReversions).
+	batch.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZonePerLedger, dal.SubPLReversions).
 		PutLedgerNameFixed(ledger).
 		PutUint64(wordIndex)
 	require.NoError(t, batch.SetBytes(batch.KeyBuilder.Consume(), bitset.MarshalWord(bs.Word(wordIndex))))

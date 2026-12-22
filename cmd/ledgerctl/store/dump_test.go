@@ -11,7 +11,7 @@ import (
 func TestDumpValueRedactsAuditKey(t *testing.T) {
 	t.Parallel()
 
-	key := dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey)
+	key := dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)
 	secret := []byte("audit-key-canary-0123456789abcdef")
 	for _, raw := range []bool{false, true} {
 		output := dumpValue(key, secret, raw)
@@ -23,7 +23,7 @@ func TestDumpValueRedactsAuditKey(t *testing.T) {
 		}
 	}
 
-	if got := dumpValue([]byte{dal.ZoneGlobal, dal.SubGlobLastAppliedIndex}, []byte{0x12, 0x34}, true); got != "1234" {
+	if got := dumpValue([]byte{dal.ZoneClusterRetained, dal.SubGlobLastAppliedIndex}, []byte{0x12, 0x34}, true); got != "1234" {
 		t.Fatalf("unrelated raw value changed: %q", got)
 	}
 }

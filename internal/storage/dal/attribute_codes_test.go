@@ -32,20 +32,25 @@ func TestAttributeCodesUnique(t *testing.T) {
 	require.Len(t, codes, 11, "duplicate attribute code detected — map collapsed two entries with the same byte value")
 }
 
-// TestZonePrefixesUnique ensures no two zone prefix constants share the same byte value.
+// Zone numbers are unique within each key scope.
 func TestZonePrefixesUnique(t *testing.T) {
 	t.Parallel()
 
-	zones := map[byte]string{
-		dal.ZoneAttributes:        "Attributes",
-		dal.ZoneCache:             "Cache",
-		dal.ZonePerLedger:         "PerLedger",
-		dal.ZoneHistory:           "Cold",
-		dal.ZoneIdempotency:       "Idempotency",
-		dal.ZoneGlobal:            "Global",
+	bucketZones := map[byte]string{
+		dal.BucketZoneAttributes:  "Attributes",
+		dal.BucketZoneCache:       "Cache",
+		dal.BucketZonePerLedger:   "PerLedger",
+		dal.BucketZoneHistory:     "History",
+		dal.BucketZoneIdempotency: "Idempotency",
+		dal.BucketZoneSettings:    "Settings",
+	}
+	clusterZones := map[byte]string{
+		dal.ZoneClusterRetained:   "ClusterRetained",
 		dal.ZoneClusterTransient:  "ClusterTransient",
 		dal.ZoneClusterPersistent: "ClusterPersistent",
+		dal.ZoneBucket:            "Bucket envelope",
 	}
 
-	require.Len(t, zones, 8, "duplicate zone prefix detected — map collapsed two entries with the same byte value")
+	require.Len(t, bucketZones, 6, "duplicate inner bucket zone")
+	require.Len(t, clusterZones, 4, "duplicate top-level zone")
 }

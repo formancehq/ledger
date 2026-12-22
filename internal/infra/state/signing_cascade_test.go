@@ -188,7 +188,7 @@ func (r *signingBatchRunner) authenticates(keyID string, privKey ed25519.Private
 	return signing.Verify(envelope, pubKey.Bytes) == nil
 }
 
-// persistedKeyIDs reads the SubGlobSigningKey rows back out of Pebble. The live
+// persistedKeyIDs reads the SubBucketSigningKey rows back out of Pebble. The live
 // key store and the persisted rows are written by the same Merge loop and must
 // agree; a restart rebuilds the store from these rows alone.
 func (r *signingBatchRunner) persistedKeyIDs() []string {

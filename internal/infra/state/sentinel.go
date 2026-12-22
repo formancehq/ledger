@@ -786,8 +786,8 @@ func dumpCacheVsPebbleCoherence(
 }
 
 func countCacheZoneEntries(store dal.PebbleReader, genByte, cacheType byte) uint64 {
-	lower := dal.MainKey(dal.ZoneCache, genByte, cacheType)
-	upper := dal.MainKey(dal.ZoneCache, genByte, cacheType+1)
+	lower := dal.DefaultBucketKey(dal.BucketZoneCache, genByte, cacheType)
+	upper := dal.DefaultBucketKey(dal.BucketZoneCache, genByte, cacheType+1)
 
 	iter, err := store.NewIter(&pebble.IterOptions{
 		LowerBound: lower,
@@ -799,7 +799,7 @@ func countCacheZoneEntries(store dal.PebbleReader, genByte, cacheType byte) uint
 
 	var count uint64
 	for iter.First(); iter.Valid(); iter.Next() {
-		if len(dal.MainKeyBody(iter.Key())) >= 3+16 {
+		if len(dal.StripBucketPrefix(iter.Key())) >= 3+16 {
 			count++
 		}
 	}
@@ -810,8 +810,8 @@ func countCacheZoneEntries(store dal.PebbleReader, genByte, cacheType byte) uint
 }
 
 func countAttributeEntries(store dal.PebbleReader, attrType byte) uint64 {
-	lower := dal.MainKey(dal.ZoneAttributes, attrType)
-	upper := dal.MainKey(dal.ZoneAttributes, attrType+1)
+	lower := dal.DefaultBucketKey(dal.BucketZoneAttributes, attrType)
+	upper := dal.DefaultBucketKey(dal.BucketZoneAttributes, attrType+1)
 
 	iter, err := store.NewIter(&pebble.IterOptions{
 		LowerBound: lower,

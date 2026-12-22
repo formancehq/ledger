@@ -144,7 +144,7 @@ func TestSetSinkCursor(t *testing.T) {
 
 	// Read back via direct key access
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkCursor).PutString("my-sink")
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkCursor).PutString("my-sink")
 	val, closer, err := s.Get(kb.Build())
 	require.NoError(t, err)
 
@@ -168,7 +168,7 @@ func TestSetSinkStatus(t *testing.T) {
 
 	// Verify by reading back
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkStatus).PutString("test-sink")
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkStatus).PutString("test-sink")
 	val, closer, err := s.Get(kb.Build())
 	require.NoError(t, err)
 
@@ -197,7 +197,7 @@ func TestClearSinkStatus(t *testing.T) {
 
 	// Verify it's gone
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkStatus).PutString("clear-me")
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkStatus).PutString("clear-me")
 	_, _, err := s.Get(kb.Build())
 	require.ErrorIs(t, err, pebble.ErrNotFound)
 }
@@ -457,7 +457,7 @@ func TestDefaultBucketPhysicalKeys(t *testing.T) {
 		{0x04, 0x01, 0, 0, 0, 0, 0, 0, 0, 1},
 		{0x04, 0x02, 0, 0, 0, 0, 0, 0, 0, 1},
 		append([]byte{0x05, 0x01}, HashIdempotencyKey("key").Bytes()...),
-		append([]byte{dal.ZoneAttributes, dal.SubAttrLedgerMetadata}, canonical...),
+		append([]byte{dal.BucketZoneAttributes, dal.SubAttrLedgerMetadata}, canonical...),
 	}
 	for _, body := range keys {
 		value, err := dal.GetValue(s, append(append([]byte(nil), envelope...), body...))

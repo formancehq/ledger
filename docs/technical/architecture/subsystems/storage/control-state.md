@@ -30,8 +30,8 @@ proposes the complete desired policy. The FSM applies a higher revision,
 accepts an identical revision as a no-op, and rejects a conflicting or older
 revision. The apply path reads no node-local flags.
 
-The policy row stays at `ZoneGlobal/SubGlobClusterPolicy`. Capability
-activations live only in `ZoneGlobal/SubGlobCapabilityState`, outside the
+The policy row stays at `ZoneClusterRetained/SubGlobClusterPolicy`. Capability
+activations live only in `ZoneClusterRetained/SubGlobCapabilityState`, outside the
 policy revision. RC.7 starts with an empty capability row and does not run the
 old automatic activation worker or business-proposal readiness barrier.
 Configuration proposals cannot change activations: the FSM stages only the

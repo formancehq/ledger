@@ -54,7 +54,7 @@ func (a *Attribute[V]) ensureKeyBuf(n int) {
 func (a *Attribute[V]) putPrefix(buf []byte, canonicalKey []byte) {
 	prefix := dal.AppendBucketPrefix(buf[:0], dal.InitialBucketID)
 	buf = buf[len(prefix):]
-	buf[0] = dal.ZoneAttributes
+	buf[0] = dal.BucketZoneAttributes
 	buf[1] = a.prefix
 	copy(buf[2:], canonicalKey)
 }
@@ -231,7 +231,7 @@ func (a *Attribute[V]) ComputeAllForPrefix(reader dal.PebbleReader, canonicalPre
 // Key layout: [0xF1][AttrType][CanonicalKey...] — AttrType is at fixed position 1.
 // Returns (attrType, true) on success, or (0, false) if the key is too short.
 func AttrTypeFromKey(pebbleKey []byte) (byte, bool) {
-	pebbleKey = dal.MainKeyBody(pebbleKey)
+	pebbleKey = dal.StripBucketPrefix(pebbleKey)
 	if len(pebbleKey) <= 1+AttrTypeLen {
 		return 0, false
 	}
@@ -243,7 +243,7 @@ func AttrTypeFromKey(pebbleKey []byte) (byte, bool) {
 // Key layout: [0xF1][AttrType][CanonicalKey...] — canonical starts at offset 2.
 // Returns nil if the key is too short.
 func CanonicalKeyFromPebbleKey(pebbleKey []byte) []byte {
-	pebbleKey = dal.MainKeyBody(pebbleKey)
+	pebbleKey = dal.StripBucketPrefix(pebbleKey)
 	if len(pebbleKey) <= 1+AttrTypeLen {
 		return nil
 	}

@@ -7,12 +7,12 @@ Pebble's `IterOptions.UpperBound` and `Batch.DeleteRange` end key are **exclusiv
 Keys under `[zone][sub]` carry an eight-byte big-endian sequence:
 
 ```
-[bucket envelope(9)][ZoneHistory(1)][SubHistoryLog(1)][sequence BE(8)]
+[bucket envelope(9)][BucketZoneHistory(1)][SubHistoryLog(1)][sequence BE(8)]
 ```
 
 The store used to bound those scans with `dal.MaxUint64Bytes`, an eight-byte `0xFF` run appended to the prefix. That value is byte-identical to the key of the row whose sequence is `math.MaxUint64`, so an exclusive bound built from it excluded **exactly that row** — silently, with no error and no short read.
 
-Every sequence-keyed reader inherited the hole: `dal.ReadLastEntry` (and through it `query.ReadLastSequence` / `ReadLastAuditEntry`, so recovery, the index builder and query alignment), `query.ReadLogsSince` / `ReadLogsSinceRaw`, `query.ReadAuditEntries`, and the checker's own log scan. A `Log` row planted at the top of the key space was invisible to the one pass built to see planted rows.
+Every sequence-keyed reader inherited the hole: `dal.ReadLastInPrefix` (and through it `query.ReadLastSequence` / `ReadLastAuditEntry`, so recovery, the index builder and query alignment), `query.ReadLogsSince` / `ReadLogsSinceRaw` (event emission and index building), `query.ReadAuditEntries`, and the checker's own log scan. A `Log` row planted at the top of the key space was invisible to the one pass built to see planted rows.
 
 A second shape of the same wrap: a bound built as `PutUint64(seq + 1)` overflows to `[zone][sub][0x00 x8]`, which sorts **below** the lower bound. Pebble reads the inverted range as empty, so the scan returns nothing rather than failing.
 
@@ -22,7 +22,7 @@ Use the **prefix successor**:
 
 ```go
 // Every key under [zone][sub].
-upperBound := dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog)
+upperBound := dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryLog)
 
 // Every key under an arbitrary prefix (ledger-scoped keys, index prefixes).
 upperBound := dal.PrefixUpperBound(prefix)

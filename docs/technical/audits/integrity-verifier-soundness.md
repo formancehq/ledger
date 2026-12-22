@@ -152,7 +152,7 @@ format, snapshot or peer-store read, and leaves alignment rules unchanged.
 ## Ledger policy evidence
 
 `internal/application/check/ledger_policy.go` verifies canonical `SubAttrLedger`
-and global `SubGlobLedgerInfo` separately against ledger information exported
+and global `SubBucketLedgerInfo` separately against ledger information exported
 by `internal/infra/state/audit_replay.go`. The existing isolated FSM replay is
 fed successful chain-verified audit proposals; stored logs and either stored
 ledger projection are not its policy oracle. Record actual persisted keys as

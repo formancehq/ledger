@@ -58,31 +58,36 @@ MaxConcurrentCompactions:    2          // Parallel compactions (balance CPU/IO)
 
 ### Key Schema
 
-Every Pebble key starts with a **zone byte** that groups data by access pattern, followed by a **sub-prefix** and type-specific fields. Zone bytes are defined in `internal/storage/dal/store.go`.
+The first byte identifies the main-store scope. Cluster keys use
+`[zone][sub-prefix][key fields]`. Bucket keys use
+`[0x09][bucketID BE8][bucket zone][sub-prefix][key fields]`. RC.7 starts on
+fresh volumes with schema 5 and writes to bucket ID zero.
 
-#### Zone layout
+#### Top-level zones
 
 | Zone | Byte | Description |
 |------|------|-------------|
-| Attributes | `0x01` | Hot-path attribute data (volumes, metadata, boundaries, etc.) |
-| Cache | `0x02` | Generation-based cache mirror for fast restart |
-| Per-Ledger | `0x03` | Per-ledger state (reversions, reserved prepared-query state, mirror source head and status) |
-| History | `0x04` | Permanent history (logs, audit entries) |
-| Idempotency | `0x05` | Deduplication keys with TTL |
-| Global | `0x06` | Business/governance and operational global state |
-| Cluster Transient | `0x07` | Cluster-local job/publication/drain state |
+| Cluster Retained | `0x06` | Cluster policy, configuration, HLC and the ledger ID allocator |
+| Cluster Transient | `0x07` | Backup jobs, publication and drain state |
 | Cluster Persistent | `0x08` | Applied index, identity, peers and Bloom blocks |
-| Bucket | `0x09` | Main-store keys owned by a bucket |
+| Bucket | `0x09` | Bucket ID followed by a bucket-local key |
 
-RC.7 writes bucket-owned keys as
-`[0x09][bucketID BE8][zone][sub-prefix][key fields]`. The initial bucket uses
-ID zero. The bucket envelope covers attributes, the persisted cache mirror,
-per-ledger rows, history, idempotency, ledger information, signing, sink
-progress, maintenance mode, and query checkpoints. Raft membership, cluster
-configuration and policy, the applied horizon, the ledger ID allocator, and
-backup job state remain outside the bucket zone. The tables below describe the
-key bytes inside the envelope. Schema 5 starts on fresh volumes and has no
-migration from the unprefixed layout.
+#### Zones inside a bucket
+
+| Zone | Byte | Description |
+|------|------|-------------|
+| Attributes | `0x01` | Volumes, metadata, transactions and related projections |
+| Cache | `0x02` | Generation-based cache mirror |
+| Per-Ledger | `0x03` | Reversions, prepared-query state and mirror progress |
+| History | `0x04` | Logs, audit entries and audit items |
+| Idempotency | `0x05` | Deduplication keys and the expiry index |
+| Settings | `0x06` | Ledger records, signing and audit keys, maintenance, sink progress, and query checkpoints |
+
+The zone number `0x06` has independent meanings at the two scopes. The
+bucket version always appears inside the bucket envelope. Use
+`DefaultBucketKey` or `PutDefaultBucketZonePrefix` for bucket keys and the
+declared top-level zone for cluster keys. Proto scans take an encoded prefix
+and derive its exclusive upper bound. See the [key declarations](../../../../../internal/storage/dal/keyspace.go).
 
 #### Attributes zone (`0x01`)
 

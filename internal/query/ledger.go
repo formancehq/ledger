@@ -22,7 +22,7 @@ func ReadLedgers(ctx context.Context, reader dal.PebbleReader) (cursor.Cursor[*c
 	_, span := queryTracer.Start(ctx, "query.list_ledgers")
 	defer span.End()
 
-	cursor, err := dal.ScanZone[*commonpb.LedgerInfo](reader, dal.ZoneGlobal, dal.SubGlobLedgerInfo)
+	cursor, err := dal.ScanProtoPrefix[*commonpb.LedgerInfo](reader, dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketLedgerInfo))
 	if err != nil {
 		return nil, fmt.Errorf("creating iterator for ledger info: %w", err)
 	}
@@ -35,7 +35,7 @@ func ReadLedgers(ctx context.Context, reader dal.PebbleReader) (cursor.Cursor[*c
 // one, with DeletedAt stamped. Callers own the interpretation of both.
 func readLedgerInfoRow(reader dal.PebbleGetter, name string) (*commonpb.LedgerInfo, error) {
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobLedgerInfo).PutLedgerName(name)
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketLedgerInfo).PutLedgerName(name)
 
 	return dal.ReadProto[*commonpb.LedgerInfo](reader, kb.Build())
 }
@@ -102,7 +102,7 @@ func EnrichLedgerMetadata(reader dal.PebbleReader, attrs *attributes.Attributes,
 // ReadNextLedgerID reads the next ledger ID counter from Pebble.
 // Returns 1 if no counter has been stored yet.
 func ReadNextLedgerID(reader dal.PebbleGetter) (uint32, error) {
-	v, err := dal.ReadUint32(reader, []byte{dal.ZoneGlobal, dal.SubGlobNextLedgerID}, 1)
+	v, err := dal.ReadUint32(reader, []byte{dal.ZoneClusterRetained, dal.SubGlobNextLedgerID}, 1)
 	if err != nil {
 		return 0, fmt.Errorf("getting next ledger ID: %w", err)
 	}

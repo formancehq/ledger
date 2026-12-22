@@ -175,7 +175,7 @@ func writeLedgerPolicyRow(t *testing.T, engine *testEngine, batch *dal.WriteSess
 	}
 	if projection == "global" || projection == "both" {
 		if info == nil {
-			require.NoError(t, batch.DeleteKey(dal.NewKeyBuilder().PutZonePrefix(dal.ZoneGlobal, dal.SubGlobLedgerInfo).PutLedgerName(key).Build()))
+			require.NoError(t, batch.DeleteKey(dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketLedgerInfo).PutLedgerName(key).Build()))
 		} else {
 			require.NoError(t, state.SaveLedger(batch, key, info))
 		}
@@ -281,7 +281,7 @@ func TestCheck_LedgerPolicyBrokenChain(t *testing.T) {
 	require.NoError(t, reader.Close())
 	entry.Hash[0] ^= 1
 	batch := engine.store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence()).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence()).Build()
 	require.NoError(t, batch.SetProto(key, entry))
 	require.NoError(t, batch.Commit())
 	events, terminalErr := runMetadataAuditCheck(engine)

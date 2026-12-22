@@ -21,7 +21,7 @@ func sequenceKey(zone, sub byte, sequence uint64) []byte {
 	out[0], out[1] = zone, sub
 	binary.BigEndian.PutUint64(out[2:], sequence)
 
-	return dal.MainKey(out...)
+	return dal.DefaultBucketKey(out...)
 }
 
 // TestReadersIncludeMaxUint64Sequence covers every sequence-keyed reader that
@@ -49,8 +49,8 @@ func TestReadersIncludeMaxUint64Sequence(t *testing.T) {
 	require.NoError(t, err)
 
 	batch := s.OpenWriteSession()
-	require.NoError(t, batch.SetBytes(sequenceKey(dal.ZoneHistory, dal.SubHistoryLog, math.MaxUint64), logValue))
-	require.NoError(t, batch.SetBytes(sequenceKey(dal.ZoneHistory, dal.SubHistoryAudit, math.MaxUint64), auditValue))
+	require.NoError(t, batch.SetBytes(sequenceKey(dal.BucketZoneHistory, dal.SubHistoryLog, math.MaxUint64), logValue))
+	require.NoError(t, batch.SetBytes(sequenceKey(dal.BucketZoneHistory, dal.SubHistoryAudit, math.MaxUint64), auditValue))
 
 	require.NoError(t, batch.Commit())
 
@@ -130,12 +130,12 @@ func TestReadAuditItemsAtMaxUint64Sequence(t *testing.T) {
 	require.NoError(t, err)
 
 	key := make([]byte, 14)
-	key[0], key[1] = dal.ZoneHistory, dal.SubHistoryAuditItem
+	key[0], key[1] = dal.BucketZoneHistory, dal.SubHistoryAuditItem
 	binary.BigEndian.PutUint64(key[2:], math.MaxUint64)
 	binary.BigEndian.PutUint32(key[10:], 0)
 
 	batch := s.OpenWriteSession()
-	require.NoError(t, batch.SetBytes(dal.MainKey(key...), itemValue))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(key...), itemValue))
 	require.NoError(t, batch.Commit())
 
 	handle, err := s.NewDirectReadHandle()

@@ -117,7 +117,7 @@ func TestCheckAuditBoundaryMirrorLifecycle(t *testing.T) {
 				require.NoError(t, reader.Close())
 				entry.Timestamp = &commonpb.Timestamp{Data: 42}
 				batch := store.OpenWriteSession()
-				key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(2).Build()
+				key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(2).Build()
 				require.NoError(t, batch.SetProto(key, entry))
 				require.NoError(t, batch.Commit())
 			}
@@ -181,7 +181,7 @@ func TestCheckAuditBoundaryCorruption(t *testing.T) {
 				value, err := item.MarshalVT()
 				require.NoError(t, err)
 				batch := store.OpenWriteSession()
-				key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+				key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 					PutUint64(99).PutUint32(0).Build()
 				require.NoError(t, batch.SetBytes(key, value))
 				require.NoError(t, batch.Commit())
@@ -213,7 +213,7 @@ func TestCheckAuditItemSurplusUnderParent(t *testing.T) {
 	serialized, err := auditBoundaryFillGap("mirror", 1, 99).MarshalVT()
 	require.NoError(t, err)
 	batch := store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 		PutUint64(1).PutUint32(1).Build()
 	require.NoError(t, batch.SetProto(key, &auditpb.AuditItem{OrderIndex: 1, LogSequence: 1, SerializedOrder: serialized}))
 	require.NoError(t, batch.Commit())

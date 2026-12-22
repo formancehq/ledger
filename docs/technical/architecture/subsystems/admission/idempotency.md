@@ -4,7 +4,7 @@
 
 Idempotency keys provide a mechanism to safely retry requests without risking duplicate operations. When a client includes an idempotency key with a request, the system guarantees that the operation will only be executed once, even if the request is sent multiple times.
 
-Idempotency keys are stored under the dedicated `ZoneIdempotency` zone (`0x05`) with an in-memory bridge map for inter-proposal visibility. They are not part of the shared attribute/cache system.
+Idempotency keys are stored under the dedicated `BucketZoneIdempotency` zone (`0x05`) with an in-memory bridge map for inter-proposal visibility. They are not part of the shared attribute/cache system.
 
 ## Key Characteristics
 
@@ -13,7 +13,7 @@ Idempotency keys are stored under the dedicated `ZoneIdempotency` zone (`0x05`) 
 | **Scope** | System-level (not per-ledger) |
 | **Uniqueness** | Keys must be globally unique across all ledgers |
 | **Hash verification** | Content is hashed (BLAKE3) to detect conflicts |
-| **Persistence** | Stored under `{0x05, 0x01}` (`ZoneIdempotency` + `SubIdempKeys`) with a time index at `{0x05, 0x02}` (`ZoneIdempotency` + `SubIdempTimeIdx`) |
+| **Persistence** | Stored under `{0x05, 0x01}` (`BucketZoneIdempotency` + `SubIdempKeys`) with a time index at `{0x05, 0x02}` (`BucketZoneIdempotency` + `SubIdempTimeIdx`) |
 | **TTL** | Set by the Raft-replicated cluster policy (default: 24h, 0 = no expiration); frozen per outcome as an absolute `expires_at` at write time |
 | **Eviction** | Deterministic cleanup via Raft `IdempotencyEviction` commands |
 

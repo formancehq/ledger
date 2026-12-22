@@ -39,7 +39,7 @@ func ReadAuditHeadSequence(reader dal.PebbleReader) (uint64, error) {
 
 // ReadLastAuditEntry returns the last audit entry from the given reader, or nil if none exist.
 func ReadLastAuditEntry(reader dal.PebbleReader) (*auditpb.AuditEntry, error) {
-	entry, err := dal.ReadLastEntry[*auditpb.AuditEntry](reader, dal.ZoneHistory, dal.SubHistoryAudit)
+	entry, err := dal.ReadLastInPrefix[*auditpb.AuditEntry](reader, dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryAudit))
 	if err != nil {
 		return nil, fmt.Errorf("reading last audit entry: %w", err)
 	}
@@ -57,7 +57,7 @@ func ReadAuditEntries(ctx context.Context, reader dal.PebbleReader, afterSequenc
 	defer span.End()
 
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit)
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit)
 
 	if afterSequence != nil && *afterSequence != math.MaxUint64 {
 		kb.PutUint64(*afterSequence + 1)
@@ -65,7 +65,7 @@ func ReadAuditEntries(ctx context.Context, reader dal.PebbleReader, afterSequenc
 
 	lowerBound := kb.Build()
 
-	upperBound := dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryAudit)
+	upperBound := dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryAudit)
 	if afterSequence != nil && *afterSequence == math.MaxUint64 {
 		lowerBound = upperBound
 	}
@@ -231,7 +231,7 @@ func readAuditPageFromZone(
 	}
 
 	kb := dal.NewKeyBuilder()
-	lowerBound := kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(lo).Build()
+	lowerBound := kb.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(lo).Build()
 
 	kb2 := dal.NewKeyBuilder()
 
@@ -241,10 +241,10 @@ func readAuditPageFromZone(
 		// hi+1 would wrap. The prefix successor is the bound that includes the
 		// entry at MaxUint64; a 0xFF run appended to the prefix is byte-identical
 		// to that entry's key and would exclude the very row hi asks for.
-		upperBound = dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryAudit)
+		upperBound = dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryAudit)
 	} else {
 		// Upper bound is exclusive, so hi+1 includes hi.
-		upperBound = kb2.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(hi + 1).Build()
+		upperBound = kb2.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(hi + 1).Build()
 	}
 
 	iter, err := dal.NewBoundedIter(reader, lowerBound, upperBound)
@@ -300,7 +300,7 @@ func ReadAuditItems(ctx context.Context, reader dal.PebbleReader, auditSequence 
 	defer span.End()
 
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(auditSequence)
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).PutUint64(auditSequence)
 	lowerBound := kb.Snapshot()
 	kb.Reset()
 
@@ -311,9 +311,9 @@ func ReadAuditItems(ctx context.Context, reader dal.PebbleReader, auditSequence 
 	var upperBound []byte
 
 	if auditSequence == math.MaxUint64 {
-		upperBound = dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryAuditItem)
+		upperBound = dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryAuditItem)
 	} else {
-		kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(auditSequence + 1)
+		kb.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).PutUint64(auditSequence + 1)
 		upperBound = kb.Build()
 	}
 
@@ -374,7 +374,7 @@ func ReadAuditEntry(ctx context.Context, reader dal.PebbleGetter, sequence uint6
 	defer span.End()
 
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence)
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(sequence)
 
 	entry, err := dal.ReadProto[*auditpb.AuditEntry](reader, kb.Build())
 	if err != nil {

@@ -272,7 +272,7 @@ func TestCheckerNumscript_CoordinatedLogAndContentTamper(t *testing.T) {
 	info := forgedLog.GetPayload().GetSavedNumscript().GetInfo()
 	info.Content = "send [USD 999] (source = @world destination = @evil)"
 	batch := e.store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(forgedLog.GetSequence()).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(forgedLog.GetSequence()).Build()
 	require.NoError(t, batch.SetProto(key, forgedLog))
 	require.NoError(t, batch.Commit())
 	tamperNumscriptContent(t, e, info)

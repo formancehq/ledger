@@ -20,7 +20,7 @@ func TestAttrTypeFromKey(t *testing.T) {
 		t.Parallel()
 		// Build a key: [0xF1][attrType][canonical...]
 		key := make([]byte, 20)
-		key[0] = dal.ZoneAttributes
+		key[0] = dal.BucketZoneAttributes
 		key[1] = 0x42 // attr type at fixed position 1
 		attrType, ok := AttrTypeFromKey(key)
 		require.True(t, ok)
@@ -53,7 +53,7 @@ func TestCanonicalKeyFromPebbleKey(t *testing.T) {
 		canonical := []byte("ledger:account:USD")
 		// Build: [prefix(1)][attrType(1)][canonical]
 		key := make([]byte, 2+len(canonical))
-		key[0] = dal.ZoneAttributes
+		key[0] = dal.BucketZoneAttributes
 		key[1] = 0x42 // attr type
 		copy(key[2:], canonical)
 
@@ -414,11 +414,11 @@ func TestBoundaryAttribute(t *testing.T) {
 // [KeyPrefixAttributes(1B)][attrType(1B)][canonical].
 func makePebbleKey(canonical []byte, attrType byte) []byte {
 	key := make([]byte, 2+len(canonical))
-	key[0] = dal.ZoneAttributes
+	key[0] = dal.BucketZoneAttributes
 	key[1] = attrType
 	copy(key[2:], canonical)
 
-	return dal.MainKey(key...)
+	return dal.DefaultBucketKey(key...)
 }
 
 func TestAccumulatorFeedPublicMethod(t *testing.T) {

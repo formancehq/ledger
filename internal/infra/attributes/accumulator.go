@@ -28,7 +28,7 @@ type accumulatorBase[V proto.Message] struct {
 // previous key as prev (non-nil). The caller must handle prev
 // before the next call.
 func (ab *accumulatorBase[V]) feed(pebbleKey, pebbleValue []byte) (matched bool, prev *ComputedEntry[V], err error) {
-	pebbleKey = dal.MainKeyBody(pebbleKey)
+	pebbleKey = dal.StripBucketPrefix(pebbleKey)
 	if len(pebbleKey) <= 1+AttrTypeLen {
 		return false, nil, nil
 	}

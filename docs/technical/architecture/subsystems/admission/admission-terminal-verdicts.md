@@ -51,7 +51,7 @@ state, and even an exact version, immutable once saved, can be missing on one
 attempt and present on the next.
 
 **Frozen key.** An idempotency key with a live entry in the FSM idempotency
-registry (`ZoneIdempotency`), written by `applyProposal` for a committed success
+registry (`BucketZoneIdempotency`), written by `applyProposal` for a committed success
 or by `recordIdempotencyFailure` for an audited definitive failure. It stays
 live until its `expires_at` or until a committed `IdempotencyEviction` removes
 it. A key is frozen for exactly one content hash.

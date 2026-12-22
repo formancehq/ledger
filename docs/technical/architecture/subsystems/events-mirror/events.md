@@ -84,8 +84,8 @@ This ensures:
 - **At-least-once**: Since the cursor is advanced after sink acknowledgment, a crash between publish and cursor commit can redeliver the acknowledged envelopes. Repeated failures or unknown cursor-update outcomes can cause repeated delivery.
 
 Key formats:
-- Per-sink cursor: `[0x06][0x06][sink_name]` (`ZoneGlobal` + `SubGlobSinkCursor`) → `uint64` (big-endian encoded sequence)
-- Per-sink error status: `[0x06][0x08][sink_name]` (`ZoneGlobal` + `SubGlobSinkStatus`) → `SinkStatus` protobuf
+- Per-sink cursor: `[0x06][0x06][sink_name]` (`ZoneClusterRetained` + `SubBucketSinkCursor`) → `uint64` (big-endian encoded sequence)
+- Per-sink error status: `[0x06][0x08][sink_name]` (`ZoneClusterRetained` + `SubBucketSinkStatus`) → `SinkStatus` protobuf
 
 ### Sink Error Status
 
@@ -94,13 +94,13 @@ that cannot connect can otherwise appear healthy indefinitely at cursor zero.
 The status is operational consensus state; its Raft update does not affect
 business orders or the deterministic FSM apply path.
 
-When a sink fails to be constructed or its emitter cannot complete startup, the leader's Manager reports a `sink startup: ` error via Raft with its occurrence time. It compares the current replicated message before proposing so unchanged retries do not add another log entry. Before deciding whether to report or clear a startup error, the Manager waits for an empty technical update to apply; this orders the status read after previously accepted updates whose callers stopped waiting. A delivery error remains authoritative until successful publication; a new startup failure is logged but does not replace it. After a successful start, the Manager clears only an observed startup error and holds the emitter until the clear applies. Publish failures are reported by the emitter through the same `EventsSinkUpdate` technical update. The FSM stores a `SinkStatus` protobuf under `[0x06][0x08][sink_name]` (`ZoneGlobal` + `SubGlobSinkStatus`); a successful publish clears its error.
+When a sink fails to be constructed or its emitter cannot complete startup, the leader's Manager reports a `sink startup: ` error via Raft with its occurrence time. It compares the current replicated message before proposing so unchanged retries do not add another log entry. Before deciding whether to report or clear a startup error, the Manager waits for an empty technical update to apply; this orders the status read after previously accepted updates whose callers stopped waiting. A delivery error remains authoritative until successful publication; a new startup failure is logged but does not replace it. After a successful start, the Manager clears only an observed startup error and holds the emitter until the clear applies. Publish failures are reported by the emitter through the same `EventsSinkUpdate` technical update. The FSM stores a `SinkStatus` protobuf under `[0x06][0x08][sink_name]` (`ZoneClusterRetained` + `SubBucketSinkStatus`); a successful publish clears its error.
 
 Startup status proposals have a bounded wait and are canceled when the captured
 leadership generation ends. The Manager holds a newly started emitter before
 delivery until any prior startup error has been cleared.
 
-The `GetEventsSinks` gRPC endpoint returns all sink configs and exactly one status per configured sink, allowing operators to monitor sink health cluster-wide. Removing a sink deletes only its config: its per-name cursor and error status keys remain in `ZoneGlobal`, and the read view omits them while no sink of that name is configured. A sink added again under the same name resumes from the retained cursor and reports the retained error status until a successful publication clears it; a successful start also clears a retained startup error. A configured sink with cursor zero and no error is pending delivery; an error takes precedence over that pending state. A nonzero cursor with no error indicates audit scan progress without a recorded failure. A filtered-only scan can advance the cursor without a `Publish` call.
+The `GetEventsSinks` gRPC endpoint returns all sink configs and exactly one status per configured sink, allowing operators to monitor sink health cluster-wide. Removing a sink deletes only its config: its per-name cursor and error status keys remain in `BucketZoneSettings`, and the read view omits them while no sink of that name is configured. A sink added again under the same name resumes from the retained cursor and reports the retained error status until a successful publication clears it; a successful start also clears a retained startup error. A configured sink with cursor zero and no error is pending delivery; an error takes precedence over that pending state. A nonzero cursor with no error indicates audit scan progress without a recorded failure. A filtered-only scan can advance the cursor without a `Publish` call.
 
 ```protobuf
 message SinkStatus {
@@ -480,7 +480,7 @@ the CRD without changing the runtime ownership model.
 
 #### Config Persistence
 
-Each sink config is stored in PebbleDB under key `[0x01][0x08][canonical_key]` (`ZoneAttributes` + `SubAttrSinkConfig`) and replicated via Raft. Sink configs follow the same **admission preload** pattern as other attributes (volumes, ledgers, etc.): they are cached in the dual-generation `AttributeCache` and preloaded from PebbleDB on demand by the admission layer when not guaranteed in cache. This avoids PebbleDB reads on the FSM hot path. On cache generation rotation, evicted sink configs are re-preloaded when next needed.
+Each sink config is stored in PebbleDB under key `[0x01][0x08][canonical_key]` (`BucketZoneAttributes` + `SubAttrSinkConfig`) and replicated via Raft. Sink configs follow the same **admission preload** pattern as other attributes (volumes, ledgers, etc.): they are cached in the dual-generation `AttributeCache` and preloaded from PebbleDB on demand by the admission layer when not guaranteed in cache. This avoids PebbleDB reads on the FSM hot path. On cache generation rotation, evicted sink configs are re-preloaded when next needed.
 
 The `Manager` component watches for config changes via a channel from the FSM and reconciles the emitters/sinks accordingly.
 

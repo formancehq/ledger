@@ -138,7 +138,7 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 	require.Equal(t, logs[1].GetSequence(), postMutation.GetSuccess().GetMaxLogSequence())
 	for seq := uint64(1); seq <= 2; seq++ {
 		for _, sub := range []byte{dal.SubHistoryAudit, dal.SubHistoryAuditItem} {
-			key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(seq).Build()
+			key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, sub).PutUint64(seq).Build()
 			if sub == dal.SubHistoryAuditItem {
 				key = append(key, 0, 0, 0, 0)
 			}

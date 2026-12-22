@@ -97,7 +97,7 @@ func auditedMetadataValue(t *testing.T, engine *testEngine, auditSequence uint64
 	defer func() { require.NoError(t, snap.Close()) }()
 
 	itemKey := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 		PutUint64(auditSequence).
 		PutUint32(0).
 		Build()
@@ -179,7 +179,7 @@ func tamperSavedMetadata(t *testing.T, engine *testEngine, log *commonpb.Log, le
 	if rewriteLog {
 		forgedLog := log.CloneVT()
 		forgedLog.GetPayload().GetApply().GetLog().GetData().GetSavedMetadata().Metadata[key] = tampered
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
 		require.NoError(t, batch.SetProto(key, forgedLog))
 	}
 

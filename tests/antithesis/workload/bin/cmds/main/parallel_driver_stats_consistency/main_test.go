@@ -34,7 +34,7 @@ func TestStatsAllowsUsageLagAndConverges(t *testing.T) {
 	attrs := attributes.New()
 	const ledger = "default"
 	batch := primary.OpenWriteSession()
-	require.NoError(t, batch.SetProto(dal.NewKeyBuilder().PutZonePrefix(dal.ZoneGlobal, dal.SubGlobLedgerInfo).PutLedgerName(ledger).Build(), &commonpb.LedgerInfo{Name: ledger}))
+	require.NoError(t, batch.SetProto(dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketLedgerInfo).PutLedgerName(ledger).Build(), &commonpb.LedgerInfo{Name: ledger}))
 	_, err = attrs.Boundary.Set(batch, domain.LedgerKey{Name: ledger}.Bytes(), &raftcmdpb.LedgerBoundaries{NextTransactionId: 2, NextLogId: 2})
 	require.NoError(t, err)
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
@@ -45,7 +45,7 @@ func TestStatsAllowsUsageLagAndConverges(t *testing.T) {
 	raw, err := order.MarshalVT()
 	require.NoError(t, err)
 	key := func(sub byte) *dal.KeyBuilder {
-		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(1)
+		return dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, sub).PutUint64(1)
 	}
 	require.NoError(t, batch.SetProto(key(dal.SubHistoryAudit).Build(), &auditpb.AuditEntry{Sequence: 1, OrderCount: 1, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 1}}}))
 
