@@ -567,15 +567,14 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 			if decodeErr != nil {
 				return nil, state, nil, decodeErr
 			}
-			meta := snap.GetMetadata()
-			if meta.GetIndex() == w.start.GetIndex() {
-				if meta.GetTerm() != w.start.GetTerm() {
+			if snap.GetIndex() == w.start.GetIndex() {
+				if snap.GetTerm() != w.start.GetTerm() {
 					state.Reset()
 
 					return nil, state, nil, ErrSnapshotMismatch
 				}
 				match = true
-				if meta.GetIndex() >= membership.GetMembershipIndex() {
+				if snap.GetIndex() >= membership.GetMembershipIndex() {
 					membership = nil
 				}
 			}
@@ -679,17 +678,26 @@ func validateMembership(record *walmembershippb.MembershipState) error {
 	return nil
 }
 
-func decodeSnapshotRecord(rec *walpb.Record) (*raftpb.Snapshot, error) {
+func decodeSnapshotRecord(rec *walpb.Record) (*walmembershippb.SnapshotRecord, error) {
 	var record walmembershippb.SnapshotRecord
 	if err := proto.Unmarshal(rec.GetData(), &record); err != nil {
 		return nil, fmt.Errorf("decoding WAL snapshot: %w", err)
+	}
+
+	return &record, nil
+}
+
+func snapshotFromRecord(record *walmembershippb.SnapshotRecord) (*raftpb.Snapshot, error) {
+	data, err := EncodeSnapshotRoutes(record.GetRoutes())
+	if err != nil {
+		return nil, fmt.Errorf("encoding routes from WAL snapshot: %w", err)
 	}
 
 	return &raftpb.Snapshot{
 		Metadata: &raftpb.SnapshotMetadata{
 			Index: record.Index, Term: record.Term, ConfState: record.GetConfState(),
 		},
-		Data: record.GetData(),
+		Data: data,
 	}, nil
 }
 
@@ -788,9 +796,13 @@ func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*raf
 			}
 			formatSeen = true
 		case SnapshotType:
-			snap, decodeErr := decodeSnapshotRecord(rec)
+			record, decodeErr := decodeSnapshotRecord(rec)
 			if decodeErr != nil {
 				return nil, decodeErr
+			}
+			snap, err := snapshotFromRecord(record)
+			if err != nil {
+				return nil, err
 			}
 			snaps = append(snaps, snap)
 		case StateType:
@@ -893,8 +905,8 @@ func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardSt
 			if decodeErr != nil {
 				return nil, decodeErr
 			}
-			if loaded.GetMetadata().GetIndex() == snap.GetIndex() {
-				if loaded.GetMetadata().GetTerm() != snap.GetTerm() {
+			if loaded.GetIndex() == snap.GetIndex() {
+				if loaded.GetTerm() != snap.GetTerm() {
 					return nil, ErrSnapshotMismatch
 				}
 				match = true
@@ -1271,27 +1283,24 @@ func (w *WAL) SaveSnapshot(e *walpb.Snapshot) error {
 		return errors.New("snapshot is nil")
 	}
 
-	return w.SaveSnapshotWithData(&raftpb.Snapshot{Metadata: &raftpb.SnapshotMetadata{
+	return w.SaveSnapshotRecord(&walmembershippb.SnapshotRecord{
 		Index: e.Index, Term: e.Term, ConfState: e.GetConfState(),
-	}})
+	})
 }
 
-// SaveSnapshotWithData keeps the snapshot and its application payload in a
-// single WAL record so recovery can recreate a missing snapshot file.
-func (w *WAL) SaveSnapshotWithData(snap *raftpb.Snapshot) error {
-	meta := snap.GetMetadata()
-	if meta == nil {
+// SaveSnapshotRecord persists the snapshot metadata and its typed routes
+// together so recovery can recreate a missing snapshot file.
+func (w *WAL) SaveSnapshotRecord(record *walmembershippb.SnapshotRecord) error {
+	if record == nil {
 		return errors.New("snapshot is missing metadata")
 	}
 	if err := walpb.ValidateSnapshotForWrite(&walpb.Snapshot{
-		Index: meta.Index, Term: meta.Term, ConfState: meta.GetConfState(),
+		Index: record.Index, Term: record.Term, ConfState: record.GetConfState(),
 	}); err != nil {
 		return err
 	}
 
-	data := pbutil.MustMarshalMessage(&walmembershippb.SnapshotRecord{
-		Index: meta.Index, Term: meta.Term, ConfState: meta.GetConfState(), Data: snap.GetData(),
-	})
+	data := pbutil.MustMarshalMessage(record)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -1299,7 +1308,7 @@ func (w *WAL) SaveSnapshotWithData(snap *raftpb.Snapshot) error {
 	if err := w.encoder.encode(rec); err != nil {
 		return err
 	}
-	index := meta.GetIndex()
+	index := record.GetIndex()
 	// update enti only when snapshot is ahead of last index
 	if w.enti < index {
 		w.enti = index

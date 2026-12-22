@@ -670,9 +670,11 @@ no-op to apply before admitting membership changes.
 #### Recovering committed membership after restart
 
 A Raft snapshot records the configuration and peer routes at its own index.
-Ledger encodes the routes in the snapshot payload and persists it in field 4
-of the WAL snapshot record, alongside the existing snapshot metadata.
-Recovery can recreate a missing snapshot file from that record.
+Ledger encodes the routes in the Raft snapshot payload and persists the typed
+`SnapshotRoutes` in field 4 of the WAL snapshot record, alongside the existing
+snapshot metadata. Recovery re-encodes those routes if the snapshot file is
+missing. A nonempty Raft payload with an unrecognized routing encoding is
+rejected before snapshot installation.
 Ordinary snapshots remain usable after later consensus membership
 changes. A recipient can apply the later changes through the retained Raft
 log. The storage's `Snapshot` method returns the published snapshot directly.

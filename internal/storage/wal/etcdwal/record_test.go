@@ -31,6 +31,9 @@ import (
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
+
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 )
 
 var (
@@ -44,13 +47,13 @@ func TestSnapshotPayloadUsesSnapshotRecordType(t *testing.T) {
 	dir := t.TempDir()
 	w, err := Create(nil, dir, nil)
 	require.NoError(t, err)
-	snapshot := &raftpb.Snapshot{
-		Metadata: &raftpb.SnapshotMetadata{
-			Index: new(uint64(5)), Term: new(uint64(2)), ConfState: &raftpb.ConfState{Voters: []uint64{1, 2}},
-		},
-		Data: []byte("routing payload"),
+	snapshot := &walmembershippb.SnapshotRecord{
+		Index: new(uint64(5)), Term: new(uint64(2)), ConfState: &raftpb.ConfState{Voters: []uint64{1, 2}},
+		Routes: &walmembershippb.SnapshotRoutes{Peers: []*raftcmdpb.PeerAddress{{
+			NodeId: 2, RaftAddress: "node-2:7000", InstanceId: []byte("0000000000000002"),
+		}}},
 	}
-	require.NoError(t, w.SaveSnapshotWithData(snapshot))
+	require.NoError(t, w.SaveSnapshotRecord(snapshot))
 	require.NoError(t, w.Close())
 
 	file, err := os.Open(filepath.Join(dir, walName(0, 0)))
@@ -76,7 +79,7 @@ func TestSnapshotPayloadUsesSnapshotRecordType(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(latest.GetData(), &metadata))
 	require.EqualValues(t, 5, metadata.GetIndex())
 	require.EqualValues(t, 2, metadata.GetTerm())
-	require.True(t, proto.Equal(snapshot.GetMetadata().GetConfState(), metadata.GetConfState()))
+	require.True(t, proto.Equal(snapshot.GetConfState(), metadata.GetConfState()))
 	decoded, err := decodeSnapshotRecord(&latest)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(snapshot, decoded))

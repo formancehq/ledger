@@ -31,7 +31,7 @@ const (
 	walCreationCompletedFile = "WAL_CREATION_COMPLETED"
 	etcdWalDir               = "etcd"
 	snapDir                  = "snap"
-	walFormat                = "ledger-wal-v5"
+	walFormat                = "ledger-wal-v6"
 
 	defaultPurgeInterval = 30 * time.Second
 )
@@ -326,10 +326,11 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		meta := s.snapshot.GetMetadata()
 		s.confState = meta.GetConfState()
 		s.confStateIndex = meta.GetIndex()
-		s.peerRoutes, err = decodeSnapshotRoutes(s.snapshot)
+		routes, err := decodeSnapshotRoutes(s.snapshot)
 		if err != nil {
 			return nil, err
 		}
+		s.peerRoutes = routes.GetPeers()
 
 		walOpenStart := time.Now()
 		s.wal, err = wal.Open(zapLogger, s.etcdWalDir, snap)
@@ -942,7 +943,7 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	// is still on disk and LoadNewestAvailable will fall back to it.
 	// Without this ordering, a crash would leave zero matching snap files,
 	// causing the node to enter the fresh-start branch and lose cache state.
-	if err := s.wal.SaveSnapshotWithData(snap); err != nil {
+	if err := s.wal.SaveSnapshotRecord(snapshotRecord(snap, routes)); err != nil {
 		return fmt.Errorf("saving snapshot record: %w", err)
 	}
 
@@ -955,7 +956,7 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	s.snapshot = snap
 	s.confState = cs
 	s.confStateIndex = index
-	s.peerRoutes = routes
+	s.peerRoutes = routes.GetPeers()
 	s.forcedSnapshotIndex = nil
 	if becomesCompactedBoundary {
 		s.compactedIndex = index
@@ -1127,7 +1128,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err != nil {
 		return err
 	}
-	cs, routes, membershipIndex, err := membershipAtCommit(snap.GetMetadata().GetConfState(), snapshotRoutes, suffix, snapIndex, state.GetCommit())
+	cs, routes, membershipIndex, err := membershipAtCommit(snap.GetMetadata().GetConfState(), snapshotRoutes.GetPeers(), suffix, snapIndex, state.GetCommit())
 	if err != nil {
 		return err
 	}
@@ -1137,7 +1138,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err := s.snapshotter.Save(snap); err != nil {
 		return fmt.Errorf("saving snapshot file: %w", err)
 	}
-	if err := s.prepareReplacementWAL(snap, state, suffix, cs, routes, membershipIndex); err != nil {
+	if err := s.prepareReplacementWAL(snapshotRecord(snap, snapshotRoutes), state, suffix, cs, routes, membershipIndex); err != nil {
 		return err
 	}
 	close(s.stopPurge)
@@ -1170,7 +1171,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	s.snapshot = snap
 	s.confState = snap.GetMetadata().GetConfState()
 	s.confStateIndex = snapIndex
-	s.peerRoutes = snapshotRoutes
+	s.peerRoutes = snapshotRoutes.GetPeers()
 	s.forcedSnapshotIndex = nil
 	if cs != nil {
 		s.confState, s.confStateIndex, s.peerRoutes = cs, membershipIndex, routes

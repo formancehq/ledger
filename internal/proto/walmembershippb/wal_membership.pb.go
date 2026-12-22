@@ -152,7 +152,7 @@ type SnapshotRecord struct {
 	Index         *uint64                `protobuf:"varint,1,opt,name=index,proto3,oneof" json:"index,omitempty"`
 	Term          *uint64                `protobuf:"varint,2,opt,name=term,proto3,oneof" json:"term,omitempty"`
 	ConfState     *raftpb.ConfState      `protobuf:"bytes,3,opt,name=conf_state,json=confState,proto3" json:"conf_state,omitempty"`
-	Data          []byte                 `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
+	Routes        *SnapshotRoutes        `protobuf:"bytes,4,opt,name=routes,proto3" json:"routes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -208,9 +208,9 @@ func (x *SnapshotRecord) GetConfState() *raftpb.ConfState {
 	return nil
 }
 
-func (x *SnapshotRecord) GetData() []byte {
+func (x *SnapshotRecord) GetRoutes() *SnapshotRoutes {
 	if x != nil {
-		return x.Data
+		return x.Routes
 	}
 	return nil
 }
@@ -230,13 +230,13 @@ const file_wal_membership_proto_rawDesc = "" +
 	"\x15forced_snapshot_index\x18\x05 \x01(\x04H\x00R\x13forcedSnapshotIndex\x88\x01\x01B\x18\n" +
 	"\x16_forced_snapshot_index\"9\n" +
 	"\x0eSnapshotRoutes\x12'\n" +
-	"\x05peers\x18\x01 \x03(\v2\x11.raft.PeerAddressR\x05peers\"\x9d\x01\n" +
+	"\x05peers\x18\x01 \x03(\v2\x11.raft.PeerAddressR\x05peers\"\xc1\x01\n" +
 	"\x0eSnapshotRecord\x12\x19\n" +
 	"\x05index\x18\x01 \x01(\x04H\x00R\x05index\x88\x01\x01\x12\x17\n" +
 	"\x04term\x18\x02 \x01(\x04H\x01R\x04term\x88\x01\x01\x120\n" +
 	"\n" +
-	"conf_state\x18\x03 \x01(\v2\x11.raftpb.ConfStateR\tconfState\x12\x12\n" +
-	"\x04data\x18\x04 \x01(\fR\x04dataB\b\n" +
+	"conf_state\x18\x03 \x01(\v2\x11.raftpb.ConfStateR\tconfState\x126\n" +
+	"\x06routes\x18\x04 \x01(\v2\x1e.wal_membership.SnapshotRoutesR\x06routesB\b\n" +
 	"\x06_indexB\a\n" +
 	"\x05_termB@Z>github.com/formancehq/ledger/v3/internal/proto/walmembershippbb\x06proto3"
 
@@ -267,11 +267,12 @@ var file_wal_membership_proto_depIdxs = []int32{
 	5, // 2: wal_membership.MembershipState.peers:type_name -> raft.PeerAddress
 	5, // 3: wal_membership.SnapshotRoutes.peers:type_name -> raft.PeerAddress
 	4, // 4: wal_membership.SnapshotRecord.conf_state:type_name -> raftpb.ConfState
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	1, // 5: wal_membership.SnapshotRecord.routes:type_name -> wal_membership.SnapshotRoutes
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_wal_membership_proto_init() }

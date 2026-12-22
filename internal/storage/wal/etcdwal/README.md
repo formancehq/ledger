@@ -13,8 +13,8 @@ membership together, using the upstream WAL framing and checksum. A forced
 removal writes the membership record without HardState. New segment headers
 carry forward the record until a snapshot covers it. The `SnapshotType`
 payload keeps the upstream snapshot fields at their original numbers and
-adds the opaque routing payload at field 4, so a missing snapshot file can
-be rebuilt from the WAL.
+adds typed routes at field 4. Recovery re-encodes those routes as the Raft
+snapshot payload when rebuilding a missing snapshot file.
 
 After updating the upstream base, compare the WAL package changes and run both
 this package's tests and Ledger's WAL tests. The changes to individual files

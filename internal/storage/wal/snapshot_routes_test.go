@@ -88,7 +88,32 @@ func TestForcedSnapshotBarrierSurvivesOrdinaryMembershipCommit(t *testing.T) {
 	require.NoError(t, err)
 	routes, err := decodeSnapshotRoutes(snapshot)
 	require.NoError(t, err)
-	require.Len(t, routes, 1)
-	require.EqualValues(t, 1, routes[0].GetNodeId())
+	require.Len(t, routes.GetPeers(), 1)
+	require.EqualValues(t, 1, routes.GetPeers()[0].GetNodeId())
 	require.Equal(t, []uint64{1}, snapshot.GetMetadata().GetConfState().GetVoters())
+}
+
+func testSnapshotRouteData(t *testing.T, address string) []byte {
+	t.Helper()
+	data, err := EncodeSnapshotRoutes([]*raftcmdpb.PeerAddress{{
+		NodeId: 1, RaftAddress: address, InstanceId: []byte("0000000000000001"),
+	}})
+	require.NoError(t, err)
+
+	return data
+}
+
+func TestReceivedSnapshotRejectsUnrecognizedRoutingPayload(t *testing.T) {
+	t.Parallel()
+
+	w := newTestWAL(t)
+	cs := &raftpb.ConfState{Voters: []uint64{1}}
+	require.NoError(t, w.CreateSnapshot(0, cs, nil))
+	snapshot := &raftpb.Snapshot{
+		Metadata: snapshotMeta(5, 1, cs),
+		Data:     []byte("unrecognized payload"),
+	}
+	require.ErrorContains(t, w.ApplySnapshot(snapshot, nil, nil), "unrecognized Raft snapshot routing payload")
+	require.Zero(t, w.SnapshotMetadata().GetIndex())
+	require.NoFileExists(t, filepath.Join(w.dataDir, snapDir, snapFileName(1, 5)))
 }

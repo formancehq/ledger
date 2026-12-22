@@ -27,5 +27,5 @@ message SnapshotRecord {
   optional uint64 index = 1;
   optional uint64 term = 2;
   raftpb.ConfState conf_state = 3;
-  bytes data = 4;
+  SnapshotRoutes routes = 4;
 }

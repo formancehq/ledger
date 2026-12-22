@@ -1,39 +1,39 @@
 package wal
 
 import (
-	"bytes"
 	"fmt"
 	"slices"
 
 	"go.etcd.io/raft/v3/raftpb"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
+	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
-// Ledger uses this prefix to identify its routing payload within Snapshot.Data.
-const snapshotRoutesPrefix = "ledger-peer-routes\x00"
-
 func EncodeSnapshotRoutes(routes []*raftcmdpb.PeerAddress) ([]byte, error) {
-	return proto.MarshalOptions{}.MarshalAppend([]byte(snapshotRoutesPrefix), &walmembershippb.SnapshotRoutes{Peers: routes})
+	return wal.EncodeSnapshotRoutes(&walmembershippb.SnapshotRoutes{Peers: routes})
 }
 
-func decodeSnapshotRoutes(snap *raftpb.Snapshot) ([]*raftcmdpb.PeerAddress, error) {
-	payload, ok := bytes.CutPrefix(snap.GetData(), []byte(snapshotRoutesPrefix))
-	if !ok {
-		return nil, nil
-	}
-	routes := &walmembershippb.SnapshotRoutes{}
-	if err := proto.Unmarshal(payload, routes); err != nil {
-		return nil, fmt.Errorf("decoding snapshot routes: %w", err)
+func decodeSnapshotRoutes(snap *raftpb.Snapshot) (*walmembershippb.SnapshotRoutes, error) {
+	routes, err := wal.DecodeSnapshotRoutes(snap.GetData())
+	if err != nil {
+		return nil, err
 	}
 	if err := validatePeerRoutes(snap.GetMetadata().GetConfState(), routes.GetPeers()); err != nil {
 		return nil, err
 	}
 
-	return routes.GetPeers(), nil
+	return routes, nil
+}
+
+func snapshotRecord(snap *raftpb.Snapshot, routes *walmembershippb.SnapshotRoutes) *walmembershippb.SnapshotRecord {
+	meta := snap.GetMetadata()
+
+	return &walmembershippb.SnapshotRecord{
+		Index: meta.Index, Term: meta.Term, ConfState: meta.GetConfState(), Routes: routes,
+	}
 }
 
 func validatePeerRoutes(cs *raftpb.ConfState, peers []*raftcmdpb.PeerAddress) error {

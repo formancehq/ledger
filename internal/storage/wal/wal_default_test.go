@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1084,7 +1085,7 @@ func TestLastIndex_WithSnapshotOnly(t *testing.T) {
 	require.NoError(t, w.CreateSnapshot(0, cs, nil))
 	snap := &raftpb.Snapshot{
 		Metadata: snapshotMeta(10, 2, cs),
-		Data:     []byte("snapshot data"),
+		Data:     testSnapshotRouteData(t, "snapshot data"),
 	}
 	require.NoError(t, w.ApplySnapshot(snap, nil, nil))
 
@@ -1169,13 +1170,13 @@ func TestSnapshot_AfterCreateSnapshot(t *testing.T) {
 	}))
 
 	cs := &raftpb.ConfState{Voters: []uint64{1, 2}}
-	require.NoError(t, w.CreateSnapshot(3, cs, []byte("snap-data")))
+	require.NoError(t, w.CreateSnapshot(3, cs, testSnapshotRouteData(t, "snap-data")))
 
 	snap, err := w.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), snap.GetMetadata().GetIndex())
 	require.Equal(t, uint64(2), snap.GetMetadata().GetTerm())
-	require.Equal(t, []byte("snap-data"), snap.GetData())
+	require.Equal(t, testSnapshotRouteData(t, "snap-data"), snap.GetData())
 	require.Equal(t, cs.GetVoters(), snap.GetMetadata().GetConfState().GetVoters())
 }
 
@@ -1188,18 +1189,18 @@ func TestCreateSnapshot_DoesNotPublishBeforeWALRecord(t *testing.T) {
 		ent(1, 1, []byte("a")),
 		ent(2, 1, []byte("b")),
 	}))
-	require.NoError(t, w.CreateSnapshot(1, cs, []byte("old")))
+	require.NoError(t, w.CreateSnapshot(1, cs, testSnapshotRouteData(t, "old")))
 
 	// The snapshot file write succeeds, but the WAL snapshot-record write fails.
 	// This leaves an orphan file on disk and must not advance the in-memory
 	// authority that maintenance uses to decide whether compaction is safe.
 	require.NoError(t, w.wal.Close())
-	require.Error(t, w.CreateSnapshot(2, cs, []byte("new")))
+	require.Error(t, w.CreateSnapshot(2, cs, testSnapshotRouteData(t, "new")))
 
 	snap, err := w.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), snap.GetMetadata().GetIndex())
-	require.Equal(t, []byte("old"), snap.GetData())
+	require.Equal(t, testSnapshotRouteData(t, "old"), snap.GetData())
 
 	// Reopen the WAL to model the next idle maintenance tick after the
 	// transient record-write failure. The retry must still be able to publish
@@ -1212,7 +1213,7 @@ func TestCreateSnapshot_DoesNotPublishBeforeWALRecord(t *testing.T) {
 	_, _, _, err = reopened.ReadAll()
 	require.NoError(t, err)
 	w.wal = reopened
-	require.NoError(t, w.CreateSnapshot(2, cs, []byte("new")))
+	require.NoError(t, w.CreateSnapshot(2, cs, testSnapshotRouteData(t, "new")))
 	snap, err = w.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), snap.GetMetadata().GetIndex())
@@ -1228,7 +1229,7 @@ func TestPersistForcedConfStateSerializesSnapshotPersistence(t *testing.T) {
 	require.NoError(t, w.CreateSnapshot(
 		1,
 		&raftpb.ConfState{Voters: []uint64{1}},
-		make([]byte, 4<<20),
+		testSnapshotRouteData(t, strings.Repeat("x", 4<<20)),
 	))
 
 	const writers = 16
@@ -1280,7 +1281,7 @@ func TestReceivedSnapshotRestartDiscardsReplacedTail(t *testing.T) {
 	require.NoError(t, err)
 	snap := &raftpb.Snapshot{
 		Metadata: snapshotMeta(4, 2, cs),
-		Data:     []byte("received"),
+		Data:     testSnapshotRouteData(t, "received"),
 	}
 	require.NoError(t, rawNode.Step(&raftpb.Message{
 		Type: new(raftpb.MsgSnap), From: new(uint64(2)), To: new(uint64(1)),
@@ -1334,7 +1335,7 @@ func TestApplySnapshot(t *testing.T) {
 
 	snap := &raftpb.Snapshot{
 		Metadata: snapshotMeta(10, 5, &raftpb.ConfState{Voters: []uint64{1, 2, 3}}),
-		Data:     []byte("full-snapshot"),
+		Data:     testSnapshotRouteData(t, "full-snapshot"),
 	}
 	require.NoError(t, w.ApplySnapshot(snap, nil, nil))
 
@@ -1343,7 +1344,7 @@ func TestApplySnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(10), gotSnap.GetMetadata().GetIndex())
 	require.Equal(t, uint64(5), gotSnap.GetMetadata().GetTerm())
-	require.Equal(t, []byte("full-snapshot"), gotSnap.GetData())
+	require.Equal(t, testSnapshotRouteData(t, "full-snapshot"), gotSnap.GetData())
 
 	// Entries should be cleared after applying snapshot
 	idx, err := w.LastIndex()
@@ -1596,13 +1597,13 @@ func TestCreateSnapshot_EmptyStorage(t *testing.T) {
 	w := newTestWAL(t)
 
 	cs := &raftpb.ConfState{Voters: []uint64{1, 2, 3}}
-	require.NoError(t, w.CreateSnapshot(0, cs, []byte("initial")))
+	require.NoError(t, w.CreateSnapshot(0, cs, testSnapshotRouteData(t, "initial")))
 
 	snap, err := w.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(0), snap.GetMetadata().GetIndex())
 	require.Equal(t, uint64(0), snap.GetMetadata().GetTerm())
-	require.Equal(t, []byte("initial"), snap.GetData())
+	require.Equal(t, testSnapshotRouteData(t, "initial"), snap.GetData())
 }
 
 func TestCreateSnapshot_RestoreOnEmptyStorage(t *testing.T) {
@@ -1613,7 +1614,7 @@ func TestCreateSnapshot_RestoreOnEmptyStorage(t *testing.T) {
 	// On empty storage, creating a snapshot at a non-zero index (restore scenario)
 	// should use term 1
 	cs := &raftpb.ConfState{Voters: []uint64{1}}
-	require.NoError(t, w.CreateSnapshot(100, cs, []byte("restored")))
+	require.NoError(t, w.CreateSnapshot(100, cs, testSnapshotRouteData(t, "restored")))
 
 	snap, err := w.Snapshot()
 	require.NoError(t, err)
@@ -1663,7 +1664,7 @@ func TestWAL_Persistence(t *testing.T) {
 	}))
 
 	cs := &raftpb.ConfState{Voters: []uint64{1, 2}}
-	require.NoError(t, w.CreateSnapshot(2, cs, []byte("snap")))
+	require.NoError(t, w.CreateSnapshot(2, cs, testSnapshotRouteData(t, "snap")))
 
 	require.NoError(t, w.Close())
 
@@ -1684,7 +1685,7 @@ func TestWAL_Persistence(t *testing.T) {
 	snap, err := w2.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), snap.GetMetadata().GetIndex())
-	require.Equal(t, []byte("snap"), snap.GetData())
+	require.Equal(t, testSnapshotRouteData(t, "snap"), snap.GetData())
 
 	// Verify entries: after snapshot at index 2, entries before the snapshot
 	// may or may not be available depending on the etcd WAL replay.
@@ -1771,7 +1772,7 @@ func TestWAL_RepairCorruptedEntry(t *testing.T) {
 	}))
 
 	cs := &raftpb.ConfState{Voters: []uint64{1}}
-	require.NoError(t, w.CreateSnapshot(3, cs, []byte("snapshot-data")))
+	require.NoError(t, w.CreateSnapshot(3, cs, testSnapshotRouteData(t, "snapshot-data")))
 
 	require.NoError(t, w.Append(hs(1, 1, 8), []*raftpb.Entry{
 		ent(6, 1, []byte("entry-6")),
@@ -1819,7 +1820,7 @@ func TestWAL_RepairCorruptedEntry(t *testing.T) {
 	snap, err := w2.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), snap.GetMetadata().GetIndex())
-	require.Equal(t, []byte("snapshot-data"), snap.GetData())
+	require.Equal(t, testSnapshotRouteData(t, "snapshot-data"), snap.GetData())
 
 	// Step 5: Verify some entries were recovered.
 	lastIdx, err := w2.LastIndex()
