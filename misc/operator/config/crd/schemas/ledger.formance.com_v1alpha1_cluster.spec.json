@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-04/schema#",
   "additionalProperties": false,
-  "description": "ClusterSpec defines the desired state of Cluster.\n\nThe leader proposes the replicated cluster policy (idempotencyTTL, backup\nhistory limit and metadata limits) only when clusterPolicyRevision exceeds\nthe applied revision. Without these rules an edit that forgets the bump is\naccepted and rolled out but never applied, which only shows up as a leader log\nline. Presence counts as a change: setting a field to its default value\nstill needs a bump.",
+  "description": "ClusterSpec defines the desired state of Cluster.\n\nThe leader proposes the replicated cluster policy (idempotencyTTL, backup\nhistory limit, query checkpoint limit and metadata limits) only when\nclusterPolicyRevision exceeds the applied revision. Without these rules an\nedit that forgets the bump is accepted and rolled out but never applied,\nwhich only shows up as a leader log line. Presence counts as a change: setting a field to its default value\nstill needs a bump.",
   "properties": {
     "additionalLabels": {
       "additionalProperties": {
@@ -892,6 +892,22 @@
           },
           "type": "object"
         },
+        "indexes": {
+          "additionalProperties": false,
+          "description": "Indexes bloom filter configuration.",
+          "properties": {
+            "expectedKeys": {
+              "description": "ExpectedKeys is the expected number of unique keys (0 to disable this filter).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "fpRate": {
+              "description": "FPRate is the false positive rate (0.0-1.0).",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "ledgerMetadata": {
           "additionalProperties": false,
           "description": "LedgerMetadata bloom filter configuration.",
@@ -1079,7 +1095,7 @@
       ]
     },
     "clusterPolicyRevision": {
-      "description": "ClusterPolicyRevision is the monotonic revision number the leader must\npropose to replace the committed cluster policy. Bump this whenever you\nchange idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,\nbloom sizing, the bloom opt-in, or cache.rotationThreshold. The API server\nrejects these changes without a bump and rejects decreases. The leader\nproposes the policy only when this exceeds the applied revision.\nDefault: 1.",
+      "description": "ClusterPolicyRevision is the monotonic revision number the leader must\npropose to replace the committed cluster policy. Bump this whenever you\nchange idempotencyTTL, backupHistoryLimit, queryCheckpointLimit, a metadata\nlimit, hashAlgorithm, bloom sizing, the bloom opt-in, or\ncache.rotationThreshold. The API server rejects these changes without a\nbump and rejects decreases. The leader proposes the policy only when this\nexceeds the applied revision.\nDefault: 1.",
       "format": "int64",
       "minimum": 1,
       "type": "integer"
@@ -3013,6 +3029,12 @@
       },
       "type": "object"
     },
+    "queryCheckpointLimit": {
+      "description": "QueryCheckpointLimit is the maximum number of live query checkpoints.\nReplicated in the cluster policy; changing it requires bumping\nclusterPolicyRevision. Default: 10.",
+      "format": "int64",
+      "minimum": 1,
+      "type": "integer"
+    },
     "queryProfileThreshold": {
       "description": "QueryProfileThreshold logs and emits OTel attributes for reads whose total\nserver-side handling (excluding the caller-requested read barrier) exceeds\nthis duration. 0 disables the slow-read log.",
       "type": "string"
@@ -4101,6 +4123,10 @@
     {
       "message": "changing backupHistoryLimit requires increasing clusterPolicyRevision",
       "rule": "(has(self.backupHistoryLimit) == has(oldSelf.backupHistoryLimit) \u0026\u0026 (!has(self.backupHistoryLimit) || self.backupHistoryLimit == oldSelf.backupHistoryLimit)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) \u003e (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)"
+    },
+    {
+      "message": "changing queryCheckpointLimit requires increasing clusterPolicyRevision",
+      "rule": "(has(self.queryCheckpointLimit) == has(oldSelf.queryCheckpointLimit) \u0026\u0026 (!has(self.queryCheckpointLimit) || self.queryCheckpointLimit == oldSelf.queryCheckpointLimit)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) \u003e (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)"
     },
     {
       "message": "clusterPolicyRevision must not decrease",

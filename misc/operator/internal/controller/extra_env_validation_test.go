@@ -21,6 +21,17 @@ func TestValidateExtraEnv(t *testing.T) {
 		{name: "policy", env: []corev1.EnvVar{{Name: "IDEMPOTENCY_TTL"}}, setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) { c.Spec.IdempotencyTTL = "1h" }, want: "IDEMPOTENCY_TTL"},
 		{name: "revision", env: []corev1.EnvVar{{Name: "CLUSTER_POLICY_REVISION"}}, setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) { v := int64(2); c.Spec.ClusterPolicyRevision = &v }, want: "CLUSTER_POLICY_REVISION"},
 		{name: "backup history limit", env: []corev1.EnvVar{{Name: "BACKUP_HISTORY_LIMIT"}}, setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) { v := int64(200); c.Spec.BackupHistoryLimit = &v }, want: "BACKUP_HISTORY_LIMIT"},
+		{name: "query checkpoint limit", env: []corev1.EnvVar{{Name: "QUERY_CHECKPOINT_LIMIT"}}, setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) { v := int64(20); c.Spec.QueryCheckpointLimit = &v }, want: "QUERY_CHECKPOINT_LIMIT"},
+		{
+			name: "bloom indexes",
+			env:  []corev1.EnvVar{{Name: "BLOOM_INDEXES_EXPECTED_KEYS"}},
+			setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) {
+				keys := int64(100)
+				c.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
+				c.Spec.Bloom = &ledgerv1alpha1.BloomConfig{Indexes: &ledgerv1alpha1.BloomFilterConfig{ExpectedKeys: &keys}}
+			},
+			want: "BLOOM_INDEXES_EXPECTED_KEYS",
+		},
 		{name: "optional absent", env: []corev1.EnvVar{{Name: "CLUSTER_POLICY_REVISION"}}},
 		{name: "monitoring", env: []corev1.EnvVar{{Name: "OTEL_RESOURCE_ATTRIBUTES"}}, want: "OTEL_RESOURCE_ATTRIBUTES"},
 		{name: "tls transition", env: []corev1.EnvVar{{Name: "LEDGERCTL_INSECURE"}}, want: "LEDGERCTL_INSECURE"},

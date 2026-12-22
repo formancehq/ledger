@@ -1054,6 +1054,7 @@ func TestAppendBloomEnvVars(t *testing.T) {
 	keys2 := int64(200)
 	keys3 := int64(300)
 	keys4 := int64(400)
+	keys5 := int64(500)
 	bloom := &ledgerv1alpha1.BloomConfig{
 		Volumes: &ledgerv1alpha1.BloomFilterConfig{
 			ExpectedKeys: &keys1,
@@ -1070,6 +1071,10 @@ func TestAppendBloomEnvVars(t *testing.T) {
 			ExpectedKeys: &keys4,
 			FPRate:       "0.002",
 		},
+		Indexes: &ledgerv1alpha1.BloomFilterConfig{
+			ExpectedKeys: &keys5,
+			FPRate:       "0.003",
+		},
 	}
 
 	envs := appendBloomEnvVars(nil, bloom)
@@ -1082,6 +1087,8 @@ func TestAppendBloomEnvVars(t *testing.T) {
 	assertEnv(t, envs, "BLOOM_LEDGER_METADATA_FP_RATE", "0.001")
 	assertEnv(t, envs, "BLOOM_PREPARED_QUERIES_EXPECTED_KEYS", "400")
 	assertEnv(t, envs, "BLOOM_PREPARED_QUERIES_FP_RATE", "0.002")
+	assertEnv(t, envs, "BLOOM_INDEXES_EXPECTED_KEYS", "500")
+	assertEnv(t, envs, "BLOOM_INDEXES_FP_RATE", "0.003")
 	assertNoEnv(t, envs, "BLOOM_METADATA_EXPECTED_KEYS")
 	assertNoEnv(t, envs, "BLOOM_IDEMPOTENCY_EXPECTED_KEYS")
 	assertNoEnv(t, envs, "BLOOM_REFERENCES_EXPECTED_KEYS")
@@ -1512,6 +1519,26 @@ func TestBuildEnvVars_BackupHistoryLimit(t *testing.T) {
 		ls := newMinimalCluster()
 		envs := buildEnvVars(ls, "disabled", nil)
 		assertNoEnv(t, envs, "BACKUP_HISTORY_LIMIT")
+	})
+}
+
+func TestBuildEnvVars_QueryCheckpointLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("set emits env var", func(t *testing.T) {
+		t.Parallel()
+		ls := newMinimalCluster()
+		v := int64(20)
+		ls.Spec.QueryCheckpointLimit = &v
+		envs := buildEnvVars(ls, "disabled", nil)
+		assertEnv(t, envs, "QUERY_CHECKPOINT_LIMIT", "20")
+	})
+
+	t.Run("nil uses server default", func(t *testing.T) {
+		t.Parallel()
+		ls := newMinimalCluster()
+		envs := buildEnvVars(ls, "disabled", nil)
+		assertNoEnv(t, envs, "QUERY_CHECKPOINT_LIMIT")
 	})
 }
 

@@ -153,6 +153,34 @@ func TestClusterPolicyRevisionAdmission(t *testing.T) {
 			},
 		},
 		{
+			name:   "query checkpoint limit change without bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) { s.QueryCheckpointLimit = ptr.To[int64](20) },
+			reject: "changing queryCheckpointLimit requires increasing clusterPolicyRevision",
+		},
+		{
+			name:    "query checkpoint limit removed without bump",
+			initial: func(s *ledgerv1alpha1.ClusterSpec) { s.QueryCheckpointLimit = ptr.To[int64](20) },
+			mutate:  func(s *ledgerv1alpha1.ClusterSpec) { s.QueryCheckpointLimit = nil },
+			reject:  "changing queryCheckpointLimit requires increasing clusterPolicyRevision",
+		},
+		{
+			name: "query checkpoint limit change with bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.QueryCheckpointLimit = ptr.To[int64](20)
+				s.ClusterPolicyRevision = ptr.To[int64](2)
+			},
+		},
+		{
+			name: "bloom indexes change without bump",
+			initial: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Bloom = &ledgerv1alpha1.BloomConfig{Volumes: &ledgerv1alpha1.BloomFilterConfig{ExpectedKeys: ptr.To[int64](100)}}
+			},
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Bloom.Indexes = &ledgerv1alpha1.BloomFilterConfig{ExpectedKeys: ptr.To[int64](100)}
+			},
+			reject: "changing hashAlgorithm, bloom, or cache.rotationThreshold requires increasing clusterPolicyRevision",
+		},
+		{
 			name:    "metadata limit change with bump",
 			initial: func(s *ledgerv1alpha1.ClusterSpec) { s.MetadataMaxKeyBytes = ptr.To[int64](256) },
 			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
