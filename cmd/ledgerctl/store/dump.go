@@ -29,7 +29,7 @@ This is an offline operation — the server must not be running.`,
 		RunE: runDump,
 	}
 
-	cmd.Flags().String("prefix", "", "Only dump keys starting with this hex prefix (e.g. '01' for logs, 'f1' for attributes)")
+	cmd.Flags().String("prefix", "", "Only dump keys with this physical hex prefix (e.g. '0900000000000000000401' for default-bucket logs or '09000000000000000001' for its attributes)")
 	cmd.Flags().Int("limit", 0, "Maximum number of entries to print (0 = unlimited)")
 	cmd.Flags().Bool("raw", false, "Print raw hex values instead of decoded output")
 

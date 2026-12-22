@@ -13,7 +13,7 @@ Idempotency keys are stored under the dedicated `BucketZoneIdempotency` zone (`0
 | **Scope** | System-level (not per-ledger) |
 | **Uniqueness** | Keys must be globally unique across all ledgers |
 | **Hash verification** | Content is hashed (BLAKE3) to detect conflicts |
-| **Persistence** | Stored under `{0x05, 0x01}` (`BucketZoneIdempotency` + `SubIdempKeys`) with a time index at `{0x05, 0x02}` (`BucketZoneIdempotency` + `SubIdempTimeIdx`) |
+| **Persistence** | Stored under `[0x09][bucketID BE8][0x05][0x01]` (`BucketZoneIdempotency` + `SubIdempKeys`) with a time index at `[0x09][bucketID BE8][0x05][0x02]` (`BucketZoneIdempotency` + `SubIdempTimeIdx`) |
 | **TTL** | Set by the Raft-replicated cluster policy (default: 24h, 0 = no expiration); frozen per outcome as an absolute `expires_at` at write time |
 | **Eviction** | Deterministic cleanup via Raft `IdempotencyEviction` commands |
 
@@ -328,8 +328,8 @@ bound. Eviction interval alone is not a memory-capacity limit.
 ### Pebble Layout
 
 ```
-[0x05][0x01][key_hash 16 bytes]                -> IdempotencyKeyValue protobuf
-[0x05][0x02][expires_at BE 8 bytes][key_hash 16 bytes]  -> empty (time index for eviction scan; never-expiring outcomes are omitted)
+[0x09][bucketID BE8][0x05][0x01][key_hash 16 bytes]                -> IdempotencyKeyValue protobuf
+[0x09][bucketID BE8][0x05][0x02][expires_at BE 8 bytes][key_hash 16 bytes]  -> empty (time index for eviction scan; never-expiring outcomes are omitted)
 ```
 
 The key hash is a 16-byte BLAKE3 truncation of the idempotency key string.
@@ -343,7 +343,7 @@ Admission (preload) ─── direct Pebble Get ──> ExecutionPlan
                                                   │
 FSM (apply) ─── in-memory map (bridge) ──────────>│
                 │                                  │
-                └── DerivedIdempotencyStore ───> Merge ──> Pebble [0x05][0x01]
+                └── DerivedIdempotencyStore ───> Merge ──> Pebble [0x09][bucketID BE8][0x05][0x01]
 ```
 
 ### Preloading

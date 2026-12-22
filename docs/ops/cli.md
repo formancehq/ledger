@@ -2099,7 +2099,7 @@ ledgerctl store dump <data-dir> [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--prefix` | | Only dump keys starting with this hex prefix (e.g. `01` for logs, `f1` for attributes) |
+| `--prefix` | | Only dump keys with this physical hex prefix (e.g. `0900000000000000000401` for default-bucket logs or `09000000000000000001` for its attributes) |
 | `--limit` | `0` | Maximum number of entries to print (0 = unlimited) |
 | `--raw` | `false` | Print raw hex values instead of decoded output; the audit key remains redacted |
 
@@ -2111,8 +2111,8 @@ The audit key is redacted in both modes. Use a full backup to transfer it for re
 # Dump all keys
 ledgerctl store dump /path/to/data
 
-# Dump keys with a specific prefix
-ledgerctl store dump /path/to/data --prefix 01
+# Dump logs from the default bucket
+ledgerctl store dump /path/to/data --prefix 0900000000000000000401
 
 # Dump first 100 entries
 ledgerctl store dump /path/to/data --limit 100

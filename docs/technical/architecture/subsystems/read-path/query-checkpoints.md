@@ -298,7 +298,7 @@ leader's scheduler fires, not FSM apply.
 
 The `QueryCheckpointScheduler` runs on every node but only triggers checkpoint creation on the **Raft leader**. When the cron fires, the leader proposes a `CreateQueryCheckpoint` order through the admission layer directly, as a leader-internal system actor. That is not a gRPC handler, so it is outside the Apply-only rule; `ledgerctl query-checkpoint create` reaches the same order through `Apply`.
 
-1. The schedule is persisted in Pebble (key `{0x06, 0x0D}` (`ZoneClusterRetained` / `SubBucketQueryCheckpointSchedule`)) and replicated via Raft.
+1. Raft replicates the schedule. Pebble stores it under `[0x09][bucketID BE8][0x06][0x0D]` (`BucketZoneSettings` / `SubBucketQueryCheckpointSchedule`).
 2. When the schedule changes, a notification signal wakes the scheduler goroutine to recompute the next fire time.
 3. On leader change, the new leader's scheduler is already running and will fire at the next scheduled time.
 
@@ -385,11 +385,14 @@ ledgerctl query-checkpoint get-schedule
 
 ## Storage
 
-| Prefix | Key | Value |
-|--------|-----|-------|
-| `0x06, 0x0A` | `[BucketZoneSettings][SubBucketQueryCheckpoint][checkpointID BE]` | `QueryCheckpointState` protobuf (`max_sequence`, `created_at`, `applied_index`, plus technical `restored_from_backup` provenance) |
-| `0x06, 0x0B` | `[BucketZoneSettings][SubBucketNextQueryCheckpointID]` | `uint64` — next checkpoint ID counter |
-| `0x06, 0x0D` | `[BucketZoneSettings][SubBucketQueryCheckpointSchedule]` | Cron expression string (empty = disabled) |
+In RC.7 these keys belong to the default bucket, whose ID is zero. The first
+column lists the zone and sub-prefix bytes within the bucket envelope.
+
+| Bucket-local prefix | Physical key | Value |
+|---------------------|--------------|-------|
+| `0x06, 0x0A` | `[0x09][bucketID BE8][BucketZoneSettings][SubBucketQueryCheckpoint][checkpointID BE8]` | `QueryCheckpointState` protobuf (`max_sequence`, `created_at`, `applied_index`, plus technical `restored_from_backup` provenance) |
+| `0x06, 0x0B` | `[0x09][bucketID BE8][BucketZoneSettings][SubBucketNextQueryCheckpointID]` | `uint64` — next checkpoint ID counter |
+| `0x06, 0x0D` | `[0x09][bucketID BE8][BucketZoneSettings][SubBucketQueryCheckpointSchedule]` | Cron expression string (empty = disabled) |
 
 Physical checkpoint data is stored outside Pebble:
 

@@ -114,10 +114,10 @@ Notes:
 
 ### Signing keys and signing config
 
-Two projections sit under the Global zone (`0x06`) and are verified together by `signingVerifier` (`internal/application/check/signing.go`):
+The checker uses `signingVerifier` (`internal/application/check/signing.go`) to verify both signing projections in the default bucket's `BucketZoneSettings` (`0x06`).
 
-- **`SubBucketSigningKey`** (sub `0x04`) — one row per registered key, keyed `[0x06][0x04][keyID]`. Every value, including a root key, uses `EncodeSigningKeyRow`: `[version 0x01: 1B][algorithm: 4B big-endian][publicKeyLength: 4B big-endian][publicKey: publicKeyLength bytes][parentKeyIDLength: 4B big-endian][parentKeyID: parentKeyIDLength bytes]`. A root key has a zero-length parent ID. `DecodeSigningKeyRow` rejects a wrong version, empty public key, truncated lengths, and trailing bytes.
-- **`SubBucketSigningConfig`** (sub `0x05`) — a fixed 2-byte key holding a single `0x01` / `0x00` byte, the cluster-wide require-signatures flag. An absent row decodes as `false`.
+- **`SubBucketSigningKey`** (sub `0x04`) — one row per registered key, keyed `[0x09][bucketID BE8][0x06][0x04][keyID]`. Every value, including a root key, uses `EncodeSigningKeyRow`: `[version 0x01: 1B][algorithm: 4B big-endian][publicKeyLength: 4B big-endian][publicKey: publicKeyLength bytes][parentKeyIDLength: 4B big-endian][parentKeyID: parentKeyIDLength bytes]`. A root key has a zero-length parent ID. `DecodeSigningKeyRow` rejects a wrong version, empty public key, truncated lengths, and trailing bytes.
+- **`SubBucketSigningConfig`** (sub `0x05`) — an 11-byte key `[0x09][bucketID BE8][0x06][0x05]` holds a single `0x01` or `0x00` byte for the bucket's require-signatures flag. An absent row decodes as `false`.
 
 They matter because `state.Recovery` (`internal/infra/state/recovery.go`) loads them straight into the runtime key store and the `requireSignatures` gate, and admission consults both to accept or reject every write. A row edited on disk therefore changes **who may write** — and before EN-1515 `CheckStore` reported such a store healthy.
 
