@@ -59,11 +59,9 @@ func startBloomProbe(ctx context.Context, client servicepb.BucketServiceClient, 
 		recent: make([]string, 0, probeRecent),
 	}
 	for w := range probeWriters {
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
+		p.wg.Go(func() {
 			p.write(writeCtx, client, w)
-		}()
+		})
 	}
 
 	return p
