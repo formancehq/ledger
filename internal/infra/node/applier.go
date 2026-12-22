@@ -1541,8 +1541,9 @@ func (a *Applier) resolveFutures(result *state.ApplyEntriesResult) {
 // To preserve the "one PrepareEntries call = one commit through runCommitter"
 // invariant, callers must never mix a checkpoint-trigger entry with later
 // entries in the same FSM batch. A batch must also stop before an entry that
-// rotates or resets the cache: the preceding batch must reach Pebble before
-// either operation evicts its entries. We split at both boundaries. Entries past a trigger that
+// rotates the cache or carries technical configuration: the preceding batch
+// must reach Pebble before its entries leave the cache or a Bloom rebuild scans
+// the store. We split at both boundaries. Entries past a trigger that
 // actually fires (CheckpointRequired) are spooled before we hand control to
 // the maintenance task so the spool replay picks them up once gating clears.
 //
@@ -1563,12 +1564,14 @@ func (a *Applier) applyDecodedEntriesToFSM(ctx context.Context, stop chan struct
 		end := offset + boundary
 		head := decoded[offset:end]
 		tail := decoded[end:]
-		if cache.Gen(head[0].Entry.GetIndex(), threshold) != a.fsm.Registry.Cache.CurrentGeneration() || changesRotationThreshold(head[0], threshold) {
+		if cache.Gen(head[0].Entry.GetIndex(), threshold) != a.fsm.Registry.Cache.CurrentGeneration() || carriesTechnicalConfig(head[0]) {
 			// applyEntriesPipelined prepares before it waits for the previous
-			// commit. Rotation or a threshold-change reset cannot use that
-			// overlap: either could evict values not yet visible in Pebble.
+			// commit. Rotation and technical configuration changes cannot use
+			// that overlap: evicting cache entries, or replacing a Bloom filter
+			// and scanning Pebble to refill it, would lose writes that are not
+			// yet visible in Pebble.
 			if err := a.waitPendingCommit(ctx); err != nil {
-				return fmt.Errorf("waiting for commit before cache eviction: %w", err)
+				return fmt.Errorf("waiting for commit before cache rotation or technical configuration change: %w", err)
 			}
 		}
 
@@ -1699,8 +1702,9 @@ func findCheckpointBoundaryDecoded(decoded []state.DecodedEntry) int {
 }
 
 // findApplyBoundaryDecoded ends a batch before its first cache rotation or
-// after its first checkpoint trigger. It isolates threshold-changing cluster
-// configuration entries so the next sub-batch uses the updated threshold.
+// after its first checkpoint trigger. It isolates technical configuration
+// entries: earlier writes must be committed before they apply, and the next
+// sub-batch must use the updated threshold.
 func findApplyBoundaryDecoded(decoded []state.DecodedEntry, threshold uint64) int {
 	if len(decoded) == 0 {
 		return 0
@@ -1711,7 +1715,7 @@ func findApplyBoundaryDecoded(decoded []state.DecodedEntry, threshold uint64) in
 		if cache.Gen(decoded[i].Entry.GetIndex(), threshold) != generation {
 			return i
 		}
-		if changesRotationThreshold(decoded[i], threshold) {
+		if carriesTechnicalConfig(decoded[i]) {
 			if i > 0 {
 				return i
 			}
@@ -1726,10 +1730,10 @@ func findApplyBoundaryDecoded(decoded []state.DecodedEntry, threshold uint64) in
 	return len(decoded)
 }
 
-func changesRotationThreshold(decoded state.DecodedEntry, threshold uint64) bool {
-	policy := decoded.Proposal.GetSetClusterPolicy().GetPolicy()
-
-	return policy.GetTechnicalConfigPresent() && policy.GetRotationThreshold() != threshold
+// carriesTechnicalConfig reports whether the entry can reset the cache or
+// rebuild the Bloom filters when it is prepared.
+func carriesTechnicalConfig(decoded state.DecodedEntry) bool {
+	return decoded.Proposal.GetSetClusterPolicy().GetPolicy().GetTechnicalConfigPresent()
 }
 
 // maintenanceTask is the body of a gated maintenance task. It receives the

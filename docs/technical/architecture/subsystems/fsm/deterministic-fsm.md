@@ -650,11 +650,12 @@ the cache to a new generation. It waits for the preceding Pebble commit before
 preparing that entry. Preparation can mutate the cache, so waiting only when
 submitting the new commit would be too late: rotation could evict a Gen1 value
 that admission still needs from Pebble. Replay uses the same split, with each
-sub-batch committed synchronously. A cluster configuration entry that changes
-the rotation threshold is isolated and waits for the preceding commit before
-preparation because that change resets the cache. The next sub-batch then uses
-the new threshold. A configuration update that retains the threshold keeps
-the normal pipelined path.
+sub-batch committed synchronously. A cluster policy entry that carries technical
+configuration is isolated and waits for the preceding commit before preparation,
+whichever settings it changes. A rotation threshold change resets the cache, and
+a Bloom change [refills the filters from a Pebble scan](../attributes/bloom.md#boot-path--populate-from-the-attribute-store);
+both need every earlier write to be visible in Pebble. The next sub-batch then
+uses the new threshold.
 
 The sentinel reduces expected volume updates in durable batch order, keeping the
 latest value per key. A successful ledger deletion invalidates earlier and

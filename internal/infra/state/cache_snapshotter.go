@@ -807,13 +807,27 @@ func (s *CacheSnapshotter) restoreBloomFilters(store dal.RecoveryReader) error {
 		return nil
 	}
 
-	return s.runBloomTaskSync(store, "restore from Pebble blocks", s.bloomFilters.RestoreFromStore)
+	return s.runBloomTaskSync(store, "restore from Pebble blocks", s.restoreBloomFromBlocks)
+}
+
+// restoreBloomFromBlocks loads the persisted blocks, then adds the keys written
+// since the last rotation flushed them: the restored cache still holds those.
+func (s *CacheSnapshotter) restoreBloomFromBlocks(ctx context.Context, reader dal.PebbleReader) error {
+	if err := s.bloomFilters.RestoreFromStore(ctx, reader); err != nil {
+		return err
+	}
+
+	return s.replayBloomFromCache(ctx)
 }
 
 // StartAsyncBloomPopulate interrupts any running bloom task and launches a
 // new one that populates the bloom filters from a full Pebble attribute scan.
 // Used on first boot and after bloom config changes. The reader is captured
 // by the goroutine; the snapshotter itself does not retain it.
+//
+// The scan is the only source for keys written before the current filters were
+// installed, so those writes must be committed before this is called. Later
+// writes add their own keys.
 func (s *CacheSnapshotter) StartAsyncBloomPopulate(store dal.RecoveryReader, reason string) {
 	s.bloomMu.Lock()
 	defer s.bloomMu.Unlock()
@@ -841,7 +855,7 @@ func (s *CacheSnapshotter) StartAsyncBloomPopulate(store dal.RecoveryReader, rea
 	s.runBloomTask(store, reason, s.bloomFilters.PopulateFromStore)
 }
 
-// runBloomTaskBody runs loadFn + replayBloomFromCache + SetReadyIfEpoch
+// runBloomTaskBody runs loadFn + SetReadyIfEpoch
 // in the calling goroutine using the provided context. Shared between
 // runBloomTask (wraps it in a SingleTaskExecutor) and runBloomTaskSync
 // (drives it inline on the boot path).
@@ -864,9 +878,6 @@ func (s *CacheSnapshotter) runBloomTaskBody(ctx context.Context, store dal.Recov
 		return loadErr
 	}
 
-	if err := s.replayBloomFromCache(ctx); err != nil {
-		return err
-	}
 	if trustedRestore {
 		s.bloomFilters.MarkVerifiedRestore(epoch)
 	}
@@ -899,7 +910,7 @@ func (s *CacheSnapshotter) runBloomTaskBody(ctx context.Context, store dal.Recov
 // runBloomTask is the common entry point for background bloom work.
 // It interrupts any in-flight task, captures the current epoch, and runs
 // loadFn via the SingleTaskExecutor. See runBloomTaskBody for the actual
-// load + replay + SetReady sequence.
+// load + SetReady sequence.
 func (s *CacheSnapshotter) runBloomTask(store dal.RecoveryReader, reason string, loadFn func(context.Context, dal.PebbleReader) error) {
 	s.bloomExecutor.Interrupt()
 

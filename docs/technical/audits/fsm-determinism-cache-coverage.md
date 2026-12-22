@@ -247,6 +247,14 @@ for bounded batch growth and pipelined replacement. These are focused entry
 points; compare the actual projection bytes and restore behavior when claiming
 a broader cache convergence result.
 
+A committed Bloom change replaces the filters during preparation and refills
+them from a Pebble scan. Every earlier write must be committed before that
+preparation starts, whether it shares the apply slice with the change or belongs
+to the preceding pipelined batch. Cache residency is not evidence of coverage:
+the cache can rotate a key out while the scan runs, so a full population does not
+replay it. Only the restore of persisted blocks does.
+Use `TestBloomRebuildWaitsForPreviousCommit` in node as the focused entry point.
+
 The model test's Bloom policy cycle is the end-to-end check for rebuilds under
 live writes: it commits a new Bloom setting and policy revision while the driver
 keeps writing, so a rebuilt filter that misses an account write still awaiting

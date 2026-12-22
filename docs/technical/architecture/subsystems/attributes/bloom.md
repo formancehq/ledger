@@ -95,8 +95,12 @@ update can enable Bloom without restarting. Recovery (including follower
 checkpoint installation) rebuilds that handle from `LastClusterConfig` before
 cache restore or WAL replay. A committed change purges old Bloom blocks and
 publishes a not-ready snapshot before a full population; admission then reads
-Pebble until the rebuild completes. Local Bloom settings are only desired
-values used by the leader's cluster-config reconciler.
+Pebble until the rebuild completes. The applier commits every earlier write
+before it prepares that change, so the scan finds their keys; later writes add
+their own keys to the replacement filters. Coverage therefore does not depend on
+how long the scan takes or on which keys the cache still holds when it ends.
+Local Bloom settings are only desired values used by the leader's cluster-config
+reconciler.
 
 `PopulateFromStore()` (`bloom.go:536`) scans the attribute zones at boot and re-adds every key to the relevant filter. This handles these cases:
 
@@ -125,7 +129,7 @@ The attribute cache rotates Gen0 → Gen1 → discard at every `--cache-rotation
 The mechanism:
 
 1. **Before commit**: `PersistDirtyBlocks()` runs at rotations in the same batch as the FSM writes. Canonical cache slots retain replay coverage for changes between rotations. After a legacy scan, the first rotation writes all nonzero blocks and the seal together. Later rotations within that batch write only newly dirty blocks; a second prepared batch still writes the full projection until the first commits. While the sealed filter stays ready, each applied batch advances the seal with its durable Raft index.
-2. **Before publishing readiness**: `replayBloomFromCache()` walks Gen0 + Gen1 and reconstructs canonical Bloom membership before publishing readiness.
+2. **Before publishing readiness**: after restoring persisted blocks, `replayBloomFromCache()` walks Gen0 + Gen1 to add the keys written since the last rotation flush. A full population does not use the cache: its scan already covers every earlier write.
 
 The "bloom must follow rotations strictly" rule appears in [CLAUDE.md invariant #5](../../../../../AGENTS.md): never delete cache entries outside of rotations. Adding a one-off `Remove` operation to the bloom would break the prediction primitive (false negatives are not recoverable in a standard bloom).
 
