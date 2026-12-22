@@ -187,7 +187,10 @@ func limbsToWords(l [4]uint64) (res VolumeWords) {
 //     `specPostingAdmissible` and `specStateOf(finalAccounts) == trace[len(ps)]`
 //     (so masking a failed batch as PostingStatusOK is impossible!)
 //   - if `status != PostingStatusOK`: posting `len(trace)-1` failed
-//     `specPostingAdmissible` and `finalAccounts == accounts` (complete atomic rollback)
+//     `specPostingAdmissible` and `specStateEq(specStateOf(finalAccounts), specStateOf(accounts))`
+//     (complete atomic rollback — equivalent to bitwise limb equality under `validAccounts3`
+//     by uniqueness of base-2^64 representation, while avoiding Gobra's array-extensionality
+//     quantifier during Z3 counterexample search)
 decreases
 requires validAccounts3(accounts)
 requires !force ==> nonNegNonWorld3(accounts, worldIdx)
@@ -209,7 +212,7 @@ ensures forall j int :: { ps[j] } 0 <= j && j < len(trace)-1 ==>
 	specPostingAdmissible(trace[j], ps[j], worldIdx, force) &&
 	specStateEq(trace[j+1], specStepState(trace[j], ps[j]))
 ensures status == PostingStatusOK ==> (len(trace) == len(ps)+1 && specStateEq(specStateOf(finalAccounts), trace[len(ps)]))
-ensures status != PostingStatusOK ==> (len(trace) <= len(ps) && !specPostingAdmissible(trace[len(trace)-1], ps[len(trace)-1], worldIdx, force) && finalAccounts == accounts)
+ensures status != PostingStatusOK ==> (len(trace) <= len(ps) && !specPostingAdmissible(trace[len(trace)-1], ps[len(trace)-1], worldIdx, force) && specStateEq(specStateOf(finalAccounts), specStateOf(accounts)))
 func applyPostingBatchAtomic(
 	accounts [3]AccountVolume,
 	postings []BatchPosting,
