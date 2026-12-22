@@ -36,7 +36,7 @@ func NewBootstrapCommand() *cobra.Command {
 directory and finalize with checkpoint + RESTORED marker.
 
 This is a purely offline operation — no server needed.`,
-		RunE:              runBootstrap,
+		RunE:              bootstrapRunner{}.runBootstrap,
 		Args:              cobra.ExactArgs(0),
 		ValidArgsFunction: cobra.NoFileCompletions,
 	}
@@ -53,7 +53,11 @@ This is a purely offline operation — no server needed.`,
 	return cmd
 }
 
-func runBootstrap(cmd *cobra.Command, _ []string) error {
+type bootstrapRunner struct {
+	beforeSync func(*os.File)
+}
+
+func (r bootstrapRunner) runBootstrap(cmd *cobra.Command, _ []string) error {
 	var (
 		bucketID, _         = cmd.Flags().GetString("bucket-id")
 		dataDir, _          = cmd.Flags().GetString("data-dir")
@@ -137,7 +141,7 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	stagingDir := filepath.Join(dataDir, "restore-staging")
 
 	dlSpinner := cmdutil.StartSpinner("Downloading checkpoint files...")
-	totalBytes, err := downloadBootstrapCheckpoint(cmd.Context(), storage, dataDir, files)
+	totalBytes, err := r.downloadBootstrapCheckpoint(cmd.Context(), storage, dataDir, files)
 	if err != nil {
 		dlSpinner.Fail("Failed to download checkpoint files")
 
@@ -387,7 +391,7 @@ func printBootstrapPreview(lastAppliedIndex, lastAppliedTimestamp uint64, ledger
 // previously rebuilt projections, before downloading the checkpoint seed.
 // Staging must be a real directory because later Pebble/finalization operations
 // use its pathname. Failed attempts may leave staging; the next attempt resets it.
-func downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, dataDir string, files map[string]backup.CheckpointFile) (_ uint64, retErr error) {
+func (r bootstrapRunner) downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, dataDir string, files map[string]backup.CheckpointFile) (_ uint64, retErr error) {
 	// dataDir is selected by the local operator, not by the backup manifest.
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return 0, fmt.Errorf("creating data directory: %w", err)
@@ -427,7 +431,9 @@ func downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, da
 	defer func() { retErr = errors.Join(retErr, stagingRoot.Close()) }()
 
 	var totalBytes uint64
-	err = backup.DownloadCheckpointFiles(ctx, storage, files, stagingRoot, bootstrapDownloadOptions(&totalBytes))
+	options := bootstrapDownloadOptions(&totalBytes)
+	options.BeforeSync = r.beforeSync
+	err = backup.DownloadCheckpointFiles(ctx, storage, files, stagingRoot, options)
 
 	return totalBytes, err
 }

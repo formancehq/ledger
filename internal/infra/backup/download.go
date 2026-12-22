@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"golang.org/x/sync/errgroup"
+
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // ErrInvalidStagingName signals an invalid or ambiguous local destination.
@@ -48,6 +50,9 @@ type DownloadOptions struct {
 	Parallelism  int
 	FileStarted  func(name string)
 	FileVerified func(size int64)
+	// BeforeSync is a per-transfer fault injection hook. The downloader
+	// always calls Sync itself before reporting a file as verified.
+	BeforeSync func(*os.File)
 }
 
 // DownloadCheckpointFiles downloads a primary or read-index inventory into
@@ -64,7 +69,7 @@ func DownloadCheckpointFiles(ctx context.Context, storage Storage, files map[str
 			options.FileStarted(filename)
 		}
 		cf := files[filename]
-		if err := downloadOneFile(ctx, storage, dest, name, cf); err != nil {
+		if err := downloadOneFile(ctx, storage, dest, name, cf, options.BeforeSync); err != nil {
 			return fmt.Errorf("downloading %s: %w", filename, err)
 		}
 		if options.FileVerified != nil {
@@ -127,7 +132,7 @@ func syncCheckpointDirectories(ctx context.Context, dest *os.Root, names map[str
 		if err != nil {
 			return err
 		}
-		if err := errors.Join(d.Sync(), d.Close()); err != nil {
+		if err := errors.Join(dal.SyncDirHandle(d), d.Close()); err != nil {
 			return fmt.Errorf("syncing directory %s: %w", dir, err)
 		}
 	}
@@ -135,7 +140,7 @@ func syncCheckpointDirectories(ctx context.Context, dest *os.Root, names map[str
 	return nil
 }
 
-func downloadOneFile(ctx context.Context, storage Storage, dest *os.Root, name string, cf CheckpointFile) error {
+func downloadOneFile(ctx context.Context, storage Storage, dest *os.Root, name string, cf CheckpointFile, beforeSync func(*os.File)) error {
 	if err := dest.MkdirAll(filepath.Dir(name), 0o750); err != nil {
 		return fmt.Errorf("creating directory for %s: %w", name, err)
 	}
@@ -150,7 +155,12 @@ func downloadOneFile(ctx context.Context, storage Storage, dest *os.Root, name s
 	}
 	_, err = cf.CopyVerified(out, src)
 	if err == nil {
-		err = out.Sync()
+		if beforeSync != nil {
+			beforeSync(out)
+		}
+		if syncErr := out.Sync(); syncErr != nil {
+			err = fmt.Errorf("syncing checkpoint file: %w", syncErr)
+		}
 	}
 
 	return errors.Join(err, out.Close())

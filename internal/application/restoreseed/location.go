@@ -30,6 +30,19 @@ func ValidateLocation(dataDir, indexDir string, otherStores ...string) error {
 	if err != nil {
 		return err
 	}
+	// Installation replaces the readindex child, not its parent. A protected
+	// store may share the parent but must never contain or be contained by
+	// that child. Check the configured names as well as symlink targets.
+	targetLex := filepath.Join(indexLex, "readindex")
+	target, err := resolvedPath(targetLex)
+	if err != nil {
+		return err
+	}
+	overlaps := func(reserved, reservedLex string) bool {
+		return inside(index, reserved) || inside(indexLex, reservedLex) ||
+			inside(target, reserved) || inside(reserved, target) ||
+			inside(targetLex, reservedLex) || inside(reservedLex, targetLex)
+	}
 	for _, name := range []string{"live", "live.staging", "live.discard", "checkpoints", "query-checkpoints", "incoming-checkpoint", "tmp", "restore-staging", stageDir, cleanupDir, "usage", "spool"} {
 		// The directory names are reserved even before they exist. Case fold
 		// conservatively so aliases on case-insensitive volumes cannot bypass this.
@@ -37,7 +50,7 @@ func ValidateLocation(dataDir, indexDir string, otherStores ...string) error {
 		if err != nil {
 			return err
 		}
-		if inside(index, reserved) || inside(indexLex, filepath.Join(dataLex, name)) {
+		if overlaps(reserved, filepath.Join(dataLex, name)) {
 			return fmt.Errorf("read-index directory %s overlaps reserved %s directory", indexDir, name)
 		}
 	}
@@ -49,7 +62,11 @@ func ValidateLocation(dataDir, indexDir string, otherStores ...string) error {
 		if err != nil {
 			return err
 		}
-		if inside(index, reserved) {
+		reservedLex, err := filepath.Abs(raw)
+		if err != nil {
+			return err
+		}
+		if overlaps(reserved, reservedLex) {
 			return fmt.Errorf("read-index directory %s overlaps storage directory %s", indexDir, raw)
 		}
 	}

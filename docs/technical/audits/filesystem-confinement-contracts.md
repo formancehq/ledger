@@ -75,7 +75,9 @@ Cover both restore entry points and use equal basenames with distinct
 contents as a control: a seed file must not address the primary staging root
 or the configured live read-index directory. Test rejection or containment
 without disturbing adjacent directories, including a foreign installed read
-index. During interrupted cleanup, confirm that a detached staging tree can
+index. Check the effective `readindex` child in both directions against
+protected locations, including WAL failover and existing symlink aliases.
+During interrupted cleanup, confirm that a detached staging tree can
 be deleted after its own tag is gone, while an unowned cleanup directory is
 preserved. Persistence owns manifest generation, I/O integrity and activation;
 this domain owns where the accepted filename can write.

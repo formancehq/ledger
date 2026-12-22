@@ -57,7 +57,9 @@ separate primary-only restore point if an earlier RC.7 build must read it.
 The additive `StartDownloadBackupRequest.rebuild_read_index` field defaults
 to false and keeps protocol revision 40. An older restore server ignores it.
 Upgrade the server and CLI together before requesting a rebuild.
-Use a fresh read-index directory on the destination. See
+Use a fresh read-index directory on the destination. Before startup, check
+that its `readindex` child does not overlap a protected store or the Pebble
+WAL failover path. Choose a separate directory if it does. See
 [read availability after restore](backup-restore.md#read-availability-after-restore).
 
 The Operator-managed procedure below requires PVC-backed WAL and data storage.

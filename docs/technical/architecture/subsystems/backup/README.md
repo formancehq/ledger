@@ -436,7 +436,12 @@ empty generation. Primary validation and the Raft genesis boundary are unchanged
 The separate usage store and physical query-checkpoint directories are excluded.
 
 The restored seed stays staged until startup moves it to the configured read
-store. Startup syncs the configured path before moving the staged seed. On a
+store. Startup creates missing index directories from the top down. Each
+directory carries a `.restore-parent-pending` tag until its parent has been
+synced. After interruption, startup retries that sync before creating another
+component. Existing untagged ancestors require no sync. On Windows, file
+flushes use writable handles and directory handles are validated without a
+directory flush, so directory-entry durability across power loss is weaker. On a
 separate volume it syncs each copied file before publishing
 the directory, and retries reuse completed files of the same generation. Once
 the installed generation is durable, startup renames the owned staging tree

@@ -112,13 +112,13 @@ func reserveDirectory(dataDir, name, tagName, tagValue, subdir string) (retErr e
 	if err != nil {
 		return err
 	}
-	defer func() { retErr = errors.Join(retErr, root.Close()) }()
+	// Windows cannot rename the reservation while its root handle is open.
 	owner, err := root.OpenFile(tagName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return errors.Join(err, root.Close())
 	}
 	_, err = owner.WriteString(tagValue)
-	if err := errors.Join(err, owner.Sync(), owner.Close()); err != nil {
+	if err := errors.Join(err, owner.Sync(), owner.Close(), root.Close()); err != nil {
 		return err
 	}
 	if subdir != "" {

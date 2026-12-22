@@ -757,11 +757,26 @@ A file hash mismatch in a supported index format stops restore. A matching
 hash cannot detect a logically incorrect row already present at capture.
 
 Start the first node with a fresh `--read-index-dir` (default
-`<data-dir>/read-indexes`). It can be on a separate volume. The server must
-be able to open and sync each parent directory of the resolved index path,
-including existing ancestors, to make the installation durable across retries.
-The first boot may
-need time to copy and sync the seed before opening storage. Use a startup probe
+`<data-dir>/read-indexes`). The effective `readindex` child must be disjoint
+from the primary, staging, Raft WAL and Pebble WAL failover directories,
+including symlink targets. Existing ancestors need traversal permission. The
+server needs permission to create entries and sync the directories it changes.
+On Unix, restore creates missing path components with owner-only access.
+Pre-create them with the desired permissions if a group needs traversal.
+
+Even with a separate index volume, reserve space on the primary data volume
+for **both** the primary checkpoint and the full staged index, plus Pebble
+preparation overhead. Reserve another full index on the destination volume.
+The two copies coexist until startup publishes the new index and removes
+staging. An interrupted copy can retain partial files on the destination.
+
+Windows builds flush file contents but cannot sync directory entries through
+read-only directory handles. After a power loss, directory renames and marker
+publication lack the directory durability guarantee available on Unix. Use
+a system with directory fsync when that guarantee is required.
+
+The first boot may need time to copy and sync the seed before opening storage.
+Use a startup probe
 that allows for the expected copy time. An unrelated existing read store is
 refused. Replicas that join through Raft build their own read indexes. The usage
 database and historical query-checkpoint directories are excluded.

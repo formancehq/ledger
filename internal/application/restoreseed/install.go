@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 
@@ -67,24 +68,52 @@ func Install(dataDir, indexDir, id string) error {
 	return dal.FsyncDir(dataDir)
 }
 
-// A previous attempt can leave part of the target hierarchy visible but
-// unsynced. Persist the full path before moving or discarding the staged copy.
+// Publish each new component with a retry tag before syncing its parent.
+// Never create the next component until this one is durable. After interruption
+// only the deepest existing directory can still need its parent synced.
 func prepareIndexDirectory(indexDir string) error {
-	if err := os.MkdirAll(indexDir, 0o750); err != nil {
-		return err
-	}
 	dir, err := resolvedPath(indexDir)
 	if err != nil {
 		return err
 	}
-	for parent := filepath.Dir(dir); parent != dir; parent = filepath.Dir(dir) {
-		if err := dal.FsyncDir(parent); err != nil {
+
+	return ensureIndexDirectory(dir, dal.FsyncDir)
+}
+
+const pendingParent = ".restore-parent-pending"
+
+func ensureIndexDirectory(dir string, syncParent func(string) error) error {
+	info, err := os.Stat(dir)
+	parent := filepath.Dir(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist) && parent != dir:
+		if err := ensureIndexDirectory(parent, syncParent); err != nil {
 			return err
 		}
-		dir = parent
+		if err := reserveDirectory(parent, filepath.Base(dir), pendingParent, ownerTag, ""); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case !info.IsDir():
+		return fmt.Errorf("read-index path %s is not a directory", dir)
+	default:
+		_, err := os.Lstat(filepath.Join(dir, pendingParent))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !hasTag(dir, pendingParent, ownerTag) {
+			return fmt.Errorf("read-index directory %s has a foreign creation tag", dir)
+		}
+		if err := syncParent(parent); err != nil {
+			return err
+		}
 	}
 
-	return nil
+	return os.Remove(filepath.Join(dir, pendingParent))
 }
 
 func matchesGeneration(dir, id string) bool { return hasTag(dir, generationFile, id) }
@@ -168,7 +197,12 @@ func syncOrCopyTree(ctx context.Context, src, dst *os.Root) error {
 
 			return copySeedFile(src, dst, name, info.Size())
 		}
-		f, err := src.Open(name)
+		flags := os.O_RDONLY
+		if runtime.GOOS == "windows" {
+			// FlushFileBuffers requires a writable file handle.
+			flags = os.O_RDWR
+		}
+		f, err := src.OpenFile(name, flags, 0)
 		if err != nil {
 			return err
 		}
@@ -189,7 +223,7 @@ func syncOrCopyTree(ctx context.Context, src, dst *os.Root) error {
 		if err != nil {
 			return err
 		}
-		if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		if err := errors.Join(dal.SyncDirHandle(f), f.Close()); err != nil {
 			return err
 		}
 	}
@@ -240,5 +274,5 @@ func copySeedFile(src, dst *os.Root, name string, size int64) (retErr error) {
 		return err
 	}
 
-	return errors.Join(dir.Sync(), dir.Close())
+	return errors.Join(dal.SyncDirHandle(dir), dir.Close())
 }

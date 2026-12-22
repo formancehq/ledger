@@ -53,7 +53,12 @@ func prepareRestoredReadIndex(cfg Config, w *wal.DefaultWAL) (restoredReadIndexR
 
 		return ready, nil
 	}
-	if err := restoreseed.ValidateLocation(cfg.DataDir, cfg.readIndexDir(), filepath.Join(cfg.RaftConfig.WalDir, "etcd"), filepath.Join(cfg.RaftConfig.WalDir, "snap")); err != nil {
+	walDir := cfg.RaftConfig.WalDir
+	if err := restoreseed.ValidateLocation(cfg.DataDir, cfg.readIndexDir(),
+		filepath.Join(walDir, "etcd"), filepath.Join(walDir, "snap"),
+		filepath.Join(walDir, "etcd.next"), filepath.Join(walDir, "etcd.previous"),
+		cfg.PebbleConfig.WALFailoverDir,
+	); err != nil {
 		return ready, err
 	}
 	if marker.ReadIndexGeneration == "" {

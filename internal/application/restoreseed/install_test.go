@@ -173,3 +173,27 @@ func TestInstallCreatesNestedReadIndexDirectory(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(data, stageDir))
 	require.NoError(t, Install(data, index, id))
 }
+
+func TestPrepareIndexDirectoryRetriesOnlyUncommittedParent(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	dir := filepath.Join(base, "index")
+	require.NoError(t, os.Mkdir(dir, 0o750))
+	// Simulate a crash after the directory rename, before its parent sync.
+	tag := filepath.Join(dir, pendingParent)
+	require.NoError(t, os.WriteFile(tag, []byte(ownerTag), 0o600))
+	var synced []string
+	fail := func(parent string) error {
+		synced = append(synced, parent)
+
+		return os.ErrPermission
+	}
+	require.ErrorIs(t, ensureIndexDirectory(dir, fail), os.ErrPermission)
+	require.Equal(t, []string{base}, synced)
+	require.FileExists(t, tag)
+	require.NoError(t, prepareIndexDirectory(dir))
+	require.NoFileExists(t, tag)
+	require.NoError(t, ensureIndexDirectory(dir, fail))
+	require.Len(t, synced, 1)
+}

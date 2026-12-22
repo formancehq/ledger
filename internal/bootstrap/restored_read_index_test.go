@@ -84,3 +84,23 @@ func TestPrepareRestoredReadIndexRejectsOldSchemaBeforeInstall(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, &marker, got)
 }
+
+func TestPrepareRestoredReadIndexRejectsWALFailoverBeforeStaging(t *testing.T) {
+	t.Parallel()
+	cfg := Config{DataDir: t.TempDir()}
+	cfg.RaftConfig.WalDir = t.TempDir()
+	cfg.PebbleConfig.WALFailoverDir = filepath.Join(cfg.readIndexDir(), "readindex", "failover")
+	w, err := wal.New(cfg.RaftConfig.WalDir, logging.NopZap(), noop.NewMeterProvider().Meter("test"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+	marker := node.RestoredMarker{LastAppliedIndex: 5, StorageSchemaVersion: CurrentStorageSchemaVersion}
+	published, err := node.WriteRestoredMarker(cfg.DataDir, marker)
+	require.NoError(t, err)
+	require.True(t, published)
+	_, err = prepareRestoredReadIndex(cfg, w)
+	require.ErrorContains(t, err, "overlaps storage directory")
+	require.NoDirExists(t, cfg.readIndexDir())
+	got, err := node.ReadRestoredMarker(cfg.DataDir)
+	require.NoError(t, err)
+	require.Equal(t, &marker, got)
+}

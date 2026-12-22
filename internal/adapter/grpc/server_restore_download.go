@@ -41,9 +41,10 @@ func defaultStorageFactory(req *restorepb.StartDownloadBackupRequest) (backup.St
 // them without contending with status pollers; the remaining fields are
 // guarded by the parent server's mu.
 type downloadJob struct {
-	id     string
-	cancel context.CancelFunc
-	done   chan struct{} // closed when the job goroutine returns
+	beforeSync func(*os.File)
+	id         string
+	cancel     context.CancelFunc
+	done       chan struct{} // closed when the job goroutine returns
 
 	filesDownloaded atomic.Uint64
 	bytesDownloaded atomic.Uint64
@@ -360,6 +361,7 @@ func (job *downloadJob) recordDownloadedFile(size int64) {
 func (job *downloadJob) downloadOptions(parallelism int, prefix string) backup.DownloadOptions {
 	return backup.DownloadOptions{
 		Parallelism:  parallelism,
+		BeforeSync:   job.beforeSync,
 		FileStarted:  func(name string) { current := prefix + name; job.currentFile.Store(&current) },
 		FileVerified: job.recordDownloadedFile,
 	}
