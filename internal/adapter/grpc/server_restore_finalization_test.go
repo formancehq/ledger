@@ -55,10 +55,9 @@ func requirePublishedRestore(t *testing.T, server *RestoreServiceServerImpl) {
 	require.NotNil(t, marker)
 	require.EqualValues(t, 1, marker.LastAppliedIndex)
 	require.EqualValues(t, dal.CurrentStorageSchemaVersion, marker.StorageSchemaVersion)
-	checkpointID, found, err := dal.ScanLatestCheckpointID(server.dataDir)
+	found, err := dal.RestoreSeedExists(server.dataDir)
 	require.NoError(t, err)
 	require.True(t, found, "normal startup must discover the published checkpoint")
-	require.Zero(t, checkpointID)
 
 	checkpoint := filepath.Join(server.dataDir, "checkpoints", "0")
 	store, err := dal.OpenDirect(checkpoint, noopLogger{})

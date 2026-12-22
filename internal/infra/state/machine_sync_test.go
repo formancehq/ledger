@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -42,10 +43,8 @@ func TestSynchronizeWithLeaderRestoresCommittedBloomBeforeReplay(t *testing.T) {
 	require.NoError(t, filters.PersistDirtyBlocks(batch))
 	require.NoError(t, bloom.SealProjectionAt(batch, 100))
 	require.NoError(t, batch.Commit())
-	_, err = leader.CreateSnapshot()
-	require.NoError(t, err)
-	checkpoint, err := leader.GetCheckpointPath(1)
-	require.NoError(t, err)
+	checkpoint := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, leader.Checkpoint(checkpoint))
 
 	follower, followerStore, _ := newTestMachine(t)
 	local := &commonpb.ClusterConfig{BloomMetadata: &commonpb.BloomTypeConfig{ExpectedKeys: 10, FpRate: 0.2}}
@@ -116,12 +115,8 @@ func TestSynchronizeWithLeader(t *testing.T) {
 	require.NoError(t, leaderBatch.Commit())
 
 	// Create a checkpoint to simulate what FetchSnapshot would produce
-	leaderCheckpointID, err := leaderStore.CreateSnapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), leaderCheckpointID)
-
-	leaderCheckpointPath, err := leaderStore.GetCheckpointPath(1)
-	require.NoError(t, err)
+	leaderCheckpointPath := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, leaderStore.Checkpoint(leaderCheckpointPath))
 
 	// --- Follower machine: "follower-ledger" at Raft index 90 ---
 	followerMachine, followerStore, _ := newTestMachine(t)
@@ -178,10 +173,8 @@ func TestSynchronizeWithLeaderResumesBloomAfterCacheRestoreError(t *testing.T) {
 	require.NoError(t, batch.Set([]byte{dal.ZoneCache, 0x7F}, []byte("invalid cache row"), nil))
 	require.NoError(t, batch.Commit())
 
-	_, err = leaderStore.CreateSnapshot()
-	require.NoError(t, err)
-	leaderCheckpointPath, err := leaderStore.GetCheckpointPath(1)
-	require.NoError(t, err)
+	leaderCheckpointPath := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, leaderStore.Checkpoint(leaderCheckpointPath))
 
 	machine, followerStore, _ := newTestMachine(t)
 	recovery := NewRecovery(machine, followerStore)
@@ -212,11 +205,8 @@ func TestSynchronizeWithLeaderDrainsBackgroundChannels(t *testing.T) {
 	require.NoError(t, SetAppliedIndex(leaderBatch, 50))
 	require.NoError(t, leaderBatch.Commit())
 
-	_, err = leaderStore.CreateSnapshot()
-	require.NoError(t, err)
-
-	leaderCheckpointPath, err := leaderStore.GetCheckpointPath(1)
-	require.NoError(t, err)
+	leaderCheckpointPath := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, leaderStore.Checkpoint(leaderCheckpointPath))
 
 	followerMachine, followerStore, _ := newTestMachine(t)
 

@@ -11,8 +11,6 @@ cluster.CompactPrimaryRequest
 cluster.CompactPrimaryResponse
 cluster.CompactSecondaryRequest
 cluster.CompactSecondaryResponse
-cluster.CreateCheckpointRequest
-cluster.CreateCheckpointResponse
 cluster.DiskUsage
 cluster.GetClusterStateRequest
 cluster.GetDiskUsageRequest

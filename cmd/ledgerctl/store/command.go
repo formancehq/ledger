@@ -18,7 +18,6 @@ func NewCommand() *cobra.Command {
 	cmd.AddCommand(NewCheckCommand())
 	cmd.AddCommand(NewBootstrapCommand())
 	cmd.AddCommand(NewRebuildAuditIndexCommand())
-	cmd.AddCommand(NewCheckpointCommand())
 	cmd.AddCommand(NewDumpCommand())
 	cmd.AddCommand(NewBackupCommand())
 	cmd.AddCommand(NewCacheStatsCommand())

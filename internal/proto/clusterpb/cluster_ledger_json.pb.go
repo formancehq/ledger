@@ -532,19 +532,6 @@ func (x *CompactSecondaryResponse) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func (x *CreateCheckpointRequest) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-	}{})
-}
-
-func (x *CreateCheckpointResponse) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-		CheckpointId uint64 `json:"checkpointId"`
-	}{
-		CheckpointId: x.CheckpointId,
-	})
-}
-
 func (x *ListQueryCheckpointsRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 	}{})

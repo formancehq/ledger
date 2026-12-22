@@ -32,7 +32,6 @@ const (
 	ClusterService_RemoveNode_FullMethodName                 = "/cluster.ClusterService/RemoveNode"
 	ClusterService_CompactPrimary_FullMethodName             = "/cluster.ClusterService/CompactPrimary"
 	ClusterService_CompactSecondary_FullMethodName           = "/cluster.ClusterService/CompactSecondary"
-	ClusterService_CreateCheckpoint_FullMethodName           = "/cluster.ClusterService/CreateCheckpoint"
 	ClusterService_Backup_FullMethodName                     = "/cluster.ClusterService/Backup"
 	ClusterService_StartBackup_FullMethodName                = "/cluster.ClusterService/StartBackup"
 	ClusterService_GetBackupStatus_FullMethodName            = "/cluster.ClusterService/GetBackupStatus"
@@ -82,9 +81,6 @@ type ClusterServiceClient interface {
 	// CompactSecondary triggers an online compaction of the secondary (read index) Pebble store.
 	// Node-local operation (not forwarded to leader).
 	CompactSecondary(ctx context.Context, in *CompactSecondaryRequest, opts ...grpc.CallOption) (*CompactSecondaryResponse, error)
-	// CreateCheckpoint creates a Pebble checkpoint of the current live database state.
-	// Node-local operation (not forwarded to leader).
-	CreateCheckpoint(ctx context.Context, in *CreateCheckpointRequest, opts ...grpc.CallOption) (*CreateCheckpointResponse, error)
 	// Backup performs a full checkpoint backup of the Pebble store.
 	// The caller specifies the storage destination (filesystem or S3) in the request.
 	// The request is forwarded to the leader (SST files are node-local).
@@ -244,16 +240,6 @@ func (c *clusterServiceClient) CompactSecondary(ctx context.Context, in *Compact
 	return out, nil
 }
 
-func (c *clusterServiceClient) CreateCheckpoint(ctx context.Context, in *CreateCheckpointRequest, opts ...grpc.CallOption) (*CreateCheckpointResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CreateCheckpointResponse)
-	err := c.cc.Invoke(ctx, ClusterService_CreateCheckpoint_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *clusterServiceClient) Backup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*BackupResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BackupResponse)
@@ -364,9 +350,6 @@ type ClusterServiceServer interface {
 	// CompactSecondary triggers an online compaction of the secondary (read index) Pebble store.
 	// Node-local operation (not forwarded to leader).
 	CompactSecondary(context.Context, *CompactSecondaryRequest) (*CompactSecondaryResponse, error)
-	// CreateCheckpoint creates a Pebble checkpoint of the current live database state.
-	// Node-local operation (not forwarded to leader).
-	CreateCheckpoint(context.Context, *CreateCheckpointRequest) (*CreateCheckpointResponse, error)
 	// Backup performs a full checkpoint backup of the Pebble store.
 	// The caller specifies the storage destination (filesystem or S3) in the request.
 	// The request is forwarded to the leader (SST files are node-local).
@@ -434,9 +417,6 @@ func (UnimplementedClusterServiceServer) CompactPrimary(context.Context, *Compac
 }
 func (UnimplementedClusterServiceServer) CompactSecondary(context.Context, *CompactSecondaryRequest) (*CompactSecondaryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CompactSecondary not implemented")
-}
-func (UnimplementedClusterServiceServer) CreateCheckpoint(context.Context, *CreateCheckpointRequest) (*CreateCheckpointResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method CreateCheckpoint not implemented")
 }
 func (UnimplementedClusterServiceServer) Backup(context.Context, *BackupRequest) (*BackupResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Backup not implemented")
@@ -714,24 +694,6 @@ func _ClusterService_CompactSecondary_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ClusterService_CreateCheckpoint_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CreateCheckpointRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ClusterServiceServer).CreateCheckpoint(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ClusterService_CreateCheckpoint_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ClusterServiceServer).CreateCheckpoint(ctx, req.(*CreateCheckpointRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _ClusterService_Backup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BackupRequest)
 	if err := dec(in); err != nil {
@@ -916,10 +878,6 @@ var ClusterService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CompactSecondary",
 			Handler:    _ClusterService_CompactSecondary_Handler,
-		},
-		{
-			MethodName: "CreateCheckpoint",
-			Handler:    _ClusterService_CreateCheckpoint_Handler,
 		},
 		{
 			MethodName: "Backup",

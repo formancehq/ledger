@@ -160,5 +160,5 @@ func (f incomingRestoreFactory) Run(fn func(stagingDir string) error) error {
 		return err
 	}
 
-	return f.store.restoreCheckpoint(stagingDir, false)
+	return f.store.restoreCheckpoint(stagingDir)
 }

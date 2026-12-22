@@ -602,7 +602,7 @@ One finalization owns the staged generation from preparation through publication
 
 If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. Finalization can be retried in the same restore-mode process: the source persisted-config presence check is retained for this staging handle even if preparation removed that config before a flush failure. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process. A marker-write failure removes the newly placed checkpoint; if that rollback fails, remove the leftover checkpoint manually. Restart restore mode with a fresh target and repeat download before retrying. Never treat a failed finalization as a committed restore.
 
-On next startup, `ScanLatestCheckpointID()` scans the `checkpoints/` directory for the highest numbered subdirectory to find the active checkpoint.
+On next startup, the server validates the `RESTORED` marker and seeds the new live store from `checkpoints/0`.
 
 After finalize, the server stays running but refuses new uploads. Restart without `--restore` to use the restored data.
 

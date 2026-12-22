@@ -51,8 +51,7 @@ before restarting it after a failed force-removal batch.
 ## Local checkpoint maintenance
 
 RC.7 schedules Pebble WAL synchronization, Raft snapshot publication, and
-Raft WAL compaction on each member. Explicit captures use numbered Pebble
-checkpoints. Follower synchronizations release their local transfer files
+Raft WAL compaction on each member. Follower synchronizations release their local transfer files
 after the installation attempt.
 This change preserves the Raft snapshot metadata, proposal encodings and
 FSM apply results, so it requires no capability declaration or activation.

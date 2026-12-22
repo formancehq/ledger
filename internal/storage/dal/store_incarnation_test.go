@@ -1,6 +1,7 @@
 package dal
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,9 +16,9 @@ func TestStoreIncarnationChangesOnCheckpointRestore(t *testing.T) {
 	again, err := s.StoreIncarnation()
 	require.NoError(t, err)
 	require.Equal(t, before, again)
-	checkpoint, err := s.CreateSnapshot()
-	require.NoError(t, err)
-	require.NoError(t, s.RestoreCheckpoint(checkpoint))
+	checkpoint := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, s.Checkpoint(checkpoint))
+	require.NoError(t, s.restoreCheckpoint(checkpoint))
 	after, err := s.StoreIncarnation()
 	require.NoError(t, err)
 	require.NotEqual(t, before, after, "restored SST numbers must not reuse old hashes")

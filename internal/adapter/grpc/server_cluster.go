@@ -599,17 +599,6 @@ func (impl *ClusterServiceServerImpl) CompactSecondary(ctx context.Context, _ *c
 	}, nil
 }
 
-func (impl *ClusterServiceServerImpl) CreateCheckpoint(ctx context.Context, _ *clusterpb.CreateCheckpointRequest) (*clusterpb.CreateCheckpointResponse, error) {
-	checkpointID, err := impl.store.CreateSnapshot()
-	if err != nil {
-		return nil, fmt.Errorf("checkpoint creation failed: %w", err)
-	}
-
-	return &clusterpb.CreateCheckpointResponse{
-		CheckpointId: checkpointID,
-	}, nil
-}
-
 func (impl *ClusterServiceServerImpl) ListQueryCheckpoints(ctx context.Context, _ *clusterpb.ListQueryCheckpointsRequest) (*clusterpb.ListQueryCheckpointsResponse, error) {
 	handle, err := impl.store.NewReadHandle()
 	if err != nil {

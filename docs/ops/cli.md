@@ -2281,40 +2281,6 @@ ledgerctl store secondary compact
 ledgerctl store secondary compact --json
 ```
 
-#### store checkpoint
-
-Create a Pebble checkpoint of the current live database state. Checkpoints are used for follower sync and as a safety fallback.
-
-**Aliases:** `cp`
-
-```bash
-ledgerctl store checkpoint [flags]
-```
-
-**Flags:**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--json` | `false` | Output as JSON |
-| `--timeout` | `10s` | Request timeout |
-
-**Behavior:**
-- Creates a new Pebble checkpoint from the current `live/` directory (node-local, not forwarded to leader)
-- Returns the new checkpoint ID
-
-**Example:**
-
-```bash
-# Create a checkpoint after compaction
-ledgerctl store primary compact && ledgerctl store checkpoint
-
-# Output as JSON (for scripting)
-ledgerctl store checkpoint --json
-
-# Short form
-ledgerctl s cp
-```
-
 #### store backup
 
 Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.

@@ -25,7 +25,7 @@ into permission to modify code, tickets, or GitHub state.
 
 Raft maintenance advances the Raft snapshot without creating a numbered
 Pebble checkpoint. Reopen healthy local state from `live/` and the retained
-WALs. Explicit capture applies numbered retention. Follower installation
+WALs. Follower installation
 publishes and synchronizes the replacement `live/` before discarding the
 rollback copy. It releases its temporary transfer directory when the attempt
 returns. Install two successive donor images and verify each transfer is

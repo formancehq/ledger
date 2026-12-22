@@ -1,6 +1,8 @@
 package dal_test
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -62,11 +64,6 @@ func TestStore_LifecycleMethods_OnClosedStore(t *testing.T) {
 			return err
 		}},
 		{"Checkpoint", func(t *testing.T, s *dal.Store) error { return s.Checkpoint(t.TempDir()) }},
-		{"CreateSnapshot", func(_ *testing.T, s *dal.Store) error {
-			_, err := s.CreateSnapshot()
-
-			return err
-		}},
 		{"CompactAll", func(_ *testing.T, s *dal.Store) error { return s.CompactAll() }},
 	}
 
@@ -90,7 +87,7 @@ func TestStore_GetMetrics_OnClosedStore(t *testing.T) {
 }
 
 // guardedRaceCalls are the guarded methods that are cheap on an empty store, so
-// they can be hammered in a tight loop. Checkpoint/CreateSnapshot do heavier
+// they can be hammered in a tight loop. Checkpoint does heavier
 // filesystem work and are covered by the closed-store table test instead.
 func guardedRaceCalls(s *dal.Store) []func() {
 	return []func(){
@@ -160,14 +157,14 @@ func TestStore_GuardedMethods_RaceWithRestoreCheckpoint(t *testing.T) {
 	s := newOpenStore(t)
 
 	// Seed a key and take a committed checkpoint to restore. The checkpoint
-	// directory survives repeated restores, so RestoreCheckpoint(checkpointID)
-	// can be replayed in the loop below.
+	// directory survives repeated restores into incoming staging.
 	batch := s.OpenWriteSession()
 	require.NoError(t, batch.SetBytes([]byte("seed"), []byte("value")))
 	require.NoError(t, batch.Commit())
 
-	checkpointID, err := s.CreateSnapshot()
-	require.NoError(t, err)
+	checkpoint := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, s.Checkpoint(checkpoint))
+	restore := dal.NewIncomingRestoreFactory(s)
 
 	start := make(chan struct{})
 
@@ -182,7 +179,9 @@ func TestStore_GuardedMethods_RaceWithRestoreCheckpoint(t *testing.T) {
 		<-start
 
 		for range 10 {
-			_ = s.RestoreCheckpoint(checkpointID)
+			_ = restore.Run(func(staging string) error {
+				return os.CopyFS(staging, os.DirFS(checkpoint))
+			})
 		}
 	})
 

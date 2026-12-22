@@ -38,60 +38,6 @@ func TestStore_Flush(t *testing.T) {
 	require.NoError(t, closer.Close())
 }
 
-func TestStore_GetCurrentCheckpointID(t *testing.T) {
-	t.Parallel()
-
-	s := newTestStore(t)
-	// Initial checkpoint ID should be 0
-	require.Equal(t, uint64(0), s.GetCurrentCheckpointID())
-}
-
-func TestStore_CreateSnapshot(t *testing.T) {
-	t.Parallel()
-
-	s := newTestStore(t)
-
-	// Write some data
-	batch := s.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte("snap-key"), []byte("snap-val")))
-	require.NoError(t, batch.Commit())
-
-	// Create snapshot
-	checkpointID, err := s.CreateSnapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), checkpointID)
-	require.Equal(t, uint64(1), s.GetCurrentCheckpointID())
-
-	// Verify checkpoint directory exists
-	checkpointDir := filepath.Join(s.DataDir(), "checkpoints", "1")
-	_, err = os.Stat(checkpointDir)
-	require.NoError(t, err)
-
-	// Create another snapshot
-	checkpointID2, err := s.CreateSnapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(2), checkpointID2)
-}
-
-func TestStore_GetCheckpointPath(t *testing.T) {
-	t.Parallel()
-
-	s := newTestStore(t)
-
-	// On fresh start, no checkpoint exists. Create one first.
-	checkpointID, err := s.CreateSnapshot()
-	require.NoError(t, err)
-
-	path, err := s.GetCheckpointPath(checkpointID)
-	require.NoError(t, err)
-	require.Contains(t, path, "checkpoints")
-
-	// Non-existent checkpoint should error
-	_, err = s.GetCheckpointPath(999)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "not found")
-}
-
 func TestStore_CreateTemporaryCheckpoint(t *testing.T) {
 	t.Parallel()
 
@@ -142,21 +88,6 @@ func TestStore_TemporaryCheckpointPath_NotFound(t *testing.T) {
 	require.False(t, exists)
 }
 
-func TestStore_PrepareCheckpointRestore(t *testing.T) {
-	t.Parallel()
-
-	s := newTestStore(t)
-
-	path, err := s.PrepareCheckpointRestore(42)
-	require.NoError(t, err)
-	require.NotEmpty(t, path)
-
-	// Directory should have been created
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	require.True(t, info.IsDir())
-}
-
 func TestStore_RestoreCheckpoint(t *testing.T) {
 	t.Parallel()
 
@@ -168,8 +99,8 @@ func TestStore_RestoreCheckpoint(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	// Create a checkpoint
-	checkpointID, err := s.CreateSnapshot()
-	require.NoError(t, err)
+	checkpoint := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, s.Checkpoint(checkpoint))
 
 	// Write more data after the checkpoint
 	batch2 := s.OpenWriteSession()
@@ -177,8 +108,7 @@ func TestStore_RestoreCheckpoint(t *testing.T) {
 	require.NoError(t, batch2.Commit())
 
 	// Restore from the checkpoint
-	require.NoError(t, s.RestoreCheckpoint(checkpointID))
-	require.Equal(t, checkpointID, s.GetCurrentCheckpointID())
+	require.NoError(t, s.restoreCheckpoint(checkpoint))
 
 	// Data from before the checkpoint should exist
 	val, closer, err := s.Get([]byte("pre-restore"))
@@ -192,7 +122,7 @@ func TestStore_RestoreCheckpoint_NonExistent(t *testing.T) {
 
 	s := newTestStore(t)
 
-	err := s.RestoreCheckpoint(999)
+	err := s.restoreCheckpoint(filepath.Join(t.TempDir(), "missing"))
 	require.Error(t, err)
 }
 
@@ -211,8 +141,8 @@ func TestStore_RestoreCheckpoint_PreservesPersistedConfig(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	// Create a snapshot
-	checkpointID, err := s.CreateSnapshot()
-	require.NoError(t, err)
+	checkpoint := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, s.Checkpoint(checkpoint))
 
 	// Write new data and a DIFFERENT config after the snapshot
 	batch2 := s.OpenWriteSession()
@@ -222,7 +152,7 @@ func TestStore_RestoreCheckpoint_PreservesPersistedConfig(t *testing.T) {
 
 	// Restore from the checkpoint. The code should preserve the CURRENT node's config
 	// (node-2) even though the checkpoint has node-1.
-	require.NoError(t, s.RestoreCheckpoint(checkpointID))
+	require.NoError(t, s.restoreCheckpoint(checkpoint))
 
 	// The persisted config should be the one from BEFORE restore (node-2),
 	// because RestoreCheckpoint reads and re-writes the current node's config.
@@ -259,87 +189,6 @@ func TestStore_Checkpoint(t *testing.T) {
 	require.Equal(t, []byte("cp-val"), val)
 	require.NoError(t, closer.Close())
 	require.NoError(t, db.Close())
-}
-
-func TestStore_CleanupOldCheckpoints(t *testing.T) {
-	t.Parallel()
-
-	ctx := logging.TestingContext()
-	logger := logging.FromContext(ctx)
-	meter := noop.NewMeterProvider().Meter("test")
-
-	s, err := NewStore(t.TempDir(), logger, meter, DefaultConfig())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = s.Close() })
-
-	for range retainedManualCheckpoints + 2 {
-		_, err := s.CreateSnapshot()
-		require.NoError(t, err)
-	}
-
-	checkpointsPath := filepath.Join(s.DataDir(), checkpointsDir)
-	entries, err := os.ReadDir(checkpointsPath)
-	require.NoError(t, err)
-	require.Len(t, entries, retainedManualCheckpoints)
-	require.NoDirExists(t, filepath.Join(checkpointsPath, "2"))
-	require.DirExists(t, filepath.Join(checkpointsPath, "3"))
-}
-
-// TestStore_CleanupOldCheckpoints_RemovesOrphansBelowTracker is the
-// EN-1409 regression test. Before the fix, cleanupOldCheckpoints iterated
-// from an in-memory tracker initialised at boot via arithmetic
-// (latestID - maxCheckpoints + 1), so any checkpoint dir whose ID was
-// below that floor at boot time -- left there by a previous non-graceful
-// exit -- was permanently unreachable to cleanup and leaked
-// `maxCheckpoints * checkpoint_size` per crash forever.
-//
-// The fix scans the checkpoints directory on every cleanup and removes
-// any numeric dir below `oldestToKeep`, regardless of the tracker, so
-// orphans are reclaimed on the first snapshot after restart.
-func TestStore_CleanupOldCheckpoints_RemovesOrphansBelowTracker(t *testing.T) {
-	t.Parallel()
-
-	ctx := logging.TestingContext()
-	logger := logging.FromContext(ctx)
-	meter := noop.NewMeterProvider().Meter("test")
-
-	dataDir := t.TempDir()
-	checkpointsPath := filepath.Join(dataDir, "checkpoints")
-
-	// Simulate fossil pairs left by previous crashes plus the live pair
-	// that survived the most recent crash. With latest ID 101, a scan
-	// starting at the computed retention floor would miss IDs 5 and 6.
-	for _, id := range []string{"5", "6", "92", "101"} {
-		require.NoError(t, os.MkdirAll(filepath.Join(checkpointsPath, id), 0o755))
-	}
-
-	s, err := NewStore(dataDir, logger, meter, DefaultConfig())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = s.Close() })
-
-	// One snapshot is enough to fire the new scan-based cleanup.
-	batch := s.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte("k"), []byte("v")))
-	require.NoError(t, batch.Commit())
-
-	_, err = s.CreateSnapshot()
-	require.NoError(t, err)
-
-	// IDs 101 and 102 remain within the window. Advancing to 102 ages out
-	// ID 92, and the same scan must reclaim the crash orphans 5 and 6.
-	entries, err := os.ReadDir(checkpointsPath)
-	require.NoError(t, err)
-
-	remaining := map[string]bool{}
-	for _, e := range entries {
-		remaining[e.Name()] = true
-	}
-
-	require.NotContains(t, remaining, "5", "fossil orphan 5 must be reclaimed")
-	require.NotContains(t, remaining, "6", "fossil orphan 6 must be reclaimed")
-	require.NotContains(t, remaining, "92", "aged-out 92 must be reclaimed")
-	require.Contains(t, remaining, "101", "previous-live 101 must be kept")
-	require.Contains(t, remaining, "102", "newly-created 102 must be kept")
 }
 
 func TestStore_CleansPartialIncomingCheckpointOnStartup(t *testing.T) {
@@ -406,10 +255,6 @@ func TestIncomingRestoreReleasesTransferWithoutNumberedCheckpoints(t *testing.T)
 		require.Equal(t, []byte(value), got)
 		require.NoError(t, closer.Close())
 	}
-
-	id, err := receiver.CreateSnapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), id, "incoming restores must not allocate manual IDs")
 }
 
 func TestStore_NewIter(t *testing.T) {
@@ -523,9 +368,8 @@ func TestStore_NewStoreReopensExisting(t *testing.T) {
 	require.NoError(t, batch.SetBytes([]byte("persist-key"), []byte("persist-val")))
 	require.NoError(t, batch.Commit())
 
-	// Create a checkpoint so the checkpoints/ directory is populated
-	_, err = s1.CreateSnapshot()
-	require.NoError(t, err)
+	// A staged restore seed must not override an existing live store.
+	require.NoError(t, s1.Checkpoint(filepath.Join(dir, checkpointsDir, "0")))
 
 	require.NoError(t, s1.Close())
 
@@ -539,6 +383,18 @@ func TestStore_NewStoreReopensExisting(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte("persist-val"), val)
 	require.NoError(t, closer.Close())
+}
+
+func TestStoreRefusesObsoleteNumberedCheckpointWithoutLive(t *testing.T) {
+	t.Parallel()
+
+	dataDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, checkpointsDir, "1"), 0o755))
+
+	store, err := NewStore(dataDir, logging.NopZap(), noop.NewMeterProvider().Meter("test"), DefaultConfig())
+	require.ErrorContains(t, err, "unexpected checkpoints already exist")
+	require.Nil(t, store)
+	require.NoDirExists(t, filepath.Join(dataDir, liveDir))
 }
 
 // TestDeleteQueryCheckpointFilesDefersRemovalForAcquiredReader reproduces

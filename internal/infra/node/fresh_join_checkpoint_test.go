@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,10 +68,8 @@ func testJoinCheckpointAtIndex(t *testing.T, index uint64, withConfig bool) stri
 			&commonpb.PersistedClusterState{Config: &commonpb.ClusterConfig{RotationThreshold: 1000}, CacheEpoch: 1}))
 	}
 	require.NoError(t, batch.Commit())
-	id, err := store.CreateSnapshot()
-	require.NoError(t, err)
-	path, err := store.GetCheckpointPath(id)
-	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, store.Checkpoint(path))
 
 	return path
 }
