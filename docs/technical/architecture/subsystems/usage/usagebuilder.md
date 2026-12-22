@@ -140,7 +140,7 @@ audit chain.
 The interval is exercised by two reproducible benchmarks:
 
 - `BenchmarkStoreFlushCadence` models five minutes of steady state at 100 active
-  ledgers, updating all seven counters plus the cursor every simulated second.
+  ledgers, updating all five counters plus the cursor every simulated second.
   It compares a flush every second with the production 30-second cadence and
   reports flush count, L0 tables/bytes, and compaction count.
 - `BenchmarkUsageBuilderCatchUp30SecondWindow` models the maximum healthy suffix
@@ -156,7 +156,10 @@ bash scripts/agent-validation-env --ephemeral nix develop --command go test ./in
   -benchtime=1x -count=3
 ```
 
-EN-1953 baseline on Apple M5 Pro, Go 1.26.5 (`-benchtime=1x -count=3`):
+Historical baseline on Apple M5 Pro, Go 1.26.5 (`-benchtime=1x -count=3`),
+measured with the former seven-counter workload before removal of the two
+obsolete counters. These measurements do not represent the current five-counter
+benchmark:
 
 | Policy / workload | Result across three samples |
 |-------------------|-----------------------------|

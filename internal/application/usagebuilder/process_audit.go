@@ -445,7 +445,7 @@ func (b *Builder) dispatchTransactionUsage(
 	return nil
 }
 
-// dispatchRevertTransaction updates revert, posting and volume counters.
+// dispatchRevertTransaction updates revert and posting counters.
 // Resolved reverse-postings live on the produced log.
 func (b *Builder) dispatchRevertTransaction(
 	ctx context.Context,
@@ -461,8 +461,8 @@ func (b *Builder) dispatchRevertTransaction(
 
 	// A skipped RevertTransaction produces an OrderSkipped log; only a produced
 	// RevertedTransaction is a successful revert. Gate the revert counter on it so
-	// a skipped revert does not inflate the count. (Posting/volume counters below
-	// come from the produced log and are already zero for a skip.)
+	// a skipped revert does not inflate the count. (Posting counts below come from the produced log
+	// and are already zero for a skip.)
 	if ann.isRevertedTx {
 		if err := state.addCounter(ledger, usagestore.CounterRevert, 1); err != nil {
 			return err
@@ -478,8 +478,8 @@ func (b *Builder) dispatchRevertTransaction(
 	return nil
 }
 
-// logVolumeAnnotations carries resolved posting counts and transaction timing.
-type logVolumeAnnotations struct {
+// logTransactionAnnotations carries resolved posting counts and transaction timing.
+type logTransactionAnnotations struct {
 	postings    int
 	txTimestamp *commonpb.Timestamp // Transaction.Timestamp on Created/Reverted logs
 
@@ -490,28 +490,28 @@ type logVolumeAnnotations struct {
 }
 
 // readLog fetches posting counts and timing for one ledger log.
-func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq uint64) (logVolumeAnnotations, error) {
+func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq uint64) (logTransactionAnnotations, error) {
 	log, err := query.ReadLogBySequence(ctx, handle, logSeq)
 	if err != nil {
-		return logVolumeAnnotations{}, fmt.Errorf("reading log at seq %d: %w", logSeq, err)
+		return logTransactionAnnotations{}, fmt.Errorf("reading log at seq %d: %w", logSeq, err)
 	}
 
 	if log == nil {
-		return logVolumeAnnotations{}, nil
+		return logTransactionAnnotations{}, nil
 	}
 
 	apply, ok := log.GetPayload().GetType().(*commonpb.LogPayload_Apply)
 	if !ok || apply.Apply == nil {
-		return logVolumeAnnotations{}, nil
+		return logTransactionAnnotations{}, nil
 	}
 
 	ledgerLog := apply.Apply.GetLog()
 	if ledgerLog == nil {
-		return logVolumeAnnotations{}, nil
+		return logTransactionAnnotations{}, nil
 	}
 
 	// Posting counts and timestamps come from the produced log.
-	result := logVolumeAnnotations{}
+	result := logTransactionAnnotations{}
 
 	if ledgerLog.GetData() == nil {
 		return result, nil
