@@ -710,3 +710,11 @@ The [RC.7 incompatible epoch](../../../../ops/upgrades.md#rc7-incompatible-epoch
 starts with fresh volumes and same-epoch voters. Earlier cursor values and
 history layouts are outside this epoch. These changes require no capability
 activation within RC.7.
+
+## Posting write order
+
+`applyPosting` validates the source before the destination and stages both
+volume changes only after both checks pass. A self-transfer stages one value
+with both counters updated. Failed proposals already discard the write set,
+so this does not change committed results, error precedence, replay or wire
+formats. No capability activation is required.
