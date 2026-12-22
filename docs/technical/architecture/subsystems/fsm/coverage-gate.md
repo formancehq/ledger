@@ -94,12 +94,13 @@ A mismatch that reaches that comparison is classified by whether re-admission ca
 
 ### Coverage authorizes reads during journal verification
 
-Admission simulates the Numscript VM and journals the completed reads on its
-observed path. It also declares the volume keys needed to apply the predicted
-postings. The FSM checks coverage before accessing each attribute, including
-expected reads and output keys identified by the journal. Missing coverage
-for an expected key yields `COVERAGE_MISS`. If a changed input leads to a new
-uncovered key, apply returns `STALE_INPUTS_RESOLUTION` before accessing it.
+Admission journals completed Numscript reads and declares coverage for the
+same posting and account-metadata effects that apply projects. A journaled
+read with missing coverage yields `COVERAGE_MISS`. If a changed observation
+leads to a new uncovered VM read, apply returns `STALE_INPUTS_RESOLUTION`
+before lookup. After execution, an uncovered posting volume or script
+metadata destination also requests re-admission if a covered VM input
+changed. With matching inputs the same uncovered access reaches the gate.
 See the [ordered preparation reads contract](preload.md#ordered-preparation-reads).
 
 ## How a violation surfaces

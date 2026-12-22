@@ -77,10 +77,6 @@ message PreparationReadJournal {
   }
   Outcome outcome = 2;
   ExecutionPlanLimit limit_exceeded = 3;
-  // Sorted, distinct 16-byte fingerprints of predicted volume and account
-  // metadata destinations, including source volumes. A prepared Numscript uses
-  // these to classify an uncovered output after a VM input changes.
-  repeated bytes expected_outputs = 4;
 }
 
 message ExecutionPlanLimit {

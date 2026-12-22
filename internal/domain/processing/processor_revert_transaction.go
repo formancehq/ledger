@@ -12,7 +12,7 @@ import (
 )
 
 func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	if failure := ctx.preparation.checkUnconsumedExecutionEvidence(); failure != nil {
+	if failure := ctx.preparation.checkUnhandledPreparationFailure(); failure != nil {
 		return nil, failure
 	}
 

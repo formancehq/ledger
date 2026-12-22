@@ -1,10 +1,8 @@
 package state
 
 import (
-	"bytes"
 	"encoding/hex"
 	"math/big"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,14 +39,11 @@ func TestPreparationExecutionJournal_MatchingCallHitsRealCoverageGate(t *testing
 	require.NoError(t, err)
 	require.Len(t, journal.Reads(), 2)
 	missing := domain.NewVolumeKey("test", "treasury", "USD/2", "")
-	assertNumscriptReadHitsCoverageGate(t, journalGateScript, "treasury", "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
-		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_READY,
-		},
-	})
+	failure := executeJournalGateScript(t, journalGateScript, "treasury", journal.Reads())
+	assertNumscriptCoverageMiss(t, failure, "volumes", missing.Bytes())
 }
 
-func TestPreparationExecutionJournal_ExpectedUncoveredVolumeHitsGate(t *testing.T) {
+func TestPreparationExecutionJournal_UncoveredPostingUsesInputChange(t *testing.T) {
 	t.Parallel()
 
 	const script = `
@@ -62,20 +57,10 @@ send [USD/2 1] (source = @world destination = $dest)
 	)
 	require.NoError(t, err)
 	missing := domain.NewVolumeKey("test", "first", "USD/2", "")
-	for _, currentDestination := range []string{"treasury", "reserve"} {
-		t.Run(currentDestination, func(t *testing.T) {
-			t.Parallel()
-			assertNumscriptReadHitsCoverageGate(t, script, currentDestination, "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
-				PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-					Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_READY,
-					ExpectedOutputs: [][]byte{domain.PreparationOutputFingerprint(dal.SubAttrVolume, missing)},
-				},
-			})
-		})
-	}
+	assertNumscriptOutputCoverage(t, script, journal.Reads(), "volumes", missing.Bytes())
 }
 
-func TestPreparationExecutionJournal_ExpectedUncoveredMetadataHitsGate(t *testing.T) {
+func TestPreparationExecutionJournal_UncoveredMetadataUsesInputChange(t *testing.T) {
 	t.Parallel()
 
 	const script = `
@@ -90,27 +75,36 @@ set_account_meta($dest, "note", "second")
 	)
 	require.NoError(t, err)
 	missing := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "first"}, Key: "note"}
-	outputs := [][]byte{
-		domain.PreparationOutputFingerprint(dal.SubAttrVolume, domain.NewVolumeKey("test", "world", "USD/2", "")),
-		domain.PreparationOutputFingerprint(dal.SubAttrVolume, domain.NewVolumeKey("test", "bank", "USD/2", "")),
-		domain.PreparationOutputFingerprint(dal.SubAttrMetadata, missing),
-	}
-	slices.SortFunc(outputs, bytes.Compare)
-	for _, currentDestination := range []string{"treasury", "reserve"} {
-		t.Run(currentDestination, func(t *testing.T) {
-			t.Parallel()
-			assertNumscriptReadHitsCoverageGate(t, script, currentDestination, "account_metadata", missing.Bytes(), &raftcmdpb.OrderTechnical{
-				PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-					Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_READY, ExpectedOutputs: outputs,
-				},
-			})
-		})
-	}
+	assertNumscriptOutputCoverage(t, script, journal.Reads(), "account_metadata", missing.Bytes())
 }
 
-func assertNumscriptReadHitsCoverageGate(
-	t *testing.T, script, currentMeta, missedAttribute string, missedKey []byte, technical *raftcmdpb.OrderTechnical,
-) {
+type redirectedJournalGateSource struct{ journalGateSource }
+
+func (redirectedJournalGateSource) Metadata(_, _ string) (string, bool, error) {
+	return "reserve", true, nil
+}
+
+func assertNumscriptOutputCoverage(t *testing.T, script string, reads [][]byte, missingAttribute string, missingKey []byte) {
+	t.Helper()
+
+	failure := executeJournalGateScript(t, script, "treasury", reads)
+	assertNumscriptCoverageMiss(t, failure, missingAttribute, missingKey)
+
+	failure = executeJournalGateScript(t, script, "reserve", reads)
+	require.ErrorIs(t, failure, domain.ErrStaleInputsResolution)
+
+	// If coverage is still incomplete after observing the new input, the
+	// same omitted output reaches the gate rather than requesting another retry.
+	var retry domain.PreparationReadJournal
+	_, err := numscript.PrepareNumscriptDependencies(
+		numscript.NewNumscriptCache(16), script, nil, "test", redirectedJournalGateSource{}, false, &retry,
+	)
+	require.NoError(t, err)
+	failure = executeJournalGateScript(t, script, "reserve", retry.Reads())
+	assertNumscriptCoverageMiss(t, failure, missingAttribute, missingKey)
+}
+
+func executeJournalGateScript(t *testing.T, script, currentMeta string, reads [][]byte) domain.Describable {
 	t.Helper()
 
 	machine, _, _ := newTestMachine(t)
@@ -155,14 +149,25 @@ func assertNumscriptReadHitsCoverageGate(
 				}},
 			}},
 		}},
-		Technical: technical,
+		Technical: &raftcmdpb.OrderTechnical{
+			CoverageBits: bits,
+			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+				Reads: reads, Outcome: raftcmdpb.PreparationReadJournal_READY,
+			},
+		},
 	}
-	order.Technical.CoverageBits = bits
-	_, err = processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, machine.writeSet)
+	_, failure := processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, machine.writeSet)
+
+	return failure
+}
+
+func assertNumscriptCoverageMiss(t *testing.T, failure domain.Describable, missedAttribute string, missedKey []byte) {
+	t.Helper()
+
 	var miss *ErrCoverageMiss
-	require.ErrorAs(t, err, &miss)
+	require.ErrorAs(t, failure, &miss)
 	require.Equal(t, missedAttribute, miss.Attribute)
 	require.Equal(t, hex.EncodeToString(missedKey), miss.CanonicalHex)
 	require.Equal(t, domain.ErrReasonCoverageMiss, miss.Reason())
-	require.NotErrorIs(t, err, domain.ErrStaleInputsResolution)
+	require.NotErrorIs(t, failure, domain.ErrStaleInputsResolution)
 }

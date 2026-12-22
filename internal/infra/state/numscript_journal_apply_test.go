@@ -85,11 +85,6 @@ func TestFSMApplyRejectsUnconsumedPreparationEvidence(t *testing.T) {
 			reason:  "preparation journal read 0: unconsumed reads",
 		},
 		{
-			name:    "unconsumed expected output",
-			journal: &raftcmdpb.PreparationReadJournal{ExpectedOutputs: [][]byte{make([]byte, 16)}},
-			reason:  "expected outputs require covered execution reads",
-		},
-		{
 			name:    "unverified preparation failure",
 			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE},
 			reason:  "preparation failure requires verification",

@@ -9,6 +9,7 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 // DiscoveryResult holds the Ledger keys observed while preparing a script
@@ -23,7 +24,7 @@ import (
 // touched volume from cache.
 //
 // ReadMetadata are (account, key) metadata entries meta() consulted;
-// WriteMetadata holds the string values set_account_meta predicts.
+// AccountMetadata is the projected set_account_meta output.
 //
 // Effects capture what this script WOULD do to state, evaluated against the same
 // source. They let a later order in the SAME atomic batch resolve against the
@@ -35,10 +36,10 @@ import (
 // (ledger, account, asset, color) and holds (input−output) deltas — the same
 // quantity balance() returns for that color bucket.
 type DiscoveryResult struct {
-	ReadVolumes   map[domain.VolumeKey]struct{}
-	WriteVolumes  map[domain.VolumeKey]struct{}
-	ReadMetadata  map[domain.MetadataKey]struct{}
-	WriteMetadata map[domain.MetadataKey]string
+	ReadVolumes     map[domain.VolumeKey]struct{}
+	WriteVolumes    map[domain.VolumeKey]struct{}
+	ReadMetadata    map[domain.MetadataKey]struct{}
+	AccountMetadata map[string]*commonpb.MetadataMap
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
 	Output           domain.ExecutionOutput
@@ -103,26 +104,18 @@ func (compiled *CompiledScript) PrepareDependencies(
 
 		return result, nil
 	}
-	if len(executed.AccountsMetadata) > 0 {
-		writes := make(map[domain.MetadataKey]string, len(executed.AccountsMetadata))
-		for _, row := range executed.AccountsMetadata {
-			if row.Scope != "" {
-				result.NetBalanceDeltas = nil
-				result.ExecutionFailed = true
+	metadata, failure := ProjectAccountMetadata(executed.AccountsMetadata)
+	if failure != nil {
+		result.NetBalanceDeltas = nil
+		result.ExecutionFailed = true
 
-				return result, nil
-			}
-			writes[domain.MetadataKey{
-				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: row.Account},
-				Key:        row.Key,
-			}] = row.Value
-		}
-		result.WriteMetadata = writes
+		return result, nil
 	}
+	result.AccountMetadata = metadata
 	result.Output = domain.ExecutionOutput{
 		HasPostings:            len(executed.Postings) > 0,
 		HasTransactionMetadata: len(executed.Metadata) > 0,
-		HasAccountMetadata:     len(result.WriteMetadata) > 0,
+		HasAccountMetadata:     len(result.AccountMetadata) > 0,
 	}
 
 	return result, nil

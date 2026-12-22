@@ -11,11 +11,10 @@ import (
 // orderPreparation holds the verified shape of one order's preparation journal
 // and its read cursor. Its zero value carries no preparation evidence.
 type orderPreparation struct {
-	outcome         raftcmdpb.PreparationReadJournal_Outcome
-	reads           *domain.PreparationReadJournal
-	readLimit       *raftcmdpb.ExecutionPlanLimit
-	expectedOutputs domain.PreparedExecutionOutputs
-	failureHandled  bool
+	outcome        raftcmdpb.PreparationReadJournal_Outcome
+	reads          *domain.PreparationReadJournal
+	readLimit      *raftcmdpb.ExecutionPlanLimit
+	failureHandled bool
 }
 
 // decodeOrderPreparation validates the journal envelope. Consumers choose
@@ -30,15 +29,8 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 	if journal.GetLimitExceeded() != nil && preparation.outcome != raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED {
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal carries an unexpected read limit"}
 	}
-	if len(journal.GetExpectedOutputs()) != 0 && preparation.outcome != raftcmdpb.PreparationReadJournal_READY {
-		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "only a VM execution journal can carry expected outputs"}
-	}
 	switch preparation.outcome {
 	case raftcmdpb.PreparationReadJournal_READY:
-		preparation.expectedOutputs = journal.GetExpectedOutputs()
-		if !preparation.expectedOutputs.IsCanonical() {
-			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "invalid expected output fingerprints"}
-		}
 		preparation.reads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
 	case raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE:
 		preparation.reads = domain.VerifyPreparationPrefix(journal.GetReads())
@@ -78,16 +70,15 @@ func (p *orderPreparation) handledFailure(failure domain.Describable) domain.Des
 }
 
 func (p orderPreparation) complete() domain.Describable {
-	if failure := p.checkUnconsumedExecutionEvidence(); failure != nil {
+	if failure := p.checkUnhandledPreparationFailure(); failure != nil {
 		return failure
 	}
 
 	return p.reads.Complete()
 }
 
-// checkUnconsumedExecutionEvidence checks for evidence that cannot be accepted
-// without covered execution. It also rejects unhandled failure markers.
-func (p orderPreparation) checkUnconsumedExecutionEvidence() domain.Describable {
+// checkUnhandledPreparationFailure rejects unhandled preparation failure markers.
+func (p orderPreparation) checkUnhandledPreparationFailure() domain.Describable {
 	switch p.outcome {
 	case raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE:
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preparation failure requires verification"}
@@ -95,17 +86,15 @@ func (p orderPreparation) checkUnconsumedExecutionEvidence() domain.Describable 
 		return &domain.ErrInvalidExecutionPlan{Reason_: "unhandled preparation read limit"}
 	}
 
-	if len(p.expectedOutputs) != 0 && !p.reads.HasCoveredReads() {
-		return &domain.ErrInvalidExecutionPlan{Reason_: "expected outputs require covered execution reads"}
-	}
-
 	return nil
 }
 
-// An expected output must still reach the scope gate so a missing declaration
-// surfaces as a violation. Only an unplanned, uncovered output can need a replan.
-func (p orderPreparation) isNewUncoveredOutput(s Scope, kind byte, key domain.AttributeKey, account domain.AccountKey) bool {
-	return (!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account)) && !p.expectedOutputs.Contains(kind, key)
+// outputNeedsRetry reports whether an observed input change can explain
+// an uncovered destination. With unchanged inputs, the coverage gate
+// reports the incomplete plan.
+func (p orderPreparation) outputNeedsRetry(s Scope, kind byte, key domain.AttributeKey, account domain.AccountKey) bool {
+	return p.reads.CoveredInputChanged() &&
+		(!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account))
 }
 
 // prepareOrder decodes the evidence once. Audit replay carries only business intent.

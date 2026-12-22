@@ -170,9 +170,9 @@ retained under the idempotency key when present. An I/O error during the lookup
 leaves preparation incomplete. An empty trace is valid for a static inline script.
 Each entry contains separate 16-byte BLAKE3 fingerprints of the typed key and
 its observed value. The journal and coverage use the same attribute code and
-canonical key. One-byte domain tags separate read keys (`0x01`), read values
-(`0x02`), and output keys (`0x03`). A key fingerprint hashes its tag and
-attribute code followed by the length-prefixed canonical key. An absent value
+canonical key. One-byte domain tags distinguish read keys (`0x01`) from read values
+(`0x02`). A key fingerprint hashes its tag and attribute code followed by
+the length-prefixed canonical key. An absent value
 hashes only its tag. A present value also hashes its length-prefixed
 observation, including the zero length for a present empty value. Each reader
 supplies the value its operation consumes, such as the net balance for
@@ -198,8 +198,8 @@ The journal decoder validates the preparation envelope without inspecting
 the order payload. The component that consumes an observation selects its
 verification rule. Before accepting a success or an auditable failure,
 including a failure that produces a skip, the FSM checks that the trace
-was consumed under its verification rules, any predicted outputs accompany
-covered execution reads, and any preparation failure marker was handled.
+was consumed under its verification rules and any preparation failure marker
+was handled.
 An independent business check can decide an order before its observations
 are needed. After idempotency lookup and journal envelope validation, shared
 ledger prerequisites read current covered state. A missing, deleted or
@@ -254,18 +254,17 @@ discards the predicted effects on a conversion failure. Apply checks and
 stages each posting's volumes before the next conversion, so an earlier
 posting's failure takes precedence. Both project volume pairs to signed
 balances and preserve the distinction between absent and empty metadata.
-When the VM read mutable state during preparation, the journal
-also carries `expected_outputs`, a sorted set of 16-byte fingerprints of
-the distinct typed output keys. An uncovered output in that set still reaches
-the gate after a VM input changes. An uncovered output outside the set after
-an input change requests re-admission before accessing its key. These
-fingerprints do not grant coverage or count toward the read budget. The
-serialized proposal size limit includes their bytes.
+Admission records coverage for the projected posting volumes. The FSM
+checks the same volume keys before reading their accumulators. When a covered
+VM input changes, an uncovered posting volume requests re-admission. If the
+inputs match, that uncovered access reaches the coverage gate and yields
+`COVERAGE_MISS`. The journal records observations, while the plan carries
+coverage for the projected writes.
 
-Caller values take precedence on the same account and key.
-Admission records the script's string values, then overlays caller metadata
-for subsequent `meta()` calls. Apply validates script metadata before merging
-and checks the merged metadata against its limits.
+Admission and apply validate and project VM account metadata in VM order
+and use the same merge with caller metadata. Caller values take precedence
+on the same account and key. Admission uses that merged view for subsequent
+`meta()` calls. Apply also checks the merged metadata against its limits.
 Executions with covered reads also check destination coverage before
 staging metadata writes.
 
@@ -277,10 +276,10 @@ on the same key needs coverage for its own read, even when the value comes
 from an earlier write in the batch.
 
 When an execution has journaled VM reads, apply checks the declared
-account-metadata destinations. That check yields `COVERAGE_MISS` for an
-undeclared metadata key with matching inputs or for an expected metadata
-output with missing coverage. If a changed VM input redirects a script-generated
-assignment to a new uncovered key, apply requests re-admission.
+account-metadata destinations. A changed input can make an uncovered
+script-generated assignment request re-admission. With matching inputs,
+an undeclared metadata key yields `COVERAGE_MISS`. Otherwise the FSM stages
+the covered assignment.
 
 A trace mismatch without an observed change or a malformed entry reached
 by the verifier yields `INVALID_EXECUTION_PLAN`. Uncommitted rejections

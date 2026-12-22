@@ -280,12 +280,6 @@ func TestPreparationReadBudgetCountsReadsInsteadOfRepeatedPostings(t *testing.T)
 	journal := proposal.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
 	require.Equal(t, raftcmdpb.PreparationReadJournal_READY, journal.GetOutcome())
 	require.Len(t, journal.GetReads(), 1)
-	outputs := domain.PreparedExecutionOutputs(journal.GetExpectedOutputs())
-	require.True(t, outputs.IsCanonical())
-	require.Len(t, outputs, 2)
-	for _, account := range []string{"world", "alice"} {
-		require.True(t, outputs.Contains(dal.SubAttrVolume, domain.NewVolumeKey("metadata-replay", account, "USD/2", "")))
-	}
 	var volumes int
 	for _, attribute := range proposal.GetExecutionPlan().GetAttributes() {
 		if attribute.GetAttrCode() == uint32(dal.SubAttrVolume) {

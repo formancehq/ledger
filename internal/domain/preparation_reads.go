@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"slices"
 )
 
 // AttributeKey appends a canonical key for coverage and preparation fingerprints.
@@ -22,33 +21,7 @@ const (
 const (
 	preparationReadKeyTag   byte = 0x01
 	preparationReadValueTag byte = 0x02
-	preparationOutputKeyTag byte = 0x03
 )
-
-// PreparedExecutionOutputs is the sorted set of fingerprints for predicted outputs.
-// It identifies an omitted declaration without granting access to the key.
-type PreparedExecutionOutputs [][]byte
-
-func (outputs PreparedExecutionOutputs) IsCanonical() bool {
-	for i, fingerprint := range outputs {
-		if len(fingerprint) != preparationFingerprintSize || (i > 0 && bytes.Compare(outputs[i-1], fingerprint) >= 0) {
-			return false
-		}
-	}
-
-	return true
-}
-
-func (outputs PreparedExecutionOutputs) Contains(code byte, key AttributeKey) bool {
-	_, found := slices.BinarySearchFunc(outputs, PreparationOutputFingerprint(code, key), bytes.Compare)
-
-	return found
-}
-
-// PreparationOutputFingerprint binds an output's attribute code and canonical key.
-func PreparationOutputFingerprint(code byte, key AttributeKey) []byte {
-	return preparationKeyFingerprint(preparationOutputKeyTag, code, key)[:preparationFingerprintSize]
-}
 
 func preparationKeyFingerprint(tag, code byte, key AttributeKey) []byte {
 	hash := NewObservationHasher()

@@ -47,7 +47,6 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			return nil, err
 		}
 	}
-	inputChanged := journal.CoveredInputChanged()
 
 	// Convert each posting just before applying its volumes.
 	postings := make([]*commonpb.Posting, 0, len(result.Postings))
@@ -56,7 +55,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update source output (money going out).
 		sourceKey := effect.Debit
 
-		if inputChanged && p.preparation.isNewUncoveredOutput(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey) {
+		if p.preparation.outputNeedsRetry(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey) {
 			return domain.ErrStaleInputsResolution
 		}
 
@@ -96,7 +95,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update destination input (money coming in)
 		destKey := effect.Credit
 
-		if inputChanged && p.preparation.isNewUncoveredOutput(s, dal.SubAttrVolume, destKey, destKey.AccountKey) {
+		if p.preparation.outputNeedsRetry(s, dal.SubAttrVolume, destKey, destKey.AccountKey) {
 			return domain.ErrStaleInputsResolution
 		}
 

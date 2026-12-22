@@ -275,6 +275,12 @@ For reverts, trace the original postings from the journal to the volume keys
 and predicted balance deltas. Admission uses the original keys for coverage
 and swaps debit and credit for the deltas. Apply executes the reversed
 sequence. The journal identifies the target in its stored order.
+Use `TestPreparationExecutionJournal_UncoveredPostingUsesInputChange`
+and `TestPreparationExecutionJournal_UncoveredMetadataUsesInputChange`
+to compare missing coverage with matching and changed VM inputs. An output
+can request a retry after the change. The same uncovered key must reach the
+gate with matching inputs.
+
 Use `TestMergedAccountMetadataFeedsLaterNumscript` to check the later
 read observes the caller's winning value after either kind of script
 execution. Audit the script-origin keys separately when checking coverage.

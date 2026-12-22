@@ -19,7 +19,6 @@ func TestPreparationFingerprintEncoding(t *testing.T) {
 	readKey := blake3.Sum256(append(binary.AppendUvarint([]byte{0x01, 0x01}, uint64(len(canonical))), canonical...))
 	absent := blake3.Sum256([]byte{0x02})
 	presentEmpty := blake3.Sum256([]byte{0x02, 0x00})
-	outputKey := blake3.Sum256(append(binary.AppendUvarint([]byte{0x03, 0x01}, uint64(len(canonical))), canonical...))
 
 	var journal PreparationReadJournal
 	read, err := journal.Begin(attrcode.Volume, key)
@@ -32,7 +31,6 @@ func TestPreparationFingerprintEncoding(t *testing.T) {
 	require.Len(t, journal.Reads(), 2)
 	require.Equal(t, append(readKey[:16:16], absent[:16]...), journal.Reads()[0])
 	require.Equal(t, append(readKey[:16:16], presentEmpty[:16]...), journal.Reads()[1])
-	require.Equal(t, outputKey[:16], PreparationOutputFingerprint(0x01, key))
 }
 
 func TestReadPreparationAttribute(t *testing.T) {

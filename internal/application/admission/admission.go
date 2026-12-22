@@ -1,11 +1,9 @@
 package admission
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -2006,13 +2004,9 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 			outcome = raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE
 		}
 
-		declareScriptCoverage(orderNeeds, discovered)
+		declareScriptCoverage(orderNeeds, ledgerName, discovered)
 
-		preparation := &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
-		if outcome == raftcmdpb.PreparationReadJournal_READY && (len(discovered.ReadVolumes) != 0 || len(discovered.ReadMetadata) != 0) {
-			preparation.ExpectedOutputs = fingerprintScriptOutputs(ledgerName, discovered, intent.AccountMetadata)
-		}
-		orderTechnical(order).PreparationReadJournal = preparation
+		orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
 
 		// For references: preload the content for the version admission observed
 		// (the discovered greatest for "latest", or the exact semver). The FSM
@@ -2039,10 +2033,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 		for key, delta := range discovered.NetBalanceDeltas {
 			effects.addBalanceDelta(key, delta)
 		}
-		for key, value := range discovered.WriteMetadata {
-			effects.setMetadata(key, value)
-		}
-		for account, metadata := range intent.AccountMetadata {
+		for account, metadata := range domain.MergeAccountMetadata(discovered.AccountMetadata, intent.AccountMetadata) {
 			effects.addAccountMetadata(ledgerName, account, metadata.GetValues())
 		}
 
@@ -2054,29 +2045,8 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 	return nil
 }
 
-func fingerprintScriptOutputs(ledger string, discovered *numscript.DiscoveryResult, accountMetadata map[string]*commonpb.MetadataMap) [][]byte {
-	outputs := make([][]byte, 0, len(discovered.WriteVolumes)+len(discovered.WriteMetadata))
-	for key := range discovered.WriteVolumes {
-		outputs = append(outputs, domain.PreparationOutputFingerprint(dal.SubAttrVolume, key))
-	}
-	for key := range discovered.WriteMetadata {
-		outputs = append(outputs, domain.PreparationOutputFingerprint(dal.SubAttrMetadata, key))
-	}
-	for account, metadata := range accountMetadata {
-		for key := range metadata.GetValues() {
-			canonical := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
-			if _, predicted := discovered.WriteMetadata[canonical]; !predicted {
-				outputs = append(outputs, domain.PreparationOutputFingerprint(dal.SubAttrMetadata, canonical))
-			}
-		}
-	}
-	slices.SortFunc(outputs, bytes.Compare)
-
-	return slices.CompactFunc(outputs, bytes.Equal)
-}
-
 // declareScriptCoverage declares every key a script read or may write.
-func declareScriptCoverage(orderNeeds *plan.Coverage, discovered *numscript.DiscoveryResult) {
+func declareScriptCoverage(orderNeeds *plan.Coverage, ledgerName string, discovered *numscript.DiscoveryResult) {
 	// Volume reads and writes both need preloading: the FSM apply path
 	// reads every touched source balance and mutates both source and
 	// destination volumes. The union is preloaded so every read/mutate
@@ -2100,8 +2070,10 @@ func declareScriptCoverage(orderNeeds *plan.Coverage, discovered *numscript.Disc
 		addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
 	}
 
-	for key := range discovered.WriteMetadata {
-		addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
+	for account, metadata := range discovered.AccountMetadata {
+		for key := range metadata.GetValues() {
+			addAccountMetadataNeed(orderNeeds, ledgerName, account, key)
+		}
 	}
 }
 

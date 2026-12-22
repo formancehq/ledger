@@ -14,6 +14,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 type recordedDiscovery struct {
@@ -327,8 +328,14 @@ set_account_meta(@a, "flag", "on")
 `
 	result := discover(t, script, nil, newFakeSource(), false)
 
-	require.Contains(t, result.WriteMetadata, metaKey("a", "flag"))
+	require.Contains(t, result.AccountMetadata["a"].GetValues(), "flag")
 	require.NotContains(t, result.ReadMetadata, metaKey("a", "flag"))
+
+	var journal domain.PreparationReadJournal
+	prepared, err := PrepareNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", newFakeSource().build(t), false, &journal)
+	require.NoError(t, err)
+	require.Equal(t, "on", commonpb.MetadataValueToString(prepared.AccountMetadata["a"].GetValues()["flag"]))
+	require.NotContains(t, prepared.ReadMetadata, metaKey("a", "flag"))
 }
 
 // TestDiscover_HashChangesWithBalance: when balance() drives resolution (here
@@ -697,7 +704,7 @@ func discoverNumscriptDependencies(
 		return result, err
 	}
 	result.WriteVolumes = make(map[domain.VolumeKey]struct{}, len(resolved.AccountsWrites))
-	result.WriteMetadata = make(map[domain.MetadataKey]string, len(resolved.MetaWrites))
+	result.AccountMetadata = make(map[string]*commonpb.MetadataMap, len(resolved.MetaWrites))
 
 	// Ledger volumes are keyed by (ledger, account, asset, color): color IS a
 	// volume dimension, so a colored read dependency preloads its own segregated
@@ -738,10 +745,10 @@ func discoverNumscriptDependencies(
 
 			continue
 		}
-		result.WriteMetadata[domain.MetadataKey{
-			AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: dep.Account},
-			Key:        dep.Key,
-		}] = ""
+		if result.AccountMetadata[dep.Account] == nil {
+			result.AccountMetadata[dep.Account] = &commonpb.MetadataMap{Values: make(map[string]*commonpb.MetadataValue)}
+		}
+		result.AccountMetadata[dep.Account].Values[dep.Key] = commonpb.NewStringValue("")
 	}
 
 	// Compile after resolution, so a script resolution rejects (e.g. asset

@@ -322,12 +322,8 @@ type PreparationReadJournal struct {
 	Reads         [][]byte                       `protobuf:"bytes,1,rep,name=reads,proto3" json:"reads,omitempty"`
 	Outcome       PreparationReadJournal_Outcome `protobuf:"varint,2,opt,name=outcome,proto3,enum=raft.PreparationReadJournal_Outcome" json:"outcome,omitempty"`
 	LimitExceeded *ExecutionPlanLimit            `protobuf:"bytes,3,opt,name=limit_exceeded,json=limitExceeded,proto3" json:"limit_exceeded,omitempty"`
-	// Sorted, distinct 16-byte fingerprints of predicted volume and account
-	// metadata destinations, including source volumes. A prepared Numscript uses
-	// these to classify an uncovered output after a VM input changes.
-	ExpectedOutputs [][]byte `protobuf:"bytes,4,rep,name=expected_outputs,json=expectedOutputs,proto3" json:"expected_outputs,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PreparationReadJournal) Reset() {
@@ -377,13 +373,6 @@ func (x *PreparationReadJournal) GetOutcome() PreparationReadJournal_Outcome {
 func (x *PreparationReadJournal) GetLimitExceeded() *ExecutionPlanLimit {
 	if x != nil {
 		return x.LimitExceeded
-	}
-	return nil
-}
-
-func (x *PreparationReadJournal) GetExpectedOutputs() [][]byte {
-	if x != nil {
-		return x.ExpectedOutputs
 	}
 	return nil
 }
@@ -6458,12 +6447,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x04type\"\x8d\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12V\n" +
-	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xa9\x02\n" +
+	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xfe\x01\n" +
 	"\x16PreparationReadJournal\x12\x14\n" +
 	"\x05reads\x18\x01 \x03(\fR\x05reads\x12>\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2$.raft.PreparationReadJournal.OutcomeR\aoutcome\x12?\n" +
-	"\x0elimit_exceeded\x18\x03 \x01(\v2\x18.raft.ExecutionPlanLimitR\rlimitExceeded\x12)\n" +
-	"\x10expected_outputs\x18\x04 \x03(\fR\x0fexpectedOutputs\"M\n" +
+	"\x0elimit_exceeded\x18\x03 \x01(\v2\x18.raft.ExecutionPlanLimitR\rlimitExceeded\"M\n" +
 	"\aOutcome\x12\t\n" +
 	"\x05READY\x10\x00\x12\x1e\n" +
 	"\x1aVERIFY_PREPARATION_FAILURE\x10\x01\x12\x17\n" +
