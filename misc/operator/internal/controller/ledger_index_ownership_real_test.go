@@ -126,7 +126,7 @@ func TestLedgerIndexOwnershipRealExternalNotAdopted(t *testing.T) {
 			t.Parallel()
 			h := newRealIndexHarness(t)
 			createExternal := func() {
-				_, err := h.run("indexes", "create", "--ledger", h.ledger.Spec.Name, "--type", "reference")
+				_, err := h.run("indexes", "create", "--ledger", h.ledger.Spec.Name, "--type", "transaction:reference")
 				require.NoError(t, err)
 			}
 			if raceCreate {
@@ -176,9 +176,9 @@ func TestLedgerIndexOwnershipRealExternalReplacementNotDropped(t *testing.T) {
 		}
 		h.afterExec = nil
 		replacements++
-		_, err := h.run("indexes", "drop", "--ledger", h.ledger.Spec.Name, "--type", "reference")
+		_, err := h.run("indexes", "drop", "--ledger", h.ledger.Spec.Name, "--type", "transaction:reference")
 		require.NoError(t, err)
-		_, err = h.run("indexes", "create", "--ledger", h.ledger.Spec.Name, "--type", "reference")
+		_, err = h.run("indexes", "create", "--ledger", h.ledger.Spec.Name, "--type", "transaction:reference")
 		require.NoError(t, err)
 	}
 	_, err = h.controller(c).Reconcile(t.Context(), h.request())

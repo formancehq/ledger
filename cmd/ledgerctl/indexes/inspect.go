@@ -43,8 +43,6 @@ Examples:
 	cmd.Flags().String("type", "", "Metadata index name (e.g. account:metadata:category)")
 	cmdutil.RegisterEnumCompletion(cmd, "type", "account:metadata", "transaction:metadata")
 	cmd.Flags().String("key", "", "Metadata key when the index name omits it")
-	cmd.Flags().String("target", "account", "Target type: account or transaction")
-	cmdutil.RegisterEnumCompletion(cmd, "target", "account", "transaction")
 	cmd.Flags().String("mode", "summary", "Mode: summary, distinct-values, facets")
 	cmdutil.RegisterEnumCompletion(cmd, "mode", "summary", "distinct-values", "facets")
 	cmd.Flags().Uint32("page-size", 20, "Page size for distinct-values/facets")
@@ -52,7 +50,7 @@ Examples:
 	cmdutil.AddOutputFlags(cmd)
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
-	cmd.MarkFlagsOneRequired("type", "key")
+	_ = cmd.MarkFlagRequired("type")
 
 	return cmd
 }
@@ -125,32 +123,15 @@ func runInspectIndex(cmd *cobra.Command, _ []string) error {
 
 func resolveInspectIndex(cmd *cobra.Command, ledgerName string) (*commonpb.IndexID, error) {
 	indexType, _ := cmd.Flags().GetString("type")
-	if indexType != "" {
-		id, _, err := resolveMutationIndex(cmd, indexType, ledgerName)
-		if err != nil {
-			return nil, err
-		}
-		if id.GetMetadata() == nil {
-			return nil, errors.New("inspect is only supported on metadata indexes")
-		}
-
-		return id, nil
-	}
-
-	key, _ := cmd.Flags().GetString("key")
-	if key == "" {
-		return nil, errors.New("metadata key is required")
-	}
-	target, _ := cmd.Flags().GetString("target")
-	targetType, err := cmdutil.ParseTargetType(target)
+	id, _, err := resolveMutationIndex(cmd, indexType, ledgerName)
 	if err != nil {
 		return nil, err
 	}
-	if !domainindexes.SupportsMetadataTarget(targetType) {
-		return nil, fmt.Errorf("invalid metadata index target %q: expected account or transaction", target)
+	if id.GetMetadata() == nil {
+		return nil, errors.New("inspect is only supported on metadata indexes")
 	}
 
-	return domainindexes.MetadataID(targetType, key), nil
+	return id, nil
 }
 
 // declaredMetadataType resolves the schema-declared MetadataType for

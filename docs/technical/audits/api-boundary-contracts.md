@@ -280,9 +280,8 @@ this contract preparation.
 For index creation, verify that HTTP and gRPC preserve the optional controller
 ID on ledger-scoped requests and that omission creates an ownerless index. A
 bucket audit index with a non-empty controller ID must fail before proposal.
-Exercise both public scoped names and legacy canonical identifiers for index
-routes. Check that they resolve to the same typed ID, that create returns the
-normalized name, and that routing decodes a metadata key containing a slash
+Exercise scoped index names on index routes. Check that create returns the
+scoped name and that routing decodes a metadata key containing a slash
 or colon exactly once. Compare point and aggregate audit index status with
 local state, including a previous incarnation with a nonzero certificate.
 Audit rows expose that incarnation and leave business versions at zero.

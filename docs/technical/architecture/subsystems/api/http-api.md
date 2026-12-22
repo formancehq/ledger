@@ -1469,9 +1469,7 @@ HTTP index names use the same syntax as [ledgerctl](../../../../ops/cli.md#index
 Typical names are `transaction:timestamp`, `account:asset`, `log:date`,
 `account:metadata:color`, and `audit:timestamp`. In a metadata name, everything
 after `<target>:metadata:` is the key. URL-encode the name as a single path
-segment. Requests also accept legacy identifiers such as
-`metadata:TARGET_TYPE_ACCOUNT:color` and `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`.
-Both spellings resolve to the same typed `IndexID`.
+segment.
 
 #### Create an index
 

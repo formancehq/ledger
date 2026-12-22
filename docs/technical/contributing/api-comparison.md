@@ -1118,15 +1118,15 @@ enum. See [index readiness](#5-index-readiness-and-metadata-schema-retypes-en-13
 
 | Index type | CLI flag | Enables |
 |------------|----------|---------|
-| `address` | `--type address` | `AddressMatch` on transaction queries |
-| `source-address` | `--type source-address` | source-only address matching |
-| `destination-address` | `--type destination-address` | destination-only address matching |
-| `metadata` | `--type metadata --target … --key …` | `FieldCondition` on the specified field |
-| `reference` | `--type reference` | `ReferenceCondition` |
-| `timestamp` | `--type timestamp` | `BuiltinUintCondition(TIMESTAMP)` |
-| `inserted-at` | `--type inserted-at` | `BuiltinUintCondition(INSERTED_AT)` |
-| `reverted-at` | `--type reverted-at` | `BuiltinUintCondition(REVERTED_AT)` |
-| `account-asset` | `--type account-asset` | `AccountHasAssetCondition` — `has asset <BASE>[/<PRECISION>]` filter on account queries |
+| `address` | `--type transaction:address` | `AddressMatch` on transaction queries |
+| `source-address` | `--type transaction:source-address` | source-only address matching |
+| `destination-address` | `--type transaction:destination-address` | destination-only address matching |
+| `metadata` | `--type account:metadata:<key> or transaction:metadata:<key>` | `FieldCondition` on the specified field |
+| `reference` | `--type transaction:reference` | `ReferenceCondition` |
+| `timestamp` | `--type transaction:timestamp` | `BuiltinUintCondition(TIMESTAMP)` |
+| `inserted-at` | `--type transaction:inserted-at` | `BuiltinUintCondition(INSERTED_AT)` |
+| `reverted-at` | `--type transaction:reverted-at` | `BuiltinUintCondition(REVERTED_AT)` |
+| `account-asset` | `--type account:asset` | `AccountHasAssetCondition` — `has asset <BASE>[/<PRECISION>]` filter on account queries |
 
 > Filtering by transaction ID (`BuiltinUintCondition(ID)`) and by revert status
 > (`RevertedCondition`) are always available with no index required — the latter is

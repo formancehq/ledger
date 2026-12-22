@@ -28,8 +28,8 @@ var _ = Describe("LedgerctlInitialIndexes", Ordered, func() {
 		source.addLog(newV2TransactionLogWithMetadata(1, 0, "world", "alice", "100", "USD", map[string]string{"external:id": "source-0"}))
 		const ledger = "atomic-mirror"
 		args := []string{"ledgers", "create", ledger, "--mode", "mirror", "--mirror-base-url", source.URL(),
-			"--schema", "transaction:external:id:string", "--index", "reference", "--index", "account-asset",
-			"--index", "metadata:transaction:external:id", "--idempotency-key", "atomic-mirror-create"}
+			"--schema", "transaction:external:id:string", "--index", "transaction:reference", "--index", "account:asset",
+			"--index", "transaction:metadata:external:id", "--idempotency-key", "atomic-mirror-create"}
 		_, err := runCLI(servers[0].GRPCPort, args...)
 		Expect(err).To(Succeed())
 
@@ -96,14 +96,14 @@ var _ = Describe("LedgerctlInitialIndexes", Ordered, func() {
 	It("rolls back ledger creation when an initial index fails server validation", func() {
 		const ledger = "invalid-initial-index"
 		_, err := runCLI(servers[0].GRPCPort, "ledgers", "create", ledger,
-			"--index", "reference", "--index", "metadata:transaction:undeclared")
+			"--index", "transaction:reference", "--index", "transaction:metadata:undeclared")
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("schema"))
 		_, err = servers[0].Client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: ledger})
 		Expect(err).To(HaveOccurred())
 		// Success with the same name proves that the preceding valid index and
 		// CreateLedger were discarded with the invalid declaration.
-		_, err = runCLI(servers[0].GRPCPort, "ledgers", "create", ledger, "--index", "reference")
+		_, err = runCLI(servers[0].GRPCPort, "ledgers", "create", ledger, "--index", "transaction:reference")
 		Expect(err).To(Succeed())
 	})
 })

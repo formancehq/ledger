@@ -34,7 +34,7 @@ func TestFormatMetadataValue_Datetime(t *testing.T) {
 		"a datetime_value always renders as RFC3339")
 }
 
-func TestResolveInspectIndexAcceptsNamesAndLegacyFlags(t *testing.T) {
+func TestResolveInspectIndexAcceptsScopedMetadataName(t *testing.T) {
 	t.Parallel()
 	named := NewInspectCommand()
 	require.NoError(t, named.Flags().Set("type", "transaction:metadata:external:id"))
@@ -42,13 +42,6 @@ func TestResolveInspectIndexAcceptsNamesAndLegacyFlags(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "external:id", got.GetMetadata().GetKey())
 	require.Equal(t, commonpb.TargetType_TARGET_TYPE_TRANSACTION, got.GetMetadata().GetTarget())
-
-	legacy := NewInspectCommand()
-	require.NoError(t, legacy.Flags().Set("target", "transaction"))
-	require.NoError(t, legacy.Flags().Set("key", "external:id"))
-	want, err := resolveInspectIndex(legacy, "ledger")
-	require.NoError(t, err)
-	require.True(t, want.EqualVT(got))
 
 	require.NoError(t, named.Flags().Set("type", "transaction:reference"))
 	_, err = resolveInspectIndex(named, "ledger")

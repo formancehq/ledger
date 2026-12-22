@@ -1939,8 +1939,7 @@ paths:
           in: path
           required: true
           description: |
-            Metadata index name such as `account:metadata:color`, or a legacy
-            identifier such as `metadata:TARGET_TYPE_ACCOUNT:color`.
+            Metadata index name such as `account:metadata:color`.
             URL-encode the name as a single path segment.
           schema:
             type: string
@@ -3822,7 +3821,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
+          description: Index name such as `transaction:timestamp`.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3919,7 +3918,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
+          description: Index name such as `transaction:timestamp`.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4116,7 +4115,6 @@ paths:
                   description: |
                     Public index name such as `transaction:timestamp`,
                     `account:asset`, `log:date`, or `account:metadata:color`.
-                    Legacy canonical identifiers remain accepted.
                   example: account:metadata:color
                 controllerId:
                   type: string
@@ -4186,7 +4184,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
+          description: Index name such as `transaction:timestamp`.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4226,8 +4224,7 @@ paths:
     delete:
       summary: Drop an index from a ledger
       description: |
-        Removes an index from a ledger by public name or legacy canonical
-        identifier. Requires `ledger:WriteIndexes` scope.
+        Removes an index from a ledger by its scoped name. Requires `ledger:WriteIndexes` scope.
 
         The drop is idempotent. An `IndexID` that has no registry entry on the
         ledger (never created, or already dropped) also answers `204`, and each
@@ -4249,7 +4246,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
+          description: Index name such as `transaction:timestamp`.
         - name: Idempotency-Key
           in: header
           schema:
@@ -4304,7 +4301,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
+          description: Index name such as `transaction:timestamp`.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'

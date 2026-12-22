@@ -139,7 +139,7 @@ func TestLedgerctlCommandUsesExplicitScopes(t *testing.T) {
 	}{
 		{[]string{"ledgers", "create", "--mirror-ledger-name", "--index", "--", "orders"}, []string{"ledger:WriteLedger"}},
 		{[]string{"ledgers", "create", "--mirror-ledger-name=--index", "--", "orders"}, []string{"ledger:WriteLedger"}},
-		{[]string{"ledgers", "create", "--mirror-ledger-name", "--index", "--index", "reference", "--", "orders"}, []string{"ledger:WriteLedger", "ledger:WriteIndexes"}},
+		{[]string{"ledgers", "create", "--mirror-ledger-name", "--index", "--index", "transaction:reference", "--", "orders"}, []string{"ledger:WriteLedger", "ledger:WriteIndexes"}},
 		{[]string{"ledgers", "create", "--", "--index"}, []string{"ledger:WriteLedger"}},
 		{[]string{"indexes", "list", "--ledger", "--controller-id", "--json"}, []string{"ledger:ReadIndexes"}},
 		{[]string{"indexes", "list", "--ledger", "orders", "--json", "--controller-id", "p"}, []string{"ledger:ReadIndexes"}},
@@ -258,7 +258,7 @@ func TestLedgerctlCommand_TerminatorKeepsConnectionFlagsParsed(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ledgerctl"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700))
 
 	cmd := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, ledgerctlInvocation{
-		Args:   []string{"ledgers", "create", "--index", "reference", "--", "--help"},
+		Args:   []string{"ledgers", "create", "--index", "transaction:reference", "--", "--help"},
 		Scopes: []string{"ledger:WriteLedger", "ledger:WriteIndexes"},
 	})
 	// #nosec G204 -- The test executes its own command against a stub ledgerctl.
@@ -269,7 +269,7 @@ func TestLedgerctlCommand_TerminatorKeepsConnectionFlagsParsed(t *testing.T) {
 	require.NoError(t, err, "command failed: %s", out)
 
 	require.Equal(t, []string{
-		"ledgers", "create", "--index", "reference",
+		"ledgers", "create", "--index", "transaction:reference",
 		"--server", "addr:8888", "--insecure", "--auth-token", "",
 		"--", "--help",
 	}, strings.Split(strings.TrimSuffix(string(out), "\n"), "\n"))

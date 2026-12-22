@@ -13,11 +13,11 @@ func TestResolveMutationIndexScope(t *testing.T) {
 	t.Parallel()
 
 	cmd := NewCreateCommand()
-	ledgerIndex, _, err := resolveMutationIndex(cmd, "timestamp", "payments")
+	ledgerIndex, _, err := resolveMutationIndex(cmd, "transaction:timestamp", "payments")
 	require.NoError(t, err)
 	require.Equal(t, commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP, ledgerIndex.GetTxBuiltin())
 
-	initial, err := ParseDefinition("timestamp")
+	initial, err := ParseDefinition("transaction:timestamp")
 	require.NoError(t, err)
 	require.True(t, initial.EqualVT(ledgerIndex))
 
@@ -25,7 +25,7 @@ func TestResolveMutationIndexScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, commonpb.AuditField_AUDIT_FIELD_TIMESTAMP, auditIndex.GetAudit())
 
-	_, _, err = resolveMutationIndex(cmd, "timestamp", "")
+	_, _, err = resolveMutationIndex(cmd, "transaction:timestamp", "")
 	require.ErrorContains(t, err, "--ledger is required")
 	_, _, err = resolveMutationIndex(cmd, "audit:timestamp", "payments")
 	require.ErrorContains(t, err, "omit --ledger")
@@ -37,11 +37,10 @@ func TestIndexTypeOptionsResolve(t *testing.T) {
 	t.Parallel()
 
 	cmd := NewDropCommand()
-	require.NoError(t, cmd.Flags().Set("target", "account"))
 	require.NoError(t, cmd.Flags().Set("key", "external:id"))
-	id, _, err := resolveMutationIndex(cmd, "metadata", "payments")
+	id, _, err := resolveMutationIndex(cmd, "account:metadata", "payments")
 	require.NoError(t, err)
-	initial, err := ParseDefinition("metadata:account:external:id")
+	initial, err := ParseDefinition("account:metadata:external:id")
 	require.NoError(t, err)
 	require.True(t, initial.EqualVT(id))
 
@@ -70,14 +69,8 @@ func TestIndexTypeOptionsResolve(t *testing.T) {
 
 func TestScopedMetadataFlagConflicts(t *testing.T) {
 	t.Parallel()
-	cmd := NewCreateCommand()
-	require.NoError(t, cmd.Flags().Set("target", "account"))
-	require.NoError(t, cmd.Flags().Set("key", "external:id"))
-	_, _, err := resolveMutationIndex(cmd, "transaction:metadata", "payments")
-	require.ErrorContains(t, err, "--target is already specified")
-
-	cmd = NewDropCommand()
+	cmd := NewDropCommand()
 	require.NoError(t, cmd.Flags().Set("key", "other"))
-	_, _, err = resolveMutationIndex(cmd, "account:metadata:external:id", "payments")
+	_, _, err := resolveMutationIndex(cmd, "account:metadata:external:id", "payments")
 	require.ErrorContains(t, err, "--key is only valid")
 }

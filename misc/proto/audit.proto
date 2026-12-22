@@ -68,7 +68,6 @@ message AuditEntry {
   // Proposal-level semantic requirements, preserved after Raft WAL compaction.
   // This is distinct from request identity and is not part of idempotency.
   repeated fixed32 required_capabilities = 14;
-  reserved 15;
   // SHA-256 of the deterministic AuditEffectsPreimage encoding, bound by the audit chain.
   bytes effects_hash = 16;
 }

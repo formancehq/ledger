@@ -36,8 +36,6 @@ Examples:
 	cmd.Flags().String(cmdutil.LedgerFlagName, "", "Ledger name (omit for bucket audit indexes)")
 	cmd.Flags().String("type", "", "Index type (see examples for ledger and bucket indexes)")
 	cmdutil.RegisterEnumCompletion(cmd, "type", mutationIndexTypeOptions()...)
-	cmd.Flags().String("target", "", "Legacy target flag for --type metadata: account or transaction")
-	cmdutil.RegisterEnumCompletion(cmd, "target", "account", "transaction")
 	cmd.Flags().String("key", "", "Metadata key name (for metadata index)")
 	cmd.Flags().String("idempotency-key", "", "Batch idempotency key, recorded in the audit and included in the signature")
 	cmd.Flags().String("controller-id", "", "Controller identity stored on the created ledger index")

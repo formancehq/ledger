@@ -31,11 +31,11 @@ func TestHandleCreateIndex_Success(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	body := strings.NewReader(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color","controllerId":"controller-uid"}`)
+	body := strings.NewReader(`{"id":"account:metadata:color","controllerId":"controller-uid"}`)
 	r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
 		"ledgerName": "ledger1",
 	})
-	r.ContentLength = int64(len(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color","controllerId":"controller-uid"}`))
+	r.ContentLength = int64(len(`{"id":"account:metadata:color","controllerId":"controller-uid"}`))
 
 	srv.handleCreateIndex(w, r)
 
@@ -59,32 +59,28 @@ func TestHandleCreateIndex_Success(t *testing.T) {
 func TestHandleCreateIndex_ResponseIDIsCanonicalized(t *testing.T) {
 	t.Parallel()
 
-	for _, id := range []string{"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP", "transaction:timestamp"} {
-		t.Run(id, func(t *testing.T) {
-			t.Parallel()
-			backend := NewMockBackend(gomock.NewController(t))
-			backend.EXPECT().Apply(gomock.Any(), gomock.Any()).DoAndReturn(
-				func(_ context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
-					create := req.GetUnsigned().GetRequests()[0].GetCreateIndex()
-					require.Equal(t, commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP, create.GetId().GetTxBuiltin())
-					require.Equal(t, "ledger1", create.GetLedger())
+	id := "transaction:timestamp"
+	backend := NewMockBackend(gomock.NewController(t))
+	backend.EXPECT().Apply(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
+			create := req.GetUnsigned().GetRequests()[0].GetCreateIndex()
+			require.Equal(t, commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP, create.GetId().GetTxBuiltin())
+			require.Equal(t, "ledger1", create.GetLedger())
 
-					return &domain.ApplyResult{Logs: []*commonpb.Log{createIndexTestLog()}}, nil
-				})
-			srv := newTestServer(t, backend)
-
-			w := httptest.NewRecorder()
-			body := strings.NewReader(`{"id":"` + id + `"}`)
-			r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
-				"ledgerName": "ledger1",
-			})
-			srv.handleCreateIndex(w, r)
-
-			require.Equal(t, http.StatusCreated, w.Code)
-			resp := decodeResponse[BaseResponse[createIndexResult]](t, w)
-			require.Equal(t, "transaction:timestamp", resp.Data.ID)
+			return &domain.ApplyResult{Logs: []*commonpb.Log{createIndexTestLog()}}, nil
 		})
-	}
+	srv := newTestServer(t, backend)
+
+	w := httptest.NewRecorder()
+	body := strings.NewReader(`{"id":"` + id + `"}`)
+	r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
+		"ledgerName": "ledger1",
+	})
+	srv.handleCreateIndex(w, r)
+
+	require.Equal(t, http.StatusCreated, w.Code)
+	resp := decodeResponse[BaseResponse[createIndexResult]](t, w)
+	require.Equal(t, "transaction:timestamp", resp.Data.ID)
 }
 
 func TestHandleCreateIndex_MissingLedgerName(t *testing.T) {
@@ -93,7 +89,7 @@ func TestHandleCreateIndex_MissingLedgerName(t *testing.T) {
 	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
 
 	w := httptest.NewRecorder()
-	body := strings.NewReader(`{"id":"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP"}`)
+	body := strings.NewReader(`{"id":"transaction:timestamp"}`)
 	r := newRequest(t, http.MethodPost, "/indexes", body, map[string]string{"ledgerName": ""})
 
 	srv.handleCreateIndex(w, r)
@@ -168,11 +164,11 @@ func TestHandleCreateIndex_IdempotencyKeyPropagated(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	body := strings.NewReader(`{"id":"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP"}`)
+	body := strings.NewReader(`{"id":"transaction:timestamp"}`)
 	r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
 		"ledgerName": "ledger1",
 	})
-	r.ContentLength = int64(len(`{"id":"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP"}`))
+	r.ContentLength = int64(len(`{"id":"transaction:timestamp"}`))
 	r.Header.Set("Idempotency-Key", "create-index-ik-1")
 
 	srv.handleCreateIndex(w, r)
@@ -193,11 +189,11 @@ func TestHandleCreateIndex_BackendError(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	body := strings.NewReader(`{"id":"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP"}`)
+	body := strings.NewReader(`{"id":"transaction:timestamp"}`)
 	r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
 		"ledgerName": "ledger1",
 	})
-	r.ContentLength = int64(len(`{"id":"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP"}`))
+	r.ContentLength = int64(len(`{"id":"transaction:timestamp"}`))
 
 	srv.handleCreateIndex(w, r)
 
@@ -213,7 +209,7 @@ func TestHandleCreateIndex_AlreadyExists(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	body := strings.NewReader(`{"id":"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP"}`)
+	body := strings.NewReader(`{"id":"transaction:timestamp"}`)
 	r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
 		"ledgerName": "ledger1",
 	})

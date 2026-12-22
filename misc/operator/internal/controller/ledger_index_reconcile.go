@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/google/uuid"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -141,11 +140,6 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	listOwnedIndexes := listIndexes
 	listOwnedIndexes.Args = append(slices.Clone(listIndexes.Args), "--controller-id", string(ledger.UID))
 	attributedOut, err := exec(listOwnedIndexes)
-	if err != nil && strings.Contains(err.Error(), "unknown flag: --controller-id") {
-		// During an operator-first upgrade, wait for a CLI that can read and
-		// stamp durable ownership before mutating any indexes.
-		return false, nil
-	}
 	if err != nil {
 		return false, err
 	}

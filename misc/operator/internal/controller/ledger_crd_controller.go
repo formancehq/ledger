@@ -550,7 +550,7 @@ func (r *LedgerReconciler) buildCreateInvocation(ctx context.Context, ledger *le
 		if index.typeFlag == metadataTypeFlag {
 			args = append(args, "--schema", index.target+":"+index.key+":"+index.mdType)
 		}
-		args = append(args, "--index", index.canonical)
+		args = append(args, "--index", index.cliName())
 	}
 	if ledger.UID != "" {
 		if len(initialIndexes) != 0 {
@@ -559,13 +559,7 @@ func (r *LedgerReconciler) buildCreateInvocation(ctx context.Context, ledger *le
 		// A replay after an exec timeout or a failed status write returns the
 		// original creation result. Generation scopes the key to the same spec;
 		// a recreated Kubernetes object has a new UID and cannot reuse the key.
-		creationKey := fmt.Sprintf("operator-ledger-create:%s:%d", ledger.UID, ledger.Generation)
-		if len(initialIndexes) != 0 {
-			// The index owner changes the batch hash. A new key prevents a
-			// pre-upgrade successful attempt from conflicting on retry.
-			creationKey += ":owner-v1"
-		}
-		args = append(args, "--idempotency-key", creationKey)
+		args = append(args, "--idempotency-key", fmt.Sprintf("operator-ledger-create:%s:%d", ledger.UID, ledger.Generation))
 	}
 
 	mode := ledger.Spec.Mode

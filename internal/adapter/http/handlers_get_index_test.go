@@ -32,9 +32,9 @@ func TestHandleGetIndex_Success(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/indexes/metadata:TARGET_TYPE_ACCOUNT:color", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/indexes/account:metadata:color", nil, map[string]string{
 		"ledgerName":  "ledger1",
-		"canonicalId": "metadata:TARGET_TYPE_ACCOUNT:color",
+		"canonicalId": "account:metadata:color",
 	})
 
 	srv.handleGetIndex(w, r)
@@ -57,27 +57,20 @@ func TestHandleGetIndex_Success(t *testing.T) {
 func TestHandleGetIndex_NamespacedMetadataKey(t *testing.T) {
 	t.Parallel()
 
-	for _, encoded := range []string{
-		"metadata%3ATARGET_TYPE_ACCOUNT%3Aformance.com%2Freviewed",
-		"account%3Ametadata%3Aformance.com%2Freviewed",
-	} {
-		t.Run(encoded, func(t *testing.T) {
-			t.Parallel()
-			backend := NewMockBackend(gomock.NewController(t))
-			backend.EXPECT().GetIndex(gomock.Any(), gomock.Any()).DoAndReturn(
-				func(_ context.Context, req *servicepb.GetIndexRequest) (*commonpb.Index, error) {
-					require.Equal(t, "formance.com/reviewed", req.GetId().GetMetadata().GetKey())
-					require.Equal(t, commonpb.TargetType_TARGET_TYPE_ACCOUNT, req.GetId().GetMetadata().GetTarget())
+	encoded := "account%3Ametadata%3Aformance.com%2Freviewed"
+	backend := NewMockBackend(gomock.NewController(t))
+	backend.EXPECT().GetIndex(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.GetIndexRequest) (*commonpb.Index, error) {
+			require.Equal(t, "formance.com/reviewed", req.GetId().GetMetadata().GetKey())
+			require.Equal(t, commonpb.TargetType_TARGET_TYPE_ACCOUNT, req.GetId().GetMetadata().GetTarget())
 
-					return &commonpb.Index{Ledger: req.GetLedger()}, nil
-				})
-			handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
-			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v3/ledger1/indexes/"+encoded, nil)
-			handler.ServeHTTP(w, r)
-			require.Equal(t, http.StatusOK, w.Code)
+			return &commonpb.Index{Ledger: req.GetLedger()}, nil
 		})
-	}
+	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/v3/ledger1/indexes/"+encoded, nil)
+	handler.ServeHTTP(w, r)
+	require.Equal(t, http.StatusOK, w.Code)
 }
 
 func TestHandleGetIndex_NotFound(t *testing.T) {
@@ -91,9 +84,9 @@ func TestHandleGetIndex_NotFound(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/indexes/tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/indexes/transaction:timestamp", nil, map[string]string{
 		"ledgerName":  "ledger1",
-		"canonicalId": "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP",
+		"canonicalId": "transaction:timestamp",
 	})
 
 	srv.handleGetIndex(w, r)
@@ -107,9 +100,9 @@ func TestHandleGetIndex_MissingLedgerName(t *testing.T) {
 	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/indexes/tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/indexes/transaction:timestamp", nil, map[string]string{
 		"ledgerName":  "",
-		"canonicalId": "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP",
+		"canonicalId": "transaction:timestamp",
 	})
 
 	srv.handleGetIndex(w, r)

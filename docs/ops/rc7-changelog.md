@@ -217,12 +217,10 @@
 
 ## Index names
 
-- `ledgerctl` prefers scoped names such as `transaction:timestamp` and
+- `ledgerctl` requires scoped names such as `transaction:timestamp` and
   `account:asset`. Use a full name such as `transaction:metadata:external:id`
-  for a metadata index in a ledger's initial index list. Legacy CLI spellings
-  remain accepted. The interactive list displays the full name in one column.
+  for a metadata index in a ledger's initial index list. The interactive list
+  displays the full name in one column.
 - HTTP index mutations and index-by-ID reads accept the same names. Index
-  creation returns the normalized public name in `data.id`, including for
-  legacy request identifiers. Clients comparing the returned string with an
-  old enum-based identifier must use the new spelling. Typed registry rows
-  and gRPC use the existing `IndexID` messages.
+  creation returns the scoped name in `data.id`. Update clients to send and
+  compare scoped names. Typed registry rows and gRPC use `IndexID`.

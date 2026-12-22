@@ -3,7 +3,6 @@ package indexes
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
@@ -17,17 +16,6 @@ func mutationIndexTypeOptions() []string {
 	return domainindexes.TypeNames()
 }
 
-func parseIndexName(name string) (*commonpb.IndexID, error) {
-	if name == "account-asset" {
-		name = "account:asset"
-	} else if !strings.Contains(name, ":") {
-		// The old transaction names omitted their scope.
-		name = "transaction:" + name
-	}
-
-	return domainindexes.ParseName(name)
-}
-
 func resolveMutationIndex(cmd *cobra.Command, indexType, ledger string) (*commonpb.IndexID, string, error) {
 	var (
 		id  *commonpb.IndexID
@@ -35,16 +23,16 @@ func resolveMutationIndex(cmd *cobra.Command, indexType, ledger string) (*common
 	)
 	target, scopedMetadata := domainindexes.MetadataNameTarget(indexType)
 	switch {
-	case indexType == "metadata" || scopedMetadata:
+	case scopedMetadata:
 		if ledger == "" {
 			return nil, "", errors.New("--ledger is required for metadata indexes")
 		}
-		id, err = metadataFromFlags(cmd, indexType, target, scopedMetadata)
+		id, err = metadataFromFlags(cmd, target)
 	default:
 		if err := rejectMetadataOnlyFlags(cmd, indexType); err != nil {
 			return nil, "", err
 		}
-		id, err = parseIndexName(indexType)
+		id, err = domainindexes.ParseName(indexType)
 	}
 	if err != nil {
 		return nil, "", err
@@ -66,17 +54,7 @@ func resolveMutationIndex(cmd *cobra.Command, indexType, ledger string) (*common
 
 // ParseDefinition parses a ledger's initial --index declaration.
 func ParseDefinition(definition string) (*commonpb.IndexID, error) {
-	name := definition
-	if rest, ok := strings.CutPrefix(definition, "metadata:"); ok {
-		target, key, hasKey := strings.Cut(rest, ":")
-		if hasKey {
-			if parsed, err := cmdutil.ParseTargetType(target); err == nil && domainindexes.SupportsMetadataTarget(parsed) {
-				name = cmdutil.TargetTypeString(parsed) + ":metadata:" + key
-			}
-		}
-	}
-
-	id, err := parseIndexName(name)
+	id, err := domainindexes.ParseName(definition)
 	if err != nil {
 		return nil, err
 	}
@@ -90,31 +68,7 @@ func ParseDefinition(definition string) (*commonpb.IndexID, error) {
 	return id, nil
 }
 
-func metadataFromFlags(cmd *cobra.Command, indexType string, target commonpb.TargetType, scoped bool) (*commonpb.IndexID, error) {
-	if scoped && cmd.Flags().Changed("target") {
-		return nil, fmt.Errorf("--target is already specified by --type %s", indexType)
-	}
-	if !scoped {
-		targetStr, _ := cmd.Flags().GetString("target")
-		if targetStr == "" {
-			result, err := cmdutil.PromptSelect(pterm.DefaultInteractiveSelect.
-				WithOptions([]string{"account", "transaction"}).
-				WithDefaultText("Select target type"))
-			if err != nil {
-				return nil, fmt.Errorf("failed to read input: %w", err)
-			}
-			targetStr = result
-		}
-		var err error
-		target, err = cmdutil.ParseTargetType(targetStr)
-		if err != nil {
-			return nil, err
-		}
-		if !domainindexes.SupportsMetadataTarget(target) {
-			return nil, fmt.Errorf("invalid metadata index target %q: expected account or transaction", targetStr)
-		}
-	}
-
+func metadataFromFlags(cmd *cobra.Command, target commonpb.TargetType) (*commonpb.IndexID, error) {
 	key, _ := cmd.Flags().GetString("key")
 	if key == "" && !cmd.Flags().Changed("key") {
 		result, err := cmdutil.PromptText(pterm.DefaultInteractiveTextInput.

@@ -23,16 +23,13 @@ func TestIndexPublicNamesRoundTripWithoutChangingCanonicalIdentity(t *testing.T)
 		require.NoError(t, err, name)
 		require.Equal(t, name, Name(id))
 		require.Equal(t, canonical, Canonical(id))
-		legacy, err := ParseName(canonical)
-		require.NoError(t, err, canonical)
-		require.True(t, Equal(id, legacy))
 	}
 }
 
 func TestParseNameRejectsUnknownNamesAndMissingMetadataKeys(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"account:timestamp", "transaction:timestamp:extra", "transaction:metadata", "account:metadata:", "audit:seq"} {
+	for _, name := range []string{"account:timestamp", "transaction:timestamp:extra", "transaction:metadata", "account:metadata:", "audit:seq", "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP", "metadata:TARGET_TYPE_ACCOUNT:color", "timestamp", "account-asset"} {
 		_, err := ParseName(name)
 		require.ErrorIs(t, err, ErrInvalidCanonical, name)
 	}

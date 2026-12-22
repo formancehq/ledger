@@ -20,12 +20,9 @@ selects only rows bearing its current CR UID. It reconstructs
 `status.appliedIndexes` from those rows on every pass; status is never
 ownership evidence. A recreated CR has a different UID and cannot adopt the
 old CR's indexes. Ownerless and differently owned rows are never adopted or
-dropped. If an old CLI cannot filter by `--controller-id`, reconciliation
-reports pending and makes no index mutation until the pod is upgraded. Registry
-read or decode errors likewise stop reconciliation before mutation.
+dropped. Registry read or decode errors stop reconciliation before mutation.
 
-RC.7 starts on fresh volumes and does not migrate RC.1–RC.6 index rows. No
-legacy audit attribution is needed on this release line. Audit secondary
+RC.7 starts on fresh volumes. Audit secondary
 indexes are independently configurable bucket resources; operator ownership
 recovery does not require any of them to exist or finish building. An
 unexpected ownerless row stays outside the operator-owned set. If its ID is

@@ -206,11 +206,9 @@ Internal sub-prefixes (`0xFE` + 1 B):
 | Sub | Purpose | Helper |
 |-----|---------|--------|
 | `0x01` | Last-indexed log sequence (watermark) | `ProgressKey` |
-| `0x02` | Reserved for the retired AppliedProposal cursor | |
 | `0x03` | Backfill cursors (per index) | `BackfillCursorKey` |
 | `0x04` | Per-replica `IndexVersionState` (per index) | `IndexVersionStateKey` |
 | `0x05` | Audit secondary index entries | audit field key builders |
-| `0x06` | Audit native sequence cursor | `AuditProgressKey` |
 | `0x07` | Normal read projection Raft certificate | `ReadRaftProgressKey` |
 | `0x08` | Audit projection Raft certificate | `AuditRaftProgressKey` |
 | `0x09` | Per-ledger `EMPTY`/`NON_EMPTY` history tracker | `LedgerHistoryStateKey` |
@@ -284,7 +282,6 @@ Native fold cursors and causal certificates live under the internal prefix:
 | Main log progress | `[0xFE][0x01]` | `uint64` big-endian — the highest log sequence whose effects are fully written to the read store. |
 | Shared audit progress | `[0xFE][0x0D]` | `uint64` big-endian — last audit entry completely folded by the index builder. |
 | Pending checkpoint log | `[0xFE][0x0E]` | `uint64` big-endian — start of filesystem work in the last fold batch. The key is absent once the work concludes. |
-| Retired audit-search cursor | `[0xFE][0x06]` | Reserved. |
 | Read projection Raft progress | `[0xFE][0x07]` | `uint64` big-endian — fixed main-store applied index fully covered by the normal read projection. |
 | Audit field state | `[0xFE][0x0C][field]` | Creation HLC, audit cursor, and Raft certificate as three big-endian uint64 values. |
 | Audit projection Raft progress | `[0xFE][0x08]` | `uint64` big-endian — fixed main-store applied index fully covered by the audit projection. |

@@ -87,7 +87,7 @@ func Name(id *commonpb.IndexID) string {
 	return Canonical(id)
 }
 
-// ParseName accepts a public name or a legacy canonical identifier. Split a
+// ParseName accepts a scoped public name. Split a
 // metadata name only at its type boundary so colons in the key are preserved.
 func ParseName(name string) (*commonpb.IndexID, error) {
 	switch name {
@@ -113,5 +113,9 @@ func ParseName(name string) (*commonpb.IndexID, error) {
 		}
 	}
 
-	return ParseCanonical(name)
+	if scope == "audit" {
+		return ParseCanonical(name)
+	}
+
+	return nil, fmt.Errorf("%w: unknown index name %q", ErrInvalidCanonical, name)
 }

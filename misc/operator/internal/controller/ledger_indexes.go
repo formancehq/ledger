@@ -20,10 +20,10 @@ import (
 // status.appliedIndexes) and the ledgerctl invocation fields.
 type managedIndex struct {
 	// canonical is the stable identity used for diffing and persisted in
-	// status.appliedIndexes: a builtin --type value (e.g. "reference",
+	// status.appliedIndexes: a builtin identifier (e.g. "reference",
 	// "account-asset") or "metadata:<target>:<key>".
 	canonical string
-	// typeFlag is the ledgerctl `--type` value.
+	// typeFlag identifies the index kind within the operator.
 	typeFlag string
 	// target/key are set only for metadata indexes (typeFlag == "metadata").
 	target string
@@ -35,9 +35,7 @@ type managedIndex struct {
 const metadataTypeFlag = "metadata"
 
 // crdTxIndexToFlag maps CRD transaction enum values (camelCase, k8s-idiomatic)
-// to the ledgerctl `indexes create --type` values (kebab-case). It is the
-// operator-to-CLI mapping. These aliases also work when the operator invokes
-// ledgerctl from a pod image that predates scoped index names.
+// to the operator’s builtin identifiers (kebab-case).
 var crdTxIndexToFlag = map[string]string{
 	"reference":          "reference",
 	"timestamp":          "timestamp",
@@ -48,11 +46,11 @@ var crdTxIndexToFlag = map[string]string{
 	"revertedAt":         "reverted-at",
 }
 
-// accountAssetFlag is the ledgerctl `--type` value for the account asset index.
+// accountAssetFlag identifies the account asset index.
 const accountAssetFlag = "account-asset"
 
 // protoTxEnumToFlag maps the protojson enum names emitted by
-// `indexes list --json` to ledgerctl `--type` values. TX_BUILTIN_INDEX_ID is
+// `indexes list --json` to operator identifiers. TX_BUILTIN_INDEX_ID is
 // intentionally absent: it is not creatable via the CLI, so it is
 // CRD-unrepresentable and must never be a create/drop candidate.
 var protoTxEnumToFlag = map[string]string{
@@ -366,24 +364,24 @@ func nextAppliedIndexes(oldApplied []string, diff indexDiff) []string {
 	return out
 }
 
-// createArgs builds the `ledgerctl indexes create` argument slice for mi.
-func (mi managedIndex) createArgs(ledgerName string) []string {
-	args := []string{"indexes", "create", "--ledger", ledgerName, "--type", mi.typeFlag}
-	if mi.typeFlag == metadataTypeFlag {
-		args = append(args, "--target", mi.target, "--key", mi.key)
+// cliName returns the scoped index name used by ledgerctl.
+func (mi managedIndex) cliName() string {
+	switch mi.typeFlag {
+	case metadataTypeFlag:
+		return mi.target + ":metadata:" + mi.key
+	case accountAssetFlag:
+		return "account:asset"
+	default:
+		return "transaction:" + mi.typeFlag
 	}
-
-	return args
 }
 
-// dropArgs builds the `ledgerctl indexes drop` argument slice for mi.
-func (mi managedIndex) dropArgs(ledgerName string) []string {
-	args := []string{"indexes", "drop", "--ledger", ledgerName, "--type", mi.typeFlag}
-	if mi.typeFlag == metadataTypeFlag {
-		args = append(args, "--target", mi.target, "--key", mi.key)
-	}
+func (mi managedIndex) createArgs(ledgerName string) []string {
+	return []string{"indexes", "create", "--ledger", ledgerName, "--type", mi.cliName()}
+}
 
-	return args
+func (mi managedIndex) dropArgs(ledgerName string) []string {
+	return []string{"indexes", "drop", "--ledger", ledgerName, "--type", mi.cliName()}
 }
 
 // setMetadataTypeArgs builds the `ledgerctl ledgers set-metadata-type` slice

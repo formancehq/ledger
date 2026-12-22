@@ -27,10 +27,10 @@ func TestBuildCreateArgsIncludesInitialIndexes(t *testing.T) {
 	args := argsInvocation.Args
 	require.NoError(t, err)
 	require.Equal(t, []string{
-		"ledgers", "create", "--index", "reference", "--index", "inserted-at", "--index", "account-asset",
-		"--schema", "transaction:external:id:string", "--index", "metadata:transaction:external:id",
+		"ledgers", "create", "--index", "transaction:reference", "--index", "transaction:inserted-at", "--index", "account:asset",
+		"--schema", "transaction:external:id:string", "--index", "transaction:metadata:external:id",
 		"--index-controller-id", "creation-uid",
-		"--idempotency-key", "operator-ledger-create:creation-uid:3:owner-v1",
+		"--idempotency-key", "operator-ledger-create:creation-uid:3",
 		"--", "L",
 	}, args)
 	replayInvocation, err := r.buildCreateInvocation(t.Context(), ledger)
@@ -88,7 +88,7 @@ func TestCreateLedgerOwnershipAfterLostResponse(t *testing.T) {
 		return "", nil
 	})
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"reference", "timestamp"}, dropped)
+	require.ElementsMatch(t, []string{"transaction:reference", "transaction:timestamp"}, dropped)
 	require.Empty(t, ledger.Status.AppliedIndexes)
 }
 

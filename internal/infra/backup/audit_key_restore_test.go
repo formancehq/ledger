@@ -134,10 +134,6 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 	}
 	require.NoError(t, sourceHandle.Close())
 	require.NoError(t, restoredHandle.Close())
-	proposalKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, 0x04).PutUint64(2).Build()
-	marker, err := dal.GetValue(restored, proposalKey)
-	require.NoError(t, err)
-	require.Nil(t, marker, "the retired applied-proposal key must not be written")
 	require.Equal(t, logs[0].GetSequence(), postMutation.GetSuccess().GetMinLogSequence())
 	require.Equal(t, logs[1].GetSequence(), postMutation.GetSuccess().GetMaxLogSequence())
 	for seq := uint64(1); seq <= 2; seq++ {

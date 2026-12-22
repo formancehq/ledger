@@ -33,7 +33,6 @@ const (
 	// New internal keys should be added as sub-prefixes here.
 	PrefixInternal      byte = 0xFE
 	SubInternalProgress byte = 0x01 // [0xFE][0x01] — last indexed log sequence
-	_                   byte = 0x02 // former AppliedProposal progress key
 	SubInternalBackfill byte = 0x03 // [0xFE][0x03][ledgerName padded 64B][kind][...] — backfill cursors
 	// SubInternalIndexVersion stores the per-replica (current_version,
 	// pending_version, rewrite_progress) for each indexed metadata
@@ -43,9 +42,6 @@ const (
 	// SubInternalAuditIndex is the keyspace for the audit secondary index.
 	// Layout: [PrefixInternal][SubInternalAuditIndex][AuditField][value][audit_seq BE8] -> ∅.
 	SubInternalAuditIndex byte = 0x05
-	// SubInternalAuditProgress holds the per-replica audit indexing cursor.
-	// Layout: [PrefixInternal][SubInternalAuditProgress] -> last_indexed_audit_sequence BE8.
-	SubInternalAuditProgress byte = 0x06
 	// SubInternalReadRaftProgress certifies that the normal read projection has
 	// folded every native log visible at the associated Raft applied index.
 	SubInternalReadRaftProgress byte = 0x07
@@ -677,13 +673,6 @@ func BackfillBuiltinKey(ledgerName string, kind, builtin byte) []byte {
 // BusinessAuditProgressKey stores the last completely folded audit entry.
 func BusinessAuditProgressKey() []byte {
 	return []byte{PrefixInternal, SubInternalBusinessAuditProgress}
-}
-
-// AuditProgressKey returns the full key for the audit indexing cursor.
-//
-//	[0xFE][0x06]
-func AuditProgressKey() []byte {
-	return []byte{PrefixInternal, SubInternalAuditProgress}
 }
 
 // ReadRaftProgressKey returns the causal progress key for the normal indexes.

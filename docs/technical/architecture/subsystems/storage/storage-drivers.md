@@ -131,7 +131,6 @@ Key format: `[0x04][SubHistory][sequence (8 bytes BE)]`
 | `0x01` | Logs (protobuf `Log`). The key supplies the global log sequence. |
 | `0x02` | Audit entries (protobuf `AuditEntry`) |
 | `0x03` | Audit items (protobuf `AuditItem`). The key appends a four-byte big-endian order index to the audit sequence. |
-| `0x04` | Reserved for the former applied-proposal history. |
 
 History zone data is permanent: it is never purged.
 

@@ -776,7 +776,7 @@ var File_audit_proto protoreflect.FileDescriptor
 
 const file_audit_proto_rawDesc = "" +
 	"\n" +
-	"\vaudit.proto\x12\x05audit\x1a\fcommon.proto\x1a\x0fsignature.proto\"\x92\x05\n" +
+	"\vaudit.proto\x12\x05audit\x1a\fcommon.proto\x1a\x0fsignature.proto\"\x8c\x05\n" +
 	"\n" +
 	"AuditEntry\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x06R\bsequence\x12/\n" +
@@ -797,7 +797,7 @@ const file_audit_proto_rawDesc = "" +
 	"\tsignature\x18\r \x01(\v2\x1b.signature.SignedApplyBatchR\tsignature\x123\n" +
 	"\x15required_capabilities\x18\x0e \x03(\aR\x14requiredCapabilities\x12!\n" +
 	"\feffects_hash\x18\x10 \x01(\fR\veffectsHashB\t\n" +
-	"\aoutcomeJ\x04\b\x0f\x10\x10\"z\n" +
+	"\aoutcome\"z\n" +
 	"\tAuditItem\x12\x1f\n" +
 	"\vorder_index\x18\x01 \x01(\rR\n" +
 	"orderIndex\x12)\n" +

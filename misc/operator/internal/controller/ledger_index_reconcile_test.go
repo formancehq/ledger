@@ -31,7 +31,7 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 		if args[1] == "list" {
 			return "[]", nil
 		}
-		if slices.Contains(args, "reference") {
+		if slices.Contains(args, "transaction:reference") {
 			created++
 
 			return "", nil
@@ -94,28 +94,6 @@ func TestReconcileIndexesUsesStoredControllerIdentity(t *testing.T) {
 	require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
 }
 
-func TestReconcileIndexesDefersMutationForOldControllerCLI(t *testing.T) {
-	t.Parallel()
-	ledger := &ledgerv1alpha1.Ledger{}
-	ledger.UID = "resource-uid"
-	ledger.Spec.Name = "L"
-	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
-	calls := 0
-	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(invocation ledgerctlInvocation) (string, error) {
-		args := invocation.Args
-		calls++
-		require.Equal(t, "list", args[1])
-		if slices.Contains(args, "--controller-id") {
-			return "", errors.New("unknown flag: --controller-id")
-		}
-
-		return "[]", nil
-	})
-	require.NoError(t, err)
-	require.False(t, synced)
-	require.Equal(t, 2, calls)
-}
-
 func TestReconcileIndexesOwnerlessRowIsNotAdopted(t *testing.T) {
 	t.Parallel()
 	ledger := &ledgerv1alpha1.Ledger{}
@@ -138,7 +116,7 @@ func TestReconcileIndexesOwnerlessRowIsNotAdopted(t *testing.T) {
 	require.Empty(t, ledger.Status.AppliedIndexes)
 }
 
-func TestReconcileIndexesOldCLIKeepsOwnershipPending(t *testing.T) {
+func TestReconcileIndexesReportsUnsupportedOwnershipRead(t *testing.T) {
 	t.Parallel()
 	ledger := &ledgerv1alpha1.Ledger{}
 	ledger.UID = "resource-uid"
@@ -155,7 +133,7 @@ func TestReconcileIndexesOldCLIKeepsOwnershipPending(t *testing.T) {
 
 		return "[]", nil
 	})
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "unknown flag: --controller-id")
 	require.False(t, synced)
 	require.Equal(t, 2, calls)
 	require.Empty(t, ledger.Status.AppliedIndexes)

@@ -870,7 +870,6 @@ ledgerctl indexes create [flags]
 |------|---------|-------------|
 | `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
 | `--type` | | Index type from the table below. Prompts for a type if omitted. |
-| `--target` | | Legacy target flag for `--type metadata`. |
 | `--key` | | Metadata key when the type does not already include it. |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
 | `--controller-id` | | Controller identity stored on a new ledger index. Omit for manual creation and for bucket audit indexes. |
@@ -899,7 +898,6 @@ ledgerctl indexes create [flags]
 - Queries using the index are rejected until it reaches READY status on the serving replica. See the [build lifecycle](../technical/architecture/subsystems/indexer/indexes.md#build--rewrite-lifecycle).
 - Creating an index that already exists fails with `INDEX_ALREADY_EXISTS` (gRPC `AlreadyExists`), whether it is building, ready, or being retyped. The existing registry row and build progress remain unchanged.
 - Replaying an identical batch with its retained idempotency key returns the original result; a new create request or a different key is subject to the existence check.
-- Existing spellings such as `timestamp`, `account-asset`, and `metadata --target account --key category` still work. The preferred names identify the query target. For example, `transaction:address` filters transactions by account address.
 
 **Example:**
 
@@ -949,14 +947,13 @@ ledgerctl indexes drop [flags]
 |------|---------|-------------|
 | `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
 | `--type` | | Same index types as [indexes create](#indexes-create), including `audit:<field>`. Prompts for a type if omitted. |
-| `--target` | | Legacy target flag for `--type metadata`. |
 | `--key` | | Metadata key when the type does not already include it. |
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
 - Queries that require a dropped index are rejected. Unfiltered and sequence-only audit reads remain available after an audit index is dropped.
 - Dropping an absent index succeeds for a supported bucket audit index or an index on an existing ledger. Ledger index drops record a `DROP_INDEX` log entry. Use [indexes list](#indexes-list) to verify the configured indexes.
-- Metadata index names and legacy aliases follow the same rules as [indexes create](#indexes-create).
+- Metadata index names follow the same rules as [indexes create](#indexes-create).
 
 **Example:**
 
@@ -1041,7 +1038,6 @@ ledgerctl indexes inspect [flags]
 | `--ledger` | Name of the ledger (required) | |
 | `--type` | Metadata index name such as `transaction:metadata:external:id` | |
 | `--key` | Metadata key when the name omits it | |
-| `--target` | Legacy target flag when using `--key` alone | `account` |
 | `--mode` | Mode: `summary`, `distinct-values`, `facets` | `summary` |
 | `--page-size` | Page size for distinct-values/facets | `20` |
 | `--cursor` | Page token printed by a previous page (`Previous page: use --cursor …` or `More results available. Use --cursor …`) | |

@@ -1443,8 +1443,8 @@ configured type (`address`, `source-address`, `destination-address`), commit a
 drop and then a fresh create, for example:
 
 ```bash
-ledgerctl indexes drop --ledger my-ledger --type address
-ledgerctl indexes create --ledger my-ledger --type address
+ledgerctl indexes drop --ledger my-ledger --type transaction:address
+ledgerctl indexes create --ledger my-ledger --type transaction:address
 ledgerctl indexes list --ledger my-ledger
 ```
 
