@@ -9,11 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3/raftpb"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
@@ -69,7 +71,7 @@ func TestFindApplyBoundaryRechecksThresholdAfterConfig(t *testing.T) {
 	require.Equal(t, 1, findApplyBoundaryDecoded(decoded[2:], 2))
 }
 
-func TestFindApplyBoundaryKeepsUnchangedThresholdConfigInBatch(t *testing.T) {
+func TestFindApplyBoundaryIsolatesConfigWithUnchangedThreshold(t *testing.T) {
 	t.Parallel()
 	decoded := []state.DecodedEntry{
 		{Entry: &raftpb.Entry{Index: new(uint64(1))}},
@@ -80,10 +82,11 @@ func TestFindApplyBoundaryKeepsUnchangedThresholdConfigInBatch(t *testing.T) {
 		{Entry: &raftpb.Entry{Index: new(uint64(3))}},
 	}
 
-	require.Equal(t, len(decoded), findApplyBoundaryDecoded(decoded, 1000))
+	require.Equal(t, 1, findApplyBoundaryDecoded(decoded, 1000))
+	require.Equal(t, 1, findApplyBoundaryDecoded(decoded[1:], 1000))
 }
 
-func TestFindApplyBoundarySplitsPolicyThresholdChange(t *testing.T) {
+func TestFindApplyBoundaryIsolatesTechnicalConfig(t *testing.T) {
 	t.Parallel()
 	policyEntry := func(threshold uint64, present bool) state.DecodedEntry {
 		return state.DecodedEntry{Entry: &raftpb.Entry{Index: new(uint64(2))}, Proposal: &raftcmdpb.Proposal{
@@ -97,8 +100,8 @@ func TestFindApplyBoundarySplitsPolicyThresholdChange(t *testing.T) {
 		entry state.DecodedEntry
 		want  int
 	}{
-		{"changed", policyEntry(2, true), 1},
-		{"unchanged", policyEntry(1000, true), 3},
+		{"changed threshold", policyEntry(2, true), 1},
+		{"unchanged threshold", policyEntry(1000, true), 1},
 		{"preactivation", policyEntry(2, false), 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -518,4 +521,86 @@ func TestPolicyThresholdResetWaitsForPreviousCommit(t *testing.T) {
 		require.NoError(t, <-result)
 		require.NoError(t, setup.applier.waitPendingCommit(ctx))
 	})
+}
+
+// TestBloomRebuildWaitsForPreviousCommit covers a policy that resizes a Bloom
+// filter and keeps the rotation threshold. The rebuild refills the filter from
+// a Pebble scan, so a write whose commit is still pending when it starts would
+// be missing from the new filter.
+func TestBloomRebuildWaitsForPreviousCommit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// sameWorkItem delivers the write and the policy in one Raft apply batch.
+		sameWorkItem bool
+	}{
+		{"same apply work item", true},
+		{"pipelined apply work items", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx := logging.TestingContext()
+				setup := newTestApplierSetup(t)
+				bloomConfig := func(expectedKeys uint64) *commonpb.ClusterConfig {
+					return &commonpb.ClusterConfig{
+						RotationThreshold: 1000,
+						BloomVolumes:      &commonpb.BloomTypeConfig{ExpectedKeys: expectedKeys, FpRate: 0.01},
+					}
+				}
+				oldConfig := bloomConfig(1000)
+				setup.fsm.BloomFilters = bloom.NewFilterSet(oldConfig, noop.NewMeterProvider().Meter("test"))
+				setup.fsm.BloomFilters.SetReady(true)
+				setup.fsm.State.UpdateClusterConfig(oldConfig)
+
+				entry, _ := makeCreateLedgerEntry(t, 1, "before-bloom-resize")
+				proposal := rotationPolicyProposal(2, 1000)
+				proposal.GetSetClusterPolicy().GetPolicy().SetTechnicalConfig(bloomConfig(2000))
+				data, err := proposal.MarshalVT()
+				require.NoError(t, err)
+				configEntry := &raftpb.Entry{Index: new(uint64(2)), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data}
+				workItems := [][]*raftpb.Entry{{entry, configEntry}}
+				if !tc.sameWorkItem {
+					workItems = [][]*raftpb.Entry{{entry}, {configEntry}}
+				}
+
+				epoch := setup.fsm.BloomFilters.Epoch()
+				result := make(chan error, 1)
+				go func() {
+					for _, entries := range workItems {
+						decoded, err := state.DecodeEntries(entries)
+						if err == nil {
+							err = setup.applier.applyDecodedEntriesToFSM(ctx, setup.stop, setup.confState, nil, decoded)
+						}
+						if err != nil {
+							result <- err
+
+							return
+						}
+					}
+					result <- nil
+				}()
+
+				previous := <-setup.applier.commitCh
+				synctest.Wait()
+				// Assert after servicing the commits so a failure cannot hang the applier.
+				epochBeforeCommit := setup.fsm.BloomFilters.Epoch()
+				require.NoError(t, setup.fsm.CommitPreparedBatch(ctx, previous.prepared))
+				previous.done <- nil
+				synctest.Wait()
+				if epochBeforeCommit == epoch {
+					policyCommit := <-setup.applier.commitCh
+					require.NoError(t, setup.fsm.CommitPreparedBatch(ctx, policyCommit.prepared))
+					policyCommit.done <- nil
+				}
+
+				require.Equal(t, epoch, epochBeforeCommit, "the rebuild started before the previous write was committed")
+				require.True(t, listLedgerContains(setup.store, "before-bloom-resize"))
+				require.NoError(t, <-result)
+				require.NoError(t, setup.applier.waitPendingCommit(ctx))
+				require.Greater(t, setup.fsm.BloomFilters.Epoch(), epoch)
+				require.False(t, setup.fsm.BloomFilters.IsReady())
+			})
+		})
+	}
 }

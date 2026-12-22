@@ -579,6 +579,12 @@ the FSM call, acknowledgment and client-result order, and the persisted index
 used for replay. Mixed-version voters still apply the same entries identically.
 No capability ID, migration, wire revision, or stopped upgrade is needed.
 
+Where the applier splits a committed slice into Pebble batches is node-local.
+Isolating a cluster policy entry and waiting for the preceding commit before
+preparing it changes neither the entry's bytes nor its effects, so replicas that
+batch differently still converge on the same state. No capability ID, migration,
+wire revision, or stopped upgrade is needed.
+
 ### Allocating an ID
 
 Append the constant at the end of the `iota` block in
