@@ -220,6 +220,12 @@ Missing tombstones/read failures must retain protection. Check the lookup cost
 partition and benchmark growing per-ordinal history separately from unrelated
 nodes; no set lock may span apply, store reads or proposal waits.
 
+For forced-removal confirmation, prove the wakeup after the local WAL write
+and release of emergency admission. Prove that a readiness wakeup waits for
+the admission gate to open and cannot bypass quorum, term, and target-absence
+checks. If a wakeup cannot make progress, require periodic reconciliation to
+retry from the same durable pending record.
+
 For maintenance snapshots, append and synchronize the WAL snapshot record
 before publishing the snapshot in memory or allowing compaction. A failure
 before the write can be retried if the WAL is intact. Model an append or sync

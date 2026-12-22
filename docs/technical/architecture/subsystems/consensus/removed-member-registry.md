@@ -63,8 +63,11 @@ durable record may or may not have reached disk, and restart resolves the
 outcome from the WAL. The live tracker has no safe rollback.
 
 The retirement is initially local to the node that executed the forced
-removal. After obtaining a quorum read and observing local apply, the leader
-rechecks its term and the target's absence within membership admission. It
+removal. After the local record is durable and emergency admission is
+released, the node wakes the confirmation reconciler. Leader readiness also
+wakes it to pick up pending removals from the WAL. The reconciler retries
+every second. After obtaining a quorum read and observing local apply, the
+leader rechecks its term and the target's absence within membership admission. It
 proposes a regular `ConfChangeRemoveNode` naming the retired incarnation.
 Committing that entry publishes the tombstone and configuration on survivors
 that catch up through the Raft log. The WAL clears the pending confirmation

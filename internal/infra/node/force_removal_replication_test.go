@@ -3,14 +3,41 @@ package node
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+func TestReplicateForcedRemovalsWaitsForLeaderReady(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		n := newConfiguredPeersTestNode(t)
+		n.lastSoftState.Store(&raft.SoftState{Lead: 1, RaftState: raft.StateLeader})
+		cs := &raftpb.ConfState{Voters: []uint64{1}}
+		n.confState.Store(cs)
+		require.NoError(t, n.wal.PersistForcedConfState(cs, &raftcmdpb.RemovedMemberEntry{
+			NodeId: 2, InstanceId: []byte("0000000000000002"), Reason: "force",
+		}))
+		generation := pendingLeaderReady(t, n)
+
+		result := make(chan error, 1)
+		go func() { result <- n.ReplicateForcedRemovals(t.Context()) }()
+		synctest.Wait()
+		require.Empty(t, result)
+
+		generation.cancelAndWait()
+		require.ErrorIs(t, receiveForceRemoveError(t, result), ErrNotLeader)
+		require.Len(t, n.wal.PendingForcedRemovals(), 1)
+	})
+}
 
 func TestReplicateForcedRemovalFencesOrdinalUntilCommit(t *testing.T) {
 	t.Parallel()

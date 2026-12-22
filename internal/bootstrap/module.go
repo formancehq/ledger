@@ -962,7 +962,7 @@ func Module() fx.Option {
 					RequestShutdown: shutdownRequester(shutdowner),
 				}))
 			},
-			// Wire Observer: handle LeadershipChange and LeaderReady events.
+			// Wire the Raft observer for leadership and durable forced removals.
 			// Membership owns transport / service-pool wiring.
 			func(
 				n *node.Node,
@@ -975,6 +975,7 @@ func Module() fx.Option {
 				backupOrchestrator *backupapp.Orchestrator,
 				healthChecker *clusterhealth.HealthChecker,
 				reconciler *reconciler.Reconciler,
+				forcedRemovals *forceRemovalReconciler,
 			) {
 				n.SetObserver(node.NewObserver(func(event any) {
 					switch e := event.(type) {
@@ -1004,6 +1005,9 @@ func Module() fx.Option {
 						healthChecker.OnLeaderReady()
 						// Record the ready generation before starting background work.
 						handleLeaderReadyEvent(eventsManager, mirrorManager, logger)
+						forcedRemovals.Trigger()
+					case node.ForcedRemovalPersistedEvent:
+						forcedRemovals.Trigger()
 					default:
 						logger.Errorf("Unknown observer event type: %T", event)
 					}

@@ -253,6 +253,7 @@ func newForceRemoveHarness(
 		membership:       m,
 		indexTracker:     NewIndexTracker(initialIndex(setup.wal)),
 		terminalCh:       make(chan struct{}),
+		observer:         NewNoOpObserver(),
 	}
 	n.confState.Store(initial)
 
@@ -450,6 +451,49 @@ func TestForceRemoveNodeKeepsVoterOutAfterOlderPebbleCheckpointRestore(t *testin
 	require.Equal(t, raft.StateLeader, raw.BasicStatus().RaftState, "the survivor must be able to elect itself without the removed voter")
 }
 
+func TestForceRemovalNotificationFollowsPersistAndAdmissionUnlock(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, true)
+		type notification struct {
+			admissionAvailable bool
+			pending            []*raftcmdpb.RemovedMemberEntry
+			peerPresent        bool
+		}
+		notified := make(chan notification, 1)
+		h.n.SetObserver(NewObserver(func(event any) {
+			if _, ok := event.(ForcedRemovalPersistedEvent); !ok {
+				return
+			}
+			admissionAvailable := h.n.confChangeMu.TryLockOrdinary()
+			if admissionAvailable {
+				h.n.confChangeMu.UnlockOrdinary()
+			}
+			_, peerPresent := h.membership.PeerAddresses()[3]
+			notified <- notification{admissionAvailable, h.durableWAL.PendingForcedRemovals(), peerPresent}
+		}))
+
+		result := make(chan error, 1)
+		go func() { result <- h.n.ForceRemoveNode(t.Context(), 3) }()
+		h.waitForUpdate(t)
+		synctest.Wait()
+		require.Empty(t, notified, "no notification before persistence")
+
+		h.releaseUpdate()
+		require.NoError(t, receiveForceRemoveError(t, result))
+		require.Len(t, notified, 1)
+		event := <-notified
+		require.True(t, event.admissionAvailable)
+		require.Len(t, event.pending, 1)
+		require.EqualValues(t, 3, event.pending[0].GetNodeId())
+		require.False(t, event.peerPresent)
+
+		require.NoError(t, h.n.ForceRemoveNode(t.Context(), 3))
+		require.Empty(t, notified, "an already absent node did not produce another durable removal")
+	})
+}
+
 func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 	t.Parallel()
 	t.Run("absent node succeeds before any live mutation", func(t *testing.T) {
@@ -515,8 +559,16 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 				t, []uint64{1, 2, 3}, forceRemoveAfterWALPersistence, injected, false,
 			)
 
+			notified := false
+			h.n.SetObserver(NewObserver(func(event any) {
+				if _, ok := event.(ForcedRemovalPersistedEvent); ok {
+					notified = true
+				}
+			}))
+
 			err := h.n.ForceRemoveNode(context.Background(), 3)
 			require.ErrorIs(t, err, injected)
+			require.False(t, notified, "terminal persistence failure must not trigger confirmation")
 			require.NotContains(t, h.rawNode.Status().Progress, uint64(3))
 			require.Equal(t, []uint64{1, 2}, h.n.confState.Load().GetVoters())
 			require.Contains(t, h.membership.PeerAddresses(), uint64(3),

@@ -3562,13 +3562,20 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 	if err := node.confChangeMu.LockPreempting(ctx); err != nil {
 		return err
 	}
-	defer node.confChangeMu.Unlock()
-
 	var scan forceRemoveScan
+	var removed bool
+	err := scanLogTail(ctx, func() error {
+		var err error
+		removed, err = node.forceRemoveLocked(ctx, nodeID, &scan)
 
-	return scanLogTail(ctx, func() error {
-		return node.forceRemoveLocked(ctx, nodeID, &scan)
+		return err
 	})
+	node.confChangeMu.Unlock()
+	if removed {
+		node.observer.Emit(ForcedRemovalPersistedEvent{})
+	}
+
+	return err
 }
 
 // scanLogTail calls pass until it stops returning errForceRemoveScanIncomplete
@@ -3615,6 +3622,10 @@ func (node *Node) ReplicateForcedRemovals(ctx context.Context) error {
 		return nil
 	}
 	term := node.lastObservedTerm.Load()
+	// The leader-ready observer can wake this pass before admission opens.
+	if err := node.WaitLeaderReady(ctx); err != nil {
+		return err
+	}
 	if _, err := node.ReadIndexAndWait(ctx); err != nil {
 		return err
 	}
@@ -3757,8 +3768,9 @@ type forceRemoveScan struct {
 // readable yet; ForceRemoveNode retries.
 var errForceRemoveLogUnsettled = errors.New("raft log tail not yet handed to storage")
 
-func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *forceRemoveScan) error {
-	return node.execClusterCommand(ctx, true, func() error {
+func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *forceRemoveScan) (bool, error) {
+	var removed bool
+	err := node.execClusterCommand(ctx, true, func() error {
 		status := node.rawNode.Status()
 		if status.RaftState != raft.StateLeader {
 			return ErrNotLeader
@@ -3838,9 +3850,15 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 			"learners":      cs.GetLearners(),
 			"blacklisted":   true,
 		}).Infof("Force-removed node (bypassed consensus)")
+		removed = true
 
 		return nil
 	})
+	if err != nil {
+		return false, err
+	}
+
+	return removed, nil
 }
 
 // forceRemoveConflict rejects a force removal of nodeID while an unapplied
