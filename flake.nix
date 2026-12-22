@@ -60,6 +60,33 @@
         "aarch64-darwin" = "5f02fc234f3063d4ffa430ae227859fe06f2284096e3dcbffaab4f1fa2b7aa32";
       };
 
+      # Gobra (ETH Zurich Viper Go verifier). Only the JVM jar is extracted from
+      # the Gobra-IDE release archive and paired with nixpkgs OpenJDK 21 and Z3;
+      # Linux x86_64 is verified directly, while Darwin/aarch64 requires a smoke test.
+      gobraIdeVersion = "3.1.2";
+      gobraToolsHash = "109czs0lp91kh3v7awynlx999nxgnps9pms8vmm3j3fbs7znxxc9";
+      mkGobra = pkgs: pkgs.stdenvNoCC.mkDerivation {
+        pname = "gobra";
+        version = gobraIdeVersion;
+        src = pkgs.fetchurl {
+          url = "https://github.com/viperproject/gobra-ide/releases/download/v${gobraIdeVersion}/GobraToolsLinux.zip";
+          sha256 = gobraToolsHash;
+        };
+        nativeBuildInputs = [ pkgs.unzip ];
+        dontUnpack = true;
+        installPhase = ''
+          mkdir -p "$out/share/gobra" "$out/bin"
+          unzip -p "$src" server/server.jar > "$out/share/gobra/gobra.jar"
+          cat > "$out/bin/gobra" <<EOF
+          #!${pkgs.runtimeShell}
+          export Z3_EXE="${pkgs.z3}/bin/z3"
+          exec "${pkgs.jre_headless}/bin/java" -Xss128m -Xmx2g -cp "$out/share/gobra/gobra.jar" viper.gobra.GobraRunner "\$@"
+          EOF
+          chmod +x "$out/bin/gobra"
+        '';
+        meta.mainProgram = "gobra";
+      };
+
       forEachSupportedSystem = f:
         nixpkgs.lib.genAttrs supportedSystems (system:
           let
@@ -208,6 +235,7 @@
               go
               pkgs-unstable.just
               pkgs.tlaplus
+              (mkGobra pkgs)
             ];
             GOTOOLCHAIN = "local";
             LEDGER_FORMAL_SHELL = "1";

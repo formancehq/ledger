@@ -1,4 +1,4 @@
-# Formal verification suite (TLA+ / TLC)
+# Formal verification suite (TLA+ / TLC and Gobra)
 
 Run the entire suite from the repository root with `just` (which always enters
 the pinned `nix develop .#formal` environment and passes `-race -count=1 -timeout 10m`):
@@ -11,6 +11,7 @@ Or pass standard `go test` filters to run a specific proof:
 
 ```sh
 just test-formal -run TestTLA/FsmCacheRecovery
+just test-formal -run TestGobra/Idempotency
 ```
 
 All tests live in [formal_test.go](./formal_test.go) (`//go:build formal`), run
@@ -25,6 +26,12 @@ toggle fault constants in `.cfg`.
   generations, pipelined preloads, wall-clock eviction, crashes, rollbacks,
   and atomic commits against independent oracles. These models do not execute
   the Go implementation. Go tests and Antithesis exercise the actual system.
+
+- **[Gobra](./gobra/README.md)** checks the existing [idempotency rules](../../internal/infra/state/idempotency_rules.go)
+  for expiry, eviction and saturating TTL addition across the uint64 domain.
+  [Lemmas](./gobra/lemmas.gobra) check monotonic expiry and zero TTL. Negative
+  controls remove the overflow guard and change the inclusive expiry boundary.
+  The proof does not check which clock or cutoff the FSM supplies.
 
 ## CI note
 

@@ -84,11 +84,11 @@ Use `just fuzz <duration>` for active fuzzing of every checked target. Use
 `just fuzz-check` for seed corpus replay; seed replay is a separate validation
 layer and does not perform active fuzzing.
 
-### Formal Verification Tests (TLA+ / TLC)
+### Formal Verification Tests (TLA+ / TLC and Gobra)
 
 **Location**: `tests/formal/` (`//go:build formal`)
 
-**Objective**: Explore bounded models of cache recovery, idempotency and FSM atomicity with TLC.
+**Objective**: Explore bounded models of cache recovery, idempotency and FSM atomicity with TLC. Gobra verifies expiry, eviction and saturating TTL arithmetic in `internal/infra/state/idempotency_rules.go`.
 
 Run the suite inside the pinned `.#formal` Nix shell via `just` (always uses `-race -count=1 -timeout 10m` and isolates verifier temporary files inside `t.TempDir()`):
 

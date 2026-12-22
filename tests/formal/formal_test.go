@@ -4,6 +4,9 @@ package formal_test
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +20,7 @@ import (
 
 const verifierTimeout = 3 * time.Minute
 
-// formalSem bounds concurrent JVM/solver processes across formal verifiers so
+// formalSem bounds concurrent JVM+Z3 processes across BOTH Gobra and TLC so
 // parallel subtests stay fast without exhausting memory on laptops or CI.
 var formalSem = make(chan struct{}, min(max(runtime.GOMAXPROCS(0)/2, 2), 4))
 
@@ -33,6 +36,14 @@ type tlaCase struct {
 	module    string
 	cfgFile   string
 	negatives []tlaNegative
+}
+
+type gobraMutation struct {
+	name            string
+	targetFunc      string
+	oldText         string
+	newText         string
+	expectedPattern string
 }
 
 func repoRoot(t *testing.T) string {
@@ -74,6 +85,43 @@ func copyToTempDir(t *testing.T, src, workDir, name string) string {
 	return writeTempFile(t, workDir, name, data)
 }
 
+// mutateFuncBody isolates the executable Go body so its contract stays intact.
+func mutateFuncBody(t *testing.T, relPath, content string, mut gobraMutation) string {
+	t.Helper()
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, relPath, content, parser.ParseComments)
+	require.NoError(t, err, "parsing %s for AST mutation", relPath)
+
+	var targetBody *ast.BlockStmt
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Name.Name == mut.targetFunc {
+			targetBody = fn.Body
+
+			break
+		}
+	}
+	require.NotNil(t, targetBody, "function %q not found in %s", mut.targetFunc, relPath)
+
+	start := fset.Position(targetBody.Lbrace).Offset
+	end := fset.Position(targetBody.Rbrace).Offset + 1
+	require.True(t, start >= 0 && end <= len(content) && start < end, "invalid body bounds for %s in %s", mut.targetFunc, relPath)
+
+	body := content[start:end]
+	require.Equal(t, 1, strings.Count(body, mut.oldText),
+		"mutation %q must match exactly once inside %s body in %s", mut.name, mut.targetFunc, relPath)
+
+	mutatedBody := strings.Replace(body, mut.oldText, mut.newText, 1)
+	mutated := content[:start] + mutatedBody + content[end:]
+
+	// Verify annotations outside the function body are byte-identical.
+	require.Equal(t, content[:start], mutated[:start])
+	require.Equal(t, content[end:], mutated[start+len(mutatedBody):])
+
+	return mutated
+}
+
 func runTLC(t *testing.T, tlcPath, workDir string, args ...string) (string, int) {
 	t.Helper()
 
@@ -97,6 +145,39 @@ func runTLC(t *testing.T, tlcPath, workDir string, args ...string) (string, int)
 	if err != nil {
 		var exitErr *exec.ExitError
 		require.ErrorAs(t, err, &exitErr, "unexpected error launching tlc: %v\n%s", err, string(out))
+		exitCode = exitErr.ExitCode()
+	}
+
+	return string(out), exitCode
+}
+
+func runGobra(t *testing.T, gobraPath, workDir string, inputFiles []string) (string, int) {
+	t.Helper()
+
+	formalSem <- struct{}{}
+	defer func() { <-formalSem }()
+
+	gobraDir := filepath.Join(workDir, ".gobra")
+	require.NoError(t, os.MkdirAll(gobraDir, 0o700))
+
+	args := make([]string, 0, 4+len(inputFiles))
+	args = append(args, "--overflow", "--gobraDirectory", gobraDir, "-i")
+	args = append(args, inputFiles...)
+
+	ctx, cancel := context.WithTimeout(t.Context(), verifierTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, gobraPath, args...) //nolint:gosec // Tool path comes from exec.LookPath("gobra").
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(), "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir="+workDir)
+	out, err := cmd.CombinedOutput()
+
+	require.NoError(t, ctx.Err(), "gobra timed out after %s:\n%s", verifierTimeout, string(out))
+
+	exitCode := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr, "unexpected error launching gobra: %v\n%s", err, string(out))
 		exitCode = exitErr.ExitCode()
 	}
 
@@ -247,4 +328,62 @@ func TestTLA(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGobra(t *testing.T) {
+	t.Parallel()
+
+	gobraPath := requireTool(t, "gobra")
+	root := repoRoot(t)
+
+	versionDir := t.TempDir()
+	versionCmd := exec.CommandContext(t.Context(), gobraPath, "--version") //nolint:gosec // Tool path from exec.LookPath.
+	versionCmd.Dir = versionDir
+	versionCmd.Env = append(os.Environ(), "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir="+versionDir)
+	verOut, verErr := versionCmd.CombinedOutput()
+	require.NoError(t, verErr, "gobra --version failed:\n%s", string(verOut))
+	t.Logf("Gobra toolchain:\n%s", strings.TrimSpace(string(verOut)))
+
+	t.Run("Idempotency", func(t *testing.T) {
+		rules := filepath.Join(root, "internal/infra/state/idempotency_rules.go")
+		lemmas := filepath.Join(root, "tests/formal/gobra/lemmas.gobra")
+		t.Run("Positive", func(t *testing.T) {
+			t.Parallel()
+
+			out, code := runGobra(t, gobraPath, t.TempDir(), []string{rules, lemmas})
+			require.Equal(t, 0, code, "Gobra verification failed:\n%s", out)
+			require.Contains(t, out, "Gobra found 0 errors.")
+		})
+
+		data, err := os.ReadFile(rules) //nolint:gosec // Repository-owned Go source.
+		require.NoError(t, err)
+		for _, mut := range []gobraMutation{
+			{
+				name:            "missing_overflow_guard",
+				targetFunc:      "IdempotencyExpiresAt",
+				oldText:         "if createdAt > maxIdempotencyUint64-ttlMicros {",
+				newText:         "if false {",
+				expectedPattern: "Expression may cause integer overflow.",
+			},
+			{
+				name:            "off_by_one_expiry",
+				targetFunc:      "IdempotencyExpired",
+				oldText:         "return expiresAt != 0 && nowMicros >= expiresAt",
+				newText:         "return expiresAt != 0 && nowMicros > expiresAt",
+				expectedPattern: "Postcondition might not hold.",
+			},
+		} {
+			t.Run("Negative/"+mut.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				changed := mutateFuncBody(t, rules, string(data), mut)
+				input := writeTempFile(t, dir, filepath.Base(rules), []byte(changed))
+				out, code := runGobra(t, gobraPath, dir, []string{input, lemmas})
+				require.NotEqual(t, 0, code, "Gobra accepted %s:\n%s", mut.name, out)
+				require.Contains(t, out, mut.expectedPattern)
+				require.Contains(t, out, filepath.Base(rules))
+			})
+		}
+	})
 }

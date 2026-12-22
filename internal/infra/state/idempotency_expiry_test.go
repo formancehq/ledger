@@ -7,6 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Compile-time strict equality check that the Gobra constant equals math.MaxUint64.
+var (
+	_ [math.MaxUint64 - maxIdempotencyUint64]struct{}
+	_ [maxIdempotencyUint64 - math.MaxUint64]struct{}
+)
+
 // TestIdempotencyExpiresAt covers the per-outcome expiry derivation: a zero TTL
 // yields a never-expiring outcome, a finite TTL adds to created_at, and an
 // addition that would overflow uint64 saturates to the maximum.

@@ -1,0 +1,30 @@
+// +gobra
+
+package state
+
+// Relational proofs linking the production idempotency rules in
+// internal/infra/state/idempotency_rules.go across the full uint64 domain.
+// Verified by Gobra together with idempotency_rules.go and ignored by go build.
+
+// proofIdempotencyExpiryMonotonic proves that once an outcome has expired at t1,
+// it stays expired at any later monotonic HLC timestamp t2 >= t1.
+requires t1 <= t2
+requires IdempotencyExpired(expiresAt, t1)
+ensures IdempotencyExpired(expiresAt, t2)
+decreases
+func proofIdempotencyExpiryMonotonic(expiresAt, t1, t2 uint64) {
+}
+
+// proofNeverExpireImmuneToEvictionAndClock proves that a zero-TTL policy
+// produces an outcome that never expires and is never evicted for any clock or
+// eviction cutoff up to math.MaxUint64.
+requires 0 <= createdAt && createdAt <= maxIdempotencyUint64
+requires 0 <= nowMicros && nowMicros <= maxIdempotencyUint64
+requires 0 <= cutoffMicros && cutoffMicros <= maxIdempotencyUint64
+ensures !IdempotencyExpired(expiresAt, nowMicros)
+ensures !IdempotencyEvicted(expiresAt, cutoffMicros)
+decreases
+func proofNeverExpireImmuneToEvictionAndClock(createdAt, nowMicros, cutoffMicros uint64) (expiresAt uint64) {
+	expiresAt = IdempotencyExpiresAt(createdAt, 0)
+	return expiresAt
+}

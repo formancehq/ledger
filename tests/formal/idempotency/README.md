@@ -31,4 +31,5 @@ It models a single monotonic global wall clock (cross-leader wall-clock skew is
 outside this finite model) and does not execute Go or verify Raft, partial
 bounded-batch eviction, balance changes, or audit writes. See the
 [Go regression tests](../../../internal/infra/state/idempotency_apply_test.go)
+and [idempotency_rules.go](../../../internal/infra/state/idempotency_rules.go)
 for implementation coverage.
