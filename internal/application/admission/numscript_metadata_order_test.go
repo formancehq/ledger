@@ -115,5 +115,4 @@ func TestNumscriptCompetingMetadataErrorsReachProposalPreparation(t *testing.T) 
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, true))
-	require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 }

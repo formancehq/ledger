@@ -86,28 +86,23 @@ const (
 	PreparationReadJournal_READY PreparationReadJournal_Outcome = 0
 	// Admission could only plan up to a failure. Apply repeats planning
 	// after the usual idempotency and transaction-reference checks.
-	PreparationReadJournal_REPLAN PreparationReadJournal_Outcome = 1
-	// Admission could not prepare the order. The FSM may replay or skip its
-	// order, or reject it as retryable when it reaches the preparation gap.
-	PreparationReadJournal_PRELOAD_UNAVAILABLE PreparationReadJournal_Outcome = 2
+	PreparationReadJournal_VERIFY_PREPARATION_FAILURE PreparationReadJournal_Outcome = 1
 	// Admission hit a read budget. Apply returns the limit after the
 	// transaction prologue if neither replay nor a skip takes precedence.
-	PreparationReadJournal_READ_LIMIT_EXCEEDED PreparationReadJournal_Outcome = 3
+	PreparationReadJournal_READ_LIMIT_EXCEEDED PreparationReadJournal_Outcome = 2
 )
 
 // Enum value maps for PreparationReadJournal_Outcome.
 var (
 	PreparationReadJournal_Outcome_name = map[int32]string{
 		0: "READY",
-		1: "REPLAN",
-		2: "PRELOAD_UNAVAILABLE",
-		3: "READ_LIMIT_EXCEEDED",
+		1: "VERIFY_PREPARATION_FAILURE",
+		2: "READ_LIMIT_EXCEEDED",
 	}
 	PreparationReadJournal_Outcome_value = map[string]int32{
-		"READY":               0,
-		"REPLAN":              1,
-		"PRELOAD_UNAVAILABLE": 2,
-		"READ_LIMIT_EXCEEDED": 3,
+		"READY":                      0,
+		"VERIFY_PREPARATION_FAILURE": 1,
+		"READ_LIMIT_EXCEEDED":        2,
 	}
 )
 
@@ -6463,18 +6458,16 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x04type\"\x8d\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12V\n" +
-	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xae\x02\n" +
+	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xa9\x02\n" +
 	"\x16PreparationReadJournal\x12\x14\n" +
 	"\x05reads\x18\x01 \x03(\fR\x05reads\x12>\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2$.raft.PreparationReadJournal.OutcomeR\aoutcome\x12?\n" +
 	"\x0elimit_exceeded\x18\x03 \x01(\v2\x18.raft.ExecutionPlanLimitR\rlimitExceeded\x12)\n" +
-	"\x10expected_outputs\x18\x04 \x03(\fR\x0fexpectedOutputs\"R\n" +
+	"\x10expected_outputs\x18\x04 \x03(\fR\x0fexpectedOutputs\"M\n" +
 	"\aOutcome\x12\t\n" +
-	"\x05READY\x10\x00\x12\n" +
-	"\n" +
-	"\x06REPLAN\x10\x01\x12\x17\n" +
-	"\x13PRELOAD_UNAVAILABLE\x10\x02\x12\x17\n" +
-	"\x13READ_LIMIT_EXCEEDED\x10\x03\"R\n" +
+	"\x05READY\x10\x00\x12\x1e\n" +
+	"\x1aVERIFY_PREPARATION_FAILURE\x10\x01\x12\x17\n" +
+	"\x13READ_LIMIT_EXCEEDED\x10\x02\"R\n" +
 	"\x12ExecutionPlanLimit\x12\x12\n" +
 	"\x04size\x18\x01 \x01(\x03R\x04size\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x03R\x05limit\x12\x12\n" +

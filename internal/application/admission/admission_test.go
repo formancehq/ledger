@@ -1341,8 +1341,6 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 
 		var parseErr *domain.ErrNumscriptParse
 		require.ErrorAs(t, err, &parseErr, "definitive parse error must surface, not be forwarded")
-		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome(),
-			"a definitive error must NOT be marked preload_unavailable")
 	})
 
 	t.Run("falls back to postings when script has explicit postings", func(t *testing.T) {

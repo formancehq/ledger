@@ -90,9 +90,9 @@ func TestFSMApplyRejectsUnconsumedPreparationEvidence(t *testing.T) {
 			reason:  "expected outputs require covered execution reads",
 		},
 		{
-			name:    "unhandled replan",
-			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_REPLAN},
-			reason:  "preparation failure requires re-planning",
+			name:    "unverified preparation failure",
+			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE},
+			reason:  "preparation failure requires verification",
 		},
 		{
 			name: "unhandled limit",

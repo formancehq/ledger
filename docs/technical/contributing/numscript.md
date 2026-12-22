@@ -544,20 +544,16 @@ gap. A static inline script can
 carry an empty journal. Audit and idempotency hashes use the business
 intent and exclude the technical journal.
 
-### Preload-unavailable forwarding (idempotent-replay safety)
+### Unavailable preparation reads
 
-On a retry of a successful keyed batch, a read of `meta(@cfg, "dest")` can
-fail because the storage lookup returns an error. Admission cannot complete
-preparation, and the FSM still needs to check the retained outcome. If the
-lookup completes and finds the metadata missing or invalid, admission
-forwards `READY` with the covered reads, with or without a key.
-After idempotency lookup, the FSM runs the VM on current inputs. It audits
-a definitive business refusal and retains it when the batch has a key.
+If a preparation lookup fails, admission returns retryable
+`PRELOAD_UNAVAILABLE` before submitting the batch. The failed attempt writes
+no audit entry or idempotency outcome. Retry with the same key to recover a
+retained outcome after admission succeeds.
 
-- **Admission** — when a storage read error leaves preparation incomplete, admission forwards a `PRELOAD_UNAVAILABLE` journal under a key or when it predicts a reference skip. The marker carries no script dependency coverage or journaled reads. Otherwise admission returns `DEPENDENCY_DISCOVERY_FAILED`.
-- **FSM** — the per-proposal idempotency dedup runs *before* `ProcessOrders`, so a **replay short-circuits to the frozen outcome**. Without a replay, `ProcessOrders` executes the batch in sequence and fails the forwarded order **at its own position** with `ErrPreloadUnavailable` (`ERROR_REASON_PRELOAD_UNAVAILABLE`, `Kind=Unavailable`). An earlier order that fails definitively (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, …) therefore produces that audited, frozen verdict: admission's overlay folds earlier orders' effects without checking funds, so a script reading a balance the earlier order would overdraw is forwarded, and the FSM must not let that preparation gap mask the real rejection. `PRELOAD_UNAVAILABLE` surfaces only when every order before the forwarded one would have applied; the batch is atomic, so those effects are discarded with it. A forwarded order that whitelists `TRANSACTION_REFERENCE_CONFLICT` and carries a `reference` first goes through the ledger checks and the reference check, which read only keys the request declares: an existing reference skips the order, and a free one fails it with `ErrPreloadUnavailable` before anything admission did not plan is read. No other `skippable_reasons` entry turns a forwarded order into a skip.
-
-That reason is **retryable and deliberately neither auditable nor freezable**: a preparation gap is not an executed business outcome. A non-replay preload-unavailable writes no audit entry or idempotency result; the client retries and eventually re-admits successfully or replays an outcome frozen by another proposal. The journal rides in `OrderTechnical`, so it is excluded from the idempotency hash — a forwarded retry hashes identically to the original, which lets the FSM dedup match and replay.
+A completed lookup that finds metadata missing or invalid still produces
+covered input. The FSM runs the VM on current inputs after idempotency lookup
+and retains a definitive business failure under the key, when present.
 
 ### Planning failures the FSM decides
 
@@ -565,8 +561,8 @@ A `CreateTransaction` or `ExecuteNumscript` that carries a `reference` and white
 
 A keyed order that resolves a library reference is treated the same way, whether or not the FSM can skip it. The script's content is stored state: the version can be missing on one attempt, which freezes `NUMSCRIPT_NOT_FOUND` under the key, and saved before the next. Refusing the planning failure of the saved script at admission would return it in place of the frozen outcome. Only an inline script's failure is a function of the request alone.
 
-- **Admission** — on a deferred planning failure it declares the keys `PrepareNumscriptDependencies` read before failing and carries the completed reads in a `REPLAN` journal. A predicted skip forwards planning failures except an unkeyed inline parse, compile, or argument-binding failure. Under an idempotency key it applies to the failures admission would otherwise refuse for an order the FSM can skip or for a library reference, exact or `latest`. A host-context error or a recovered Numscript panic is always refused at admission.
-- **FSM** — `processLedgerExecution` runs its prologue first, so an existing reference skips the order. Otherwise `replanFailedScript` repeats compilation and, if it succeeds, runs the VM through the covered scope without staging effects. After consuming the journal, a reproduced definitive failure is audited and frozen. An uncommitted failure, such as an unclassified compile error, leaves the key free. Changed observations, a different read sequence, or successful re-planning return retryable `STALE_INPUTS_RESOLUTION`. A read that matches the journal and lacks coverage returns `COVERAGE_MISS`.
+- **Admission** — on a deferred planning failure it declares the keys `PrepareNumscriptDependencies` read before failing and carries the completed reads in a `VERIFY_PREPARATION_FAILURE` journal. A predicted skip forwards planning failures except an unkeyed inline parse, compile, or argument-binding failure. Under an idempotency key it applies to the failures admission would otherwise refuse for an order the FSM can skip or for a library reference, exact or `latest`. A host-context error or a recovered Numscript panic is always refused at admission.
+- **FSM** — `processLedgerExecution` runs its prologue first, so an existing reference skips the order. Otherwise `verifyPreparationFailure` repeats compilation and, if it succeeds, runs the VM through the covered scope without staging effects. After consuming the journal, a reproduced definitive failure is audited and frozen. An uncommitted failure, such as an unclassified compile error, leaves the key free. Changed observations, a different read sequence, or successful re-planning return retryable `STALE_INPUTS_RESOLUTION`. A read that matches the journal and lacks coverage returns `COVERAGE_MISS`.
 
 See the replay contracts for [a skipped scripted transaction](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction) and [a removed or late-saved reference](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 
@@ -576,7 +572,7 @@ These rules apply the [admission terminal-verdict criterion](../architecture/sub
 
 - **Shared parsing cache**: admission simulation and FSM execution use the NumscriptCache's parsed entry, so a script is parsed once per cache instance (admission and the FSM apply path each own one). Execution never walks the parsed AST: the FSM compiles the committed script text locally and runs it with bound variables, caching one verified warm VM instance per local compilation on the cache's compiled side.
 - **`force` mode**: with the transaction's `force` flag, the `VMStore` returns unlimited balances, so bounded sources still resolve but no real balance is consulted.
-- Admission forwards a completed metadata miss for [FSM execution](#preload-unavailable-forwarding-idempotent-replay-safety). The [terminal-verdict criterion](../architecture/subsystems/admission/admission-terminal-verdicts.md) states when a planning refusal stays at admission.
+- Admission forwards a completed metadata miss for [FSM execution](#unavailable-preparation-reads). The [terminal-verdict criterion](../architecture/subsystems/admission/admission-terminal-verdicts.md) states when a planning refusal stays at admission.
 
 ## Performance Considerations
 

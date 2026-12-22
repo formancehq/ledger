@@ -85,7 +85,7 @@ did not declare. A prepared VM can follow changed values while its accesses
 remain covered. If it needs a previously unplanned key outside coverage, it
 returns `STALE_INPUTS_RESOLUTION` before lookup. A journaled key missing from
 coverage reaches the gate and raises `COVERAGE_MISS`, including during
-`REPLAN`. Library selectors and deferred failures use strict verification. See
+`VERIFY_PREPARATION_FAILURE`. Library selectors and deferred failures use strict verification. See
 [ordered preparation reads](preload.md#ordered-preparation-reads).
 
 Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation in the revert target entry in `OrderTechnical.preparation_read_journal` and the handler re-derives it, from state it is already authorized to read, *before* performing the dependent reads: `processRevertTransaction` compares digests before building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).

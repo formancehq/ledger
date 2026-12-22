@@ -285,12 +285,9 @@ that now succeeds return `STALE_INPUTS_RESOLUTION`. A malformed
 journal entry returns `INVALID_EXECUTION_PLAN`. A matching call whose key is
 undeclared propagates `COVERAGE_MISS` from the coverage gate.
 
-A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
-reads. A retained outcome takes precedence. Otherwise apply reaches the
-order in batch order, checks any eligible transaction-reference skip, and
-returns a retryable preparation error if the order cannot skip. The
-`READY` outcome also covers strict revert target verification. `REPLAN`
-selects the failure path above.
+An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
+at admission, before submission. No proposal reaches the FSM to replay a
+retained outcome or audit a business failure on that attempt.
 
 Admission records at most 16,384 reads in one scripted order and 524,288
 across the scripted orders in a batch. Each completed call takes 34 wire

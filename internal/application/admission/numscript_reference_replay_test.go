@@ -148,7 +148,7 @@ func TestAdmitKeyedReferencePlanningFailureIsDecidedAtApply(t *testing.T) {
 			require.NotEqual(t, domain.ErrReasonNumscriptNotFound, failure.Reason())
 			require.True(t, domain.IsFreezableFailure(failure.Kind()))
 			require.Len(t, h.proposals, proposals+1, "the planning failure must be decided at apply")
-			require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, h.proposals[proposals].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
+			require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, h.proposals[proposals].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
 			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 			require.Equal(t, sequence, h.machine.State.NextSequenceID)
 

@@ -463,7 +463,7 @@ func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) 
 	require.NotEqual(t, domain.ErrReasonNumscriptNotFound, failure.Reason())
 	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 	technical := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()[0].GetTechnical()
-	require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, technical.GetPreparationReadJournal().GetOutcome())
+	require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, technical.GetPreparationReadJournal().GetOutcome())
 	require.Len(t, technical.GetPreparationReadJournal().GetReads(), 2)
 }
 
@@ -493,7 +493,7 @@ func TestPreparationReadJournalRejectsChangedDeferredSelector(t *testing.T) {
 	applyReference := <-h.pendingApplies
 
 	order := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()[0]
-	require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+	require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 2)
 	applySave()
 	require.NoError(t, <-saveDone)

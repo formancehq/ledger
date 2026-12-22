@@ -69,6 +69,7 @@ func (p *applyingProposer) Propose(ctx context.Context, proposal *node.Proposal)
 
 // scriptedNode is a real admission in front of a real FSM over one store.
 type scriptedNode struct {
+	machine   *state.Machine
 	t         *testing.T
 	admission *admission.Admission
 }
@@ -110,7 +111,8 @@ func newScriptedNode(t *testing.T, store *dal.Store) *scriptedNode {
 	writeGate.EXPECT().CheckWritesAllowed().Return(nil).AnyTimes()
 
 	return &scriptedNode{
-		t: t,
+		machine: machine,
+		t:       t,
 		admission: admission.NewAdmission(store, logger,
 			&applyingProposer{t: t, machine: machine, store: store, tracker: tracker}, &membership.Coordinator{},
 			builder, meters, writeGate, keyStore, sharedState, attrs,
@@ -461,8 +463,10 @@ send [USD/2 1] (source = @world destination = $dest)`, nil, nil))
 		return sequence
 	}
 	beforeGap := readAuditSequence()
+	beforeIndex := src.machine.State.LastAppliedIndex
 	_, err = src.admission.Admit(ctx, request)
 	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
+	require.Equal(t, beforeIndex, src.machine.State.LastAppliedIndex, "the failed preparation must not submit a proposal")
 	require.Equal(t, beforeGap, readAuditSequence())
 	writeMetadataBytes(original)
 

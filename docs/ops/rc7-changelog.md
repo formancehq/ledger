@@ -186,6 +186,9 @@
 - A negative balance read into a `monetary` origin can now produce an
   audited FSM refusal and a retained keyed outcome where preparation
   previously returned retryable `PRELOAD_UNAVAILABLE`.
+- Admission returns retryable `PRELOAD_UNAVAILABLE` before proposal
+  submission when a preparation read fails. Retained idempotency results
+  stay available for replay once admission recovers.
 - Repeated postings to the same accounts use the same coverage keys. The
   preparation journal counts reads and no longer adds two entries per
   posting.

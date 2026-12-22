@@ -81,9 +81,6 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 	}
 
 	// A conflict can decide the order before a deferred preparation failure.
-	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
-		return nil, domain.ErrPreloadUnavailable
-	}
 	if limit := ctx.preparation.readLimit; limit != nil {
 		return nil, domain.ExecutionPlanLimitVerdict(limit)
 	}
@@ -134,8 +131,8 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 		advancedTransactionID = advanced
 	}
 
-	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_REPLAN {
-		failure := replanFailedScript(s, ctx.NumscriptCache, ledger, intent.Force, script, ctx.preparation.reads)
+	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE {
+		failure := verifyPreparationFailure(s, ctx.NumscriptCache, ledger, intent.Force, script, ctx.preparation.reads)
 
 		return nil, ctx.preparation.handledFailure(failure)
 	}

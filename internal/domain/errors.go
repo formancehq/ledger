@@ -555,18 +555,8 @@ func (errStaleInputsResolution) Reason() string  { return ErrReasonStaleInputsRe
 
 var ErrStaleInputsResolution Describable = errStaleInputsResolution{}
 
-// ErrPreloadUnavailable — admission could not build the preload set for an order
-// (e.g. Numscript dependency discovery failed against current state). When the
-// batch carries an idempotency key, admission forwards the order to the FSM
-// (marked OrderTechnical.preload_unavailable) so the dedup gate can replay a
-// frozen outcome. Without one, ProcessOrders executes the batch in sequence and
-// fails the forwarded order when it reaches it, so a definitive failure of an
-// earlier order wins and is frozen as usual. This technical interruption is
-// retryable (Kind=Unavailable) and deliberately NOT freezable or audited: it is
-// a preparation gap, not an authoritative business verdict — freezing it could
-// let a preload-unavailable retry shadow the real outcome of a concurrent
-// same-key proposal. A retry re-admits (and re-resolves) or replays the
-// now-frozen outcome. See EN-1406.
+// ErrPreloadUnavailable indicates that admission could not read inputs needed
+// to prepare an order. The request can retry without submitting a proposal.
 type errPreloadUnavailable struct{}
 
 func (errPreloadUnavailable) Error() string {

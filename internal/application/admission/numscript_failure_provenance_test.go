@@ -107,8 +107,6 @@ func TestForwardOrFail_ProvenanceClassification(t *testing.T) {
 
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr, "an inline deterministic no-read failure must surface a terminal business error")
-		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
-			"the order must NOT be forwarded as PRELOAD_UNAVAILABLE — that is the loop this fix stops")
 	})
 
 	// Compilation rejects inline scaling before the VM can evaluate the balance
@@ -157,9 +155,7 @@ send $amt (
 			err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
 
 			require.NoError(t, err, "a keyed reference must reach the FSM dedup gate")
-			require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
-			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
-				"a failure no state read caused would loop on PRELOAD_UNAVAILABLE")
+			require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 		})
 	}
 
@@ -196,7 +192,6 @@ send $amt (
 		require.ErrorAs(t, err, &execErr, "the terminal inline branch surfaces the real numscript cause")
 		var discoveryErr *domain.ErrDependencyDiscoveryFailed
 		require.NotErrorAs(t, err, &discoveryErr, "an inline no-read failure is never the retryable ErrDependencyDiscoveryFailed")
-		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 
 	t.Run("latest reference no-read without key fails fast", func(t *testing.T) {
@@ -210,7 +205,6 @@ send $amt (
 
 		var execErr *domain.ErrNumscriptExecution
 		require.ErrorAs(t, err, &execErr, "without a key there is no frozen outcome to replay, so the cause surfaces")
-		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 
 	t.Run("read-then-fail with key forwards", func(t *testing.T) {
@@ -240,13 +234,13 @@ send $amt (
 	})
 }
 
-// TestClassifyResolutionFailure exercises classifyResolutionFailure directly with
+// TestPreparationReadFailure exercises preparationReadFailure directly with
 // synthetic causes for the decision-table rows that are impractical to trigger
 // through the real-store resolution path: a recovered numscript panic and context
 // cancellation. Both must stay loud (terminal *domain.BusinessError, never
 // PRELOAD_UNAVAILABLE) per EN-1557 and invariant #7, regardless of the idempotency
 // key. Cancellation during a storage read keeps the same behavior.
-func TestClassifyResolutionFailure(t *testing.T) {
+func TestPreparationReadFailure(t *testing.T) {
 	t.Parallel()
 
 	// panicCause produces a GENUINE numscript panic error the real way: a value
@@ -280,20 +274,18 @@ send $x (
 		return err
 	}
 
-	t.Run("panic stays loud regardless of idempotency key", func(t *testing.T) {
+	t.Run("panic stays loud", func(t *testing.T) {
 		t.Parallel()
+		var businessErr *domain.BusinessError
+		err := preparationReadFailure(panicCause(t))
+		require.ErrorAs(t, err, &businessErr)
+		require.NotErrorIs(t, err, domain.ErrPreloadUnavailable)
+	})
 
-		for _, hasKey := range []bool{true, false} {
-			cause := panicCause(t)
-			order := scriptOrder(testLedgerName, "")
-
-			err := classifyResolutionFailure(order, cause, hasKey)
-
-			var businessErr *domain.BusinessError
-			require.ErrorAs(t, err, &businessErr)
-			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
-				"a panic must never be softened to PRELOAD_UNAVAILABLE — invariant #7 (hasKey=%v)", hasKey)
-		}
+	t.Run("read failure is retryable", func(t *testing.T) {
+		t.Parallel()
+		err := preparationReadFailure(&numscript.SimulationReadError{Cause: errors.New("storage unavailable")})
+		require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
 	})
 
 	t.Run("panic and cancellation are never forwarded for the FSM to skip", func(t *testing.T) {
@@ -307,18 +299,12 @@ send $x (
 	t.Run("cancellation from a storage read stays loud", func(t *testing.T) {
 		t.Parallel()
 		for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
-			order := scriptOrder(testLedgerName, "")
-			err := classifyResolutionFailure(order, &numscript.SimulationReadError{Cause: cause}, true)
-			require.ErrorIs(t, err, cause)
-			require.Nil(t, order.GetTechnical())
+			require.ErrorIs(t, preparationReadFailure(&numscript.SimulationReadError{Cause: cause}), cause)
 		}
 	})
 
 	t.Run("freezable validation preserves its reason", func(t *testing.T) {
 		t.Parallel()
-		order := scriptOrder(testLedgerName, "")
-		err := classifyResolutionFailure(order, domain.ErrEmptyTransaction, true)
-		require.ErrorIs(t, err, domain.ErrEmptyTransaction)
-		require.Nil(t, order.GetTechnical())
+		require.ErrorIs(t, preparationFailure(domain.ErrEmptyTransaction), domain.ErrEmptyTransaction)
 	})
 }

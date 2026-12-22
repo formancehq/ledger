@@ -131,10 +131,6 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 // A ledger prerequisite can fail before the handler that owns the preparation
 // journal is reached. Only those orders may leave observations unread here.
 func ledgerApplyPrerequisiteFailure(apply *raftcmdpb.LedgerApplyOrder, preparation *orderPreparation, failure domain.Describable) domain.Describable {
-	if preparation.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
-		return preparation.handledFailure(failure)
-	}
-
 	if intent, ok := domain.ExecutionIntentFor(apply); ok && intent.Source() != domain.ExecutionPostings {
 		return preparation.handledFailure(failure)
 	}

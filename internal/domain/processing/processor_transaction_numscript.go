@@ -180,10 +180,10 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	}, nil
 }
 
-// replanFailedScript repeats a failed compilation or VM execution without
+// verifyPreparationFailure repeats a failed compilation or VM execution without
 // staging its effects. The same failure over the same journaled inputs takes
 // effect. A successful run or an observation mismatch requires re-admission.
-func replanFailedScript(
+func verifyPreparationFailure(
 	s Scope,
 	cache *numscript.NumscriptCache,
 	ledgerName string,

@@ -1664,8 +1664,7 @@ func aggregateOrderCoverage(perOrder []*plan.Coverage) *plan.Coverage {
 // first use.
 //
 // Every admission-derived technical field goes through it — coverage bits, the
-// input checkpoints, the preload-unavailable marker, the revert-target
-// digest — so the passes can run in any order and a new field cannot forget the
+// input checkpoints and the revert-target digest — so the passes can run in any order and a new field cannot forget the
 // nil guard. Writing here does not touch the order's logical identity:
 // OrderTechnical is excluded wholesale from the idempotency and business-intent
 // hashes, which is what makes it the one mutation invariant #10 permits on an
@@ -1676,13 +1675,6 @@ func orderTechnical(order *raftcmdpb.Order) *raftcmdpb.OrderTechnical {
 	}
 
 	return order.GetTechnical()
-}
-
-// markPreloadUnavailable records a gap for the FSM to decide.
-func markPreloadUnavailable(order *raftcmdpb.Order) {
-	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
-		Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE,
-	}
 }
 
 // markPreparationReadLimit preserves the order's prologue and any earlier
@@ -1707,25 +1699,23 @@ func planningFailureIsTerminal(err error) bool {
 	return isContextError(err) || numscript.IsPanic(err)
 }
 
-// classifyResolutionFailure forwards an unavailable preparation under an
-// idempotency key. Deterministic refusals are returned to the caller, which
-// decides whether a library selector or a reference skip requires re-planning.
-func classifyResolutionFailure(order *raftcmdpb.Order, cause error, hasIdempotencyKey bool) error {
-	if isContextError(cause) {
-		return &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-	}
-
-	if d, ok := errors.AsType[domain.Describable](cause); ok && (numscript.IsPanic(cause) || domain.IsFreezableFailure(d.Kind())) {
+// preparationFailure preserves a classified business error and wraps other
+// planning failures for the API.
+func preparationFailure(cause error) error {
+	if d, ok := errors.AsType[domain.Describable](cause); ok && !isContextError(cause) && (numscript.IsPanic(cause) || domain.IsFreezableFailure(d.Kind())) {
 		return &domain.BusinessError{Err: d}
 	}
 
-	if numscript.IsPanic(cause) || !hasIdempotencyKey {
-		return &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
+	return &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
+}
+
+// preparationReadFailure refuses unavailable inputs before submission.
+func preparationReadFailure(cause error) error {
+	if planningFailureIsTerminal(cause) {
+		return preparationFailure(cause)
 	}
 
-	markPreloadUnavailable(order)
-
-	return nil
+	return &domain.BusinessError{Err: domain.ErrPreloadUnavailable}
 }
 
 // validateBatchNumscriptCompilation checks all static admission refusals before
@@ -1818,11 +1808,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 		// resolved batch state layered over Pebble.
 		skip, err := a.predictOrderSkip(order, ledgerName, effects)
 		if err != nil {
-			if failure := classifyResolutionFailure(order, err, hasIdempotencyKey); failure != nil {
-				return failure
-			}
-
-			continue
+			return preparationReadFailure(err)
 		}
 
 		// Every preceding mutating order's effect must be folded into the batch
@@ -1997,14 +1983,8 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 				continue
 			}
 
-			if _, readFailed := errors.AsType[*numscript.SimulationReadError](err); readFailed && !planningFailureIsTerminal(err) {
-				if skip || hasIdempotencyKey {
-					markPreloadUnavailable(order)
-
-					continue
-				}
-
-				return &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: err}}
+			if _, readFailed := errors.AsType[*numscript.SimulationReadError](err); readFailed {
+				return preparationReadFailure(err)
 			}
 
 			// A completed VM read can yield a business failure, including a
@@ -2019,21 +1999,12 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 			//   - a library reference, whose content is stored state. A version
 			//     missing on one attempt (a frozen NUMSCRIPT_NOT_FOUND) can exist
 			//     on the next;
-			terminal := planningFailureIsTerminal(err)
-			fsmDecides := skip && !terminal
-			if !fsmDecides {
-				ferr := classifyResolutionFailure(order, err, hasIdempotencyKey)
-				if ferr == nil {
-					continue
-				}
-
-				fsmReplans := ref != nil || intent.ReferenceConflictIsSkippable(applyPayload.Apply.GetSkippableReasons())
-				if !hasIdempotencyKey || !fsmReplans || terminal {
-					return ferr
-				}
+			canVerifyFailure := hasIdempotencyKey && (ref != nil || intent.ReferenceConflictIsSkippable(applyPayload.Apply.GetSkippableReasons()))
+			if planningFailureIsTerminal(err) || (!skip && !canVerifyFailure) {
+				return preparationFailure(err)
 			}
 
-			outcome = raftcmdpb.PreparationReadJournal_REPLAN
+			outcome = raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE
 		}
 
 		declareScriptCoverage(orderNeeds, discovered)

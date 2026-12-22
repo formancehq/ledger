@@ -70,13 +70,10 @@ message PreparationReadJournal {
     READY = 0;
     // Admission could only plan up to a failure. Apply repeats planning
     // after the usual idempotency and transaction-reference checks.
-    REPLAN = 1;
-    // Admission could not prepare the order. The FSM may replay or skip its
-    // order, or reject it as retryable when it reaches the preparation gap.
-    PRELOAD_UNAVAILABLE = 2;
+    VERIFY_PREPARATION_FAILURE = 1;
     // Admission hit a read budget. Apply returns the limit after the
     // transaction prologue if neither replay nor a skip takes precedence.
-    READ_LIMIT_EXCEEDED = 3;
+    READ_LIMIT_EXCEEDED = 2;
   }
   Outcome outcome = 2;
   ExecutionPlanLimit limit_exceeded = 3;

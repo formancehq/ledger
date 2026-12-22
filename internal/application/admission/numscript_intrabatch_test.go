@@ -578,7 +578,6 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 				require.NoError(t, err)
 				require.NoError(t, read.Observe("", false))
 				require.NoError(t, journal.Complete())
-				require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, batch[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
 			})
 		}
 	}

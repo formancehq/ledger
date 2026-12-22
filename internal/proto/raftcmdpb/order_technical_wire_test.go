@@ -17,7 +17,7 @@ func TestOrderTechnicalRC7WireLayout(t *testing.T) {
 	}
 	expected := &OrderTechnical{
 		CoverageBits:           []byte{1},
-		PreparationReadJournal: &PreparationReadJournal{Reads: [][]byte{{6}}, Outcome: PreparationReadJournal_REPLAN},
+		PreparationReadJournal: &PreparationReadJournal{Reads: [][]byte{{6}}, Outcome: PreparationReadJournal_VERIFY_PREPARATION_FAILURE},
 	}
 	standard := &OrderTechnical{}
 	require.NoError(t, proto.Unmarshal(wire, standard))

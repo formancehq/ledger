@@ -268,25 +268,6 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	stagedTransactions := 0
 
 	for i, order := range orders {
-		// Admission forwarded this order without a preload only so the FSM
-		// dedup gate could replay an earlier outcome under the batch's key.
-		// Reaching it means every earlier order applied and there is nothing
-		// to replay: fail here, in sequence, so an earlier order's definitive
-		// rejection wins over this preparation gap. An order that can skip on
-		// its transaction reference goes on to its handler, which checks the
-		// reference and then fails the same way: that check reads only keys
-		// the request itself declares.
-		journal := order.GetTechnical().GetPreparationReadJournal()
-		gapBeforeScope := !auditReplay && journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE
-		var preparation orderPreparation
-		var preparationErr domain.Describable
-		if gapBeforeScope {
-			preparation, preparationErr = prepareOrder(order, auditReplay)
-			if preparationErr != nil {
-				return nil, preparationErr
-			}
-		}
-
 		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
 		if scopeErr != nil {
 			// Invariant violation surfaced by the FSM: the execution plan
@@ -302,11 +283,9 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			return nil, invalid
 		}
 
-		if !gapBeforeScope {
-			preparation, preparationErr = prepareOrder(order, auditReplay)
-			if preparationErr != nil {
-				return nil, preparationErr
-			}
+		preparation, preparationErr := prepareOrder(order, auditReplay)
+		if preparationErr != nil {
+			return nil, preparationErr
 		}
 
 		// Per-order rollback for orders that opt in via skippable_reasons:

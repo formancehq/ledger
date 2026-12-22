@@ -139,7 +139,7 @@ func TestAdmitSkippedScriptReplaysAfterLedgerDelete(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, original.Replayed)
 				require.Len(t, original.Logs, 1)
-				require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome(), "a predicted skip is still planned")
+				require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome(), "a predicted skip is still planned")
 
 				_, err = h.admission.Admit(ctx, numscriptReplayBatch("", &servicepb.Request{Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: numscriptReplayLedger}}}))
 				require.NoError(t, err)
@@ -191,7 +191,7 @@ func TestAdmitUnplannableSkippableScriptIsRefusedAtApply(t *testing.T) {
 				require.Equal(t, want.Reason(), failure.Reason())
 				require.Equal(t, domain.FailureFactsOf(want), domain.FailureFactsOf(failure))
 				require.Len(t, h.proposals, 1, "the refusal must be decided at apply")
-				require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
+				require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
 				require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 				require.Equal(t, sequence, h.machine.State.NextSequenceID)
 
@@ -235,7 +235,7 @@ func TestAdmitUnplannableSkippableScriptSkipsOnConcurrentReference(t *testing.T)
 		scriptDone <- outcome{logs: len(result.Logs)}
 	}()
 	applyScript := nextPendingApply(t, h, scriptDone)
-	require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
+	require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
 
 	applyCreate()
 	require.NoError(t, <-createDone)
@@ -362,7 +362,7 @@ send $b (
 	require.Len(t, result.Logs, 2)
 
 	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
-	require.NotEqual(t, raftcmdpb.PreparationReadJournal_REPLAN, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
+	require.NotEqual(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
 	require.NotEmpty(t, orders[0].GetTechnical().GetCoverageBits())
 }
 
@@ -397,7 +397,7 @@ func TestAdmitUnclassifiedSkippableScriptIsNotFrozen(t *testing.T) {
 		require.Equal(t, domain.ErrReasonNumscriptCompileError, failure.Reason())
 		require.ErrorContains(t, failure, "register bank overflow")
 		require.Len(t, h.proposals, attempt+1, "each attempt is decided at apply")
-		require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
 		require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 		require.Equal(t, sequence, h.machine.State.NextSequenceID)
 	}
