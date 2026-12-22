@@ -544,7 +544,7 @@ var ErrStaleProposal Describable = errStaleProposal{}
 //     admission changed before apply. See EN-1406.
 //   - a revert's target observation — the target read as absent at admission
 //     (no read barrier) and apply finds its real postings. See
-//     checkRevertTargetObservation.
+//     classifyRevertTargetDivergence.
 type errStaleInputsResolution struct{}
 
 func (errStaleInputsResolution) Error() string {

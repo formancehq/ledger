@@ -2,6 +2,7 @@ package processing
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -41,6 +42,39 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 	}
 
 	return preparation, nil
+}
+
+// verifyRevertTargetPresence checks the single observation for a target the
+// handler has already loaded through the covered scope and found usable.
+func (p orderPreparation) verifyRevertTargetPresence(key domain.TransactionKey, auditReplay bool) domain.Describable {
+	if auditReplay {
+		return nil
+	}
+	if p.outcome != raftcmdpb.PreparationReadJournal_READY {
+		return &domain.ErrInvalidExecutionPlan{Reason_: "revert target verification requires a READY preparation journal"}
+	}
+	journal := p.reads
+	if journal == nil {
+		return &domain.ErrInvalidExecutionPlan{
+			Reason_: "revert order carries no target preparation journal",
+		}
+	}
+
+	// The guarded state read and metadata validation already succeeded.
+	read, failure := journal.Begin(attrcode.Transaction, key)
+	if failure != nil {
+		return failure
+	}
+	// Revert preparation observes just the target. Validate the trace length
+	// before a mismatch can become an audited same-batch rejection.
+	if len(journal.Reads()) != 1 {
+		return &domain.ErrInvalidExecutionPlan{Reason_: "revert preparation journal must contain exactly one target observation"}
+	}
+	if failure := read.Observe("", true); failure != nil {
+		return failure
+	}
+
+	return journal.Complete()
 }
 
 func (p orderPreparation) complete() domain.Describable {

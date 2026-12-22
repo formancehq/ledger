@@ -6,7 +6,6 @@ import (
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -95,8 +94,12 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// transaction with no state, or with no postings, is a broken projection and
 	// must keep surfacing as such rather than being softened into a retryable
 	// mismatch.
-	if err := checkRevertTargetObservation(txKey, ctx); err != nil {
-		return nil, err
+	if failure := ctx.preparation.verifyRevertTargetPresence(txKey, ctx.auditReplay); failure != nil {
+		if errors.Is(failure, domain.ErrStaleInputsResolution) {
+			return nil, classifyRevertTargetDivergence(txKey, ctx.batchInitialNextTxID)
+		}
+
+		return nil, failure
 	}
 
 	revertPostings := domain.ReversePostings(originalPostings)
@@ -198,69 +201,10 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	}, nil
 }
 
-// checkRevertTargetObservation compares the transaction state apply just read
-// through the coverage gate with what admission observed when it declared this
-// order's volume coverage.
-//
-// Admission reads the target from the local store with no read barrier
-// (Admission.observeRevertTarget), so a target that is committed but not yet
-// applied on that node reads as absent and the order declares no volume keys.
-// Apply then finds the real postings and would read volumes the plan never
-// declared. Rejecting here keeps the coverage gate meaning what it documents: a
-// miss is an admission bug, not a stale view.
-//
-// Reaching this function already means the target passed the handler's checks
-// on it, and those keep precedence: an id beyond the ledger boundary is
-// ErrTransactionNotFound, an already-reverted target is
-// ErrTransactionAlreadyReverted, and an allocated target with no state or no
-// postings is ErrTransactionStateInconsistent — a stale observation of any of
-// them answers with that reason, not with a mismatch classification.
-//
-// The two mismatch causes need different answers, and the difference is whether
-// a re-admission could ever see what apply sees:
-//
-//   - the target existed before this batch → the observation was merely stale,
-//     so reject with the retryable ErrStaleInputsResolution and let the client
-//     re-admit against a view that now includes it;
-//   - the target is created by this batch → the whole batch is rejected, so the
-//     create never lands and re-admitting the identical batch reproduces the
-//     same observation forever. Reject permanently instead.
-func checkRevertTargetObservation(
-	key domain.TransactionKey,
-	ctx *Context,
-) domain.Describable {
-	if ctx.auditReplay {
-		return nil
-	}
-	if ctx.preparation.outcome != raftcmdpb.PreparationReadJournal_READY {
-		return &domain.ErrInvalidExecutionPlan{Reason_: "revert target verification requires a READY preparation journal"}
-	}
-	journal := ctx.preparation.reads
-	if journal == nil {
-		return &domain.ErrInvalidExecutionPlan{
-			Reason_: "revert order carries no target preparation journal",
-		}
-	}
-
-	// The guarded state read and metadata validation already succeeded.
-	read, failure := journal.Begin(attrcode.Transaction, key)
-	if failure != nil {
-		return failure
-	}
-	// Revert preparation observes just the target. Validate the trace length
-	// before a mismatch can become an audited same-batch rejection.
-	if len(journal.Reads()) != 1 {
-		return &domain.ErrInvalidExecutionPlan{Reason_: "revert preparation journal must contain exactly one target observation"}
-	}
-	observed := read.Observe("", true)
-	if observed == nil {
-		return journal.Complete()
-	}
-	if !errors.Is(observed, domain.ErrStaleInputsResolution) {
-		return observed
-	}
-
-	initial, ok := ctx.batchInitialNextTxID[key.LedgerName]
+// A target created earlier in this batch will remain invisible to admission
+// on every retry, since rejecting the batch rolls its creation back.
+func classifyRevertTargetDivergence(key domain.TransactionKey, initialNextTxID map[string]uint64) domain.Describable {
+	initial, ok := initialNextTxID[key.LedgerName]
 	if !ok {
 		// processApply records the horizon for every ledger it touches before
 		// dispatching, so a revert cannot reach here without one. Falling

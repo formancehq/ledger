@@ -12,8 +12,69 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+// resolveExecutionScript verifies the preparation needed to reach script
+// execution. Call it after the transaction reference check.
+func resolveExecutionScript(ledger string, intent domain.ExecutionIntent, ctx *Context) (*commonpb.Script, domain.Describable) {
+	source := intent.Source()
+	s := ctx.Scope
+
+	// Only check unused preparation evidence when explicit postings will proceed.
+	if source == domain.ExecutionPostings {
+		return intent.Script, ctx.preparation.complete()
+	}
+
+	// A conflict can decide the order before a deferred preparation failure.
+	if limit := ctx.preparation.readLimit; limit != nil {
+		return nil, domain.ExecutionPlanLimitVerdict(limit)
+	}
+
+	if !ctx.auditReplay && ctx.preparation.reads == nil {
+		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "scripted order carries no preparation journal"}
+	}
+
+	// The audited order keeps its selector. Resolve it through the apply scope.
+	if source == domain.ExecutionLibraryScript {
+		ref := intent.NumscriptReference
+		info, failure, readErr := numscript.ResolveReference(ledger, ref.GetName(), ref.GetVersion(), ctx.preparation.reads,
+			func(key domain.NumscriptVersionKey) (string, error) {
+				return s.GetNumscriptLatestVersion(key.LedgerName, key.Name)
+			},
+			func(key domain.NumscriptEntryKey) (commonpb.NumscriptInfoReader, error) {
+				return s.ResolveNumscriptContent(key.LedgerName, key.Name, key.Version)
+			})
+		if failure != nil {
+			return nil, failure
+		}
+		if readErr != nil {
+			return nil, domain.StoreFailure("resolving numscript reference", readErr)
+		}
+
+		return &commonpb.Script{Plain: info.GetContent(), Vars: ref.GetVars()}, nil
+	}
+
+	return intent.Script, nil
+}
+
+func produceLedgerExecution(ledger string, intent domain.ExecutionIntent, script *commonpb.Script, ctx *Context) (*produceResult, domain.Describable) {
+	s := ctx.Scope
+	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE {
+		return nil, verifyPreparationFailure(s, ctx.NumscriptCache, ledger, intent.Force, script, ctx.preparation.reads)
+	}
+
+	if script != nil && script.GetPlain() != "" {
+		producer := numscriptPostingProducer{cache: ctx.NumscriptCache, preparation: ctx.preparation}
+
+		return producer.produceExecution(s, ledger, intent.Force, script)
+	}
+
+	producer := stdPostingProducer{assetCache: ctx.AssetCache}
+
+	return producer.producePostings(s, ledger, intent.Postings, intent.Force)
+}
 
 type numscriptPostingProducer struct {
 	cache       *numscript.NumscriptCache

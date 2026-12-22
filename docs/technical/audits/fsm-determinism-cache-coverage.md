@@ -399,7 +399,9 @@ key without another audit entry. Run
 `TestFSMApplyRevertChecksPreparationWhenItNeedsTheTarget` and
 `TestFSMApplyExplicitPostingsCheckPreparationAfterReference`. A deferred
 Numscript marker must reject an order that reaches target verification or
-posting application. The same order must produce the normal audited skip
+posting application. The revert presence verifier runs after the handler
+validates the covered state; the handler classifies a newly visible target.
+The same order must produce the normal audited skip
 once an already-reverted target or a conflicting reference decides it.
 Exercise `TestFSMApplyAuditsRevertTargetCreatedInBatch` and
 `TestRevertOfSameBatchTargetAgainstServer`: a verified mismatch on a
