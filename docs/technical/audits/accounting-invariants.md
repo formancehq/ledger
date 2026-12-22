@@ -54,7 +54,7 @@ and remain hypotheses until the independent
 | Audit and replay observations | `internal/infra/state/audit_envelope.go`, `internal/domain/replay/`, and `internal/application/check/`: bind accepted business intent to the committed success/skip outcome and compare replayed state with the independent fold. A missing verifier pass is not an accounting finding unless a distinct producer defect is established. |
 | Primary authoritative state | transaction, reference, boundary, metadata and volume accessors under `internal/storage/dal/`, plus controller/read handlers: compare complete logical rows at one snapshot/horizon. Serialization byte equality is unnecessary for map-bearing values. |
 | Secondary/derived observations | `internal/application/usagebuilder/`, `internal/storage/usagestore/`, `internal/storage/readstore/` and aggregate queries: require documented progress/readiness and compare complete keyed quantities. Lag, readiness and candidate selection are neighboring contracts. |
-| Existing evidence | focused processing/state/replay tests, `tests/oracle/`, `tests/e2e/business/`, `tests/e2e/cluster/` and Antithesis workloads: record the exact branch and assertion reached. Test names, green suites and an implementation-shaped model are not independent proof. |
+| Existing evidence | focused processing/state/replay tests, `tests/oracle/`, `tests/formal/`, `tests/e2e/business/`, `tests/e2e/cluster/` and Antithesis workloads: record the exact branch and assertion reached. Test names, green suites, and bounded TLA+ models under `tests/formal/` are supplementary and not independent runtime proof of Go production code, Numscript VM execution, persistence, or Raft. |
 
 ## Atomicity and outcome ledger
 

@@ -129,7 +129,7 @@ lint-root:
     # another run holds it. Validation shares one TMPDIR across concurrent
     # worktrees, and the shared lint cache is safe for parallel runners.
     echo "==> golangci-lint (.)"
-    golangci-lint run --allow-parallel-runners --fix --build-tags it,local,antithesis,enable_antithesis_sdk,{{all_tags}} --timeout 20m
+    golangci-lint run --allow-parallel-runners --fix --build-tags it,local,antithesis,enable_antithesis_sdk,formal,{{all_tags}} --timeout 20m
 
 lint-scripts:
     #!/usr/bin/env bash
@@ -338,6 +338,20 @@ test-e2e-full:
 # Run financial scenario tests
 test-scenarios:
     go test -race -tags scenario ./tests/scenarios/... -timeout 300s
+
+# Run formal verification proofs (TLA+ / TLC and Gobra --overflow) with negative controls.
+# Always executes inside the pinned Nix `.#formal` shell with `-count=1` so Go test caching
+# cannot serve stale results for source files read by external verifiers.
+# Pass optional `go test` arguments (for example: `just test-formal -run TestGobra/Posting`).
+[positional-arguments]
+test-formal *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "${LEDGER_FORMAL_SHELL:-}" == "1" ]]; then
+        go test -tags formal -count=1 -timeout 10m -v ./tests/formal/... "$@"
+    else
+        nix develop .#formal --command go test -tags formal -count=1 -timeout 10m -v ./tests/formal/... "$@"
+    fi
 
 # Run the in-memory model checker (singleton_driver_model) against a local
 # single node for DURATION seconds. Validates FSM determinism / cache-Pebble

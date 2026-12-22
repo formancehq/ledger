@@ -683,3 +683,8 @@ current state while later writes apply the current account type without deleting
 volumes or unrelated metadata. Deterministic account-retention tests cover
 type-only preservation, final-chart selection and metadata retention independently
 of a stochastic run.
+
+Bounded design models under `tests/formal/` (such as `FsmCacheRecovery.tla` and
+`FsmAtomicity.tla`) provide supplementary design-level verification; a passing
+formal model is not independent runtime proof of Go production code, call-site
+preconditions, protobuf aliasing, persistence, or Raft convergence.
