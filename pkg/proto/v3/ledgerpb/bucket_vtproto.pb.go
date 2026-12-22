@@ -36632,7 +36632,7 @@ func (m *AuditIndexStatus) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.CreatedAt == nil {
-				m.CreatedAt = &commonpb.Timestamp{}
+				m.CreatedAt = &Timestamp{}
 			}
 			if err := m.CreatedAt.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err

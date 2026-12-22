@@ -269,7 +269,7 @@ func NewAuditItemListReader(s []*AuditItem) auditItemListReadonly { return audit
 // Call Mutate() to obtain a mutable clone.
 type AuditEntryViewReader interface {
 	GetSequence() uint64
-	GetTimestamp() commonpb.TimestampReader
+	GetTimestamp() TimestampReader
 	GetProposalId() uint64
 	GetSuccess() AuditSuccessReader
 	GetFailure() AuditFailureReader
@@ -278,8 +278,8 @@ type AuditEntryViewReader interface {
 	GetLedgers() []string
 	GetHash() []byte
 	GetHashVersion() uint32
-	GetCallerSnapshot() commonpb.CallerSnapshotReader
-	GetIdempotency() commonpb.IdempotencyReader
+	GetCallerSnapshot() CallerSnapshotReader
+	GetIdempotency() IdempotencyReader
 	GetSigningKeyId() string
 	GetRequiredCapabilities() []uint32
 	WhichOutcome() AuditEntryView_OutcomeReaderCase
@@ -292,7 +292,7 @@ func (r *auditEntryViewReadonly) GetSequence() uint64 {
 	return (*AuditEntryView)(r).GetSequence()
 }
 
-func (r *auditEntryViewReadonly) GetTimestamp() commonpb.TimestampReader {
+func (r *auditEntryViewReadonly) GetTimestamp() TimestampReader {
 	v := (*AuditEntryView)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -340,7 +340,7 @@ func (r *auditEntryViewReadonly) GetHashVersion() uint32 {
 	return (*AuditEntryView)(r).GetHashVersion()
 }
 
-func (r *auditEntryViewReadonly) GetCallerSnapshot() commonpb.CallerSnapshotReader {
+func (r *auditEntryViewReadonly) GetCallerSnapshot() CallerSnapshotReader {
 	v := (*AuditEntryView)(r).GetCallerSnapshot()
 	if v == nil {
 		return nil
@@ -348,7 +348,7 @@ func (r *auditEntryViewReadonly) GetCallerSnapshot() commonpb.CallerSnapshotRead
 	return v.AsReader()
 }
 
-func (r *auditEntryViewReadonly) GetIdempotency() commonpb.IdempotencyReader {
+func (r *auditEntryViewReadonly) GetIdempotency() IdempotencyReader {
 	v := (*AuditEntryView)(r).GetIdempotency()
 	if v == nil {
 		return nil
@@ -434,7 +434,7 @@ func (l auditEntryViewListReadonly) Range(yield func(int, AuditEntryViewReader) 
 
 // NewAuditEntryViewListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAuditEntryViewListReader(s []*AuditEntryView) AuditEntryViewListReader {
+func NewAuditEntryViewListReader(s []*AuditEntryView) auditEntryViewListReadonly {
 	return auditEntryViewListReadonly(s)
 }
 
@@ -506,7 +506,7 @@ func (l auditOrderViewListReadonly) Range(yield func(int, AuditOrderViewReader) 
 
 // NewAuditOrderViewListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAuditOrderViewListReader(s []*AuditOrderView) AuditOrderViewListReader {
+func NewAuditOrderViewListReader(s []*AuditOrderView) auditOrderViewListReadonly {
 	return auditOrderViewListReadonly(s)
 }
 
@@ -662,14 +662,14 @@ func NewNewVolumeCountListReader(s []*NewVolumeCount) newVolumeCountListReadonly
 // AuditEffectsPreimageReader provides read-only access to AuditEffectsPreimage.
 // Call Mutate() to obtain a mutable clone.
 type AuditEffectsPreimageReader interface {
-	GetLogs() commonpb.LogListReader
+	GetLogs() LogListReader
 	Mutate() *AuditEffectsPreimage
 }
 
 type auditEffectsPreimageReadonly AuditEffectsPreimage
 
-func (r *auditEffectsPreimageReadonly) GetLogs() commonpb.LogListReader {
-	return commonpb.NewLogListReader((*AuditEffectsPreimage)(r).GetLogs())
+func (r *auditEffectsPreimageReadonly) GetLogs() LogListReader {
+	return NewLogListReader((*AuditEffectsPreimage)(r).GetLogs())
 }
 
 func (r *auditEffectsPreimageReadonly) Mutate() *AuditEffectsPreimage {
@@ -722,7 +722,7 @@ func (l auditEffectsPreimageListReadonly) Range(yield func(int, AuditEffectsPrei
 
 // NewAuditEffectsPreimageListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAuditEffectsPreimageListReader(s []*AuditEffectsPreimage) AuditEffectsPreimageListReader {
+func NewAuditEffectsPreimageListReader(s []*AuditEffectsPreimage) auditEffectsPreimageListReadonly {
 	return auditEffectsPreimageListReadonly(s)
 }
 

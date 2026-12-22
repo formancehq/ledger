@@ -252,7 +252,7 @@ func (m *AuditEffectsPreimage) CloneVT() *AuditEffectsPreimage {
 	}
 	r := new(AuditEffectsPreimage)
 	if rhs := m.Logs; rhs != nil {
-		tmpContainer := make([]*commonpb.Log, len(rhs))
+		tmpContainer := make([]*Log, len(rhs))
 		for k, v := range rhs {
 			tmpContainer[k] = v.CloneVT()
 		}
@@ -690,10 +690,10 @@ func (this *AuditEffectsPreimage) EqualVT(that *AuditEffectsPreimage) bool {
 		vy := that.Logs[i]
 		if p, q := vx, vy; p != q {
 			if p == nil {
-				p = &commonpb.Log{}
+				p = &Log{}
 			}
 			if q == nil {
-				q = &commonpb.Log{}
+				q = &Log{}
 			}
 			if !p.EqualVT(q) {
 				return false
@@ -2400,7 +2400,7 @@ func (m *AuditEntryView) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Timestamp == nil {
-				m.Timestamp = &commonpb.Timestamp{}
+				m.Timestamp = &Timestamp{}
 			}
 			if err := m.Timestamp.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -2666,7 +2666,7 @@ func (m *AuditEntryView) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.CallerSnapshot == nil {
-				m.CallerSnapshot = &commonpb.CallerSnapshot{}
+				m.CallerSnapshot = &CallerSnapshot{}
 			}
 			if err := m.CallerSnapshot.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -2702,7 +2702,7 @@ func (m *AuditEntryView) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Idempotency == nil {
-				m.Idempotency = &commonpb.Idempotency{}
+				m.Idempotency = &Idempotency{}
 			}
 			if err := m.Idempotency.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -3150,7 +3150,7 @@ func (m *AuditEffectsPreimage) UnmarshalVT(dAtA []byte) error {
 			if postIndex > l {
 				return io.ErrUnexpectedEOF
 			}
-			m.Logs = append(m.Logs, &commonpb.Log{})
+			m.Logs = append(m.Logs, &Log{})
 			if err := m.Logs[len(m.Logs)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}

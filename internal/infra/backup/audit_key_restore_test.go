@@ -127,7 +127,7 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, stored)
 		require.Zero(t, stored.GetSequence())
-		require.True(t, log.WithoutSequence().EqualVT(stored))
+		require.True(t, commonpb.LogWithoutSequence(log).EqualVT(stored))
 		resolvedLog, err := query.ReadLogBySequence(ctx, restoredHandle, log.GetSequence())
 		require.NoError(t, err)
 		require.True(t, resolvedLog.EqualVT(log))

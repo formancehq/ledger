@@ -316,12 +316,6 @@ type CompactSecondaryResponse = ledgerpb.CompactSecondaryResponse
 type CompactSecondaryResponseListReader = ledgerpb.CompactSecondaryResponseListReader
 type CompactSecondaryResponseReader = ledgerpb.CompactSecondaryResponseReader
 type ConditionKind = ledgerpb.ConditionKind
-type CreateCheckpointRequest = ledgerpb.CreateCheckpointRequest
-type CreateCheckpointRequestListReader = ledgerpb.CreateCheckpointRequestListReader
-type CreateCheckpointRequestReader = ledgerpb.CreateCheckpointRequestReader
-type CreateCheckpointResponse = ledgerpb.CreateCheckpointResponse
-type CreateCheckpointResponseListReader = ledgerpb.CreateCheckpointResponseListReader
-type CreateCheckpointResponseReader = ledgerpb.CreateCheckpointResponseReader
 type CreateIndexRequest = ledgerpb.CreateIndexRequest
 type CreateIndexRequestListReader = ledgerpb.CreateIndexRequestListReader
 type CreateIndexRequestReader = ledgerpb.CreateIndexRequestReader
@@ -2077,3 +2071,14 @@ type CapabilityActivationReader = ledgerpb.CapabilityActivationReader
 type LedgerAction_ExecuteNumscript = ledgerpb.LedgerAction_ExecuteNumscript
 
 type ExecuteNumscriptPayload = ledgerpb.ExecuteNumscriptPayload
+
+type IndexID_Audit = ledgerpb.IndexID_Audit
+
+const IndexID_KindReaderCase_Audit = ledgerpb.IndexID_KindReaderCase_Audit
+
+type LogPayload_CreateBucketIndex = ledgerpb.LogPayload_CreateBucketIndex
+type LogPayload_DropBucketIndex = ledgerpb.LogPayload_DropBucketIndex
+type LogPayload_TypeReaderCase = ledgerpb.LogPayload_TypeReaderCase
+
+const LogPayload_TypeReaderCase_CreateBucketIndex = ledgerpb.LogPayload_TypeReaderCase_CreateBucketIndex
+const LogPayload_TypeReaderCase_DropBucketIndex = ledgerpb.LogPayload_TypeReaderCase_DropBucketIndex

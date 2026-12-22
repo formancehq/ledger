@@ -9,10 +9,9 @@ import (
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
 
-	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
-
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -27,7 +26,7 @@ func NewAddSinkCommand() *cobra.Command {
 If a sink with the same name already exists, the request fails.
 The sink configuration is replicated via Raft consensus.
 
-Currently supported sink types: NATS JetStream, ClickHouse, Kafka, HTTP.
+Currently supported sink types: NATS JetStream, ClickHouse, Kafka, HTTP, Databricks.
 
 Examples:
   # Add a NATS sink with default settings
@@ -38,7 +37,7 @@ Examples:
     --format protobuf --batch-size 128 --batch-delay-ms 50
 
   # Add a ClickHouse sink
-  ledgerctl events add-sink --name analytics --clickhouse-dsn clickhouse://user:pass@localhost:9000/db --clickhouse-table ledger_events
+  ledgerctl events add-sink --name analytics --clickhouse-dsn clickhouse://user:pass@localhost:9000/db --clickhouse-table ledger_audit_events
 
   # Add a Kafka sink
   ledgerctl events add-sink --name streaming --kafka-brokers localhost:9092 --kafka-topic ledger-events
@@ -77,9 +76,10 @@ Examples:
 	cmd.Flags().String("nats-url", "", "NATS server URL")
 	cmd.Flags().String("nats-topic", "", "NATS topic/subject for events")
 	cmd.Flags().String("clickhouse-dsn", "", "ClickHouse DSN (e.g. clickhouse://user:pass@host:9000/db)")
-	cmd.Flags().String("clickhouse-table", "ledger_events", "ClickHouse table name")
+	cmd.Flags().String("clickhouse-table", "ledger_audit_events", "ClickHouse table name")
 	cmd.Flags().String("kafka-brokers", "", "Kafka broker addresses (comma-separated, e.g. localhost:9092)")
 	cmd.Flags().String("kafka-topic", "", "Kafka topic name")
+	cmd.Flags().Uint32("kafka-max-message-bytes", 0, "Kafka producer record size limit in bytes (0 uses 1 MiB)")
 	cmd.Flags().Bool("kafka-tls", false, "Enable TLS for Kafka connection")
 	cmd.Flags().String("kafka-sasl-mechanism", "", "Kafka SASL mechanism (PLAIN, SCRAM-SHA-256, SCRAM-SHA-512)")
 	cmdutil.RegisterEnumCompletion(cmd, "kafka-sasl-mechanism", "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512")
@@ -94,7 +94,7 @@ Examples:
 	cmd.Flags().String("databricks-client-secret", "", "Databricks OAuth M2M service principal client secret — mutually exclusive with --databricks-token")
 	cmd.Flags().String("databricks-catalog", "", "Databricks Unity Catalog name")
 	cmd.Flags().String("databricks-schema", "", "Databricks schema name")
-	cmd.Flags().String("databricks-table", "ledger_events", "Databricks table name")
+	cmd.Flags().String("databricks-table", "ledger_audit_events", "Databricks table name")
 	cmd.Flags().Int32("databricks-port", 443, "Databricks port number")
 	cmd.Flags().String("format", "json", "Event serialization format (json or protobuf)")
 	cmdutil.RegisterEnumCompletion(cmd, "format", "json", "protobuf")
@@ -122,6 +122,7 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 		chTable, _         = cmd.Flags().GetString("clickhouse-table")
 		kafkaBrokersStr, _ = cmd.Flags().GetString("kafka-brokers")
 		kafkaTopic, _      = cmd.Flags().GetString("kafka-topic")
+		kafkaMaxBytes, _   = cmd.Flags().GetUint32("kafka-max-message-bytes")
 		kafkaTLS, _        = cmd.Flags().GetBool("kafka-tls")
 		kafkaSASL, _       = cmd.Flags().GetString("kafka-sasl-mechanism")
 		kafkaUser, _       = cmd.Flags().GetString("kafka-sasl-username")
@@ -147,7 +148,7 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 
 	hasNATS := natsURL != "" || natsTopic != ""
 	hasCH := chDSN != ""
-	hasKafka := kafkaBrokersStr != "" || kafkaTopic != ""
+	hasKafka := kafkaBrokersStr != "" || kafkaTopic != "" || flagChanged("kafka-max-message-bytes")
 	hasHTTP := httpEndpoint != ""
 	// Detect Databricks intent from any --databricks-* flag the user actually
 	// set. Keying on dbHost alone silently swallows OAuth-only invocations
@@ -203,7 +204,7 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("--batch-size must be in [0, %d] (got %d)", domain.MaxSinkBatchSize, batchSize)
 	}
 
-	config := &ledgerpb.SinkConfig{
+	config := &commonpb.SinkConfig{
 		Name:         name,
 		ControllerId: controllerID,
 		Format:       format,
@@ -229,16 +230,16 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 			return errors.New("--nats-url and --nats-topic are both required for NATS sinks")
 		}
 
-		config.Type = &ledgerpb.SinkConfig_Nats{
-			Nats: &ledgerpb.NatsSinkConfig{
+		config.Type = &commonpb.SinkConfig_Nats{
+			Nats: &commonpb.NatsSinkConfig{
 				Url:   natsURL,
 				Topic: natsTopic,
 			},
 		}
 		sinkType = "NATS"
 	case hasCH:
-		config.Type = &ledgerpb.SinkConfig_Clickhouse{
-			Clickhouse: &ledgerpb.ClickHouseSinkConfig{
+		config.Type = &commonpb.SinkConfig_Clickhouse{
+			Clickhouse: &commonpb.ClickHouseSinkConfig{
 				Dsn:   chDSN,
 				Table: chTable,
 			},
@@ -250,20 +251,21 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 		}
 
 		brokers := strings.Split(kafkaBrokersStr, ",")
-		config.Type = &ledgerpb.SinkConfig_Kafka{
-			Kafka: &ledgerpb.KafkaSinkConfig{
-				Brokers:       brokers,
-				Topic:         kafkaTopic,
-				Tls:           kafkaTLS,
-				SaslMechanism: kafkaSASL,
-				SaslUsername:  kafkaUser,
-				SaslPassword:  kafkaPass,
+		config.Type = &commonpb.SinkConfig_Kafka{
+			Kafka: &commonpb.KafkaSinkConfig{
+				Brokers:         brokers,
+				Topic:           kafkaTopic,
+				Tls:             kafkaTLS,
+				SaslMechanism:   kafkaSASL,
+				SaslUsername:    kafkaUser,
+				SaslPassword:    kafkaPass,
+				MaxMessageBytes: kafkaMaxBytes,
 			},
 		}
 		sinkType = "Kafka"
 	case hasHTTP:
-		config.Type = &ledgerpb.SinkConfig_Http{
-			Http: &ledgerpb.HttpSinkConfig{
+		config.Type = &commonpb.SinkConfig_Http{
+			Http: &commonpb.HttpSinkConfig{
 				Endpoint: httpEndpoint,
 				Secret:   httpSecret,
 			},
@@ -301,7 +303,7 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 			return errors.New("--databricks-client-id and --databricks-client-secret must both be set for OAuth M2M authentication")
 		}
 
-		dbConfig := &ledgerpb.DatabricksSinkConfig{
+		dbConfig := &commonpb.DatabricksSinkConfig{
 			ServerHostname: dbHost,
 			HttpPath:       dbHTTPPath,
 			Catalog:        dbCatalog,
@@ -310,17 +312,17 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 			Port:           dbPort,
 		}
 		if hasPAT {
-			dbConfig.Auth = &ledgerpb.DatabricksSinkConfig_Token{Token: dbToken}
+			dbConfig.Auth = &commonpb.DatabricksSinkConfig_Token{Token: dbToken}
 		} else {
-			dbConfig.Auth = &ledgerpb.DatabricksSinkConfig_OauthM2M{
-				OauthM2M: &ledgerpb.DatabricksOAuthM2M{
+			dbConfig.Auth = &commonpb.DatabricksSinkConfig_OauthM2M{
+				OauthM2M: &commonpb.DatabricksOAuthM2M{
 					ClientId:     dbClientID,
 					ClientSecret: dbClientSecret,
 				},
 			}
 		}
 
-		config.Type = &ledgerpb.SinkConfig_Databricks{
+		config.Type = &commonpb.SinkConfig_Databricks{
 			Databricks: dbConfig,
 		}
 		sinkType = "Databricks"
@@ -405,14 +407,14 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 }
 
 // validEventTypes maps event type names (excluding UNSPECIFIED) to their proto values.
-var validEventTypes = func() map[string]ledgerpb.EventType {
-	m := make(map[string]ledgerpb.EventType, len(ledgerpb.EventType_name)-1)
-	for v, name := range ledgerpb.EventType_name {
-		if ledgerpb.EventType(v) == ledgerpb.EventType_EVENT_TYPE_UNSPECIFIED {
+var validEventTypes = func() map[string]commonpb.EventType {
+	m := make(map[string]commonpb.EventType, len(commonpb.EventType_name)-1)
+	for v, name := range commonpb.EventType_name {
+		if commonpb.EventType(v) == commonpb.EventType_EVENT_TYPE_UNSPECIFIED {
 			continue
 		}
 
-		m[name] = ledgerpb.EventType(v)
+		m[name] = commonpb.EventType(v)
 	}
 
 	return m
@@ -454,10 +456,10 @@ func completeEventTypes(_ *cobra.Command, _ []string, toComplete string) ([]stri
 }
 
 // parseEventTypes parses a comma-separated list of event type names into proto enum values.
-func parseEventTypes(s string) ([]ledgerpb.EventType, error) {
+func parseEventTypes(s string) ([]commonpb.EventType, error) {
 	parts := strings.Split(s, ",")
 
-	result := make([]ledgerpb.EventType, 0, len(parts))
+	result := make([]commonpb.EventType, 0, len(parts))
 	for _, p := range parts {
 		name := strings.TrimSpace(p)
 		if name == "" {
@@ -481,7 +483,7 @@ func parseEventTypes(s string) ([]ledgerpb.EventType, error) {
 }
 
 // formatEventTypes returns a human-readable string for the event types filter.
-func formatEventTypes(types []ledgerpb.EventType) string {
+func formatEventTypes(types []commonpb.EventType) string {
 	if len(types) == 0 {
 		return "all"
 	}

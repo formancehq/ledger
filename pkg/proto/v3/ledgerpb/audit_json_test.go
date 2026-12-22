@@ -9,10 +9,10 @@ import (
 	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 )
 
-func TestAuditEntryMarshalJSONKeepsPublicShape(t *testing.T) {
+func TestAuditEntryViewMarshalJSONKeepsPublicShape(t *testing.T) {
 	t.Parallel()
 
-	entry := &ledgerpb.AuditEntry{
+	entry := &ledgerpb.AuditEntryView{
 		Sequence:    7,
 		Timestamp:   &ledgerpb.Timestamp{Data: 1700000000000000},
 		ProposalId:  42,
@@ -20,11 +20,11 @@ func TestAuditEntryMarshalJSONKeepsPublicShape(t *testing.T) {
 		Ledgers:     []string{"main"},
 		HashVersion: 3,
 		Hash:        []byte{0xde, 0xad, 0xbe, 0xef},
-		Outcome: &ledgerpb.AuditEntry_Success{Success: &ledgerpb.AuditSuccess{
+		Outcome: &ledgerpb.AuditEntryView_Success{Success: &ledgerpb.AuditSuccess{
 			MinLogSequence: 10,
 			MaxLogSequence: 12,
 		}},
-		Items: []*ledgerpb.AuditItem{{OrderIndex: 3, SerializedOrder: []byte{0x01, 0x02}, LogSequence: 11}},
+		Items: []*ledgerpb.AuditOrderView{{OrderIndex: 3, LogSequence: 11}},
 	}
 
 	data, err := entry.MarshalJSON()
@@ -34,18 +34,18 @@ func TestAuditEntryMarshalJSONKeepsPublicShape(t *testing.T) {
 		require.Contains(t, out, `"`+field+`"`)
 	}
 	require.Contains(t, out, `"hash":"deadbeef"`)
-	require.Contains(t, out, `"serializedOrder":"0102"`)
+	require.NotContains(t, out, `"serializedOrder"`)
 	for _, snake := range []string{"proposal_id", "order_count", "hash_version", "min_log_sequence", "max_log_sequence", "order_index", "log_sequence", "serialized_order"} {
 		require.NotContains(t, out, snake)
 	}
 }
 
-func TestAuditEntryMarshalJSONPreservesMeaningfulZeros(t *testing.T) {
+func TestAuditEntryViewMarshalJSONPreservesMeaningfulZeros(t *testing.T) {
 	t.Parallel()
 
-	entry := &ledgerpb.AuditEntry{
-		Outcome: &ledgerpb.AuditEntry_Success{Success: &ledgerpb.AuditSuccess{}},
-		Items:   []*ledgerpb.AuditItem{{}},
+	entry := &ledgerpb.AuditEntryView{
+		Outcome: &ledgerpb.AuditEntryView_Success{Success: &ledgerpb.AuditSuccess{}},
+		Items:   []*ledgerpb.AuditOrderView{{}},
 	}
 	data, err := entry.MarshalJSON()
 	require.NoError(t, err)
@@ -54,10 +54,10 @@ func TestAuditEntryMarshalJSONPreservesMeaningfulZeros(t *testing.T) {
 	}
 }
 
-func TestAuditEntryMarshalJSONPropagatesSubmessageError(t *testing.T) {
+func TestAuditEntryViewMarshalJSONPropagatesSubmessageError(t *testing.T) {
 	t.Parallel()
 
-	entry := &ledgerpb.AuditEntry{
+	entry := &ledgerpb.AuditEntryView{
 		Sequence: 7,
 		CallerSnapshot: &ledgerpb.CallerSnapshot{Principal: &ledgerpb.CallerSnapshot_Anonymous{
 			Anonymous: &ledgerpb.AnonymousCaller{Scopes: []string{"\xff\xfe"}},

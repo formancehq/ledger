@@ -40,11 +40,11 @@ func appendAuditedTestLogs(batch *dal.WriteSession, logs []*commonpb.Log) error 
 			date = &commonpb.Timestamp{}
 		}
 		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
-		effects := &auditpb.AuditEffectsPreimage{Logs: []*commonpb.Log{log.WithoutSequence()}}
+		effects := &auditpb.AuditEffectsPreimage{Logs: []*commonpb.Log{commonpb.LogWithoutSequence(log)}}
 		entry := &auditpb.AuditEntry{Sequence: sequence, Timestamp: date, OrderCount: 1, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: sequence, MaxLogSequence: sequence},
 		}}
-		entry.EffectsHash = effects.Digest()
+		entry.EffectsHash = auditpb.DigestEffects(effects)
 		if err := batch.SetProto(key, entry); err != nil {
 			return err
 		}

@@ -26,7 +26,7 @@ func TestBackfillConsumesWholeAuditEntryOrRetriesIt(t *testing.T) {
 	require.NoError(t, session.SetProtoDeterministic(key, &auditpb.AuditEntry{Sequence: 1, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
 		Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 2},
 	},
-		EffectsHash: effects.Digest(),
+		EffectsHash: auditpb.DigestEffects(effects),
 	}))
 	require.NoError(t, session.Commit())
 

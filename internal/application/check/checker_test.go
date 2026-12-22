@@ -395,10 +395,10 @@ func (e *testEngine) appendAuditEntry(batch *dal.WriteSession, proposal *raftcmd
 		effects := &auditpb.AuditEffectsPreimage{}
 		for _, result := range results {
 			if log := result.GetCreatedLog(); log != nil {
-				effects.Logs = append(effects.Logs, log.WithoutSequence())
+				effects.Logs = append(effects.Logs, commonpb.LogWithoutSequence(log))
 			}
 		}
-		record.EffectsHash = effects.Digest()
+		record.EffectsHash = auditpb.DigestEffects(effects)
 	}
 
 	items := testAuditItems(serializedOrders, results)

@@ -59,11 +59,11 @@ func CreateLogBuiltinIndexAction(ledger string, index ledgerpb.LogBuiltinIndex) 
 }
 
 // CreateAuditIndexAction declares one secondary audit index for the bucket.
-func CreateAuditIndexAction(field commonpb.AuditField) *servicepb.Request {
+func CreateAuditIndexAction(field ledgerpb.AuditField) *servicepb.Request {
 	return &servicepb.Request{
 		Type: &servicepb.Request_CreateIndex{
 			CreateIndex: &servicepb.CreateIndexRequest{
-				Id: &commonpb.IndexID{Kind: &commonpb.IndexID_Audit{Audit: field}},
+				Id: &ledgerpb.IndexID{Kind: &ledgerpb.IndexID_Audit{Audit: field}},
 			},
 		},
 	}

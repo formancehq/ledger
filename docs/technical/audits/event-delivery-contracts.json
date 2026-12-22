@@ -14,6 +14,8 @@
     "internal/domain/processing/processor_events_sink.go",
     "internal/application/admission/validate_order.go",
     "internal/proto/eventspb/**",
+    "misc/proto/audit.proto",
+    "pkg/proto/v3/ledgerpb/audit.pb.json.go",
     "pkg/proto/v3/ledgerpb/log.go",
     "pkg/proto/v3/ledgerpb/log_payload.go",
     "pkg/proto/v3/ledgerpb/ledger_log.go",

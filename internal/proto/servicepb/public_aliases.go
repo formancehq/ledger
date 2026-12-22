@@ -316,12 +316,6 @@ type CompactSecondaryResponse = ledgerpb.CompactSecondaryResponse
 type CompactSecondaryResponseListReader = ledgerpb.CompactSecondaryResponseListReader
 type CompactSecondaryResponseReader = ledgerpb.CompactSecondaryResponseReader
 type ConditionKind = ledgerpb.ConditionKind
-type CreateCheckpointRequest = ledgerpb.CreateCheckpointRequest
-type CreateCheckpointRequestListReader = ledgerpb.CreateCheckpointRequestListReader
-type CreateCheckpointRequestReader = ledgerpb.CreateCheckpointRequestReader
-type CreateCheckpointResponse = ledgerpb.CreateCheckpointResponse
-type CreateCheckpointResponseListReader = ledgerpb.CreateCheckpointResponseListReader
-type CreateCheckpointResponseReader = ledgerpb.CreateCheckpointResponseReader
 type CreateIndexRequest = ledgerpb.CreateIndexRequest
 type CreateIndexRequestListReader = ledgerpb.CreateIndexRequestListReader
 type CreateIndexRequestReader = ledgerpb.CreateIndexRequestReader
@@ -2075,3 +2069,5 @@ type CapabilityActivationReader = ledgerpb.CapabilityActivationReader
 type LedgerAction_ExecuteNumscript = ledgerpb.LedgerAction_ExecuteNumscript
 
 type ExecuteNumscriptPayload = ledgerpb.ExecuteNumscriptPayload
+
+type AuditIndexStatus = ledgerpb.AuditIndexStatus

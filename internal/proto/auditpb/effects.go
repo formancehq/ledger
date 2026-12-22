@@ -10,9 +10,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
-// Digest authenticates the deterministic AuditEffectsPreimage preimage through the
+// DigestEffects authenticates the deterministic AuditEffectsPreimage through the
 // audit chain. The preimage itself is never persisted.
-func (m *AuditEffectsPreimage) Digest() []byte {
+func DigestEffects(m *AuditEffectsPreimage) []byte {
 	digest := sha256.Sum256(m.MarshalDeterministicVT(nil))
 
 	return digest[:]

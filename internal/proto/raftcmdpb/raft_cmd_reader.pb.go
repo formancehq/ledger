@@ -600,6 +600,8 @@ type SystemScopedOrderReader interface {
 	GetDeleteQueryCheckpoint() DeleteQueryCheckpointOrderReader
 	GetSetQueryCheckpointSchedule() SetQueryCheckpointScheduleOrderReader
 	GetDeleteQueryCheckpointSchedule() DeleteQueryCheckpointScheduleOrderReader
+	GetCreateBucketIndex() CreateIndexOrderReader
+	GetDropBucketIndex() DropIndexOrderReader
 	WhichPayload() SystemScopedOrder_PayloadReaderCase
 	Mutate() *SystemScopedOrder
 }
@@ -686,6 +688,22 @@ func (r *systemScopedOrderReadonly) GetDeleteQueryCheckpointSchedule() DeleteQue
 	return v.DeleteQueryCheckpointSchedule.AsReader()
 }
 
+func (r *systemScopedOrderReadonly) GetCreateBucketIndex() CreateIndexOrderReader {
+	v, ok := (*SystemScopedOrder)(r).GetPayload().(*SystemScopedOrder_CreateBucketIndex)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.CreateBucketIndex.AsReader()
+}
+
+func (r *systemScopedOrderReadonly) GetDropBucketIndex() DropIndexOrderReader {
+	v, ok := (*SystemScopedOrder)(r).GetPayload().(*SystemScopedOrder_DropBucketIndex)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.DropBucketIndex.AsReader()
+}
+
 // SystemScopedOrder_PayloadReaderCase identifies a selected oneof arm by its protobuf field number.
 type SystemScopedOrder_PayloadReaderCase int32
 
@@ -701,6 +719,8 @@ const (
 	SystemScopedOrder_PayloadReaderCase_DeleteQueryCheckpoint         SystemScopedOrder_PayloadReaderCase = 8
 	SystemScopedOrder_PayloadReaderCase_SetQueryCheckpointSchedule    SystemScopedOrder_PayloadReaderCase = 9
 	SystemScopedOrder_PayloadReaderCase_DeleteQueryCheckpointSchedule SystemScopedOrder_PayloadReaderCase = 10
+	SystemScopedOrder_PayloadReaderCase_CreateBucketIndex             SystemScopedOrder_PayloadReaderCase = 12
+	SystemScopedOrder_PayloadReaderCase_DropBucketIndex               SystemScopedOrder_PayloadReaderCase = 13
 )
 
 func (r *systemScopedOrderReadonly) WhichPayload() SystemScopedOrder_PayloadReaderCase {
@@ -725,6 +745,10 @@ func (r *systemScopedOrderReadonly) WhichPayload() SystemScopedOrder_PayloadRead
 		return SystemScopedOrder_PayloadReaderCase_SetQueryCheckpointSchedule
 	case *SystemScopedOrder_DeleteQueryCheckpointSchedule:
 		return SystemScopedOrder_PayloadReaderCase_DeleteQueryCheckpointSchedule
+	case *SystemScopedOrder_CreateBucketIndex:
+		return SystemScopedOrder_PayloadReaderCase_CreateBucketIndex
+	case *SystemScopedOrder_DropBucketIndex:
+		return SystemScopedOrder_PayloadReaderCase_DropBucketIndex
 	default:
 		return SystemScopedOrder_PayloadReaderCase_Unset
 	}
@@ -3129,6 +3153,7 @@ func NewLedgerApplyOrderListReader(s []*LedgerApplyOrder) ledgerApplyOrderListRe
 // Call Mutate() to obtain a mutable clone.
 type CreateIndexOrderReader interface {
 	GetId() ledgerpb.IndexIDReader
+	GetControllerId() string
 	Mutate() *CreateIndexOrder
 }
 
@@ -3140,6 +3165,10 @@ func (r *createIndexOrderReadonly) GetId() ledgerpb.IndexIDReader {
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *createIndexOrderReadonly) GetControllerId() string {
+	return (*CreateIndexOrder)(r).GetControllerId()
 }
 
 func (r *createIndexOrderReadonly) Mutate() *CreateIndexOrder {

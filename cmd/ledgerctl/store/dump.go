@@ -31,7 +31,7 @@ This is an offline operation — the server must not be running.`,
 		RunE: runDump,
 	}
 
-	cmd.Flags().String("prefix", "", "Only dump keys starting with this hex prefix (e.g. '01' for logs, 'f1' for attributes)")
+	cmd.Flags().String("prefix", "", "Only dump keys with this physical hex prefix (e.g. '0900000000000000000401' for default-bucket logs or '09000000000000000001' for its attributes)")
 	cmd.Flags().Int("limit", 0, "Maximum number of entries to print (0 = unlimited)")
 	cmd.Flags().Bool("raw", false, "Print raw hex values instead of decoded output")
 
@@ -111,7 +111,8 @@ func runDump(cmd *cobra.Command, args []string) error {
 // dumpValue redacts the audit key even in raw mode. The checkpoint is the
 // supported way to export the secret for restore; diagnostics must not expose it.
 func dumpValue(key, val []byte, raw bool) string {
-	if len(key) == 2 && key[0] == dal.ZoneGlobal && key[1] == dal.SubGlobAuditKey {
+	body := dal.StripBucketPrefix(key)
+	if len(body) == 2 && body[0] == dal.BucketZoneSettings && body[1] == dal.SubBucketAuditKey {
 		return "[REDACTED]"
 	}
 	if raw {
@@ -121,27 +122,31 @@ func dumpValue(key, val []byte, raw bool) string {
 	return decodeValue(key, val)
 }
 
-// describeKey returns a human-readable label for a key based on its prefix byte.
+// describeKey returns a label based on the physical key's scope.
 func describeKey(key []byte) string {
 	if len(key) == 0 {
 		return "(empty key)"
 	}
+	if key[0] != dal.ZoneBucket {
+		return describeClusterKey(key)
+	}
 
-	switch key[0] {
-	case dal.ZoneIdempotency:
-		return describeIdempotencyKey(key)
-	case dal.ZoneHistory:
-		return describeColdKey(key)
-	case dal.ZonePerLedger:
-		return describePerLedgerKey(key)
-	case dal.ZoneGlobal:
-		return describeGlobalKey(key)
-	case dal.ZoneAttributes:
-		return describeAttributeKey(key)
-	case dal.ZoneCache:
-		return describeCacheKey(key)
+	body := dal.StripBucketPrefix(key)
+	switch body[0] {
+	case dal.BucketZoneIdempotency:
+		return describeIdempotencyKey(body)
+	case dal.BucketZoneHistory:
+		return describeColdKey(body)
+	case dal.BucketZonePerLedger:
+		return describePerLedgerKey(body)
+	case dal.BucketZoneSettings:
+		return describeBucketSettingsKey(body)
+	case dal.BucketZoneAttributes:
+		return describeAttributeKey(body)
+	case dal.BucketZoneCache:
+		return describeCacheKey(body)
 	default:
-		return fmt.Sprintf("UNKNOWN(0x%02X)", key[0])
+		return fmt.Sprintf("UNKNOWN_BUCKET_ZONE(0x%02X)", body[0])
 	}
 }
 
@@ -168,7 +173,7 @@ func describeCacheKey(key []byte) string {
 
 // describeAttributeKey returns a human-readable label for an attribute key.
 func describeAttributeKey(key []byte) string {
-	// Layout: [ZoneAttributes][attrType(1)][canonicalKey...]
+	// Layout: [BucketZoneAttributes][attrType(1)][canonicalKey...]
 	if len(key) < 3 { // 1 prefix + 1 type + at least 1 canonical
 		return "ATTR (short key)"
 	}
@@ -203,81 +208,116 @@ func decodeValue(key, val []byte) string {
 		return hexVal(val)
 	}
 
+	if key[0] != dal.ZoneBucket {
+		return decodeClusterValue(key, val)
+	}
+
+	key = dal.StripBucketPrefix(key)
 	switch key[0] {
-	case dal.ZoneIdempotency:
+	case dal.BucketZoneIdempotency:
 		if len(key) >= 2 && key[1] == dal.SubIdempTimeIdx {
 			return "(empty time index entry)"
 		}
 
 		return tryProtoJSON(val, &commonpb.IdempotencyKeyValue{})
-	case dal.ZoneHistory:
+	case dal.BucketZoneHistory:
 		if len(key) >= 2 && key[1] == dal.SubHistoryAuditItem {
 			return tryProtoJSON(val, &auditpb.AuditItem{})
 		}
 
 		if len(key) >= 2 && key[1] == dal.SubHistoryAudit {
-			return tryProtoJSON(val, &auditpb.AuditEntry{})
+			var entry auditpb.AuditEntry
+			if err := entry.UnmarshalVT(val); err != nil {
+				return "(invalid audit entry)"
+			}
+
+			entry.EffectsHash = nil
+
+			return tryProtoJSON(entry.MarshalDeterministicVT(nil), &auditpb.AuditEntry{})
 		}
 
 		return tryProtoJSON(val, &ledgerpb.Log{})
-	case dal.ZonePerLedger:
+	case dal.BucketZonePerLedger:
 		if len(key) >= 2 && key[1] == dal.SubPLPreparedQuery {
 			return tryProtoJSON(val, &ledgerpb.PreparedQuery{})
 		}
 
 		return hexVal(val)
-	case dal.ZoneGlobal:
-		return decodeGlobalValue(key, val)
-	case dal.ZoneAttributes:
+	case dal.BucketZoneSettings:
+		return decodeBucketSettingsValue(key, val)
+	case dal.BucketZoneAttributes:
 		return decodeAttributeValue(key, val)
 	default:
 		return hexVal(val)
 	}
 }
 
-// decodeGlobalValue decodes a value in the global zone based on the sub-prefix byte.
-func decodeGlobalValue(key, val []byte) string {
+func decodeBucketSettingsValue(key, val []byte) string {
 	if len(key) < 2 {
 		return hexVal(val)
 	}
 
 	switch key[1] {
-	case dal.SubGlobLedgerInfo:
+	case dal.SubBucketLedgerInfo:
 		return tryProtoJSON(val, &ledgerpb.LedgerInfo{})
-	case dal.SubGlobEventsConfig:
-		return tryProtoJSON(val, &ledgerpb.SinkConfig{})
-	case dal.SubGlobSinkStatus:
+	case dal.SubBucketSinkStatus:
 		return tryProtoJSON(val, &ledgerpb.SinkStatus{})
-	case dal.SubGlobQueryCheckpoint:
+	case dal.SubBucketQueryCheckpoint:
 		return tryProtoJSON(val, &raftcmdpb.QueryCheckpointState{})
-	case dal.SubGlobLastAppliedIndex, dal.SubGlobLastAppliedTimestamp,
-		dal.SubGlobNextQueryCheckpointID:
+	case dal.SubBucketNextQueryCheckpointID:
 		if len(val) == 8 {
 			return fmt.Sprintf("uint64=%d", binary.BigEndian.Uint64(val))
 		}
 
 		return hexVal(val)
-	case dal.SubGlobSinkCursor:
+	case dal.SubBucketSinkCursor:
 		if len(val) == 8 {
 			return fmt.Sprintf("cursor=%d", binary.BigEndian.Uint64(val))
 		}
 
 		return hexVal(val)
-	case dal.SubGlobMaintenanceMode, dal.SubGlobSigningConfig:
+	case dal.SubBucketMaintenanceMode, dal.SubBucketSigningConfig:
 		if len(val) == 1 {
 			return fmt.Sprintf("enabled=%v", val[0] != 0)
 		}
 
 		return hexVal(val)
-	case dal.SubGlobQueryCheckpointSchedule:
+	case dal.SubBucketQueryCheckpointSchedule:
 		return fmt.Sprintf("cron=%q", string(val))
-	case dal.SubGlobPersistedConfig:
-		return tryProtoJSON(val, &commonpb.PersistedConfig{})
-	case dal.SubGlobClusterConfig:
-		return tryProtoJSON(val, &commonpb.PersistedClusterState{})
 	default:
 		return hexVal(val)
 	}
+}
+
+func decodeClusterValue(key, val []byte) string {
+	if len(key) < 2 {
+		return hexVal(val)
+	}
+
+	switch key[0] {
+	case dal.ZoneClusterRetained:
+		switch key[1] {
+		case dal.SubGlobClusterConfig:
+			return tryProtoJSON(val, &commonpb.PersistedClusterState{})
+		case dal.SubGlobEventsConfig:
+			return tryProtoJSON(val, &commonpb.SinkConfig{})
+		case dal.SubGlobLastAppliedTimestamp:
+			if len(val) == 8 {
+				return fmt.Sprintf("uint64=%d", binary.BigEndian.Uint64(val))
+			}
+		}
+	case dal.ZoneClusterPersistent:
+		switch key[1] {
+		case dal.SubGlobPersistedConfig:
+			return tryProtoJSON(val, &commonpb.PersistedConfig{})
+		case dal.SubGlobLastAppliedIndex:
+			if len(val) == 8 {
+				return fmt.Sprintf("uint64=%d", binary.BigEndian.Uint64(val))
+			}
+		}
+	}
+
+	return hexVal(val)
 }
 
 // decodeAttributeValue decodes an attribute value based on the type byte in the key.
@@ -336,33 +376,25 @@ func stripNull(b []byte) []byte {
 	return b
 }
 
-func describeGlobalKey(key []byte) string {
+func describeBucketSettingsKey(key []byte) string {
 	if len(key) < 2 {
-		return "GLOBAL (short key)"
+		return "BUCKET_SETTINGS (short key)"
 	}
 
 	switch key[1] {
-	case dal.SubGlobLastAppliedIndex:
-		return "LAST_APPLIED_INDEX"
-	case dal.SubGlobLastAppliedTimestamp:
-		return "LAST_APPLIED_TIMESTAMP"
-	case dal.SubGlobLedgerInfo:
+	case dal.SubBucketLedgerInfo:
 		return "LEDGER_INFO name=" + safeString(stripNull(key[2:]))
-	case dal.SubGlobSigningKey:
+	case dal.SubBucketSigningKey:
 		return "SIGNING_KEY id=" + safeString(key[2:])
-	case dal.SubGlobSigningConfig:
+	case dal.SubBucketSigningConfig:
 		return "SIGNING_CONFIG"
-	case dal.SubGlobSinkCursor:
+	case dal.SubBucketSinkCursor:
 		return "SINK_CURSOR name=" + safeString(key[2:])
-	case dal.SubGlobEventsConfig:
-		return "EVENTS_CONFIG name=" + safeString(key[2:])
-	case dal.SubGlobSinkStatus:
+	case dal.SubBucketSinkStatus:
 		return "SINK_STATUS name=" + safeString(key[2:])
-	case dal.SubGlobMaintenanceMode:
+	case dal.SubBucketMaintenanceMode:
 		return "MAINTENANCE_MODE"
-	case dal.SubGlobPersistedConfig:
-		return "PERSISTED_CONFIG"
-	case dal.SubGlobQueryCheckpoint:
+	case dal.SubBucketQueryCheckpoint:
 		if len(key) >= 10 {
 			id := binary.BigEndian.Uint64(key[2:10])
 
@@ -370,19 +402,42 @@ func describeGlobalKey(key []byte) string {
 		}
 
 		return "QUERY_CHECKPOINT (short key)"
-	case dal.SubGlobNextQueryCheckpointID:
+	case dal.SubBucketNextQueryCheckpointID:
 		return "NEXT_QUERY_CHECKPOINT_ID"
-	case dal.SubGlobQueryCheckpointSchedule:
+	case dal.SubBucketQueryCheckpointSchedule:
 		return "QUERY_CHECKPOINT_SCHEDULE"
-	case dal.SubGlobClusterConfig:
-		return "CLUSTER_CONFIG"
-	case dal.SubGlobAuditKey:
+	case dal.SubBucketAuditKey:
 		return "AUDIT_KEY"
-	case dal.SubGlobBloom:
-		return "BLOOM rest=" + hex.EncodeToString(key[2:])
 	default:
-		return fmt.Sprintf("GLOBAL(sub=0x%02X)", key[1])
+		return fmt.Sprintf("BUCKET_SETTINGS(sub=0x%02X)", key[1])
 	}
+}
+
+func describeClusterKey(key []byte) string {
+	if len(key) >= 2 {
+		switch key[0] {
+		case dal.ZoneClusterRetained:
+			switch key[1] {
+			case dal.SubGlobLastAppliedTimestamp:
+				return "LAST_APPLIED_TIMESTAMP"
+			case dal.SubGlobClusterConfig:
+				return "CLUSTER_CONFIG"
+			case dal.SubGlobEventsConfig:
+				return "EVENTS_CONFIG name=" + safeString(key[2:])
+			}
+		case dal.ZoneClusterPersistent:
+			switch key[1] {
+			case dal.SubGlobLastAppliedIndex:
+				return "LAST_APPLIED_INDEX"
+			case dal.SubGlobPersistedConfig:
+				return "PERSISTED_CONFIG"
+			case dal.SubGlobBloom:
+				return "BLOOM rest=" + hex.EncodeToString(key[2:])
+			}
+		}
+	}
+
+	return fmt.Sprintf("CLUSTER(zone=0x%02X)", key[0])
 }
 
 func describePerLedgerKey(key []byte) string {

@@ -481,14 +481,14 @@ func (c *MockBucketServiceClientGetAccountCall) DoAndReturn(f func(context.Conte
 }
 
 // GetAuditEntry mocks base method.
-func (m *MockBucketServiceClient) GetAuditEntry(ctx context.Context, in *ledgerpb.GetAuditEntryRequest, opts ...grpc.CallOption) (*ledgerpb.AuditEntry, error) {
+func (m *MockBucketServiceClient) GetAuditEntry(ctx context.Context, in *ledgerpb.GetAuditEntryRequest, opts ...grpc.CallOption) (*ledgerpb.AuditEntryView, error) {
 	m.ctrl.T.Helper()
 	varargs := []any{ctx, in}
 	for _, a := range opts {
 		varargs = append(varargs, a)
 	}
 	ret := m.ctrl.Call(m, "GetAuditEntry", varargs...)
-	ret0, _ := ret[0].(*ledgerpb.AuditEntry)
+	ret0, _ := ret[0].(*ledgerpb.AuditEntryView)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -507,19 +507,19 @@ type MockBucketServiceClientGetAuditEntryCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockBucketServiceClientGetAuditEntryCall) Return(arg0 *ledgerpb.AuditEntry, arg1 error) *MockBucketServiceClientGetAuditEntryCall {
+func (c *MockBucketServiceClientGetAuditEntryCall) Return(arg0 *ledgerpb.AuditEntryView, arg1 error) *MockBucketServiceClientGetAuditEntryCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBucketServiceClientGetAuditEntryCall) Do(f func(context.Context, *ledgerpb.GetAuditEntryRequest, ...grpc.CallOption) (*ledgerpb.AuditEntry, error)) *MockBucketServiceClientGetAuditEntryCall {
+func (c *MockBucketServiceClientGetAuditEntryCall) Do(f func(context.Context, *ledgerpb.GetAuditEntryRequest, ...grpc.CallOption) (*ledgerpb.AuditEntryView, error)) *MockBucketServiceClientGetAuditEntryCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBucketServiceClientGetAuditEntryCall) DoAndReturn(f func(context.Context, *ledgerpb.GetAuditEntryRequest, ...grpc.CallOption) (*ledgerpb.AuditEntry, error)) *MockBucketServiceClientGetAuditEntryCall {
+func (c *MockBucketServiceClientGetAuditEntryCall) DoAndReturn(f func(context.Context, *ledgerpb.GetAuditEntryRequest, ...grpc.CallOption) (*ledgerpb.AuditEntryView, error)) *MockBucketServiceClientGetAuditEntryCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -1229,14 +1229,14 @@ func (c *MockBucketServiceClientListAccountsCall) DoAndReturn(f func(context.Con
 }
 
 // ListAuditEntries mocks base method.
-func (m *MockBucketServiceClient) ListAuditEntries(ctx context.Context, in *ledgerpb.ListAuditEntriesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ledgerpb.AuditEntry], error) {
+func (m *MockBucketServiceClient) ListAuditEntries(ctx context.Context, in *ledgerpb.ListAuditEntriesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ledgerpb.AuditEntryView], error) {
 	m.ctrl.T.Helper()
 	varargs := []any{ctx, in}
 	for _, a := range opts {
 		varargs = append(varargs, a)
 	}
 	ret := m.ctrl.Call(m, "ListAuditEntries", varargs...)
-	ret0, _ := ret[0].(grpc.ServerStreamingClient[ledgerpb.AuditEntry])
+	ret0, _ := ret[0].(grpc.ServerStreamingClient[ledgerpb.AuditEntryView])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -1255,19 +1255,19 @@ type MockBucketServiceClientListAuditEntriesCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockBucketServiceClientListAuditEntriesCall) Return(arg0 grpc.ServerStreamingClient[ledgerpb.AuditEntry], arg1 error) *MockBucketServiceClientListAuditEntriesCall {
+func (c *MockBucketServiceClientListAuditEntriesCall) Return(arg0 grpc.ServerStreamingClient[ledgerpb.AuditEntryView], arg1 error) *MockBucketServiceClientListAuditEntriesCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBucketServiceClientListAuditEntriesCall) Do(f func(context.Context, *ledgerpb.ListAuditEntriesRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[ledgerpb.AuditEntry], error)) *MockBucketServiceClientListAuditEntriesCall {
+func (c *MockBucketServiceClientListAuditEntriesCall) Do(f func(context.Context, *ledgerpb.ListAuditEntriesRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[ledgerpb.AuditEntryView], error)) *MockBucketServiceClientListAuditEntriesCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBucketServiceClientListAuditEntriesCall) DoAndReturn(f func(context.Context, *ledgerpb.ListAuditEntriesRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[ledgerpb.AuditEntry], error)) *MockBucketServiceClientListAuditEntriesCall {
+func (c *MockBucketServiceClientListAuditEntriesCall) DoAndReturn(f func(context.Context, *ledgerpb.ListAuditEntriesRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[ledgerpb.AuditEntryView], error)) *MockBucketServiceClientListAuditEntriesCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

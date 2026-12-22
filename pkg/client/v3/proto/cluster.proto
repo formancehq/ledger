@@ -88,12 +88,6 @@ service ClusterService {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
   }
 
-  // CreateCheckpoint creates a Pebble checkpoint of the current live database state.
-  // Node-local operation (not forwarded to leader).
-  rpc CreateCheckpoint(CreateCheckpointRequest) returns (CreateCheckpointResponse) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
-  }
-
   // Backup performs a full checkpoint backup of the Pebble store.
   // The caller specifies the storage destination (filesystem or S3) in the request.
   // The request is forwarded to the leader (SST files are node-local).
@@ -434,16 +428,6 @@ message CompactSecondaryResponse {
   int64 duration_ms = 1;       // Wall-clock duration of the compaction in milliseconds
   fixed64 size_before_bytes = 2; // Read index file size before compaction in bytes
   fixed64 size_after_bytes = 3;  // Read index file size after compaction in bytes
-}
-
-// ============================================================================
-// Create Checkpoint Messages
-// ============================================================================
-
-message CreateCheckpointRequest {}
-
-message CreateCheckpointResponse {
-  fixed64 checkpoint_id = 1;  // ID of the newly created checkpoint
 }
 
 // ============================================================================

@@ -345,6 +345,7 @@ message IndexID {
     LogBuiltinIndex log_builtin = 2;
     AccountBuiltinIndex account_builtin = 3;
     MetadataIndexID metadata = 4;
+    AuditField audit = 5;
   }
 }
 
@@ -374,6 +375,8 @@ message Index {
   // NOT certify completion of a local build/rewrite; current/pending version
   // remains the explicit readiness contract. See api-comparison.md.
   uint32 forward_encoding_version = 4;
+  // Opaque controller identity. Empty for indexes created outside a controller.
+  string controller_id = 5;
 }
 
 // ============================================================================
@@ -396,7 +399,8 @@ message Idempotency {
 message Log {
   fixed64 sequence = 1;
   LogPayload payload = 2;
-  // Batch identity (idempotency key + signature) lives on AuditEntry.
+  // Batch identity (idempotency key + signature) lives on the audit entry
+  // (audit.proto), not on the log.
   signature.SignedLog response_signature = 3; // public verification envelope, not a secret
 }
 
@@ -422,6 +426,8 @@ message LogPayload {
     DeletedQueryCheckpointScheduleLog delete_query_checkpoint_schedule = 18;
     SavedLedgerMetadataLog saved_ledger_metadata = 19;
     DeletedLedgerMetadataLog deleted_ledger_metadata = 20;
+    CreatedIndexLog create_bucket_index = 22;
+    DroppedIndexLog drop_bucket_index = 23;
   }
 }
 
@@ -704,7 +710,7 @@ message SinkConfig {
   string format = 7;          // "json" or "protobuf" (default: "json")
   int32 batch_size = 8;       // Max events per batch (default: 64)
   int64 batch_delay_ms = 9;   // Max delay before flush in ms (default: 10)
-  repeated EventType event_types = 10;  // Empty = all events (default)
+  repeated EventType event_types = 10;  // Any match selects the whole audit entry; empty selects all entries
   string controller_id = 11;  // Opaque owner identity (EventSink CR UID); empty for manually managed sinks
 }
 
@@ -712,7 +718,7 @@ message SinkConfig {
 message SinkStatus {
 	option (ledger_json) = true;
   string sink_name = 1;
-  fixed64 cursor = 2;         // Last published sequence
+  fixed64 cursor = 2;         // Last consumed audit sequence
   SinkError error = 3;       // Most recent error (nil = healthy)
 }
 
@@ -746,6 +752,8 @@ message KafkaSinkConfig {
   string sasl_mechanism = 4;    // SASL mechanism: "", "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512"
   string sasl_username = 5;
   string sasl_password = 6 [(sensitive) = true];
+  // Producer record size limit in bytes. Zero uses the 1 MiB default.
+  uint32 max_message_bytes = 7;
 }
 
 // HttpSinkConfig holds HTTP webhook sink configuration.
@@ -1660,6 +1668,7 @@ message CreatedIndexLog {
   // Metadata indexes always carry a binding — CreateIndex validates that the
   // field is declared in the schema.
   bool bound_type_declared = 3;
+  string controller_id = 4;
 }
 
 // DroppedIndexLog records the removal of an index.

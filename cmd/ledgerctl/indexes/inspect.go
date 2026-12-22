@@ -2,6 +2,7 @@ package indexes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -10,9 +11,9 @@ import (
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
 
-	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
-
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
+	domainindexes "github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -26,22 +27,22 @@ func NewInspectCommand() *cobra.Command {
 
 Examples:
   # Get a summary of the "category" index
-  ledgerctl indexes inspect --ledger my-ledger --key category
+  ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category
 
   # List distinct values
-  ledgerctl indexes inspect --ledger my-ledger --key category --mode distinct-values
+  ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category --mode distinct-values
 
   # List facets (value + count)
-  ledgerctl indexes inspect --ledger my-ledger --key status --mode facets --target transaction`,
+  ledgerctl indexes inspect --ledger my-ledger --type transaction:metadata:status --mode facets`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE:              runInspectIndex,
 	}
 
 	cmdutil.AddLedgerFlag(cmd)
-	cmd.Flags().String("key", "", "Metadata key to inspect (required)")
-	cmd.Flags().String("target", "account", "Target type: account or transaction")
-	cmdutil.RegisterEnumCompletion(cmd, "target", "account", "transaction")
+	cmd.Flags().String("type", "", "Metadata index name (e.g. account:metadata:category)")
+	cmdutil.RegisterEnumCompletion(cmd, "type", "account:metadata", "transaction:metadata")
+	cmd.Flags().String("key", "", "Metadata key when the index name omits it")
 	cmd.Flags().String("mode", "summary", "Mode: summary, distinct-values, facets")
 	cmdutil.RegisterEnumCompletion(cmd, "mode", "summary", "distinct-values", "facets")
 	cmd.Flags().Uint32("page-size", 20, "Page size for distinct-values/facets")
@@ -49,7 +50,7 @@ Examples:
 	cmdutil.AddOutputFlags(cmd)
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
-	_ = cmd.MarkFlagRequired("key")
+	_ = cmd.MarkFlagRequired("type")
 
 	return cmd
 }
@@ -64,16 +65,14 @@ func runInspectIndex(cmd *cobra.Command, _ []string) error {
 
 	ledgerName, _ := cmd.Flags().GetString(cmdutil.LedgerFlagName)
 
-	key, _ := cmd.Flags().GetString("key")
-	target, _ := cmd.Flags().GetString("target")
+	id, err := resolveInspectIndex(cmd, ledgerName)
+	if err != nil {
+		return err
+	}
+	targetType, key := id.GetMetadata().GetTarget(), id.GetMetadata().GetKey()
 	mode, _ := cmd.Flags().GetString("mode")
 	pageSize, _ := cmd.Flags().GetUint32("page-size")
 	cursor, _ := cmd.Flags().GetString("cursor")
-
-	targetType := ledgerpb.TargetType_TARGET_TYPE_ACCOUNT
-	if target == "transaction" {
-		targetType = ledgerpb.TargetType_TARGET_TYPE_TRANSACTION
-	}
 
 	var inspectMode servicepb.InspectIndexMode
 	switch mode {
@@ -107,7 +106,7 @@ func runInspectIndex(cmd *cobra.Command, _ []string) error {
 	declaredType := declaredMetadataType(ctx, client, ledgerName, targetType, key)
 
 	pterm.Println()
-	pterm.Printf("Index: %s on %s (ledger: %s)\n", pterm.Cyan(key), pterm.Cyan(target), pterm.Cyan(ledgerName))
+	pterm.Printf("Index: %s (ledger: %s)\n", pterm.Cyan(domainindexes.Name(id)), pterm.Cyan(ledgerName))
 	pterm.Println(pterm.Gray("─────────────────────────────────"))
 
 	switch result := resp.GetResult().(type) {
@@ -122,6 +121,19 @@ func runInspectIndex(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+func resolveInspectIndex(cmd *cobra.Command, ledgerName string) (*commonpb.IndexID, error) {
+	indexType, _ := cmd.Flags().GetString("type")
+	id, _, err := resolveMutationIndex(cmd, indexType, ledgerName)
+	if err != nil {
+		return nil, err
+	}
+	if id.GetMetadata() == nil {
+		return nil, errors.New("inspect is only supported on metadata indexes")
+	}
+
+	return id, nil
+}
+
 // declaredMetadataType resolves the schema-declared MetadataType for
 // (ledger, targetType, key), or METADATA_TYPE_STRING when the lookup fails or
 // the key has no declaration. It is a render hint only: datetime index keys
@@ -133,20 +145,20 @@ func declaredMetadataType(
 	ctx context.Context,
 	client servicepb.BucketServiceClient,
 	ledgerName string,
-	targetType ledgerpb.TargetType,
+	targetType commonpb.TargetType,
 	key string,
-) ledgerpb.MetadataType {
+) commonpb.MetadataType {
 	ledger, err := client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: ledgerName})
 	if err != nil {
-		return ledgerpb.MetadataType_METADATA_TYPE_STRING
+		return commonpb.MetadataType_METADATA_TYPE_STRING
 	}
 
-	_, fs := ledgerpb.SchemaFieldForTarget(ledger.GetMetadataSchema(), targetType, key)
+	_, fs := commonpb.SchemaFieldForTarget(ledger.GetMetadataSchema(), targetType, key)
 
 	return fs.GetType()
 }
 
-func printSummary(s *servicepb.InspectSummary, declaredType ledgerpb.MetadataType) {
+func printSummary(s *servicepb.InspectSummary, declaredType commonpb.MetadataType) {
 	pterm.Printf("Cardinality:       %d\n", s.GetCardinality())
 	pterm.Printf("Min:               %s\n", formatMetadataValue(s.GetMin(), declaredType))
 	pterm.Printf("Max:               %s\n", formatMetadataValue(s.GetMax(), declaredType))
@@ -154,7 +166,7 @@ func printSummary(s *servicepb.InspectSummary, declaredType ledgerpb.MetadataTyp
 	pterm.Printf("Entities null:     %d\n", s.GetEntitiesWithNull())
 }
 
-func printDistinctValues(dv *servicepb.InspectDistinctValues, declaredType ledgerpb.MetadataType) {
+func printDistinctValues(dv *servicepb.InspectDistinctValues, declaredType commonpb.MetadataType) {
 	table := pterm.TableData{{"VALUE"}}
 	for _, v := range dv.GetValues() {
 		table = append(table, []string{formatMetadataValue(v, declaredType)})
@@ -165,7 +177,7 @@ func printDistinctValues(dv *servicepb.InspectDistinctValues, declaredType ledge
 	printInspectCursors(dv.GetPreviousCursor(), dv.GetNextCursor())
 }
 
-func printFacets(f *servicepb.InspectFacets, declaredType ledgerpb.MetadataType) {
+func printFacets(f *servicepb.InspectFacets, declaredType commonpb.MetadataType) {
 	facets := make([]*servicepb.InspectFacet, len(f.GetFacets()))
 	copy(facets, f.GetFacets())
 
@@ -202,29 +214,29 @@ func printInspectCursors(previous, next string) {
 	}
 }
 
-func formatMetadataValue(v *ledgerpb.MetadataValue, declaredType ledgerpb.MetadataType) string {
+func formatMetadataValue(v *commonpb.MetadataValue, declaredType commonpb.MetadataType) string {
 	if v == nil {
 		return pterm.Gray("(none)")
 	}
 
 	switch t := v.GetType().(type) {
-	case *ledgerpb.MetadataValue_StringValue:
+	case *commonpb.MetadataValue_StringValue:
 		return fmt.Sprintf("%q", t.StringValue)
-	case *ledgerpb.MetadataValue_IntValue:
+	case *commonpb.MetadataValue_IntValue:
 		// Datetime index keys share the int64 encoding, so the server returns an
 		// int_value for them; render as RFC3339 when the field is declared datetime.
-		if ledgerpb.IsDatetimeType(declaredType) {
+		if commonpb.IsDatetimeType(declaredType) {
 			return time.UnixMicro(t.IntValue).UTC().Format(time.RFC3339Nano)
 		}
 
 		return strconv.FormatInt(t.IntValue, 10)
-	case *ledgerpb.MetadataValue_UintValue:
+	case *commonpb.MetadataValue_UintValue:
 		return strconv.FormatUint(t.UintValue, 10)
-	case *ledgerpb.MetadataValue_DatetimeValue:
-		return ledgerpb.MetadataValueToString(v)
-	case *ledgerpb.MetadataValue_BoolValue:
+	case *commonpb.MetadataValue_DatetimeValue:
+		return commonpb.MetadataValueToString(v)
+	case *commonpb.MetadataValue_BoolValue:
 		return strconv.FormatBool(t.BoolValue)
-	case *ledgerpb.MetadataValue_NullValue:
+	case *commonpb.MetadataValue_NullValue:
 		return pterm.Gray("null")
 	default:
 		return pterm.Gray("(unknown)")

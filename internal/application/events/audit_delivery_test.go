@@ -61,7 +61,7 @@ func TestAuditDeliverySelectsEntireProposalAndProjectsItems(t *testing.T) {
 		Signature: &signaturepb.SignedApplyBatch{KeyId: "signer", Payload: []byte("synthetic-original-payload"), Signature: []byte("synthetic-original-proof")},
 		Outcome:   &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 4}},
 
-		EffectsHash: effects.Digest(),
+		EffectsHash: auditpb.DigestEffects(effects),
 	}))
 	require.NoError(t, write.SetProto(append(key(dal.SubHistoryAuditItem, 1), 0, 0, 0, 0), &auditpb.AuditItem{LogSequence: 4, SerializedOrder: serialized}))
 	require.NoError(t, write.SetProto(key(dal.SubHistoryAudit, 2), &auditpb.AuditEntry{Sequence: 2, Outcome: &auditpb.AuditEntry_Failure{Failure: &auditpb.AuditFailure{}}}))

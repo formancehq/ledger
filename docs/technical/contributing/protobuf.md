@@ -66,10 +66,10 @@ tracked outputs through pre-commit and refuses to overwrite untracked outputs.
 `just generate-proto` generates private bindings. It maps imports of the
 public schemas directly to the shared `pkg/proto/v3/ledgerpb` package, so
 references to new public messages require no manual backend aliases.
-`just generate-proto` runs `scripts/fix-vtproto-capability-length.go` on the
-generated Proposal decoder and `just generate-public-client` applies the same
-fix to the generated AuditEntry decoder. The patched decoders reject malformed
-packed `fixed32` capability fields. The pinned vtprotobuf generator checks the
+The private and public generation recipes each run
+`scripts/fix-vtproto-capability-length.go` on their generated decoders. This
+rejects malformed packed `fixed32` capability declarations in Proposal,
+AuditEntry, and AuditEntryView. The pinned vtprotobuf generator checks the
 outer message length rather than the packed field boundary; the postprocessor
 fails if its expected generated shape changes. Keep the malformed-wire tests
 in both protobuf packages when updating the generator.

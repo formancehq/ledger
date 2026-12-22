@@ -86,9 +86,9 @@ type BucketServiceClient interface {
 	// CheckStore verifies store integrity (hash chain and derived data consistency)
 	CheckStore(ctx context.Context, in *CheckStoreRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CheckStoreEvent], error)
 	// ListAuditEntries streams audit trail entries (success and failure)
-	ListAuditEntries(ctx context.Context, in *ListAuditEntriesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AuditEntry], error)
+	ListAuditEntries(ctx context.Context, in *ListAuditEntriesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AuditEntryView], error)
 	// GetAuditEntry returns a single audit entry by sequence number
-	GetAuditEntry(ctx context.Context, in *GetAuditEntryRequest, opts ...grpc.CallOption) (*AuditEntry, error)
+	GetAuditEntry(ctx context.Context, in *GetAuditEntryRequest, opts ...grpc.CallOption) (*AuditEntryView, error)
 	// GetEventsSinks returns the current per-sink configurations and statuses
 	GetEventsSinks(ctx context.Context, in *GetEventsSinksRequest, opts ...grpc.CallOption) (*GetEventsSinksResponse, error)
 	// ListLogs streams system logs; when ledger is set, streams only logs for that ledger
@@ -290,13 +290,13 @@ func (c *bucketServiceClient) CheckStore(ctx context.Context, in *CheckStoreRequ
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type BucketService_CheckStoreClient = grpc.ServerStreamingClient[CheckStoreEvent]
 
-func (c *bucketServiceClient) ListAuditEntries(ctx context.Context, in *ListAuditEntriesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AuditEntry], error) {
+func (c *bucketServiceClient) ListAuditEntries(ctx context.Context, in *ListAuditEntriesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AuditEntryView], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &BucketService_ServiceDesc.Streams[4], BucketService_ListAuditEntries_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[ListAuditEntriesRequest, AuditEntry]{ClientStream: stream}
+	x := &grpc.GenericClientStream[ListAuditEntriesRequest, AuditEntryView]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -307,11 +307,11 @@ func (c *bucketServiceClient) ListAuditEntries(ctx context.Context, in *ListAudi
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type BucketService_ListAuditEntriesClient = grpc.ServerStreamingClient[AuditEntry]
+type BucketService_ListAuditEntriesClient = grpc.ServerStreamingClient[AuditEntryView]
 
-func (c *bucketServiceClient) GetAuditEntry(ctx context.Context, in *GetAuditEntryRequest, opts ...grpc.CallOption) (*AuditEntry, error) {
+func (c *bucketServiceClient) GetAuditEntry(ctx context.Context, in *GetAuditEntryRequest, opts ...grpc.CallOption) (*AuditEntryView, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AuditEntry)
+	out := new(AuditEntryView)
 	err := c.cc.Invoke(ctx, BucketService_GetAuditEntry_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -640,9 +640,9 @@ type BucketServiceServer interface {
 	// CheckStore verifies store integrity (hash chain and derived data consistency)
 	CheckStore(*CheckStoreRequest, grpc.ServerStreamingServer[CheckStoreEvent]) error
 	// ListAuditEntries streams audit trail entries (success and failure)
-	ListAuditEntries(*ListAuditEntriesRequest, grpc.ServerStreamingServer[AuditEntry]) error
+	ListAuditEntries(*ListAuditEntriesRequest, grpc.ServerStreamingServer[AuditEntryView]) error
 	// GetAuditEntry returns a single audit entry by sequence number
-	GetAuditEntry(context.Context, *GetAuditEntryRequest) (*AuditEntry, error)
+	GetAuditEntry(context.Context, *GetAuditEntryRequest) (*AuditEntryView, error)
 	// GetEventsSinks returns the current per-sink configurations and statuses
 	GetEventsSinks(context.Context, *GetEventsSinksRequest) (*GetEventsSinksResponse, error)
 	// ListLogs streams system logs; when ledger is set, streams only logs for that ledger
@@ -738,10 +738,10 @@ func (UnimplementedBucketServiceServer) GetSecondaryMetrics(context.Context, *Ge
 func (UnimplementedBucketServiceServer) CheckStore(*CheckStoreRequest, grpc.ServerStreamingServer[CheckStoreEvent]) error {
 	return status.Error(codes.Unimplemented, "method CheckStore not implemented")
 }
-func (UnimplementedBucketServiceServer) ListAuditEntries(*ListAuditEntriesRequest, grpc.ServerStreamingServer[AuditEntry]) error {
+func (UnimplementedBucketServiceServer) ListAuditEntries(*ListAuditEntriesRequest, grpc.ServerStreamingServer[AuditEntryView]) error {
 	return status.Error(codes.Unimplemented, "method ListAuditEntries not implemented")
 }
-func (UnimplementedBucketServiceServer) GetAuditEntry(context.Context, *GetAuditEntryRequest) (*AuditEntry, error) {
+func (UnimplementedBucketServiceServer) GetAuditEntry(context.Context, *GetAuditEntryRequest) (*AuditEntryView, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetAuditEntry not implemented")
 }
 func (UnimplementedBucketServiceServer) GetEventsSinks(context.Context, *GetEventsSinksRequest) (*GetEventsSinksResponse, error) {
@@ -994,11 +994,11 @@ func _BucketService_ListAuditEntries_Handler(srv interface{}, stream grpc.Server
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(BucketServiceServer).ListAuditEntries(m, &grpc.GenericServerStream[ListAuditEntriesRequest, AuditEntry]{ServerStream: stream})
+	return srv.(BucketServiceServer).ListAuditEntries(m, &grpc.GenericServerStream[ListAuditEntriesRequest, AuditEntryView]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type BucketService_ListAuditEntriesServer = grpc.ServerStreamingServer[AuditEntry]
+type BucketService_ListAuditEntriesServer = grpc.ServerStreamingServer[AuditEntryView]
 
 func _BucketService_GetAuditEntry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetAuditEntryRequest)
