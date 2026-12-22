@@ -118,10 +118,10 @@ the etcd storage model.
 
 A Raft Ready may carry a snapshot and subsequent entries together. The node
 does not append the Ready entries or HardState to the old WAL. When Raft
-accepts the received snapshot, `ApplySnapshot` writes its full snapshot
-file, then prepares a new WAL containing a snapshot record, the Ready
-HardState (term, vote and commit), and only the same Ready entries after the
-snapshot index. The incoming snapshot supplies configuration at that index.
+accepts the received snapshot, `ApplySnapshot` prepares a replacement WAL
+containing the complete snapshot record, the Ready HardState (term, vote and
+commit), and the Ready's entries after the snapshot index. The snapshot
+supplies the configuration and routes at that index.
 The candidate WAL is synced before retiring the old directory. The in-memory
 log is replaced after the new WAL is active and `ReadAll` confirms it is
 readable. This read does not compare the recovered HardState or entry suffix

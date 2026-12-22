@@ -1289,8 +1289,8 @@ func (w *WAL) SaveSnapshot(e *walpb.Snapshot) error {
 	})
 }
 
-// SaveSnapshotRecord persists the snapshot metadata and its typed routes
-// together so recovery can recreate a missing snapshot file.
+// SaveSnapshotRecord persists the metadata and typed routes needed to
+// reconstruct the Raft snapshot from the WAL.
 func (w *WAL) SaveSnapshotRecord(record *walmembershippb.SnapshotRecord) error {
 	if record == nil {
 		return errors.New("snapshot is missing metadata")

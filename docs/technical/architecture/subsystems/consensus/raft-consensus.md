@@ -771,14 +771,15 @@ entries identically.
 
 A ConfChange left in the leader's log can commit after a force removal.
 This includes an ordinary operation with a live or cancelled caller, a learner
-auto-promotion, and an entry inherited from a previous term. When that entry adds or promotes the
-force-removed node, applying it puts the node back into the Raft configuration
-and recreates its peer row while the removal tombstone remains. A promotion of
-a dead learner would then cost the quorum the removal just restored.
+auto-promotion, and an entry inherited from a previous term. Applying a late
+addition or promotion puts the node back into the Raft configuration and
+restores its route while the tombstone remains. Promoting a dead learner can
+cost the quorum the removal just restored.
 
-Apply cannot skip such an entry: the force-removal tombstone stays local to the
-leader until a snapshot carries it, so followers would apply the same entry
-differently. `ForceRemoveNode` therefore checks before it applies and persists the removal.
+The force-removal tombstone starts as local state. Using it to skip a
+committed entry would let followers apply that entry differently. Therefore,
+`ForceRemoveNode` checks for pending additions or promotions before applying
+and persisting the removal.
 On the orchestrate goroutine, while holding the membership lock, it scans:
 
 1. the WAL from the Raft applied index, which follows FSM application, to its
