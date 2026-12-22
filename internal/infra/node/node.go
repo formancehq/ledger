@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -32,6 +33,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
@@ -527,10 +529,7 @@ func NewNode(
 
 	cfg.SetDefaults()
 
-	snapshot, err := wal.Snapshot()
-	if err != nil {
-		return nil, fmt.Errorf("reading snapshot: %w", err)
-	}
+	snapshot := &raftpb.Snapshot{Metadata: wal.SnapshotMetadata()}
 
 	marker, err := ReadRestoredMarker(cfg.DataDir)
 	if err != nil {
@@ -576,7 +575,7 @@ func NewNode(
 				return nil, err
 			}
 
-			if err := wal.CreateSnapshot(marker.LastAppliedIndex, initialConfState, nil); err != nil {
+			if err := createInitialMembershipSnapshot(wal, membership, marker.LastAppliedIndex, initialConfState); err != nil {
 				return nil, fmt.Errorf("creating restore snapshot: %w", err)
 			}
 
@@ -628,7 +627,7 @@ func NewNode(
 				return nil, err
 			}
 
-			if err := wal.CreateSnapshot(0, initialConfState, nil); err != nil {
+			if err := createInitialMembershipSnapshot(wal, membership, 0, initialConfState); err != nil {
 				return nil, fmt.Errorf("creating initial snapshot: %w", err)
 			}
 
@@ -922,48 +921,28 @@ func NewNode(
 				"duration": time.Since(compactStart).String(),
 			}).Infof("Early compaction complete")
 		}
-	} else if err := node.restoreCoveredPeerRoutes(); err != nil {
+	} else if err := node.installWALPeerRoutes(initialConfState); err != nil {
 		return nil, fmt.Errorf("restoring committed routes before checkpoint catch-up: %w", err)
 	}
 
 	return node, nil
 }
 
-// restoreCoveredPeerRoutes makes donors reachable even when Pebble cannot
-// replay its retained entries until it has downloaded a checkpoint.
-func (node *Node) restoreCoveredPeerRoutes() error {
-	first, err := node.wal.FirstIndex()
-	if err != nil {
-		return err
+// installWALPeerRoutes makes donors reachable before Pebble is restored.
+func (node *Node) installWALPeerRoutes(cs *raftpb.ConfState) error {
+	for _, peer := range node.wal.PeerRoutes() {
+		if peer.GetNodeId() == node.config.NodeID || !confStateHasMember(cs, peer.GetNodeId()) {
+			continue
+		}
+		if err := node.membership.Set(peer.GetNodeId(), peer.GetRaftAddress(), peer.GetServiceAddress(),
+			peer.GetInstanceId(), peer.GetCapabilities()); err != nil {
+			return err
+		}
 	}
-	end := node.membershipApplied + 1
-	for next := max(first, node.fsm.LastAppliedIndex()+1); next < end; {
-		entries, err := node.wal.Entries(next, end, node.config.MaxSizePerMsg)
-		if err != nil {
-			return err
+	for id := range node.membership.PeerAddresses() {
+		if id != node.config.NodeID && !confStateHasMember(cs, id) {
+			node.membership.Remove(id)
 		}
-		if len(entries) == 0 {
-			return fmt.Errorf("invariant: no retained entries at %d through %d", next, end-1)
-		}
-		changes, err := collectCommittedConfChanges(entries)
-		if err != nil {
-			return err
-		}
-		for _, change := range changes {
-			if err := membership.WalkConfChangeContexts(change.change, func(kind raftpb.ConfChangeType, id uint64, ctx *membership.ConfChangeContext) error {
-				switch kind {
-				case raftpb.ConfChangeAddNode, raftpb.ConfChangeAddLearnerNode, raftpb.ConfChangeUpdateNode:
-					if id != node.config.NodeID && confStateHasMember(node.confState.Load(), id) {
-						return node.setCommittedPeerRoute(id, ctx)
-					}
-				}
-
-				return nil
-			}); err != nil {
-				return err
-			}
-		}
-		next = entries[len(entries)-1].GetIndex() + 1
 	}
 
 	return nil
@@ -985,17 +964,14 @@ func (node *Node) setCommittedPeerRoute(id uint64, ctx *membership.ConfChangeCon
 // replication: without compaction a leader with 50K+ WAL entries would try to
 // send them all to lagging followers, exhausting memory.
 func (node *Node) maybeCompactAtStartup(ctx context.Context) error {
-	lastSnap, err := node.wal.Snapshot()
-	if err != nil {
-		return fmt.Errorf("reading snapshot: %w", err)
-	}
+	lastSnap := node.wal.SnapshotMetadata()
 
 	walLastIdx, err := node.wal.LastIndex()
 	if err != nil {
 		return fmt.Errorf("reading WAL last index: %w", err)
 	}
 
-	if walLastIdx <= lastSnap.GetMetadata().GetIndex()+node.applier.CompactionMargin() {
+	if walLastIdx <= lastSnap.GetIndex()+node.applier.CompactionMargin() {
 		return nil
 	}
 
@@ -1006,15 +982,15 @@ func (node *Node) maybeCompactAtStartup(ctx context.Context) error {
 
 	// Only snapshot at the applied index (not walLastIdx) — the FSM may not
 	// have processed every WAL entry yet.
-	if appliedIndex <= lastSnap.GetMetadata().GetIndex() {
+	if appliedIndex <= lastSnap.GetIndex() {
 		return nil
 	}
 
 	node.logger.WithFields(map[string]any{
-		"lastSnapshotIndex":  lastSnap.GetMetadata().GetIndex(),
+		"lastSnapshotIndex":  lastSnap.GetIndex(),
 		"walLastIndex":       walLastIdx,
 		"appliedIndex":       appliedIndex,
-		"entriesAccumulated": walLastIdx - lastSnap.GetMetadata().GetIndex(),
+		"entriesAccumulated": walLastIdx - lastSnap.GetIndex(),
 	}).Infof("WAL has excess entries, compacting before Raft start")
 
 	compactionStart := time.Now()
@@ -1077,19 +1053,14 @@ func (node *Node) runBackgroundMaintenance(ctx context.Context, stop chan struct
 func (node *Node) doMaintenance() error {
 	store := node.applier.Store()
 
-	lastSnap, err := node.wal.Snapshot()
-	if err != nil {
-		node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to read WAL snapshot")
-
-		return nil
-	}
+	lastSnap := node.wal.SnapshotMetadata()
 
 	capturedIndex := node.fsm.LastPersistedIndex()
 	acknowledgedApplied := node.lastRaftApplied.Load()
 	// A previous tick may have published a WAL snapshot while RawNode was
 	// still waiting for its apply response. Keep ticking so compaction can
 	// advance once that response is stepped by the orchestrator.
-	if capturedIndex <= lastSnap.GetMetadata().GetIndex() && acknowledgedApplied <= lastSnap.GetMetadata().GetIndex() {
+	if capturedIndex <= lastSnap.GetIndex() && acknowledgedApplied <= lastSnap.GetIndex() {
 		compactTarget := min(capturedIndex, acknowledgedApplied)
 		if compactTarget <= node.applier.CompactionMargin() {
 			return nil
@@ -1107,7 +1078,7 @@ func (node *Node) doMaintenance() error {
 	// batch.Commit returns, see machine.go), so the subsequent SyncWAL makes
 	// it durable. The reverse order (sync, then read) could capture an index
 	// from a concurrent apply whose WAL record was written after our fsync.
-	if capturedIndex > lastSnap.GetMetadata().GetIndex() {
+	if capturedIndex > lastSnap.GetIndex() {
 		if err := store.SyncWAL(); err != nil {
 			node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to sync Pebble WAL, skipping Raft snapshot")
 
@@ -1119,7 +1090,7 @@ func (node *Node) doMaintenance() error {
 	// Compaction below additionally waits for
 	// the Raft-layer acknowledgement of the same entries.
 
-	snapshotUsable := capturedIndex <= lastSnap.GetMetadata().GetIndex()
+	snapshotUsable := capturedIndex <= lastSnap.GetIndex()
 	// Force removal publishes ConfState outside the Raft log. Keep its
 	// ConfState update and this snapshot publication in the same critical
 	// section so an older value cannot overwrite the removed membership.
@@ -1129,7 +1100,7 @@ func (node *Node) doMaintenance() error {
 	if !node.confChangeMu.TryLockOrdinary() {
 		return nil
 	}
-	err = node.wal.CreateSnapshot(capturedIndex, nil, nil)
+	err := node.wal.CreateSnapshot(capturedIndex, nil, nil)
 	node.confChangeMu.UnlockOrdinary()
 	switch {
 	case err == nil, errors.Is(err, raft.ErrSnapOutOfDate):
@@ -1159,20 +1130,12 @@ func (node *Node) doMaintenance() error {
 	return nil
 }
 
-type snapshotSendingStorage struct {
-	wal.WAL
-}
-
-func (s snapshotSendingStorage) Snapshot() (*raftpb.Snapshot, error) {
-	return s.SnapshotForRaft()
-}
-
 func (node *Node) newRawNode(applied uint64) (*raft.RawNode, error) {
 	raftConfig := &raft.Config{
 		ID:                        node.config.NodeID,
 		ElectionTick:              node.config.ElectionTick,
 		HeartbeatTick:             node.config.HeartbeatTick,
-		Storage:                   snapshotSendingStorage{node.wal},
+		Storage:                   node.wal,
 		MaxSizePerMsg:             node.config.MaxSizePerMsg,
 		MaxInflightMsgs:           node.config.MaxInflightMsgs,
 		Logger:                    NewLoggerAdapter(node.logger),
@@ -1223,10 +1186,7 @@ func (node *Node) run(ctx context.Context, ready func()) error {
 	// than letting it manifest as silent data loss.
 	applied := node.fsm.LastAppliedIndex()
 
-	walSnap, err := node.wal.Snapshot()
-	if err != nil {
-		return fmt.Errorf("reading WAL snapshot for Applied: %w", err)
-	}
+	walSnap := node.wal.SnapshotMetadata()
 
 	walFirstIdx, err := node.wal.FirstIndex()
 	if err != nil {
@@ -1261,30 +1221,30 @@ func (node *Node) run(ctx context.Context, ready func()) error {
 				"durability gap exceeds WAL retention: Pebble applied=%d, WAL firstIndex=%d, "+
 					"WAL snapshot=%d. The compaction margin was overrun before Pebble fsync'd. "+
 					"Restore from a Pebble checkpoint or contact ops",
-				applied, walFirstIdx, walSnap.GetMetadata().GetIndex(),
+				applied, walFirstIdx, walSnap.GetIndex(),
 			)
 		}
 
 		node.logger.WithFields(map[string]any{
 			"applied":          applied,
 			"walFirstIndex":    walFirstIdx,
-			"walSnapshotIndex": walSnap.GetMetadata().GetIndex(),
+			"walSnapshotIndex": walSnap.GetIndex(),
 		}).Errorf(
 			"Pebble applied lags WAL snapshot — previous process crashed between " +
 				"InstallSnapshot and SynchronizeWithLeader completion; applier is " +
 				"out-of-sync, will re-sync from leader",
 		)
 
-		applied = walSnap.GetMetadata().GetIndex()
+		applied = walSnap.GetIndex()
 	}
 
-	if walSnap.GetMetadata().GetIndex() > applied {
+	if walSnap.GetIndex() > applied {
 		// Should not happen with SyncWAL in doMaintenance; log loudly so the
 		// regression is visible. Raft can still recover via redelivery of
 		// [Applied+1, Commit] in CommittedEntries.
 		node.logger.WithFields(map[string]any{
 			"storeApplied":   applied,
-			"walSnapshotIdx": walSnap.GetMetadata().GetIndex(),
+			"walSnapshotIdx": walSnap.GetIndex(),
 		}).Errorf("Pebble lags WAL snapshot — SyncWAL durability invariant violated, relying on Raft replay")
 	}
 
@@ -1581,6 +1541,10 @@ const syncRetryInterval = time.Second
 // sync has no leader other than itself. The node is never its own donor.
 // Returns 0 when no peer can serve.
 func (node *Node) syncDonor(attempt uint64) uint64 {
+	return node.syncDonorFrom(node.confState.Load(), attempt)
+}
+
+func (node *Node) syncDonorFrom(cs *raftpb.ConfState, attempt uint64) uint64 {
 	self := node.config.NodeID
 
 	var lead uint64
@@ -1588,7 +1552,7 @@ func (node *Node) syncDonor(attempt uint64) uint64 {
 		lead = ss.Lead
 	}
 
-	peers := slices.Sorted(slices.Values(node.confState.Load().GetVoters()))
+	peers := slices.Sorted(slices.Values(cs.GetVoters()))
 	peers = slices.DeleteFunc(peers, func(id uint64) bool { return id == self || id == lead })
 	if lead != 0 {
 		peers = slices.Insert(peers, 0, lead)
@@ -1721,6 +1685,13 @@ func (node *Node) installReadySnapshot(ctx context.Context, stop chan struct{}, 
 			return fmt.Errorf("applying snapshot to storage: %w", err)
 		}
 
+		_, cs, err := node.wal.InitialState()
+		if err != nil {
+			return fmt.Errorf("reading durable membership for snapshot donor: %w", err)
+		}
+		if err := node.installWALPeerRoutes(cs); err != nil {
+			return fmt.Errorf("installing snapshot peer routes: %w", err)
+		}
 		if err := node.synchronizer.InstallSnapshot(ctx, rd.Snapshot); err != nil {
 			return fmt.Errorf("installing snapshot: %w", err)
 		}
@@ -1749,7 +1720,8 @@ func (node *Node) installReadySnapshot(ctx context.Context, stop chan struct{}, 
 		// peerStore.LoadAll here, it would read the pre-restore DB.
 		if !isStopping(stop) {
 			node.syncDonorAttempts = 0
-			if donor := node.syncDonor(node.syncDonorAttempts); donor != 0 {
+			if donor := node.syncDonorFrom(cs, node.syncDonorAttempts); donor != 0 &&
+				len(node.membership.SnapshotDonorCandidates()) != 0 {
 				node.syncDonorAttempts++
 				node.lastSyncAttempt = time.Now()
 				node.applier.SyncSnapshot(donor, stop)
@@ -1816,8 +1788,8 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 	// neither happens and the peer never receives another entry while this
 	// leader lasts. Report every sent snapshot as finished: the peer moves to
 	// StateProbe, and ordinary probing either resumes appends or sends a
-	// fresh snapshot. The MsgSnap carries no payload here (the checkpoint is
-	// fetched out-of-band), so handing it to the transport is the send.
+	// fresh snapshot. MsgSnap carries routing metadata. The receiver fetches
+	// the Pebble checkpoint separately.
 	// Non-leaders and peers no longer in StateSnapshot ignore the report.
 	for _, peerID := range result.snapshotRecipients {
 		node.rawNode.ReportSnapshot(peerID, raft.SnapshotFinish)
@@ -3132,22 +3104,46 @@ func (node *Node) SetObserver(obs *Observer) {
 	node.observer = obs
 }
 
-// completeCommittedConfChange establishes the common success boundary for
-// normal membership changes. A nil operation-specific hook waits for the
-// correlated Raft index to be durable in the local FSM. A hook replaces that
-// default because removal needs to wrap post-commit wait failures and verify its
-// tombstone. A cancelled wait returns an error even though the ConfChange is
-// already committed and may apply later.
+// completeCommittedConfChange waits for durable FSM application and publishes
+// a routing snapshot before the ordinary membership reservation is released.
 func (node *Node) completeCommittedConfChange(
 	ctx context.Context,
 	committedIndex uint64,
 	postApplyFn func(ctx context.Context, committedIndex uint64) error,
 ) error {
 	if postApplyFn != nil {
-		return postApplyFn(ctx, committedIndex)
+		if err := postApplyFn(ctx, committedIndex); err != nil {
+			return err
+		}
+	} else if err := node.fsm.WaitForApplied(ctx, committedIndex); err != nil {
+		return err
 	}
 
-	return node.fsm.WaitForApplied(ctx, committedIndex)
+	for {
+		index := max(committedIndex, node.wal.MembershipIndex())
+		if node.wal.SnapshotMetadata().GetIndex() >= index {
+			return nil
+		}
+		if err := node.fsm.WaitForApplied(ctx, index); err != nil {
+			return fmt.Errorf("membership committed at %d, waiting to publish snapshot: %w", committedIndex, err)
+		}
+		if err := node.applier.Store().SyncWAL(); err != nil {
+			return fmt.Errorf("membership committed at %d, syncing Pebble for snapshot: %w", committedIndex, err)
+		}
+		err := node.wal.CreateSnapshot(index, nil, nil)
+		switch {
+		case err == nil, errors.Is(err, raft.ErrSnapOutOfDate):
+			return nil
+		case errors.Is(err, wal.ErrWALDirectoryMissing):
+			return node.execClusterCommand(ctx, true, func() error {
+				return &terminalNodeError{cause: fmt.Errorf("membership committed at %d, publishing snapshot: %w", committedIndex, err)}
+			})
+		case errors.Is(err, raft.ErrSnapshotTemporarilyUnavailable) && node.wal.MembershipIndex() > index:
+			continue
+		default:
+			return fmt.Errorf("membership committed at %d, publishing snapshot: %w", committedIndex, err)
+		}
+	}
 }
 
 // existingLearnerAction is the decision AddLearner takes when the leader
@@ -4393,6 +4389,26 @@ func initialJoinVoters(peers []Peer, selfID uint64) []uint64 {
 	}
 
 	return voters
+}
+
+func createInitialMembershipSnapshot(storage wal.WAL, m *membership.Membership, index uint64, cs *raftpb.ConfState) error {
+	addresses := m.PeerAddresses()
+	routes := make([]*raftcmdpb.PeerAddress, 0, len(addresses))
+	for _, id := range slices.Sorted(maps.Keys(addresses)) {
+		if confStateHasMember(cs, id) {
+			route := addresses[id]
+			routes = append(routes, &raftcmdpb.PeerAddress{
+				NodeId: id, RaftAddress: route.RaftAddress, ServiceAddress: route.ServiceAddress,
+				InstanceId: route.InstanceID, Capabilities: route.Capabilities,
+			})
+		}
+	}
+	data, err := wal.EncodeSnapshotRoutes(routes)
+	if err != nil {
+		return err
+	}
+
+	return storage.CreateSnapshot(index, cs, data)
 }
 
 // registerInitialPeers writes cfg.Peers (and self when includeSelf is

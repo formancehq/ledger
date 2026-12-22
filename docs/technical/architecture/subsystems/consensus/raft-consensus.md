@@ -641,16 +641,14 @@ or turn an otherwise admissible request into a local deadline error.
 
 Normal membership changes have a stricter local completion boundary. Learner
 addition (including identity/address refresh), learner promotion, and removal
-first wait for the correlated `ConfChangeV2` to commit and for its `ConfState`
-to be persisted in the WAL, then wait until that exact Raft index is durably
-applied by the local FSM before returning success. This guarantees that a
-successful response can immediately observe the corresponding local membership
-row update or deletion in Pebble. The wait uses the FSM's applied-index
-notification and the request context rather than a wall-clock polling timeout,
-so it neither blocks the Raft orchestrator nor changes deterministic apply. If
-the request context is cancelled after commit but before local durable apply,
-the call returns an error even though the committed change may still apply;
-only a nil response establishes the full local durability postcondition.
+wait for the correlated `ConfChangeV2` to commit and for its `ConfState`
+and routes to be persisted in the WAL. They then wait for the FSM to apply that
+Raft index, synchronize Pebble, and publish a Raft snapshot covering the
+change. A successful response can immediately observe the local membership row
+or removal tombstone and the covering Raft snapshot. Waiting takes place
+outside the Raft orchestrator. Cancellation or snapshot publication failure can
+return an error after the change committed. Automatic promotion has no caller
+waiting for a snapshot and uses periodic snapshot publication.
 
 An ordinary membership operation reserves admission until its outcome is
 known. The Raft loop holds the admission lock while it validates and submits an
@@ -663,50 +661,56 @@ entry without retrying.
 Cancellation before the admission decision prevents submission. After
 submission, the server follows the result independently of the caller. It
 keeps ordinary membership, policy, drain preflight, and maintenance snapshot
-publication fenced through local application. A leader that steps down before
-observing commit releases its local reservation. The entry may survive in the
+publication fenced until the operation applies locally and its snapshot is
+published. A leader that steps down before observing commit releases its
+local reservation. The entry may survive in the
 journal and apply under a new leader. The new leader waits for its term's
 no-op to apply before admitting membership changes.
 
 #### Recovering committed membership after restart
 
-The physical Raft snapshot records the configuration at its own index. When the
-commit advances across a membership change, Ledger derives the resulting
-configuration with etcd/raft's configuration transitions. It writes any new
-entries, then publishes the HardState, ConfState, and membership coverage index
+A Raft snapshot records the configuration and peer routes at its own index.
+Ledger encodes the routes in the snapshot payload and persists the payload
+with its metadata in the WAL, so recovery can recreate a missing snapshot
+file. Ordinary snapshots remain usable after later consensus membership
+changes. A recipient can apply the later changes through the retained Raft
+log. The storage's `Snapshot` method returns the published snapshot directly.
+
+When a commit advances across a membership change, Ledger derives the
+resulting configuration with etcd/raft's configuration transitions and updates
+the routes from the committed entry contexts. It writes any new entries, then
+publishes the HardState, ConfState, peer routes, and membership coverage index
 in a single checksummed WAL record. Ledger synchronizes the WAL before
 publishing the new in-memory configuration. The live tracker still applies
 each committed change through `ApplyConfChange` and must agree when it reaches
-that coverage index. Snapshot creation and sending wait for an index that
-covers the configuration. Creation also requires a durable commit at that index,
-except on initial restore into empty storage.
+that coverage index. Snapshot creation requires a durable commit covering its
+index, except on initial restore into empty storage.
 
 A force removal applies the local transition in memory, then synchronizes the
-reduced configuration and its existing coverage in a WAL membership record
-before the node resumes processing. This record carries no HardState and
-does not create a Raft log entry. WAL rotation copies the current membership
-record into the new segment header before publication. A durable local snapshot
-that covers the configuration supersedes the earlier record. A received
-snapshot opens a replacement WAL generation and drops the old local record.
-The replacement publishes a combined membership record if its Ready suffix
-commits membership changes.
+reduced configuration and routes in a WAL membership record. The record
+carries no HardState and does not create a Raft log entry. It records the
+index of the pre-removal snapshot as a send fence. Later membership records
+and segment headers carry that fence forward until a covering snapshot at a
+greater index is durable. While the fence is active, Raft cannot obtain the
+old snapshot from storage. Creating a replacement requires an actual later
+entry to commit and apply under the reduced quorum.
 
-Startup loads the selected snapshot and the latest WAL membership record
-that it does not cover. A local removal after the snapshot can supersede its
-configuration at the same index. An incomplete combined record leaves both
-the previous durable commit and its configuration in effect. Startup fails
-if the retained WAL does not reach that commit. Ledger initializes the serving
-RawNode with the recovered configuration and uses the independent FSM cursor
-for its applied position. The local WAL record format changes for RC.7's
-fresh-volume cutover. The Raft wire protocol is unchanged.
+A received snapshot seeds the configuration and routes of a replacement WAL.
+Any committed membership changes in the same Ready extend that configuration
+and those routes before the replacement is published. Installing the old
+snapshot together with uncommitted suffix entries leaves their routes
+unpublished. The recipient uses WAL routes before downloading a Pebble
+checkpoint, including on restart when Pebble cannot apply its WAL suffix yet.
+A replacement generation discards membership local to the retired WAL.
 
-Peer reconciliation and FSM replay run with the recovered configuration.
-Entries already covered by Pebble need no FSM work. A node that needs a donor
-checkpoint still receives outstanding entries for spooling. Its tracker skips
-configuration entries already covered by the WAL. Before starting Raft, the
-node restores retained committed routes for members in the recovered
-configuration so it can reach a donor even when Pebble contains an older peer
-address.
+Startup loads the selected snapshot and the latest WAL membership record that
+it does not cover. An incomplete combined record leaves both the previous
+durable commit and its configuration in effect. Startup fails if the retained
+WAL does not reach that commit. Ledger initializes the serving RawNode with
+the recovered configuration and uses the independent FSM cursor for its
+applied position. The local WAL record format changes for RC.7's fresh-volume
+cutover. The Raft message schema is unchanged, and the snapshot now carries
+Ledger routing metadata.
 
 #### Force removal during consensus-based membership changes
 

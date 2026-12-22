@@ -3,6 +3,7 @@ syntax = "proto3";
 package wal_membership;
 
 import "raftpb/raft.proto";
+import "raft_cmd.proto";
 
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/walmembershippb";
 
@@ -12,4 +13,11 @@ message MembershipState {
   raftpb.HardState hard_state = 1;
   uint64 membership_index = 2;
   raftpb.ConfState conf_state = 3;
+  repeated raft.PeerAddress peers = 4;
+  optional uint64 forced_snapshot_index = 5;
+}
+
+// Payload carried in the opaque data of a Ledger Raft snapshot.
+message SnapshotRoutes {
+  repeated raft.PeerAddress peers = 1;
 }

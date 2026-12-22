@@ -1,0 +1,94 @@
+package wal
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3"
+	"go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+)
+
+func TestReceivedSnapshotRestoresRoutesAndAppliesCommittedSuffix(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		commit uint64
+		want   string
+	}{
+		{name: "snapshot routes only", commit: 5, want: "old:7000"},
+		{name: "committed route refresh", commit: 6, want: "new:7000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			w := newTestWALAt(t, dir)
+			require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1}}, nil))
+			original := &raftcmdpb.PeerAddress{NodeId: 2, RaftAddress: "old:7000", ServiceAddress: "old:8000", InstanceId: []byte("0000000000000002")}
+			data, err := EncodeSnapshotRoutes([]*raftcmdpb.PeerAddress{original})
+			require.NoError(t, err)
+			snapshot := &raftpb.Snapshot{
+				Metadata: snapshotMeta(5, 1, &raftpb.ConfState{Voters: []uint64{1, 2}}),
+				Data:     data,
+			}
+			refresh := membershipLogEntry(t, 6, raftpb.ConfChangeUpdateNode, 2)
+			change := &raftpb.ConfChangeV2{}
+			require.NoError(t, proto.Unmarshal(refresh.GetData(), change))
+			change.Context, err = membership.MarshalConfChangeContext(membership.ConfChangeContext{
+				RaftAddress: "new:7000", ServiceAddress: "new:8000", InstanceID: original.GetInstanceId(),
+			})
+			require.NoError(t, err)
+			refresh.Data, err = proto.Marshal(change)
+			require.NoError(t, err)
+
+			require.NoError(t, w.ApplySnapshot(snapshot, hs(1, 1, tc.commit), []*raftpb.Entry{refresh}))
+			require.Len(t, w.PeerRoutes(), 1)
+			require.Equal(t, tc.want, w.PeerRoutes()[0].GetRaftAddress())
+			require.NoError(t, w.Close())
+			require.NoError(t, os.Remove(filepath.Join(dir, snapDir, snapFileName(1, 5))))
+
+			reopened := newTestWALAt(t, dir)
+			stored, err := reopened.Snapshot()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(snapshot, stored), "the WAL recreates the exact snapshot and its routes")
+			require.Len(t, reopened.PeerRoutes(), 1)
+			require.Equal(t, tc.want, reopened.PeerRoutes()[0].GetRaftAddress())
+			require.Equal(t, tc.commit, reopened.MembershipIndex())
+		})
+	}
+}
+
+func TestForcedSnapshotBarrierSurvivesOrdinaryMembershipCommit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	w := newTestWALAt(t, dir)
+	seed := []*raftcmdpb.PeerAddress{
+		{NodeId: 1, RaftAddress: "one:7000", InstanceId: []byte("0000000000000001")},
+		{NodeId: 2, RaftAddress: "two:7000", InstanceId: []byte("0000000000000002")},
+	}
+	data, err := EncodeSnapshotRoutes(seed)
+	require.NoError(t, err)
+	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, data))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{membershipLogEntry(t, 1, raftpb.ConfChangeAddLearnerNode, 3)}))
+	require.NoError(t, w.Close())
+
+	reopened := newTestWALAt(t, dir)
+	_, err = reopened.Snapshot()
+	require.ErrorIs(t, err, raft.ErrSnapshotTemporarilyUnavailable)
+	require.Len(t, reopened.PeerRoutes(), 1)
+	require.EqualValues(t, 1, reopened.PeerRoutes()[0].GetNodeId())
+	require.NoError(t, reopened.CreateSnapshot(1, nil, nil))
+	snapshot, err := reopened.Snapshot()
+	require.NoError(t, err)
+	routes, err := decodeSnapshotRoutes(snapshot)
+	require.NoError(t, err)
+	require.Len(t, routes, 1)
+	require.EqualValues(t, 1, routes[0].GetNodeId())
+	require.Equal(t, []uint64{1}, snapshot.GetMetadata().GetConfState().GetVoters())
+}

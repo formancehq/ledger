@@ -251,7 +251,14 @@ func (node *Node) runOrdinaryConfChange(
 				return confChangeWaitError(ctx, err)
 			}
 
-			return confChangeWaitError(ctx, node.completeCommittedConfChange(ctx, index, postApplyFn))
+			err = confChangeWaitError(ctx, node.completeCommittedConfChange(ctx, index, postApplyFn))
+			if err != nil && slices.Contains(pending.expectedTypes, raftpb.ConfChangeRemoveNode) {
+				if _, alreadyWrapped := errors.AsType[*RemoveNodeCommittedError](err); !alreadyWrapped {
+					return &RemoveNodeCommittedError{NodeID: pending.nodeID, CommittedIndex: index, Cause: err}
+				}
+			}
+
+			return err
 		}
 
 		node.logger.WithFields(map[string]any{"nodeID": pending.nodeID}).Infof("%s: retrying after Raft rejected the configuration change", name)

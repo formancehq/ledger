@@ -222,6 +222,7 @@ func TestRemoveNodeKeepsCommitDetailWhenCallerCancelsBeforeApply(t *testing.T) {
 		return n.membership.WriteConfChange(entry, session)
 	})
 	n.fsm = setup.fsm
+	n.applier = setup.applier
 	addresses := n.membership.PeerAddresses()
 	var err error
 	n.membership, err = membership.NewMembership(membership.NewPeerStore(setup.store), noopMemTransport{}, noopMemPool{}, 1,

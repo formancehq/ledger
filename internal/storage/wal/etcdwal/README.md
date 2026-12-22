@@ -11,7 +11,9 @@ preserves parent-directory `fsync` errors during WAL creation. Ledger also
 uses a local record type to publish and sync the HardState and committed
 membership together, using the upstream WAL framing and checksum. A forced
 removal writes the membership record without HardState. New segment headers
-carry forward the record until a snapshot covers it.
+carry forward the record until a snapshot covers it. The Ledger snapshot
+record includes the opaque routing payload so a missing snapshot file can
+be rebuilt from the WAL.
 
 After updating the upstream base, compare the WAL package changes and run both
 this package's tests and Ledger's WAL tests. The changes to individual files

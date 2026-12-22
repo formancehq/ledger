@@ -22,6 +22,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
@@ -30,7 +31,7 @@ const (
 	walCreationCompletedFile = "WAL_CREATION_COMPLETED"
 	etcdWalDir               = "etcd"
 	snapDir                  = "snap"
-	walFormat                = "ledger-wal-v3"
+	walFormat                = "ledger-wal-v4"
 
 	defaultPurgeInterval = 30 * time.Second
 )
@@ -54,8 +55,10 @@ type DefaultWAL struct {
 	// The snapshot is immutable and records the configuration at its index.
 	snapshot *raftpb.Snapshot
 	// The tracker may cover newer entries or a local force removal.
-	confState      *raftpb.ConfState
-	confStateIndex uint64
+	confState           *raftpb.ConfState
+	confStateIndex      uint64
+	peerRoutes          []*raftcmdpb.PeerAddress
+	forcedSnapshotIndex *uint64
 
 	// compactedIndex is the last entry incorporated into the compacted log
 	// prefix. Its term remains available through compactedTerm so raft can
@@ -166,6 +169,12 @@ func walDirPopulated(walDir string) (bool, error) {
 		case wal.EntryType, wal.MembershipType:
 			// Any log entry or committed membership means real consensus activity.
 			populated = true
+		case wal.SnapshotWithDataType:
+			var snap raftpb.Snapshot
+			if uErr := proto.Unmarshal(rec.GetData(), &snap); uErr != nil {
+				return false, fmt.Errorf("decoding WAL snapshot record for verification: %w", uErr)
+			}
+			populated = populated || len(snap.GetMetadata().GetConfState().GetVoters()) > 0
 		case wal.SnapshotType:
 			var snap walpb.Snapshot
 			if uErr := proto.Unmarshal(rec.GetData(), &snap); uErr != nil {
@@ -290,60 +299,27 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			return nil, fmt.Errorf("loading snapshot matching WAL: %w", err)
 		}
 
-		recovered := recoverConfStateFromWALRecords(walSnaps)
-		if recovered.GetIndex() > loadedSnap.GetMetadata().GetIndex() {
-			// A surviving older file does not supersede the latest WAL
-			// checkpoint after loss of the latest file.
+		recovered := recoverSnapshotFromWAL(walSnaps)
+		if recovered.GetMetadata().GetIndex() > loadedSnap.GetMetadata().GetIndex() {
 			loadedSnap = nil
 		}
 
 		if loadedSnap != nil {
 			s.snapshot = loadedSnap
-			s.logger.
-				WithFields(map[string]any{
-					"index":    s.snapshot.GetMetadata().GetIndex(),
-					"term":     s.snapshot.GetMetadata().GetTerm(),
-					"duration": time.Since(loadStart).String(),
-				}).
-				Infof("Loaded snapshot from disk")
-			snap = &walpb.Snapshot{
-				Index: new(s.snapshot.GetMetadata().GetIndex()),
-				Term:  new(s.snapshot.GetMetadata().GetTerm()),
-			}
+			s.logger.WithFields(map[string]any{
+				"index": s.snapshot.GetMetadata().GetIndex(), "term": s.snapshot.GetMetadata().GetTerm(),
+				"duration": time.Since(loadStart).String(),
+			}).Infof("Loaded snapshot from disk")
 		} else if recovered != nil {
-			// Snap file lost (crash during non-atomic write, corrupted, or deleted).
-			// Recover the ConfState from the latest WAL snapshot record so the node
-			// can rejoin the cluster instead of failing with "first start requires
-			// --bootstrap or --join".
-			s.logger.Errorf("========================================")
-			s.logger.Errorf("SNAP FILE RECOVERY: no snap file matches any of %d WAL snapshot records", len(walSnaps))
-			s.logger.Errorf("Recovering ConfState from WAL record (index=%d, term=%d, voters=%v)",
-				recovered.GetIndex(), recovered.GetTerm(), recovered.GetConfState().GetVoters())
-			s.logger.Errorf("========================================")
-
-			// Torn-boot recovery is the correct answer to a lost snap file;
-			// asserting it confirms fault exploration actually reaches this
-			// lifecycle outcome.
 			assert.Reachable("snap file recovered from WAL snapshot records", map[string]any{
-				"index":      recovered.GetIndex(),
-				"term":       recovered.GetTerm(),
-				"walRecords": len(walSnaps),
+				"index": recovered.GetMetadata().GetIndex(), "term": recovered.GetMetadata().GetTerm(), "walRecords": len(walSnaps),
 			})
-
-			s.snapshot = &raftpb.Snapshot{
-				Metadata: &raftpb.SnapshotMetadata{
-					Index:     new(recovered.GetIndex()),
-					Term:      new(recovered.GetTerm()),
-					ConfState: recovered.GetConfState(),
-				},
-				// Data is empty: only peer addresses are lost (they will be
-				// rediscovered via etcd). The FSM state lives in Pebble
-				// (separate volume) and is not affected.
-			}
-			snap = &walpb.Snapshot{
-				Index: new(recovered.GetIndex()),
-				Term:  new(recovered.GetTerm()),
-			}
+			s.snapshot = recovered
+			s.logger.Infof("Recovered missing snapshot file from the WAL")
+		}
+		snap = &walpb.Snapshot{
+			Index: new(s.snapshot.GetMetadata().GetIndex()),
+			Term:  new(s.snapshot.GetMetadata().GetTerm()),
 		}
 
 		if loadedSnap == nil && s.snapshot.GetMetadata() != nil {
@@ -356,6 +332,10 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		meta := s.snapshot.GetMetadata()
 		s.confState = meta.GetConfState()
 		s.confStateIndex = meta.GetIndex()
+		s.peerRoutes, err = decodeSnapshotRoutes(s.snapshot)
+		if err != nil {
+			return nil, err
+		}
 
 		walOpenStart := time.Now()
 		s.wal, err = wal.Open(zapLogger, s.etcdWalDir, snap)
@@ -458,6 +438,11 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 	if membership != nil && membership.GetMembershipIndex() >= snapshotIndex {
 		s.confState = membership.GetConfState()
 		s.confStateIndex = membership.GetMembershipIndex()
+		s.peerRoutes = membership.GetPeers()
+		s.forcedSnapshotIndex = membership.ForcedSnapshotIndex
+		if err := validatePeerRoutes(s.confState, s.peerRoutes); err != nil {
+			return nil, errors.Join(err, s.wal.Close())
+		}
 	}
 	// etcd WAL replay starts immediately after the latest durable full
 	// snapshot. That snapshot is therefore the compacted-prefix boundary after
@@ -562,24 +547,14 @@ func (s *DefaultWAL) replay(zapLogger *zap.Logger, snap *walpb.Snapshot) (repair
 	return repaired, nil
 }
 
-// recoverConfStateFromWALRecords scans WAL snapshot records from newest to
-// oldest and returns the first one that carries a non-empty ConfState.
-// Returns nil if no usable record is found.
-func recoverConfStateFromWALRecords(walSnaps []*walpb.Snapshot) *walpb.Snapshot {
+func recoverSnapshotFromWAL(walSnaps []*raftpb.Snapshot) *raftpb.Snapshot {
 	for i := range slices.Backward(walSnaps) {
-		if walSnaps[i].GetConfState() != nil && len(walSnaps[i].GetConfState().GetVoters()) > 0 {
+		if len(walSnaps[i].GetMetadata().GetConfState().GetVoters()) > 0 {
 			return walSnaps[i]
 		}
 	}
 
 	return nil
-}
-
-func snapshotRecord(snap *raftpb.Snapshot) *walpb.Snapshot {
-	return &walpb.Snapshot{
-		Index: new(snap.GetMetadata().GetIndex()), Term: new(snap.GetMetadata().GetTerm()),
-		ConfState: snap.GetMetadata().GetConfState(),
-	}
 }
 
 // InitialState returns the saved HardState and ConfState information.
@@ -716,39 +691,32 @@ func (s *DefaultWAL) firstIndexLocked() uint64 {
 	return max(s.entries[0].GetIndex(), s.compactedIndex+1)
 }
 
-// Snapshot returns the most recent snapshot.
+// Snapshot returns the immutable snapshot suitable for Raft to send.
 func (s *DefaultWAL) Snapshot() (*raftpb.Snapshot, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-
-	return s.snapshot, nil
-}
-
-// SnapshotForRaft waits for a coherent snapshot before sending it to a peer.
-// The in-memory configuration may cover entries beyond the snapshot index.
-func (s *DefaultWAL) SnapshotForRaft() (*raftpb.Snapshot, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.confStateIndex > s.snapshot.GetMetadata().GetIndex() {
+	if s.forcedSnapshotIndex != nil && s.snapshot.GetMetadata().GetIndex() <= *s.forcedSnapshotIndex {
 		return nil, raft.ErrSnapshotTemporarilyUnavailable
 	}
 
-	if s.confState != s.snapshot.GetMetadata().GetConfState() {
-		return snapshotWithConfState(s.snapshot, s.confState), nil
-	}
-
 	return s.snapshot, nil
 }
 
-func snapshotWithConfState(snapshot *raftpb.Snapshot, cs *raftpb.ConfState) *raftpb.Snapshot {
-	meta := snapshot.GetMetadata()
+// SnapshotMetadata reads the installed snapshot even if Raft must wait for a
+// new snapshot before sending it.
+func (s *DefaultWAL) SnapshotMetadata() *raftpb.SnapshotMetadata {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 
-	return &raftpb.Snapshot{
-		Metadata: &raftpb.SnapshotMetadata{
-			Index: new(meta.GetIndex()), Term: new(meta.GetTerm()), ConfState: cs,
-		},
-		Data: snapshot.GetData(),
-	}
+	return s.snapshot.GetMetadata()
+}
+
+// PeerRoutes returns an immutable view of the routes in the durable membership.
+func (s *DefaultWAL) PeerRoutes() []*raftcmdpb.PeerAddress {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.peerRoutes
 }
 
 // Append appends entries to the log.
@@ -843,7 +811,7 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 	if !raft.IsEmptyHardState(hardState) {
 		newHardState = hardState
 	}
-	cs, membershipIndex, err := membershipAtCommit(s.confState, cached, max(previousCommit, s.confStateIndex), newHardState.GetCommit())
+	cs, routes, membershipIndex, err := membershipAtCommit(s.confState, s.peerRoutes, cached, max(previousCommit, s.confStateIndex), newHardState.GetCommit())
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -854,6 +822,7 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 	if cs != nil {
 		err = s.wal.SaveWithMembership(&walmembershippb.MembershipState{
 			HardState: newHardState, MembershipIndex: membershipIndex, ConfState: cs,
+			Peers: routes, ForcedSnapshotIndex: s.forcedSnapshotIndex,
 		}, entries)
 	} else {
 		err = s.wal.Save(newHardState, entries)
@@ -873,7 +842,7 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 	s.hardState = newHardState
 	s.entries = cached
 	if cs != nil {
-		s.confState, s.confStateIndex = cs, membershipIndex
+		s.confState, s.confStateIndex, s.peerRoutes = cs, membershipIndex, routes
 	}
 	s.mu.Unlock()
 
@@ -941,6 +910,14 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	if cs == nil {
 		cs = s.confState
 	}
+	if data == nil {
+		data, err = EncodeSnapshotRoutes(s.peerRoutes)
+		if err != nil {
+			s.mu.Unlock()
+
+			return err
+		}
+	}
 	snap := &raftpb.Snapshot{
 		Metadata: &raftpb.SnapshotMetadata{
 			Index:     new(index),
@@ -955,6 +932,11 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	becomesCompactedBoundary := len(s.entries) == 0
 	s.mu.Unlock()
 
+	routes, err := decodeSnapshotRoutes(snap)
+	if err != nil {
+		return err
+	}
+
 	// The snapshot is published once its file is durable, so a failed save
 	// leaves the previous snapshot in place and the same index can be retried.
 	if err := s.snapshotter.Save(snap); err != nil {
@@ -966,7 +948,7 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	// is still on disk and LoadNewestAvailable will fall back to it.
 	// Without this ordering, a crash would leave zero matching snap files,
 	// causing the node to enter the fresh-start branch and lose cache state.
-	if err := s.wal.SaveSnapshot(snapshotRecord(snap)); err != nil {
+	if err := s.wal.SaveSnapshotWithData(snap); err != nil {
 		return fmt.Errorf("saving snapshot record: %w", err)
 	}
 
@@ -979,6 +961,8 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	s.snapshot = snap
 	s.confState = cs
 	s.confStateIndex = index
+	s.peerRoutes = routes
+	s.forcedSnapshotIndex = nil
 	if becomesCompactedBoundary {
 		s.compactedIndex = index
 		s.compactedTerm = term
@@ -1035,11 +1019,17 @@ func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
 	}
 	s.mu.RLock()
 	index := s.confStateIndex
+	snapshotIndex := s.snapshot.GetMetadata().GetIndex()
+	routes := slices.DeleteFunc(slices.Clone(s.peerRoutes), func(peer *raftcmdpb.PeerAddress) bool {
+		return !confStateHasPeer(cs, peer.GetNodeId())
+	})
 	s.mu.RUnlock()
 
 	if err := s.wal.SaveWithMembership(&walmembershippb.MembershipState{
-		MembershipIndex: index,
-		ConfState:       cs,
+		MembershipIndex:     index,
+		ConfState:           cs,
+		Peers:               routes,
+		ForcedSnapshotIndex: &snapshotIndex,
 	}, nil); err != nil {
 		return fmt.Errorf("saving local WAL membership: %w", err)
 	}
@@ -1049,6 +1039,8 @@ func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState) error {
 
 	s.mu.Lock()
 	s.confState = cs
+	s.peerRoutes = routes
+	s.forcedSnapshotIndex = &snapshotIndex
 	s.mu.Unlock()
 
 	return nil
@@ -1137,7 +1129,11 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if state.GetCommit() > lastIndex {
 		return fmt.Errorf("received snapshot %d with suffix through %d is behind commit %d", snapIndex, lastIndex, state.GetCommit())
 	}
-	cs, membershipIndex, err := membershipAtCommit(snap.GetMetadata().GetConfState(), suffix, snapIndex, state.GetCommit())
+	snapshotRoutes, err := decodeSnapshotRoutes(snap)
+	if err != nil {
+		return err
+	}
+	cs, routes, membershipIndex, err := membershipAtCommit(snap.GetMetadata().GetConfState(), snapshotRoutes, suffix, snapIndex, state.GetCommit())
 	if err != nil {
 		return err
 	}
@@ -1147,7 +1143,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err := s.snapshotter.Save(snap); err != nil {
 		return fmt.Errorf("saving snapshot file: %w", err)
 	}
-	if err := s.prepareReplacementWAL(snap, state, suffix, cs, membershipIndex); err != nil {
+	if err := s.prepareReplacementWAL(snap, state, suffix, cs, routes, membershipIndex); err != nil {
 		return err
 	}
 	close(s.stopPurge)
@@ -1180,8 +1176,10 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	s.snapshot = snap
 	s.confState = snap.GetMetadata().GetConfState()
 	s.confStateIndex = snapIndex
+	s.peerRoutes = snapshotRoutes
+	s.forcedSnapshotIndex = nil
 	if cs != nil {
-		s.confState, s.confStateIndex = cs, membershipIndex
+		s.confState, s.confStateIndex, s.peerRoutes = cs, membershipIndex, routes
 	}
 	s.hardState = state
 	s.entries = append([]*raftpb.Entry(nil), suffix...)

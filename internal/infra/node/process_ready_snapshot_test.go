@@ -79,6 +79,8 @@ func TestProcessReadySnapshotPreservesWALSuffix(t *testing.T) {
 			// The snapshot Ready is persisted only in the replacement WAL.
 			measuredWAL := wal.NewMockWAL(gomock.NewController(t))
 			measuredWAL.EXPECT().ApplySnapshot(snapshot, rd.HardState, rd.Entries).DoAndReturn(setup.wal.ApplySnapshot)
+			measuredWAL.EXPECT().PeerRoutes().DoAndReturn(setup.wal.PeerRoutes)
+			measuredWAL.EXPECT().InitialState().DoAndReturn(setup.wal.InitialState)
 			n.wal = measuredWAL
 			runDone := make(chan error, 1)
 			go func() { runDone <- setup.applier.Run(context.Background(), setup.stop) }()

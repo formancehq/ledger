@@ -373,10 +373,7 @@ func Module() fx.Option {
 			) (nodeProvideResult, error) {
 				params.NodeConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 				// Check WAL emptiness before NewNode writes the initial snapshot.
-				snapshot, err := params.WAL.Snapshot()
-				if err != nil {
-					return nodeProvideResult{}, fmt.Errorf("reading WAL snapshot: %w", err)
-				}
+				snapshot := params.WAL.SnapshotMetadata()
 
 				_, confState, err := params.WAL.InitialState()
 				if err != nil {
@@ -387,8 +384,8 @@ func Module() fx.Option {
 					"freshStart":    freshStart,
 					"walVoters":     confState.GetVoters(),
 					"walLearners":   confState.GetLearners(),
-					"snapshotIndex": snapshot.GetMetadata().GetIndex(),
-					"snapshotTerm":  snapshot.GetMetadata().GetTerm(),
+					"snapshotIndex": snapshot.GetIndex(),
+					"snapshotTerm":  snapshot.GetTerm(),
 				}).Infof("WAL fresh start detection")
 
 				n, err := node.NewNode(

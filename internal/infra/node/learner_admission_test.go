@@ -86,6 +86,7 @@ func TestAddLearnerZeroProgressRefreshProposesCompleteReplacement(t *testing.T) 
 			return n.membership.WriteConfChange(entry, session)
 		})
 		n.fsm = setup.fsm
+		n.applier = setup.applier
 		require.Zero(t, n.rawNode.Status().Progress[2].Match)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
@@ -124,6 +125,7 @@ func TestAddLearnerZeroProgressRefreshProposesCompleteReplacement(t *testing.T) 
 		require.NotNil(t, pending)
 		// The new success boundary requires durable FSM application as well as
 		// commit correlation. Replay the election prefix and the captured change.
+		appendCommittedTestMembership(t, n, changes[0])
 		prefix, err := n.wal.Entries(1, changes[0].GetIndex(), ^uint64(0))
 		require.NoError(t, err)
 		_, err = setup.fsm.ApplyEntries(t.Context(), setup.store, append(prefix, changes[0])...)
@@ -144,6 +146,7 @@ func TestRefreshMembershipProposesUpdateForExistingIdentity(t *testing.T) {
 		return n.membership.WriteConfChange(entry, session)
 	})
 	n.fsm = setup.fsm
+	n.applier = setup.applier
 
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
@@ -175,6 +178,7 @@ func TestRefreshMembershipProposesUpdateForExistingIdentity(t *testing.T) {
 
 	pending, err := n.takePendingConfChange(cc, changes[0].GetIndex())
 	require.NoError(t, err)
+	appendCommittedTestMembership(t, n, changes[0])
 	prefix, err := n.wal.Entries(1, changes[0].GetIndex(), ^uint64(0))
 	require.NoError(t, err)
 	_, err = setup.fsm.ApplyEntries(t.Context(), setup.store, append(prefix, changes[0])...)

@@ -185,7 +185,12 @@ Recover the membership cursor when the standard snapshot file is absent.
 Verify that a local WAL removal supersedes earlier membership at the same
 index and that a newer committed record includes the forced removal. Tear
 the local WAL record and verify that the previous voter set and HardState
-survive. Check that rotation carries the local record, that a covering snapshot
+survive. Check that ordinary membership publication waits for a covering snapshot and
+that snapshot installation makes routes available before checkpoint download.
+Verify that WAL recovery recreates the snapshot routes even without the file
+and excludes an uncommitted address refresh. Check that the forced snapshot send
+fence survives a later ordinary membership commit and a restart.
+Check that rotation carries the local record, that a covering snapshot
 survives purging the original segment, and that generation replacement discards
 the retired WAL's local record. A proposed snapshot ahead of durable commit
 must preserve the local removal. A snapshot sent to peers must

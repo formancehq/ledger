@@ -130,6 +130,7 @@ func TestFinishReadyCommittedRemovalProtectsAdmissionBeforeApply(t *testing.T) {
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
 	n.fsm = setup.fsm
+	n.applier = setup.applier
 	n.runDone = make(chan struct{})
 	t.Cleanup(func() { close(n.runDone) })
 	identity := []byte("peer-instance-id")

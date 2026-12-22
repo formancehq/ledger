@@ -54,6 +54,7 @@ func TestPromoteLearner_ProposesCompleteRegisteredIdentity(t *testing.T) {
 		return n.membership.WriteConfChange(entry, session)
 	})
 	n.fsm = setup.fsm
+	n.applier = setup.applier
 	results := make(chan error, 1)
 	go func() {
 		results <- n.PromoteLearner(t.Context(), 2)
@@ -72,6 +73,7 @@ func TestPromoteLearner_ProposesCompleteRegisteredIdentity(t *testing.T) {
 	require.NotNil(t, pending)
 	// The new success boundary requires durable FSM application as well as
 	// commit correlation. Replay the election prefix and the captured change.
+	appendCommittedTestMembership(t, n, entry)
 	prefix, err := n.wal.Entries(1, entry.GetIndex(), ^uint64(0))
 	require.NoError(t, err)
 	_, err = setup.fsm.ApplyEntries(t.Context(), setup.store, append(prefix, entry)...)

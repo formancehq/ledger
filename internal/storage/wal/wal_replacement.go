@@ -8,6 +8,7 @@ import (
 
 	"go.etcd.io/raft/v3/raftpb"
 
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
@@ -102,7 +103,7 @@ func syncDirectory(path string) error {
 
 // prepareReplacementWAL writes a complete candidate while etcd/ remains the
 // recovery source. The incoming snapshot supplies the candidate's membership.
-func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.HardState, suffix []*raftpb.Entry, cs *raftpb.ConfState, membershipIndex uint64) error {
+func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.HardState, suffix []*raftpb.Entry, cs *raftpb.ConfState, routes []*raftcmdpb.PeerAddress, membershipIndex uint64) error {
 	dir := filepath.Join(s.dataDir, replacementWALDir)
 	w, err := wal.Create(s.zapLogger, dir, []byte(walFormat))
 	if err != nil {
@@ -114,12 +115,12 @@ func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.
 
 		return err
 	}
-	if err := w.SaveSnapshot(snapshotRecord(snap)); err != nil {
+	if err := w.SaveSnapshotWithData(snap); err != nil {
 		return cleanup(fmt.Errorf("saving replacement WAL snapshot: %w", err))
 	}
 	if cs != nil {
 		err = w.SaveWithMembership(&walmembershippb.MembershipState{
-			HardState: state, MembershipIndex: membershipIndex, ConfState: cs,
+			HardState: state, MembershipIndex: membershipIndex, ConfState: cs, Peers: routes,
 		}, suffix)
 	} else {
 		err = w.Save(state, suffix)

@@ -35,6 +35,7 @@ func testPromoteLearnerDuringConfStateVerification(t *testing.T, cancelDuringVer
 		return n.membership.WriteConfChange(entry, session)
 	})
 	n.fsm = setup.fsm
+	n.applier = setup.applier
 	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelWait()
 	ctx, cancel := context.WithCancel(waitCtx)
@@ -73,6 +74,9 @@ func testPromoteLearnerDuringConfStateVerification(t *testing.T, cancelDuringVer
 
 		return realWAL.VerifyAppliedConfState(cs, index)
 	})
+	blockedWAL.EXPECT().MembershipIndex().DoAndReturn(realWAL.MembershipIndex)
+	blockedWAL.EXPECT().SnapshotMetadata().DoAndReturn(realWAL.SnapshotMetadata)
+	blockedWAL.EXPECT().CreateSnapshot(entry.GetIndex(), (*raftpb.ConfState)(nil), nil).DoAndReturn(realWAL.CreateSnapshot)
 	n.wal = blockedWAL
 	finished := make(chan error, 1)
 	go func() {
@@ -152,6 +156,7 @@ func TestConfChangeRetriesAfterRaftAppendsNoOp(t *testing.T) {
 		return n.membership.WriteConfChange(entry, session)
 	})
 	n.fsm = setup.fsm
+	n.applier = setup.applier
 	n.runDone = make(chan struct{})
 	t.Cleanup(func() { close(n.runDone) })
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -218,6 +223,7 @@ func TestConfChangeRetriesAfterRaftAppendsNoOp(t *testing.T) {
 	pending, err := n.takePendingConfChange(cc, entry.GetIndex())
 	require.NoError(t, err)
 	require.NotNil(t, pending)
+	appendCommittedTestMembership(t, n, entry)
 	prefix, err := n.wal.Entries(1, entry.GetIndex(), ^uint64(0))
 	require.NoError(t, err)
 	_, err = setup.fsm.ApplyEntries(ctx, setup.store, append(prefix, entry)...)

@@ -33,6 +33,7 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 			raftNode.membership, err = membership.NewMembership(membership.NewPeerStore(setup.store), noopMemTransport{}, noopMemPool{}, 1, "self:7777", "self:8888", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 			require.NoError(t, err)
 			raftNode.fsm = setup.fsm
+			raftNode.applier = setup.applier
 			confState := &raftpb.ConfState{Voters: []uint64{1}}
 			if !singleMember {
 				confState.Learners = []uint64{2}
@@ -68,6 +69,7 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 			require.True(t, ok)
 			pending, err := raftNode.takePendingConfChange(confChange, change.GetIndex())
 			require.NoError(t, err)
+			appendCommittedTestMembership(t, raftNode, change)
 			prefix, err := raftNode.wal.Entries(1, change.GetIndex(), ^uint64(0))
 			require.NoError(t, err)
 			_, err = setup.fsm.ApplyEntries(t.Context(), setup.store, append(prefix, change)...)

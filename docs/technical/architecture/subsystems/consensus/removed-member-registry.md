@@ -199,7 +199,10 @@ HardState, then updates the in-memory WAL configuration. The physical snapshot
 and its WAL record keep the configuration at the original snapshot index.
 An incomplete membership record leaves the previous configuration in effect.
 If the record is complete on disk but the caller receives an error, restart
-uses the reduced configuration and repairs the outstanding intent.
+uses the reduced configuration and repairs the outstanding intent. The record
+also fences snapshot sends until the node publishes a snapshot at a greater
+committed and applied index. Later ordinary membership commits preserve
+that fence until the snapshot is published.
 
 Background maintenance takes the configuration-change lock while reading
 ConfState and publishing a WAL snapshot. Force removal holds that same lock

@@ -3,6 +3,8 @@ package wal
 import (
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
+
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source wal.go -destination wal_generated.go -typed -package wal . WAL
@@ -14,9 +16,8 @@ type WAL interface {
 	// A nil configuration carries forward the live ConfState once the
 	// snapshot index covers it.
 	CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error
-	// SnapshotForRaft returns ErrSnapshotTemporarilyUnavailable until the
-	// snapshot index covers the configuration sent to peers.
-	SnapshotForRaft() (*raftpb.Snapshot, error)
+	SnapshotMetadata() *raftpb.SnapshotMetadata
+	PeerRoutes() []*raftcmdpb.PeerAddress
 	// PersistForcedConfState persists an emergency configuration without adding a Raft log entry.
 	PersistForcedConfState(cs *raftpb.ConfState) error
 	// VerifyAppliedConfState checks live Raft against durable membership coverage.

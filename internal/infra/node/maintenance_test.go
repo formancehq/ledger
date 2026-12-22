@@ -59,14 +59,12 @@ func TestDoMaintenanceSerializesSnapshotWithForceRemoval(t *testing.T) {
 	close(w.release)
 	require.NoError(t, <-done)
 	require.NoError(t, <-forceDone)
-	snapshot, err := h.durableWAL.Snapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), snapshot.GetMetadata().GetIndex())
-	require.Equal(t, []uint64{1, 2, 3}, snapshot.GetMetadata().GetConfState().GetVoters(),
+	snapshot := h.durableWAL.SnapshotMetadata()
+	require.Equal(t, uint64(1), snapshot.GetIndex())
+	require.Equal(t, []uint64{1, 2, 3}, snapshot.GetConfState().GetVoters(),
 		"the physical snapshot still describes the configuration captured before removal")
-	sendable, err := h.durableWAL.SnapshotForRaft()
-	require.NoError(t, err)
-	require.Equal(t, []uint64{1, 2}, sendable.GetMetadata().GetConfState().GetVoters())
+	_, err := h.durableWAL.Snapshot()
+	require.ErrorIs(t, err, raft.ErrSnapshotTemporarilyUnavailable)
 	_, restartedVoters := h.restartedState(t)
 	require.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, restartedVoters)
 }
@@ -89,11 +87,9 @@ func TestDoMaintenanceRetriesWhenMembershipChangeHoldsLock(t *testing.T) {
 	}
 	h.n.confChangeMu.Unlock()
 
-	snapshot, err := h.durableWAL.Snapshot()
-	require.NoError(t, err)
-	require.Less(t, snapshot.GetMetadata().GetIndex(), uint64(1))
+	require.Less(t, h.durableWAL.SnapshotMetadata().GetIndex(), uint64(1))
 	require.NoError(t, h.n.doMaintenance())
-	snapshot, err = h.durableWAL.Snapshot()
+	snapshot, err := h.durableWAL.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), snapshot.GetMetadata().GetIndex())
 }

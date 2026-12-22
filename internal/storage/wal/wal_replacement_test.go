@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
@@ -67,9 +68,9 @@ func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, uint64(6), term)
 			if stage == "snapshot file only" || stage == "replacement prepared" || stage == "candidate lost after retire" {
-				loaded, err := restarted.Snapshot()
-				require.NoError(t, err)
-				require.Equal(t, uint64(0), loaded.GetMetadata().GetIndex(), "old WAL remains selected before the switch")
+				require.Equal(t, uint64(0), restarted.SnapshotMetadata().GetIndex(), "old WAL remains selected before the switch")
+				_, err := restarted.Snapshot()
+				require.ErrorIs(t, err, raft.ErrSnapshotTemporarilyUnavailable)
 				require.Equal(t, []uint64{1, 2}, cs.GetVoters())
 				require.Equal(t, uint64(2), covered)
 			} else {
@@ -123,7 +124,7 @@ func TestWALReplacementCrashChild(t *testing.T) {
 	snap := &raftpb.Snapshot{Metadata: snapshotMeta(4, 2, cs), Data: []byte("received")}
 	require.NoError(t, w.snapshotter.Save(snap))
 	if stage != "snapshot file only" {
-		require.NoError(t, w.prepareReplacementWAL(snap, hs(6, 2, 5), []*raftpb.Entry{ent(5, 6, nil)}, nil, 0))
+		require.NoError(t, w.prepareReplacementWAL(snap, hs(6, 2, 5), []*raftpb.Entry{ent(5, 6, nil)}, nil, nil, 0))
 	}
 	if stage == "old directory retired" || stage == "candidate lost after retire" || stage == "new directory published" {
 		require.NoError(t, os.Rename(filepath.Join(dir, etcdWalDir), filepath.Join(dir, previousWALDir))) // #nosec G703 -- The parent test process passes its temporary WAL directory.

@@ -9,7 +9,6 @@ import (
 	"sort"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
-	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
 
@@ -436,7 +435,7 @@ func (s *Snapshotter) Load() (*raftpb.Snapshot, error) {
 // given WAL snapshot records. This filters out orphaned snap files that
 // were written before a crash but have no corresponding WAL record.
 // Returns nil if no matching snap file is found.
-func (s *Snapshotter) LoadNewestAvailable(walSnaps []*walpb.Snapshot) (*raftpb.Snapshot, error) {
+func (s *Snapshotter) LoadNewestAvailable(walSnaps []*raftpb.Snapshot) (*raftpb.Snapshot, error) {
 	names, err := s.snapNames()
 	if err != nil {
 		s.logger.WithFields(map[string]any{
@@ -470,7 +469,7 @@ func (s *Snapshotter) LoadNewestAvailable(walSnaps []*walpb.Snapshot) (*raftpb.S
 
 		// Check if this snap file matches any WAL snapshot record.
 		for _, v := range slices.Backward(walSnaps) {
-			if snap.GetMetadata().GetTerm() == v.GetTerm() && snap.GetMetadata().GetIndex() == v.GetIndex() {
+			if snap.GetMetadata().GetTerm() == v.GetMetadata().GetTerm() && snap.GetMetadata().GetIndex() == v.GetMetadata().GetIndex() && (v.GetData() == nil || proto.Equal(&snap, v)) {
 				return &snap, nil
 			}
 		}
