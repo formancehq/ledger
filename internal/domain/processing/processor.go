@@ -550,7 +550,12 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", order.GetType())}
 	}
-	if failure := ctx.preparation.finish(failure); failure != nil {
+	if failure != nil {
+		return nil, failure
+	}
+	// A failed order can stop before reaching its remaining prepared reads.
+	// Require the journal to be complete before accepting a successful order.
+	if failure := ctx.preparation.complete(); failure != nil {
 		return nil, failure
 	}
 

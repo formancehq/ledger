@@ -47,7 +47,7 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 	scripted := source != domain.ExecutionPostings
 
 	if err := intent.ValidateReference(); err != nil {
-		return nil, ctx.preparation.handledFailure(err)
+		return nil, err
 	}
 	boundaries := ctx.Boundaries
 	s := ctx.Scope
@@ -67,11 +67,11 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 		}
 
 		if existingRef != nil {
-			return nil, ctx.preparation.handledFailure(&domain.ErrTransactionReferenceConflict{
+			return nil, &domain.ErrTransactionReferenceConflict{
 				Ledger:                ledger,
 				Reference:             intent.Reference,
 				ExistingTransactionID: existingRef.GetTransactionId(),
-			})
+			}
 		}
 	}
 
@@ -134,9 +134,7 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 	}
 
 	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE {
-		failure := verifyPreparationFailure(s, ctx.NumscriptCache, ledger, intent.Force, script, ctx.preparation.reads)
-
-		return nil, ctx.preparation.handledFailure(failure)
+		return nil, verifyPreparationFailure(s, ctx.NumscriptCache, ledger, intent.Force, script, ctx.preparation.reads)
 	}
 
 	// Produce postings (handles balance checks and buffer updates)

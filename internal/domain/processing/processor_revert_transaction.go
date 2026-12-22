@@ -23,7 +23,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 
 	// Check if transaction exists (ID must be less than next transaction ID)
 	if order.GetTransactionId() >= boundaries.GetNextTransactionId() {
-		return nil, ctx.preparation.handledFailure(&domain.ErrTransactionNotFound{TransactionID: order.GetTransactionId()})
+		return nil, &domain.ErrTransactionNotFound{TransactionID: order.GetTransactionId()}
 	}
 
 	// Check if the transaction is already reverted (bitset lookup, never errors)
@@ -38,7 +38,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 		})
 	}
 	if reverted {
-		return nil, ctx.preparation.handledFailure(&domain.ErrTransactionAlreadyReverted{TransactionID: order.GetTransactionId()})
+		return nil, &domain.ErrTransactionAlreadyReverted{TransactionID: order.GetTransactionId()}
 	}
 
 	// The original postings live on the transaction's own state, which
@@ -81,7 +81,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// It reads only the committed cluster policy, no coverage-gated key, so
 	// running it first cannot reach the gate ahead of the check below.
 	if err := validateMetadataAtApply(order.GetMetadata(), ctx); err != nil {
-		return nil, ctx.preparation.handledFailure(err)
+		return nil, err
 	}
 
 	// Admission declared this order's volume coverage from its own read of the
@@ -273,7 +273,7 @@ func checkRevertTargetObservation(
 	}
 
 	if key.ID >= initial {
-		return ctx.preparation.handledFailure(&domain.ErrRevertTargetCreatedInBatch{TransactionID: key.ID})
+		return &domain.ErrRevertTargetCreatedInBatch{TransactionID: key.ID}
 	}
 
 	return domain.ErrStaleInputsResolution

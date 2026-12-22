@@ -386,10 +386,12 @@ selector and leaves the greater committed version selected by latest. Journal
 decoding depends on its envelope, and observation consumers select their
 verification rules. The reader trips a journal key mismatch before calling
 its loader and preserves the distinction between an absent value and a
-failed read. Check that unconsumed evidence refuses a successful or
-auditable handler outcome, including a skip, before staged effects or a
-retained outcome can be committed. Exercise an unrelated journal on a
-direct order with a failing business check and a would-be skip. Run
+failed read. Check that the final journal check rejects unconsumed reads on
+success. Run
+`TestFSMApplyAuditsFailureOrSkipWithUnconsumedPreparationReads` to verify
+that a business failure and a skip can leave unread entries while preserving
+audit and idempotent replay. Reads that are reached still use their local
+verification and coverage rules. Run
 `TestFSMApplyLedgerPrerequisiteTakesPrecedenceOverPreparationReads` for
 a missing ledger on a direct order and a deleted ledger on a prepared
 revert. Both must audit the ledger refusal and replay it under the same

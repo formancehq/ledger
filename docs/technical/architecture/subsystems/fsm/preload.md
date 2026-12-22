@@ -111,6 +111,13 @@ compensation: swap the debit and credit of each posting and execute the
 postings from last to first. This order returns funds to intermediate
 accounts before debiting them along the earlier hop.
 
+The final order check requires a complete preparation journal on success.
+When a handler returns an error, the processor preserves that verdict and
+lets the batch decide whether it can skip the order. The handler may stop
+with unread entries. Reads it reached still pass through their local
+journal verification and the coverage gate. A Numscript preparation failure
+that reaches deferred verification still checks the recorded prefix.
+
 An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, the revert target read in `OrderTechnical.preparation_read_journal` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.

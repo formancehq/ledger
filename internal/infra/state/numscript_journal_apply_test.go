@@ -128,7 +128,7 @@ func TestFSMApplyRejectsUnconsumedPreparationEvidence(t *testing.T) {
 	}
 }
 
-func TestFSMApplyRejectsUnconsumedPreparationEvidenceBeforeAudit(t *testing.T) {
+func TestFSMApplyAuditsFailureOrSkipWithUnconsumedPreparationReads(t *testing.T) {
 	t.Parallel()
 
 	const ledger = "journal-before-audit"
@@ -179,26 +179,25 @@ func TestFSMApplyRejectsUnconsumedPreparationEvidenceBeforeAudit(t *testing.T) {
 			proposal.Idempotency = key
 			result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
 			require.NoError(t, err)
-			var invalid *domain.ErrInvalidExecutionPlan
-			require.ErrorAs(t, result.Results[0].Error, &invalid)
-			require.Equal(t, "preparation journal read 0: unconsumed reads", invalid.Reason_)
-			require.Empty(t, result.Results[0].Logs)
-			require.False(t, result.Results[0].AuditEntryWritten)
-			require.Equal(t, before, machine.State.NextAuditSequenceID)
+			require.True(t, result.Results[0].AuditEntryWritten)
+			require.Equal(t, before+1, machine.State.NextAuditSequenceID)
+			if tc.wantError != nil {
+				require.ErrorContains(t, result.Results[0].Error, tc.wantError.Error())
+				require.Empty(t, result.Results[0].Logs)
+			} else {
+				require.NoError(t, result.Results[0].Error)
+				require.Len(t, result.Results[0].Logs, 1)
+				skipped := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+				require.Equal(t, commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND, skipped.GetReason())
+			}
 
 			retry := makeProposal(3, tc.order())
 			retry.Idempotency = key
 			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, retry))
 			require.NoError(t, err)
-			require.False(t, result.Results[0].Replayed)
-			require.True(t, result.Results[0].AuditEntryWritten)
-			if tc.wantError != nil {
-				require.ErrorContains(t, result.Results[0].Error, tc.wantError.Error())
-			} else {
-				require.NoError(t, result.Results[0].Error)
-				require.Len(t, result.Results[0].Logs, 1)
-				require.NotNil(t, result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
-			}
+			require.True(t, result.Results[0].Replayed)
+			require.False(t, result.Results[0].AuditEntryWritten)
+			require.Equal(t, before+1, machine.State.NextAuditSequenceID)
 		})
 	}
 }

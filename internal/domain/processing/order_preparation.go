@@ -1,8 +1,6 @@
 package processing
 
 import (
-	"errors"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -11,10 +9,9 @@ import (
 // orderPreparation holds the verified shape of one order's preparation journal
 // and its read cursor. Its zero value carries no preparation evidence.
 type orderPreparation struct {
-	outcome        raftcmdpb.PreparationReadJournal_Outcome
-	reads          *domain.PreparationReadJournal
-	readLimit      *raftcmdpb.ExecutionPlanLimit
-	failureHandled bool
+	outcome   raftcmdpb.PreparationReadJournal_Outcome
+	reads     *domain.PreparationReadJournal
+	readLimit *raftcmdpb.ExecutionPlanLimit
 }
 
 // decodeOrderPreparation validates the journal envelope. Consumers choose
@@ -44,29 +41,6 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 	}
 
 	return preparation, nil
-}
-
-// finish checks evidence before an order can succeed or yield an audited
-// failure, including a failure the batch converts into a skip.
-func (p orderPreparation) finish(failure domain.Describable) domain.Describable {
-	if failure != nil {
-		if _, audited := errors.AsType[domain.SerializableError](failure); !audited || p.failureHandled {
-			return failure
-		}
-	}
-	if invalid := p.complete(); invalid != nil {
-		return invalid
-	}
-
-	return failure
-}
-
-// handledFailure records that the consumer reproduced a deferred failure or
-// rejected the order at a check that takes precedence over its observations.
-func (p *orderPreparation) handledFailure(failure domain.Describable) domain.Describable {
-	p.failureHandled = true
-
-	return failure
 }
 
 func (p orderPreparation) complete() domain.Describable {

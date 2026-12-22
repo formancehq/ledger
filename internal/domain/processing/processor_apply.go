@@ -27,19 +27,19 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 
 	infoOk := infoErr == nil
 	if infoOk && ledgerInfoReader.GetDeletedAt() != nil {
-		return nil, ctx.preparation.handledFailure(&domain.ErrLedgerDeleted{Name: ledger})
+		return nil, &domain.ErrLedgerDeleted{Name: ledger}
 	}
 
 	boundariesReader, loadErr := loadBoundaries(s, ledger)
 	if loadErr != nil {
-		return nil, ctx.preparation.handledFailure(loadErr)
+		return nil, loadErr
 	}
 
 	boundaries := boundariesReader.Mutate()
 
 	// Block writes on mirror-mode ledgers.
 	if infoOk && ledgerInfoReader.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR && !isMirrorSafeApply(apply) {
-		return nil, ctx.preparation.handledFailure(&domain.ErrLedgerInMirrorMode{Name: ledger})
+		return nil, &domain.ErrLedgerInMirrorMode{Name: ledger}
 	}
 
 	// Stage the ledger reader on the per-apply context unconditionally: a
