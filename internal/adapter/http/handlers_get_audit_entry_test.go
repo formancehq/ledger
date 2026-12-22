@@ -29,6 +29,7 @@ func TestHandleGetAuditEntry_Success(t *testing.T) {
 			return &auditpb.AuditEntry{
 				Sequence:   7,
 				OrderCount: 1,
+				Outcome:    &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{NewVolumeCounts: []*auditpb.NewVolumeCount{{Ledger: "ledger", Count: 3}}}},
 				Items: []*auditpb.AuditItem{
 					{OrderIndex: 0, LogSequence: 12},
 				},
@@ -47,6 +48,7 @@ func TestHandleGetAuditEntry_Success(t *testing.T) {
 
 	resp := decodeResponse[BaseResponse[map[string]any]](t, w)
 	require.EqualValues(t, 7, resp.Data["sequence"])
+	require.Equal(t, []any{map[string]any{"ledger": "ledger", "count": float64(3)}}, resp.Data["success"].(map[string]any)["newVolumeCounts"])
 	// items are populated on the single-entry lookup (camelCase key).
 	items, ok := resp.Data["items"].([]any)
 	require.True(t, ok)

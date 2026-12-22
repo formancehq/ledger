@@ -10118,6 +10118,17 @@ components:
           type: integer
           format: uint64
 
+        newVolumeCounts:
+          type: array
+          items:
+            type: object
+            properties:
+              ledger:
+                type: string
+              count:
+                type: integer
+                format: uint64
+
     AuditFailure:
       type: object
       description: Stable reason, subcode, and facts for a failed proposal. Presentation text is rendered when read and is not stored in the audit chain.

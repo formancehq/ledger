@@ -218,7 +218,7 @@ func (s *Store) IsWriteStalled() bool {
 //	0x01  Attributes   — derived data (volumes, metadata, transactions, ...).
 //	0x02  Cache        — in-memory cache snapshot persisted before checkpoints.
 //	0x03  Per-ledger   — per-ledger config/state (prepared queries, reversions, mirror).
-//	0x04  History            — permanent history (logs, audit entries/items, applied proposals).
+//	0x04  History            — permanent history (logs, audit entries/items).
 //	0x05  Idempotency        — TTL-managed idempotency keys (evicted by Raft command).
 //	0x06  Global             — state retained across a cross-cluster restore.
 //	0x07  ClusterTransient   — FSM-tracked state that has no meaning after restore (backup jobs, future ephemeral state).

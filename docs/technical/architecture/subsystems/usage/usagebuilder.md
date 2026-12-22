@@ -63,7 +63,7 @@ On `Start()`, the builder:
 
 1. Range-delete rows for any deleted ledger before writing the surviving
    post-recreation state, ignoring old persisted baselines for those ledgers.
-2. For each `(ledger, counterID)` in the batch state, `Get` the current counter, apply the signed delta with `applyDelta` (clamps at zero on underflow), `PutCounter` the new value.
+2. For each `(ledger, counterID)` in the batch state, `Get` the current counter, add the unsigned increment with overflow checking, `PutCounter` the new value.
 3. For each `(ledger, template)` template delta, `Get` the current `TemplateUsage` proto, fold the batch aggregation into it (add counts, take max of `last_used` timestamps), `PutTemplateUsage`.
 4. `WriteProgress(batch, lastAuditSeq)` — persists the cursor in the **same batch** as the counter mutations.
 5. `batch.Commit()`.

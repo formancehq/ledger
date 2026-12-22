@@ -17,14 +17,14 @@ func TestBatchState_AddCounterAggregates(t *testing.T) {
 
 	s := newBatchState()
 
-	s.addCounter("l1", usagestore.CounterPosting, 3)
-	s.addCounter("l1", usagestore.CounterPosting, 5)
-	s.addCounter("l1", usagestore.CounterRevert, 2)
-	s.addCounter("l2", usagestore.CounterPosting, 7)
+	require.NoError(t, s.addCounter("l1", usagestore.CounterPosting, 3))
+	require.NoError(t, s.addCounter("l1", usagestore.CounterPosting, 5))
+	require.NoError(t, s.addCounter("l1", usagestore.CounterRevert, 2))
+	require.NoError(t, s.addCounter("l2", usagestore.CounterPosting, 7))
 
-	assert.Equal(t, counterDelta(8), s.counters["l1"][usagestore.CounterPosting])
-	assert.Equal(t, counterDelta(2), s.counters["l1"][usagestore.CounterRevert])
-	assert.Equal(t, counterDelta(7), s.counters["l2"][usagestore.CounterPosting])
+	assert.Equal(t, uint64(8), s.counters["l1"][usagestore.CounterPosting])
+	assert.Equal(t, uint64(2), s.counters["l1"][usagestore.CounterRevert])
+	assert.Equal(t, uint64(7), s.counters["l2"][usagestore.CounterPosting])
 }
 
 func TestBatchState_AddTemplateUsageMaxLastUsed(t *testing.T) {
@@ -67,14 +67,19 @@ func TestBatchState_EmptyOnFreshState(t *testing.T) {
 	assert.True(t, newBatchState().empty())
 }
 
-func TestApplyDelta(t *testing.T) {
+func TestAddCount(t *testing.T) {
 	t.Parallel()
-
-	assert.Equal(t, uint64(15), applyDelta(10, 5))
-	assert.Equal(t, uint64(5), applyDelta(10, -5))
-	assert.Equal(t, uint64(0), applyDelta(10, -10))
-	assert.Equal(t, uint64(0), applyDelta(3, -10), "underflow must clamp at zero")
-	assert.Equal(t, uint64(7), applyDelta(7, 0))
+	for _, tc := range [][2]uint64{{10, 5}, {7, 0}, {0, ^uint64(0)}, {^uint64(0) - 1, 1}} {
+		got, err := addCount(tc[0], tc[1])
+		require.NoError(t, err)
+		require.Equal(t, tc[0]+tc[1], got)
+	}
+	_, err := addCount(^uint64(0), 1)
+	require.ErrorContains(t, err, "usage counter overflow")
+	state := newBatchState()
+	require.NoError(t, state.addCounter("ledger", 1, ^uint64(0)))
+	require.ErrorContains(t, state.addCounter("ledger", 1, 1), "usage counter overflow")
+	require.Equal(t, ^uint64(0), state.counters["ledger"][1])
 }
 
 func TestTimestampGreater(t *testing.T) {
@@ -138,7 +143,7 @@ func TestCommitBatch_SameBatchDeleteRecreateDoesNotResurrect(t *testing.T) {
 
 	// Seed the OLD incarnation: 100 postings and a template with count 7.
 	seed := newBatchState()
-	seed.addCounter("foo", usagestore.CounterPosting, 100)
+	require.NoError(t, seed.addCounter("foo", usagestore.CounterPosting, 100))
 	seed.addTemplateUsage("foo", "tpl", &commonpb.Timestamp{Data: 111})
 	for range 6 {
 		seed.addTemplateUsage("foo", "tpl", &commonpb.Timestamp{Data: 111})
@@ -154,7 +159,7 @@ func TestCommitBatch_SameBatchDeleteRecreateDoesNotResurrect(t *testing.T) {
 	// postings + a single template invocation.
 	batch := newBatchState()
 	batch.markLedgerDeleted("foo")
-	batch.addCounter("foo", usagestore.CounterPosting, 5)
+	require.NoError(t, batch.addCounter("foo", usagestore.CounterPosting, 5))
 	batch.addTemplateUsage("foo", "tpl", &commonpb.Timestamp{Data: 999})
 	require.NoError(t, b.commitBatch(batch, 2))
 
@@ -169,4 +174,24 @@ func TestCommitBatch_SameBatchDeleteRecreateDoesNotResurrect(t *testing.T) {
 	require.NotNil(t, tpl)
 	assert.Equal(t, uint64(1), tpl.GetCount(), "template count must not resurrect the deleted incarnation")
 	assert.Equal(t, uint64(999), tpl.GetLastUsed().GetData())
+}
+
+func TestCommitBatchOverflowPreservesCounterAndCursor(t *testing.T) {
+	t.Parallel()
+	us, err := usagestore.New(t.TempDir(), logging.NopZap(), usagestore.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = us.Close() })
+	b := &Builder{usageStore: us}
+	seed := newBatchState()
+	require.NoError(t, seed.addCounter("ledger", usagestore.CounterVolume, ^uint64(0)))
+	require.NoError(t, b.commitBatch(seed, 1))
+	batch := newBatchState()
+	require.NoError(t, batch.addCounter("ledger", usagestore.CounterVolume, 1))
+	require.ErrorContains(t, b.commitBatch(batch, 2), "usage counter overflow")
+	count, err := us.GetCounter("ledger", usagestore.CounterVolume)
+	require.NoError(t, err)
+	require.Equal(t, ^uint64(0), count)
+	cursor, err := us.ReadProgress()
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), cursor)
 }

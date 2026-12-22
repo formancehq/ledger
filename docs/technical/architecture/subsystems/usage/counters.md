@@ -18,7 +18,7 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
 | `0x07` | `CounterVolume` | `AuditSuccess.new_volume_counts` per ledger | net change in live volume-key cardinality |
 
-Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
+Missing keys read as `0`. Counter increments use unsigned arithmetic with checked addition both during batch accumulation and against the stored baseline. Overflow fails the batch without advancing its cursor or publishing partial counter changes.
 
 ## Template Usage
 

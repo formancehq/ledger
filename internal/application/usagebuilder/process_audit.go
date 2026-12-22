@@ -29,20 +29,16 @@ type templateDelta struct {
 	lastUsed *commonpb.Timestamp // most recent timestamp seen this batch
 }
 
-// counterDelta is a signed delta for per-ledger counter arithmetic.
-// applyDelta handles bounds when combining it with an unsigned stored count.
-type counterDelta int64
-
 // batchState aggregates ledger counters, template usage and ledger deletions.
 type batchState struct {
-	counters       map[string]map[byte]counterDelta
+	counters       map[string]map[byte]uint64
 	templates      map[templateKey]templateDelta
 	deletedLedgers map[string]struct{}
 }
 
 func newBatchState() *batchState {
 	return &batchState{
-		counters:       make(map[string]map[byte]counterDelta),
+		counters:       make(map[string]map[byte]uint64),
 		templates:      make(map[templateKey]templateDelta),
 		deletedLedgers: make(map[string]struct{}),
 	}
@@ -72,14 +68,20 @@ func (s *batchState) markLedgerDeleted(ledger string) {
 }
 
 // addCounter accumulates a delta on the (ledger, counterID) slot.
-func (s *batchState) addCounter(ledger string, counterID byte, delta counterDelta) {
+func (s *batchState) addCounter(ledger string, counterID byte, delta uint64) error {
 	inner, ok := s.counters[ledger]
 	if !ok {
-		inner = make(map[byte]counterDelta, 4)
+		inner = make(map[byte]uint64, 4)
 		s.counters[ledger] = inner
 	}
 
-	inner[counterID] += delta
+	next, err := addCount(inner[counterID], delta)
+	if err != nil {
+		return fmt.Errorf("accumulating counter %#x for ledger %q: %w", counterID, ledger, err)
+	}
+	inner[counterID] = next
+
+	return nil
 }
 
 // addTemplateUsage bumps the template usage aggregation. When multiple
@@ -201,11 +203,9 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				}
 			}
 			for _, count := range entry.GetSuccess().GetNewVolumeCounts() {
-				value := count.GetCount()
-				if value > math.MaxInt64 {
-					return cursor, fmt.Errorf("volume count exceeds signed delta range (audit_seq=%d, ledger=%q)", entry.GetSequence(), count.GetLedger())
+				if err := state.addCounter(count.GetLedger(), usagestore.CounterVolume, count.GetCount()); err != nil {
+					return cursor, err
 				}
-				state.addCounter(count.GetLedger(), usagestore.CounterVolume, counterDelta(value))
 			}
 		}
 
@@ -327,20 +327,28 @@ func (b *Builder) dispatchMirrorIngest(
 			return err
 		}
 		if ann.postings > 0 {
-			state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
+			if err := state.addCounter(ledger, usagestore.CounterPosting, uint64(ann.postings)); err != nil {
+				return err
+			}
 		}
 		if data.CreatedTransaction.GetReference() != "" {
-			state.addCounter(ledger, usagestore.CounterReference, 1)
+			if err := state.addCounter(ledger, usagestore.CounterReference, 1); err != nil {
+				return err
+			}
 		}
 
 	case *raftcmdpb.MirrorLogEntry_RevertedTransaction:
-		state.addCounter(ledger, usagestore.CounterRevert, 1)
+		if err := state.addCounter(ledger, usagestore.CounterRevert, 1); err != nil {
+			return err
+		}
 		ann, err := b.readLog(ctx, handle, logSeq)
 		if err != nil {
 			return err
 		}
 		if ann.postings > 0 {
-			state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
+			if err := state.addCounter(ledger, usagestore.CounterPosting, uint64(ann.postings)); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -396,7 +404,9 @@ func (b *Builder) dispatchTransactionUsage(
 	}
 
 	if ann.postings > 0 {
-		state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
+		if err := state.addCounter(ledger, usagestore.CounterPosting, uint64(ann.postings)); err != nil {
+			return err
+		}
 	}
 
 	// Skipped orders contribute no success-scoped usage. A metadata-only
@@ -406,13 +416,17 @@ func (b *Builder) dispatchTransactionUsage(
 	}
 
 	if ann.isCreatedTx && order.GetReference() != "" {
-		state.addCounter(ledger, usagestore.CounterReference, 1)
+		if err := state.addCounter(ledger, usagestore.CounterReference, 1); err != nil {
+			return err
+		}
 	}
 
 	isScripted := order.GetNumscriptReference() != nil || (order.GetScript() != nil && order.GetScript().GetPlain() != "")
 
 	if isScripted {
-		state.addCounter(ledger, usagestore.CounterNumscriptExecution, 1)
+		if err := state.addCounter(ledger, usagestore.CounterNumscriptExecution, 1); err != nil {
+			return err
+		}
 	}
 
 	if ref := order.GetNumscriptReference(); ref != nil {
@@ -450,11 +464,15 @@ func (b *Builder) dispatchRevertTransaction(
 	// a skipped revert does not inflate the count. (Posting/volume counters below
 	// come from the produced log and are already zero for a skip.)
 	if ann.isRevertedTx {
-		state.addCounter(ledger, usagestore.CounterRevert, 1)
+		if err := state.addCounter(ledger, usagestore.CounterRevert, 1); err != nil {
+			return err
+		}
 	}
 
 	if ann.postings > 0 {
-		state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
+		if err := state.addCounter(ledger, usagestore.CounterPosting, uint64(ann.postings)); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -565,7 +583,12 @@ func (b *Builder) commitBatch(state *batchState, cursor uint64) error {
 				}
 			}
 
-			next := applyDelta(current, delta)
+			next, err := addCount(current, delta)
+			if err != nil {
+				_ = batch.Cancel()
+
+				return fmt.Errorf("updating counter %#x for ledger %q: %w", counterID, ledger, err)
+			}
 
 			if err := b.usageStore.PutCounter(batch, ledger, counterID, next); err != nil {
 				_ = batch.Cancel()
@@ -617,20 +640,13 @@ func (b *Builder) commitBatch(state *batchState, cursor uint64) error {
 	return nil
 }
 
-// applyDelta safely adds a signed delta to a uint64 counter, clamping at
-// zero on underflow. Same helper as write_set_counters.applyDelta but kept
-// local so the usagebuilder doesn't pull in state.
-func applyDelta(current uint64, delta counterDelta) uint64 {
-	if delta >= 0 {
-		return current + uint64(delta)
+// addCount checks unsigned counter addition before changing the projection.
+func addCount(current, delta uint64) (uint64, error) {
+	if delta > math.MaxUint64-current {
+		return 0, errors.New("usage counter overflow")
 	}
 
-	sub := uint64(-delta)
-	if sub > current {
-		return 0
-	}
-
-	return current - sub
+	return current + delta, nil
 }
 
 // mergeTemplateUsage folds a per-batch delta into the persisted TemplateUsage.

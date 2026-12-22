@@ -344,7 +344,7 @@ func TestResetIfRolledBack(t *testing.T) {
 
 		// Seed a projection + a non-zero progress cursor (commitBatch writes both).
 		seed := newBatchState()
-		seed.addCounter("l1", usagestore.CounterPosting, 42)
+		require.NoError(t, seed.addCounter("l1", usagestore.CounterPosting, 42))
 		require.NoError(t, b.commitBatch(seed, 7))
 		b.lastProcessedAuditSeq.Store(7)
 
@@ -375,7 +375,7 @@ func TestResetIfRolledBack(t *testing.T) {
 		b := &Builder{usageStore: usage, logger: logging.NopZap()}
 
 		seed := newBatchState()
-		seed.addCounter("l1", usagestore.CounterPosting, 5)
+		require.NoError(t, seed.addCounter("l1", usagestore.CounterPosting, 5))
 		require.NoError(t, b.commitBatch(seed, 2))
 
 		cursor, err := b.resetIfRolledBack(2, 9)
@@ -1278,7 +1278,7 @@ func TestProcessAuditEntries_ResumeFromCursorSkipsProcessed(t *testing.T) {
 	assert.Equal(t, uint64(1), got, "only the single post-cursor entry must be folded")
 }
 
-func TestProcessAuditEntriesRejectsOversizedVolumeCount(t *testing.T) {
+func TestProcessAuditEntriesAcceptsUnsignedVolumeCount(t *testing.T) {
 	t.Parallel()
 	primary, usage := newUsageTestStores(t)
 	batch := primary.OpenWriteSession()
@@ -1286,6 +1286,9 @@ func TestProcessAuditEntriesRejectsOversizedVolumeCount(t *testing.T) {
 	require.NoError(t, batch.Commit())
 	builder := newTestBuilder(primary, usage, 10)
 	cursor, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
-	require.ErrorContains(t, err, "volume count exceeds signed delta range")
-	require.Zero(t, cursor)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), cursor)
+	count, err := usage.GetCounter("test", usagestore.CounterVolume)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1<<63), count)
 }
