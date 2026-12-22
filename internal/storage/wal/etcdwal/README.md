@@ -7,7 +7,9 @@ the upstream `walpb` record and snapshot types directly. `TestNew.wal.hex`
 encodes the original upstream golden fixture byte for byte. The upstream WAL
 version scanner imports a local copy of etcd’s `server/internal/legacyv2`
 helper. Ledger does not call that scanner during WAL replay. A Ledger patch
-preserves parent-directory `fsync` errors during WAL creation.
+preserves parent-directory `fsync` errors during WAL creation. Ledger also
+uses a local record type to publish and sync the HardState and committed
+membership together, using the upstream WAL framing and checksum.
 
 After updating the upstream base, compare the WAL package changes and run both
 this package's tests and Ledger's WAL tests. The changes to individual files

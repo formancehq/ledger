@@ -171,17 +171,20 @@ future activations on the RC.7 storage epoch.
 
 ### Normal membership changes
 
-Tear the standard `HardState` record that commits a removal and prove reopen
-reconstructs membership only through the previous durable commit. With the full
+Tear the combined WAL record that commits a removal and prove reopen retains
+both the previous durable commit and its configuration. With the full
 record durable, interrupt a follower before the live tracker sees the change,
 then start with and without the removal already applied to Pebble. Require
-startup to reconstruct the committed configuration and apply the removal to
+startup to load the committed configuration and apply the removal to
 Pebble exactly once. Compare the voter set, peer row and incarnation tombstone
 after restart. Check rotation, compaction that purges the original change, an
 installed snapshot with a committed membership suffix, and failure when the
 retained suffix ends before the durable commit.
 
-Recover the membership cursor when the standard snapshot file is absent. Prove
+Recover the membership cursor when the standard snapshot file is absent.
+Verify that a local force-removal checkpoint supersedes a WAL membership
+record at the same index and that a newer committed record includes the
+forced removal. Prove
 a failed force checkpoint write keeps the previous configuration and verify
 that the checkpoint follows its WAL generation. A snapshot ahead of the durable
 commit must not clean up the previous checkpoint. A snapshot sent to peers must

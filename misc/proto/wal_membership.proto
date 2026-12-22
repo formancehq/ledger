@@ -13,3 +13,10 @@ message MembershipCheckpoint {
   optional uint64 membership_index = 3;
   raftpb.ConfState conf_state = 4;
 }
+
+// One WAL record publishes the commit and the configuration it makes durable.
+message CommittedMembership {
+  raftpb.HardState hard_state = 1;
+  uint64 membership_index = 2;
+  raftpb.ConfState conf_state = 3;
+}

@@ -33,6 +33,9 @@ import (
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.uber.org/zap"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 )
 
 const (
@@ -41,6 +44,7 @@ const (
 	StateType
 	CrcType
 	SnapshotType
+	CommittedMembershipType
 
 	// warnSyncDuration is the amount of time allotted to an fsync before
 	// logging a warning.
@@ -78,8 +82,9 @@ type WAL struct {
 	// dirFile is a fd for the wal directory for syncing on Rename
 	dirFile *os.File
 
-	metadata []byte            // metadata recorded at the head of each WAL
-	state    *raftpb.HardState // hardstate recorded at the head of WAL
+	metadata            []byte            // metadata recorded at the head of each WAL
+	state               *raftpb.HardState // hardstate recorded at the head of WAL
+	recoveredMembership *walmembershippb.CommittedMembership
 
 	start     *walpb.Snapshot // snapshot to start reading
 	decoder   Decoder         // decoder to Decode records
@@ -505,6 +510,7 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 	decoder := w.decoder
 
 	var match bool
+	var membership *walmembershippb.CommittedMembership
 	for err = decoder.Decode(rec); err == nil; err = decoder.Decode(rec) {
 		switch rec.GetType() {
 		case EntryType:
@@ -527,6 +533,13 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 
 		case StateType:
 			state = MustUnmarshalState(rec.GetData())
+
+		case CommittedMembershipType:
+			membership, err = decodeCommittedMembership(rec.GetData())
+			if err != nil {
+				return nil, state, nil, err
+			}
+			state = membership.GetHardState()
 
 		case MetadataType:
 			if metadata != nil && !bytes.Equal(metadata, rec.GetData()) {
@@ -611,6 +624,7 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 
 	w.metadata = metadata
 	w.state = state
+	w.recoveredMembership = membership
 
 	if w.tail() != nil {
 		// create encoder (chain crc with the decoder), enable appending
@@ -622,6 +636,36 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 	w.decoder = nil
 
 	return metadata, state, ents, err
+}
+
+// RecoveredMembership returns the latest committed membership from ReadAll.
+// The result is immutable and excludes configuration held only in snapshots.
+func (w *WAL) RecoveredMembership() *walmembershippb.CommittedMembership {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.recoveredMembership
+}
+
+func decodeCommittedMembership(data []byte) (*walmembershippb.CommittedMembership, error) {
+	record := &walmembershippb.CommittedMembership{}
+	if err := proto.Unmarshal(data, record); err != nil {
+		return nil, fmt.Errorf("decoding WAL committed membership: %w", err)
+	}
+	if err := validateCommittedMembership(record); err != nil {
+		return nil, err
+	}
+
+	return record, nil
+}
+
+func validateCommittedMembership(record *walmembershippb.CommittedMembership) error {
+	if record.GetConfState() == nil || record.GetMembershipIndex() == 0 ||
+		record.GetMembershipIndex() > record.GetHardState().GetCommit() {
+		return errors.New("invalid WAL committed membership record")
+	}
+
+	return nil
 }
 
 func (w *WAL) LatestSnapshotEntry() (*walpb.Snapshot, error) {
@@ -712,6 +756,12 @@ func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*wal
 			snaps = append(snaps, loadedSnap)
 		case StateType:
 			state = MustUnmarshalState(rec.GetData())
+		case CommittedMembershipType:
+			membership, decodeErr := decodeCommittedMembership(rec.GetData())
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			state = membership.GetHardState()
 		case CrcType:
 			crc := decoder.LastCRC()
 			// current crc of decoder must match the crc of the record.
@@ -806,11 +856,15 @@ func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardSt
 				}
 				match = true
 			}
-		// We ignore all entry and state type records as these
-		// are not necessary for validating the WAL contents
 		case EntryType:
 		case StateType:
 			pbutil.MustUnmarshalMessage(state, rec.GetData())
+		case CommittedMembershipType:
+			membership, decodeErr := decodeCommittedMembership(rec.GetData())
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			state = membership.GetHardState()
 		default:
 			return nil, fmt.Errorf("unexpected block type %d", rec.GetType())
 		}
@@ -1049,16 +1103,20 @@ func (w *WAL) saveState(s *raftpb.HardState) error {
 }
 
 func (w *WAL) Save(st *raftpb.HardState, ents []*raftpb.Entry) error {
-	return w.save(st, ents, false)
+	return w.save(st, ents, nil)
 }
 
-// SaveAndSync persists the entries and HardState even on a commit-only update
-// that raft.MustSync would otherwise allow to remain unsynced.
-func (w *WAL) SaveAndSync(st *raftpb.HardState, ents []*raftpb.Entry) error {
-	return w.save(st, ents, true)
+// SaveWithMembership syncs the entries and publishes the commit and ConfState
+// in one WAL record, including when a Ready only advances the commit.
+func (w *WAL) SaveWithMembership(record *walmembershippb.CommittedMembership, ents []*raftpb.Entry) error {
+	if err := validateCommittedMembership(record); err != nil {
+		return err
+	}
+
+	return w.save(record.GetHardState(), ents, record)
 }
 
-func (w *WAL) save(st *raftpb.HardState, ents []*raftpb.Entry, forceSync bool) error {
+func (w *WAL) save(st *raftpb.HardState, ents []*raftpb.Entry, membership *walmembershippb.CommittedMembership) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -1073,7 +1131,7 @@ func (w *WAL) save(st *raftpb.HardState, ents []*raftpb.Entry, forceSync bool) e
 		w.state = &raftpb.HardState{}
 	}
 
-	mustSync := forceSync || raft.MustSync(st, w.state, len(ents))
+	mustSync := membership != nil || raft.MustSync(st, w.state, len(ents))
 
 	// TODO(xiangli): no more reference operator
 	for i := range ents {
@@ -1081,7 +1139,13 @@ func (w *WAL) save(st *raftpb.HardState, ents []*raftpb.Entry, forceSync bool) e
 			return err
 		}
 	}
-	if err := w.saveState(st); err != nil {
+	if membership != nil {
+		rec := &walpb.Record{Type: new(CommittedMembershipType), Data: pbutil.MustMarshalMessage(membership)}
+		if err := w.encoder.encode(rec); err != nil {
+			return err
+		}
+		w.state = st
+	} else if err := w.saveState(st); err != nil {
 		return err
 	}
 

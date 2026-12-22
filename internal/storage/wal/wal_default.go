@@ -22,6 +22,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
@@ -29,7 +30,7 @@ const (
 	walCreationCompletedFile = "WAL_CREATION_COMPLETED"
 	etcdWalDir               = "etcd"
 	snapDir                  = "snap"
-	walFormat                = "ledger-wal-v1"
+	walFormat                = "ledger-wal-v2"
 
 	defaultPurgeInterval = 30 * time.Second
 )
@@ -162,8 +163,8 @@ func walDirPopulated(walDir string) (bool, error) {
 			if !raft.IsEmptyHardState(&hs) {
 				populated = true
 			}
-		case wal.EntryType:
-			// Any log entry means real consensus activity: not the remnant.
+		case wal.EntryType, wal.CommittedMembershipType:
+			// Any log entry or committed membership means real consensus activity.
 			populated = true
 		case wal.SnapshotType:
 			var snap walpb.Snapshot
@@ -471,19 +472,20 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 	if s.confStateIndex < snapshotIndex || s.confStateIndex > max(snapshotIndex, commit) {
 		return nil, errors.Join(fmt.Errorf("membership checkpoint index %d outside durable WAL", s.confStateIndex), s.wal.Close())
 	}
-	if commit > s.confStateIndex {
-		// ReadAll verifies the suffix is contiguous from the snapshot. Its
-		// last index must cover the durable commit before we derive membership.
+	if commit > snapshotIndex {
 		if len(s.entries) == 0 || s.entries[len(s.entries)-1].GetIndex() < commit {
 			return nil, errors.Join(fmt.Errorf("WAL suffix does not reach durable commit %d", commit), s.wal.Close())
 		}
-		cs, index, err := membershipAtCommit(s.confState, s.entries, s.confStateIndex, commit)
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("reconstructing committed membership: %w", err), s.wal.Close())
-		}
-		if cs != nil {
-			s.confState, s.confStateIndex = cs, index
-		}
+	}
+	membership := s.wal.RecoveredMembership()
+	if membership.GetMembershipIndex() > commit {
+		return nil, errors.Join(fmt.Errorf("WAL membership index %d exceeds durable commit %d", membership.GetMembershipIndex(), commit), s.wal.Close())
+	}
+	// At an equal index the snapshot or local force removal already covers
+	// the WAL entry, and can supersede its configuration.
+	if membership.GetMembershipIndex() > s.confStateIndex {
+		s.confState = membership.GetConfState()
+		s.confStateIndex = membership.GetMembershipIndex()
 	}
 	// A crash can publish the checkpoint before its marker. Complete the
 	// publication only after validating the selected WAL and coverage.
@@ -885,7 +887,9 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 	// Save to DefaultWAL
 	saveStart := time.Now()
 	if cs != nil {
-		err = s.wal.SaveAndSync(newHardState, entries)
+		err = s.wal.SaveWithMembership(&walmembershippb.CommittedMembership{
+			HardState: newHardState, MembershipIndex: membershipIndex, ConfState: cs,
+		}, entries)
 	} else {
 		err = s.wal.Save(newHardState, entries)
 	}
@@ -1167,7 +1171,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err := s.snapshotter.Save(snap); err != nil {
 		return fmt.Errorf("saving snapshot file: %w", err)
 	}
-	if err := s.prepareReplacementWAL(snap, state, suffix); err != nil {
+	if err := s.prepareReplacementWAL(snap, state, suffix, cs, membershipIndex); err != nil {
 		return err
 	}
 	close(s.stopPurge)

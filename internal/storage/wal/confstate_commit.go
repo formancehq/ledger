@@ -27,25 +27,22 @@ func membershipAtCommit(cs *raftpb.ConfState, entries []*raftpb.Entry, after, th
 		}
 		switch entry.GetType() {
 		case raftpb.EntryConfChange, raftpb.EntryConfChangeV2:
-			return replayConfState(cs, entries[start+i:], after, through)
+			return applyCommittedConfChanges(cs, entries[start+i:], through)
 		}
 	}
 
 	return nil, 0, nil
 }
 
-func replayConfState(cs *raftpb.ConfState, entries []*raftpb.Entry, after, through uint64) (*raftpb.ConfState, uint64, error) {
+func applyCommittedConfChanges(cs *raftpb.ConfState, entries []*raftpb.Entry, through uint64) (*raftpb.ConfState, uint64, error) {
 	progress := tracker.MakeProgressTracker(1, 0)
 	cfg, peers, err := confchange.Restore(confchange.Changer{Tracker: progress}, raftpb.EnsureConfState(proto.CloneOf(cs)))
 	if err != nil {
 		return nil, 0, fmt.Errorf("restoring saved ConfState: %w", err)
 	}
 	progress.Config, progress.Progress = cfg, peers
-	last := after
+	var last uint64
 	for _, entry := range entries {
-		if entry.GetIndex() <= after {
-			continue
-		}
 		if entry.GetIndex() > through {
 			break
 		}

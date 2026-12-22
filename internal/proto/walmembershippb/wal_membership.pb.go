@@ -91,6 +91,67 @@ func (x *MembershipCheckpoint) GetConfState() *raftpb.ConfState {
 	return nil
 }
 
+// One WAL record publishes the commit and the configuration it makes durable.
+type CommittedMembership struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	HardState       *raftpb.HardState      `protobuf:"bytes,1,opt,name=hard_state,json=hardState,proto3" json:"hard_state,omitempty"`
+	MembershipIndex uint64                 `protobuf:"varint,2,opt,name=membership_index,json=membershipIndex,proto3" json:"membership_index,omitempty"`
+	ConfState       *raftpb.ConfState      `protobuf:"bytes,3,opt,name=conf_state,json=confState,proto3" json:"conf_state,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *CommittedMembership) Reset() {
+	*x = CommittedMembership{}
+	mi := &file_wal_membership_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommittedMembership) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommittedMembership) ProtoMessage() {}
+
+func (x *CommittedMembership) ProtoReflect() protoreflect.Message {
+	mi := &file_wal_membership_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommittedMembership.ProtoReflect.Descriptor instead.
+func (*CommittedMembership) Descriptor() ([]byte, []int) {
+	return file_wal_membership_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *CommittedMembership) GetHardState() *raftpb.HardState {
+	if x != nil {
+		return x.HardState
+	}
+	return nil
+}
+
+func (x *CommittedMembership) GetMembershipIndex() uint64 {
+	if x != nil {
+		return x.MembershipIndex
+	}
+	return 0
+}
+
+func (x *CommittedMembership) GetConfState() *raftpb.ConfState {
+	if x != nil {
+		return x.ConfState
+	}
+	return nil
+}
+
 var File_wal_membership_proto protoreflect.FileDescriptor
 
 const file_wal_membership_proto_rawDesc = "" +
@@ -104,7 +165,13 @@ const file_wal_membership_proto_rawDesc = "" +
 	"conf_state\x18\x04 \x01(\v2\x11.raftpb.ConfStateR\tconfStateB\x11\n" +
 	"\x0f_snapshot_indexB\x10\n" +
 	"\x0e_snapshot_termB\x13\n" +
-	"\x11_membership_indexB@Z>github.com/formancehq/ledger/v3/internal/proto/walmembershippbb\x06proto3"
+	"\x11_membership_index\"\xa4\x01\n" +
+	"\x13CommittedMembership\x120\n" +
+	"\n" +
+	"hard_state\x18\x01 \x01(\v2\x11.raftpb.HardStateR\thardState\x12)\n" +
+	"\x10membership_index\x18\x02 \x01(\x04R\x0fmembershipIndex\x120\n" +
+	"\n" +
+	"conf_state\x18\x03 \x01(\v2\x11.raftpb.ConfStateR\tconfStateB@Z>github.com/formancehq/ledger/v3/internal/proto/walmembershippbb\x06proto3"
 
 var (
 	file_wal_membership_proto_rawDescOnce sync.Once
@@ -118,18 +185,22 @@ func file_wal_membership_proto_rawDescGZIP() []byte {
 	return file_wal_membership_proto_rawDescData
 }
 
-var file_wal_membership_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_wal_membership_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_wal_membership_proto_goTypes = []any{
 	(*MembershipCheckpoint)(nil), // 0: wal_membership.MembershipCheckpoint
-	(*raftpb.ConfState)(nil),     // 1: raftpb.ConfState
+	(*CommittedMembership)(nil),  // 1: wal_membership.CommittedMembership
+	(*raftpb.ConfState)(nil),     // 2: raftpb.ConfState
+	(*raftpb.HardState)(nil),     // 3: raftpb.HardState
 }
 var file_wal_membership_proto_depIdxs = []int32{
-	1, // 0: wal_membership.MembershipCheckpoint.conf_state:type_name -> raftpb.ConfState
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	2, // 0: wal_membership.MembershipCheckpoint.conf_state:type_name -> raftpb.ConfState
+	3, // 1: wal_membership.CommittedMembership.hard_state:type_name -> raftpb.HardState
+	2, // 2: wal_membership.CommittedMembership.conf_state:type_name -> raftpb.ConfState
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_wal_membership_proto_init() }
@@ -144,7 +215,7 @@ func file_wal_membership_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wal_membership_proto_rawDesc), len(file_wal_membership_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   1,
+			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
