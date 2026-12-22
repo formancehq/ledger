@@ -206,7 +206,7 @@ var _ = Describe("Restore", Ordered, func() {
 			})
 			instruments = append(instruments, testserver.WithBootstrap(), testserver.WithExperimentalStoreCheck())
 			// Low rotation threshold so the source rotates the cache and
-			// persists bloom blocks to ZoneGlobal/SubGlobBloom before the
+			// persists bloom blocks to ZoneClusterRetained/SubGlobBloom before the
 			// backup. The full backup then carries those blocks, so the
 			// restore takes the RestoreFromStore path (loads stale blocks,
 			// no full 0xF1 rescan) — the condition under which a

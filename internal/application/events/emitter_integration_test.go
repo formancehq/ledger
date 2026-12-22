@@ -170,7 +170,7 @@ func appendTestLogs(t *testing.T, s *dal.Store, logs ...*commonpb.Log) {
 		},
 		}
 		record.EffectsHash = (&auditpb.AuditEffectsPreimage{Logs: []*commonpb.Log{log.WithoutSequence()}}).Digest()
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
 		require.NoError(t, batch.SetProtoDeterministic(key, record))
 	}
 	require.NoError(t, state.SetAppliedIndex(batch, 1))

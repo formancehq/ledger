@@ -29,7 +29,7 @@ func TestOfflineAuditRebuildSurvivesReopen(t *testing.T) {
 			primary, err := dal.NewStore(data, logger, noop.Meter{}, dal.DefaultConfig())
 			require.NoError(t, err)
 			batch := primary.OpenWriteSession()
-			require.NoError(t, batch.SetProto(dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build(), &auditpb.AuditEntry{
+			require.NoError(t, batch.SetProto(dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build(), &auditpb.AuditEntry{
 				Sequence: 1, Timestamp: &commonpb.Timestamp{Data: 42}, Idempotency: &commonpb.Idempotency{Key: "operator/create"},
 			}))
 			require.NoError(t, state.SetAppliedIndex(batch, 12))

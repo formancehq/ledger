@@ -77,7 +77,7 @@ func TestFrozenAuditFieldFailureLeavesCheckpointUnavailableAndAdvancesBusiness(t
 		Id: field, CreatedAt: &commonpb.Timestamp{Data: 42}, ForwardEncodingVersion: 1,
 	})
 	require.NoError(t, err)
-	item := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(1).PutUint32(0).Build()
+	item := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).PutUint64(1).PutUint32(0).Build()
 	require.NoError(t, batch.SetBytes(item, []byte{0x80}))
 	require.NoError(t, state.SetAppliedIndex(batch, horizon))
 	require.NoError(t, batch.Commit())

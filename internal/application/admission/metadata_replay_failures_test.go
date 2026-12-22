@@ -47,7 +47,7 @@ func TestAdmitMetadataReplayApplyGuards(t *testing.T) {
 			h.afterApply = func(*raftcmdpb.Proposal) {
 				if stage == "missing original log" {
 					batch := h.admission.store.OpenWriteSession()
-					key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(original.Logs[0].GetSequence()).Build()
+					key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(original.Logs[0].GetSequence()).Build()
 					require.NoError(t, batch.DeleteKey(key))
 					require.NoError(t, batch.Commit())
 				}
@@ -185,7 +185,7 @@ func TestAdmitMetadataReplayAuditCapacityDoesNotDecodePayload(t *testing.T) {
 		// Keep the retained audit intact because the response reads its log there.
 		latestAuditSequence := h.machine.State.NextAuditSequenceID - 1
 		require.Greater(t, latestAuditSequence, retainedAuditSequence)
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(latestAuditSequence).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(latestAuditSequence).Build()
 		batch := h.admission.store.OpenWriteSession()
 		require.NoError(t, batch.SetBytes(key, []byte{0xff}))
 		require.NoError(t, batch.Commit())

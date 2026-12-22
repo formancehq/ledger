@@ -1,6 +1,7 @@
 package dal
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +25,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/invariants"
 
-	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 )
 
@@ -210,184 +210,6 @@ func (s *Store) IsWriteStalled() bool {
 	return s.stallState.IsStalled()
 }
 
-// Key prefixes for Pebble storage. Every key starts with a 2-byte prefix:
-// [zone_byte][sub_prefix_byte][...payload...].
-//
-// Zone bytes (first byte of every key):
-//
-//	0x01  Attributes   — derived data (volumes, metadata, transactions, ...).
-//	0x02  Cache        — in-memory cache snapshot persisted before checkpoints.
-//	0x03  Per-ledger   — per-ledger config/state (prepared queries, reversions, mirror).
-//	0x04  History            — permanent history (log references and audit entries/items).
-//	0x05  Idempotency        — TTL-managed idempotency keys (evicted by Raft command).
-//	0x06  Global             — state retained across a cross-cluster restore.
-//	0x07  ClusterTransient   — FSM-tracked state that has no meaning after restore (backup jobs, future ephemeral state).
-//	0x08  ClusterPersistent  — durable node/cluster-local state, discarded on cross-cluster restore.
-//	0x09..0xFF                — reserved for future zones.
-
-// Zone bytes — first byte of every Pebble key.
-const (
-	ZoneAttributes  byte = 0x01
-	ZoneCache       byte = 0x02
-	ZonePerLedger   byte = 0x03
-	ZoneHistory     byte = 0x04
-	ZoneIdempotency byte = 0x05
-	ZoneGlobal      byte = 0x06
-	// ZoneClusterTransient holds FSM state that is meaningful only inside
-	// the current cluster's process lifetime. Survives snapshot/restore
-	// WITHIN the same cluster (so a follower catching up via
-	// InstallSnapshot rebuilds the right in-memory view), but is wiped at
-	// FinalizeRestore on the receiving cluster — otherwise a backup taken
-	// while a job was RUNNING would carry that entry into the restored
-	// cluster, locking the destination forever.
-	//
-	// New writers in this zone must accept that their data does not
-	// survive a cross-cluster restore. Everything operator-facing
-	// (cluster config, signing keys, …) stays in
-	// ZoneGlobal.
-	ZoneClusterTransient byte = 0x07
-	// ZoneClusterPersistent survives ordinary restarts and in-cluster snapshot
-	// installation, but is discarded as a whole on cross-cluster restore.
-	ZoneClusterPersistent byte = 0x08
-)
-
-// Attribute sub-prefixes (zone 0x01) reuse the canonical attribute codes.
-const (
-	SubAttrVolume             = attrcode.Volume
-	SubAttrMetadata           = attrcode.Metadata
-	SubAttrTransaction        = attrcode.Transaction
-	SubAttrLedger             = attrcode.Ledger
-	SubAttrBoundary           = attrcode.Boundary
-	SubAttrReference          = attrcode.Reference
-	SubAttrLedgerMetadata     = attrcode.LedgerMetadata
-	SubAttrSinkConfig         = attrcode.SinkConfig
-	SubAttrNumscriptVersion   = attrcode.NumscriptVersion
-	SubAttrNumscriptContent   = attrcode.NumscriptContent
-	SubAttrPreparedQuery      = attrcode.PreparedQuery
-	SubAttrIndex              = attrcode.Index
-	SubAttrAccountIncarnation = attrcode.AccountIncarnation
-)
-
-// Cache sub-prefixes (zone 0x02).
-// Attribute entries reuse SubAttr* codes: [ZoneCache][gen][SubAttr*][U128].
-const (
-	SubCacheGenMeta byte = 0x00 // [ZoneCache][gen][SubCacheGenMeta] → CacheGenerationMeta
-	SubCacheMeta    byte = 0xFF // [ZoneCache][SubCacheMeta] → CacheSnapshotMeta (global)
-)
-
-// Per-ledger sub-prefixes (zone 0x03).
-const (
-	SubPLReversions       byte = 0x01
-	SubPLPreparedQuery    byte = 0x02
-	SubPLMirrorSourceHead byte = 0x03
-	SubPLMirrorStatus     byte = 0x04
-)
-
-// History sub-prefixes (zone 0x04).
-const (
-	SubHistoryLog       byte = 0x01 // [ZoneHistory][SubHistoryLog][log_seq BE 8] → Log
-	SubHistoryAudit     byte = 0x02 // [ZoneHistory][SubHistoryAudit][audit_seq BE 8] → AuditEntry
-	SubHistoryAuditItem byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
-)
-
-// Idempotency sub-prefixes (zone 0x05).
-const (
-	SubIdempKeys    byte = 0x01
-	SubIdempTimeIdx byte = 0x02
-)
-
-// Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
-// retained; the zone byte determines their restore lifetime.
-// CurrentStorageSchemaVersion fences account incarnations, the signing-key row,
-// the audit hash, and the removed incremental backup Raft order.
-const CurrentStorageSchemaVersion uint32 = 4
-
-const (
-	SubGlobLastAppliedIndex     byte = 0x01
-	SubGlobLastAppliedTimestamp byte = 0x02
-	SubGlobLedgerInfo           byte = 0x03
-	// SubGlobSigningKey stores one length-framed algorithm, public key and parent.
-	SubGlobSigningKey            byte = 0x04
-	SubGlobSigningConfig         byte = 0x05
-	SubGlobSinkCursor            byte = 0x06
-	SubGlobEventsConfig          byte = 0x07
-	SubGlobSinkStatus            byte = 0x08
-	SubGlobMaintenanceMode       byte = 0x09
-	SubGlobQueryCheckpoint       byte = 0x0A
-	SubGlobNextQueryCheckpointID byte = 0x0B
-	// SubGlobPersistedConfig is the boot-validation anchor in
-	// ZoneClusterPersistent. Boot explicitly detects the old ZoneGlobal anchor
-	// and rejects old schema stores before interpreting other keys.
-	SubGlobPersistedConfig         byte = 0x0C
-	SubGlobQueryCheckpointSchedule byte = 0x0D
-	SubGlobClusterConfig           byte = 0x0E
-	SubGlobBloom                   byte = 0x0F
-	SubGlobNextLedgerID            byte = 0x10
-	// SubGlobPeers stores Raft cluster membership (one entry per voter or
-	// learner): [ZoneClusterPersistent][SubGlobPeers][node_id BE 8] → raftcmdpb.PeerAddress.
-	// Mutations are driven by the Raft ConfChange apply path; the node
-	// reloads from this prefix at boot so the bootstrap voter and every
-	// other peer survive restarts without relying on the WAL snapshot
-	// payload (EN-1413).
-	SubGlobPeers byte = 0x11
-	// SubGlobRemovedMembers stores the removed-member registry (EN-1045):
-	// [ZoneClusterPersistent][SubGlobRemovedMembers][node_id BE 8][instance_id 16] →
-	// raftcmdpb.RemovedMemberEntry. Written atomically with the peer row
-	// delete on ConfChangeRemoveNode (consensus and force paths), read by
-	// JoinAsLearner admission and checkAndPromoteLearners to prevent a
-	// still-alive removed pod from rejoining and being auto-promoted. See
-	// docs/technical/architecture/subsystems/consensus/removed-member-registry.md.
-	SubGlobRemovedMembers byte = 0x12
-	// SubGlobClusterPolicy keeps flag-derived configuration at its original key.
-	// RC.7 stores independent replicated activations in SubGlobCapabilityState.
-	SubGlobClusterPolicy byte = 0x13
-	// SubGlobLastIdempotencyEvictionCutoff stores the monotonic high-water scan
-	// horizon of every applied IdempotencyEviction: [ZoneGlobal][…] → uint64 BE
-	// (wall-clock microseconds — the leader's eviction cutoff, not an HLC
-	// timestamp). It marks how far the leader has scanned, not a frontier below
-	// which every outcome is evicted (a tick's scan is batch-bounded). The preload
-	// re-injection gate reads it — not the wall-clock-lagging HLC — as a skip hint;
-	// correctness rests on the in-memory map, not on this cutoff being exact.
-	SubGlobLastIdempotencyEvictionCutoff byte = 0x14
-	// SubGlobAuditKey is the once-initialized Raft-replicated secret used to
-	// authenticate audit history. It is part of checkpoints, unlike the
-	// operational cluster identity removed during restore preparation.
-	SubGlobAuditKey byte = 0x15
-	// SubGlobBloomProjectionSeal proves that persisted Bloom blocks were built
-	// from a complete scan. It lives outside SubGlobBloom so the prior binary's
-	// block reader ignores it during rollback.
-	SubGlobBloomProjectionSeal byte = 0x16
-	SubGlobCapabilityState     byte = 0x18
-	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
-	// an unlogged force removal mutates Raft membership.
-	SubGlobForceRemoveIntent byte = 0x19
-)
-
-// ClusterTransient sub-prefixes (zone 0x07).
-const (
-	// SubTransientBackupJob holds active backup jobs keyed by
-	// destination_key. The destination_key is canonicalised so two
-	// requests targeting byte-equal destinations land on the same slot
-	// (mutual exclusion).
-	// [ZoneClusterTransient][SubTransientBackupJob][destination_key] → BackupJob proto.
-	SubTransientBackupJob byte = 0x01
-	// SubTransientBackupJobHistory keeps terminal backup records
-	// (Complete / Fail). Sorted by completion applied-index so callers
-	// can read the most recent N entries in O(1) seek; the destination
-	// key suffix breaks ties when two jobs terminate at the same applied
-	// index.
-	// [ZoneClusterTransient][SubTransientBackupJobHistory][completed_at_index BE 8][destination_key] → BackupJob proto.
-	SubTransientBackupJobHistory byte = 0x02
-	// SubTransientDrainState is the first Raft-ordered shutdown barrier.
-	// It survives in-cluster recovery/snapshot sync and is cleared when a
-	// backup is restored into a different cluster.
-	SubTransientDrainState byte = 0x03
-	// Published checkpoint metadata is technical cluster state. It is removed
-	// by cross-cluster restore, unlike the checkpoint's business data.
-	SubTransientBackupPublishedDestination byte = 0x04
-	// 0x05 was used for the duplicate per-node backup publication record.
-)
-
 // ---------------------------------------------------------------------------
 // Canonical key encoding constants.
 // ---------------------------------------------------------------------------
@@ -441,18 +263,6 @@ func PrefixUpperBound(prefix []byte) []byte {
 	}
 
 	return nil
-}
-
-// ZonePrefixUpperBound returns the exclusive upper bound covering every key
-// under the two-byte [zone][sub] prefix — the two-byte convenience form of
-// PrefixUpperBound, and the bound every sequence-keyed zone scan wants.
-//
-// A two-byte successor sorts strictly below every key in the next sub-prefix,
-// all of which carry a suffix, so the bound admits the whole prefix and nothing
-// beyond it. Carries into zone when sub is 0xFF, and returns nil ("no upper
-// bound") when both are.
-func ZonePrefixUpperBound(zone, sub byte) []byte {
-	return PrefixUpperBound([]byte{zone, sub})
 }
 
 // NewStore creates a new Store instance.
@@ -751,29 +561,27 @@ func (s *Store) SyncWAL() error {
 	return db.LogData(nil, &pebble.WriteOptions{Sync: true})
 }
 
-// WarmSystemKeys preloads the system/config key zones into Pebble's block
-// cache. This covers [0xE0, 0xF1) and [0xF2, 0xFF) — everything except the
-// bulky attributes zone (0xF1) which contains volumes and metadata. This is
-// fast (few keys) and should run synchronously before NewMachine so that FSM
-// startup reads hit warm cache.
+// WarmSystemKeys preloads system and configuration keys into Pebble's block
+// cache before FSM startup.
 func (s *Store) WarmSystemKeys() {
 	s.logger.Infof("Starting system key warmup...")
 
 	start := time.Now()
 	db := s.getDB()
 
-	ranges := [][2]byte{
-		{ZonePerLedger, ZonePerLedger + 1},                 // zone 0x03 (per-ledger system keys)
-		{ZoneGlobal, ZoneGlobal + 1},                       // zone 0x06 (global system keys)
-		{ZoneClusterPersistent, ZoneClusterPersistent + 1}, // zone 0x08 (local durable keys)
+	prefixes := [][]byte{
+		DefaultBucketKey(BucketZonePerLedger),
+		{ZoneClusterRetained},
+		DefaultBucketKey(BucketZoneSettings),
+		{ZoneClusterPersistent},
 	}
 
 	var totalKeys int64
 
-	for _, r := range ranges {
+	for _, prefix := range prefixes {
 		rangeStart := time.Now()
 
-		keys, err := s.warmRange(db, r[0], r[1])
+		keys, err := s.warmRange(db, prefix, PrefixUpperBound(prefix))
 		if err != nil {
 			s.logger.WithFields(map[string]any{"error": err}).
 				Errorf("System key warmup failed")
@@ -783,7 +591,7 @@ func (s *Store) WarmSystemKeys() {
 
 		totalKeys += keys
 		s.logger.WithFields(map[string]any{
-			"range":    fmt.Sprintf("[0x%02X, 0x%02X)", r[0], r[1]),
+			"range":    hex.EncodeToString(prefix),
 			"keys":     keys,
 			"duration": time.Since(rangeStart).String(),
 		}).Infof("System key warmup range done")
@@ -795,16 +603,15 @@ func (s *Store) WarmSystemKeys() {
 	}).Infof("System key warmup complete")
 }
 
-// WarmBlockCache iterates the attributes zone [ZoneAttributes, ZoneAttributes+1) to preload
-// Pebble's block cache. This is the heavyweight warmup (volumes, metadata,
-// etc.) and should run in the background after servers are listening.
+// WarmBlockCache preloads the bucket's attributes into Pebble's block cache.
+// It should run in the background after servers are listening.
 func (s *Store) WarmBlockCache() {
 	start := time.Now()
 
 	s.dbMu.RLock()
 	db := s.getDB()
 
-	keys, err := s.warmRange(db, ZoneAttributes, ZoneAttributes+1)
+	keys, err := s.warmRange(db, DefaultBucketKey(BucketZoneAttributes), PrefixUpperBound(DefaultBucketKey(BucketZoneAttributes)))
 	s.dbMu.RUnlock()
 	if err != nil {
 		s.logger.WithFields(map[string]any{"error": err}).
@@ -823,10 +630,10 @@ func (s *Store) WarmBlockCache() {
 }
 
 // warmRange iterates [lower, upper) reading every value to populate the block cache.
-func (s *Store) warmRange(db *pebble.DB, lower, upper byte) (int64, error) {
+func (s *Store) warmRange(db *pebble.DB, lower, upper []byte) (int64, error) {
 	iter, err := db.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{lower},
-		UpperBound: []byte{upper},
+		LowerBound: lower,
+		UpperBound: upper,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("creating warmup iterator [0x%02X, 0x%02X): %w", lower, upper, err)
@@ -1928,12 +1735,9 @@ func ReadProto[T proto.Message](reader PebbleGetter, key []byte) (T, error) {
 	return msg, nil
 }
 
-// ScanZone returns a ProtoCursor over all entries in a [zone][sub] prefix range.
-func ScanZone[T proto.Message](reader PebbleReader, zone, sub byte, opts ...ProtoCursorOption) (*ProtoCursor[T], error) {
-	lowerBound := []byte{zone, sub}
-	upperBound := ZonePrefixUpperBound(zone, sub)
-
-	iter, err := NewBoundedIter(reader, lowerBound, upperBound)
+// ScanProtoPrefix returns a ProtoCursor over entries under a physical key prefix.
+func ScanProtoPrefix[T proto.Message](reader PebbleReader, prefix []byte, opts ...ProtoCursorOption) (*ProtoCursor[T], error) {
+	iter, err := NewBoundedIter(reader, prefix, PrefixUpperBound(prefix))
 	if err != nil {
 		return nil, err
 	}
@@ -1941,9 +1745,9 @@ func ScanZone[T proto.Message](reader PebbleReader, zone, sub byte, opts ...Prot
 	return NewProtoCursor[T](iter, opts...), nil
 }
 
-// CollectZone scans a [zone][sub] range and returns all proto entries as a slice.
-func CollectZone[T proto.Message](reader PebbleReader, zone, sub byte) ([]T, error) {
-	c, err := ScanZone[T](reader, zone, sub)
+// CollectProtoPrefix returns the proto entries under a physical key prefix.
+func CollectProtoPrefix[T proto.Message](reader PebbleReader, prefix []byte) ([]T, error) {
+	c, err := ScanProtoPrefix[T](reader, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -1951,23 +1755,18 @@ func CollectZone[T proto.Message](reader PebbleReader, zone, sub byte) ([]T, err
 	return cursor.Collect[T](c)
 }
 
-// ReadLastEntry reads the last entry in a [zone][sub] prefix range using iter.Last().
+// ReadLastInPrefix reads the last entry under a physical key prefix.
 // Returns the zero value of T if no entries exist.
-func ReadLastEntry[T proto.Message](reader PebbleReader, zone, sub byte) (T, error) {
+func ReadLastInPrefix[T proto.Message](reader PebbleReader, prefix []byte) (T, error) {
 	var zero T
-
-	kb := NewKeyBuilder()
-	kb.PutZonePrefix(zone, sub)
-	lowerBound := kb.Snapshot()
-	kb.Reset()
 
 	// Bound by the next sub-prefix, not by a synthetic MaxUint64 key. Pebble's
 	// upper bound is exclusive, so [zone][sub][MaxUint64] must remain visible:
 	// recovery uses it to detect and reject an exhausted persisted sequence
 	// instead of falling back to a lower/reusable next value (EN-1860).
-	upperBound := ZonePrefixUpperBound(zone, sub)
+	upperBound := PrefixUpperBound(prefix)
 
-	iter, err := NewBoundedIter(reader, lowerBound, upperBound)
+	iter, err := NewBoundedIter(reader, prefix, upperBound)
 	if err != nil {
 		return zero, err
 	}

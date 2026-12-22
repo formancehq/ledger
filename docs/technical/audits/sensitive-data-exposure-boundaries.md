@@ -319,7 +319,7 @@ and let the challenge pass reject duplicate ownership.
 
 ## EN-2479 audit-key secret boundary
 
-Classify `SubGlobAuditKey` and `TechnicalUpdate_AuditKey` as secret material.
+Classify `SubBucketAuditKey` and `TechnicalUpdate_AuditKey` as secret material.
 Authorized readers are Raft replicas and backup operators; a plaintext
 checkpoint necessarily exposes the key, so backup access control is part of
 the design rather than a redaction promise. Public `ClusterConfig`, service

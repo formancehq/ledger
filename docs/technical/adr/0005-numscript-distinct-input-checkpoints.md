@@ -113,7 +113,7 @@ undeclared balance read, matching checkpoints followed by genuine
 under-declaration remaining fatal, absent metadata being bound, repeated
 reads adding no checkpoint, and replay of an unmarked checkpointed order. The
 affected Numscript, processing, and admission tests and focused race tests
-passed in the experimental branch. The independent RC.7 signing schema-4
+passed in the experimental branch. The independent RC.7 signing schema-5
 change selects a full stop and fresh-storage cutover instead of a restart on
 RC.6 volumes. Its release gate proves that the ordinary image upgrade is
 rejected and that the fresh cluster starts and writes after all RC.6 voters

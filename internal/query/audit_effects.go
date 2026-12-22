@@ -105,10 +105,11 @@ func (r *AuditLogReader) walk(ctx context.Context, entry *auditpb.AuditEntry, vi
 			}
 		}
 
-		var key [10]byte
-		key[0], key[1] = dal.ZoneHistory, dal.SubHistoryLog
-		binary.BigEndian.PutUint64(key[2:], first)
-		valid := r.iter.SeekGE(key[:])
+		var buf [dal.BucketPrefixSize + 2 + 8]byte
+		key := dal.AppendBucketPrefix(buf[:0], dal.InitialBucketID)
+		key = append(key, dal.BucketZoneHistory, dal.SubHistoryLog)
+		key = binary.BigEndian.AppendUint64(key, first)
+		valid := r.iter.SeekGE(key)
 		for sequence := first; ; sequence++ {
 			if err := ctx.Err(); err != nil {
 				return err

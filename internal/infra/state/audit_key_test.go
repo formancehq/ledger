@@ -15,7 +15,7 @@ func TestAuditKeyInitializationFirstCommitWinsAndSurvivesRecovery(t *testing.T) 
 	t.Parallel()
 	machine, store, _ := newTestMachine(t)
 	clearBatch := store.OpenWriteSession()
-	require.NoError(t, clearBatch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+	require.NoError(t, clearBatch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
 	require.NoError(t, clearBatch.Commit())
 	machine.State.AuditKey = ""
 	machine.State.HashGenerator = nil
@@ -45,7 +45,7 @@ func TestAuditKeySameCommittedProposalOnTwoNodes(t *testing.T) {
 	for range 2 {
 		machine, store, _ := newTestMachine(t)
 		clearBatch := store.OpenWriteSession()
-		require.NoError(t, clearBatch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+		require.NoError(t, clearBatch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
 		require.NoError(t, clearBatch.Commit())
 		machine.State.AuditKey = ""
 		machine.State.HashGenerator = nil
@@ -83,9 +83,9 @@ func TestAuditKeyRecoveryFailsClosed(t *testing.T) {
 			require.NoError(t, err)
 			batch := store.OpenWriteSession()
 			if tc.value == nil {
-				require.NoError(t, batch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+				require.NoError(t, batch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
 			} else {
-				require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, tc.value))
+				require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), tc.value))
 			}
 			require.NoError(t, batch.Commit())
 			err = NewRecovery(machine, store).RecoverState()
@@ -100,7 +100,7 @@ func TestAuditKeyMalformedBeforeFirstAudit(t *testing.T) {
 	t.Parallel()
 	store := newTestStore(t)
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("bad")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("bad")))
 	require.NoError(t, batch.Commit())
 	_, err := query.ReadAuditKey(store)
 	require.ErrorContains(t, err, "invalid audit key length")

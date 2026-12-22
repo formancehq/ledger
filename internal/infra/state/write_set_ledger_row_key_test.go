@@ -13,7 +13,7 @@ import (
 
 // EN-1522 gap A, one layer down — the Merge flush writes two rows per ledger
 // update from the same ledgerUpdates slice: the SubAttrLedger attribute/cache
-// row, keyed off the canonical attribute key, and the SubGlobLedgerInfo global
+// row, keyed off the canonical attribute key, and the SubBucketLedgerInfo global
 // row via SaveLedger. Keying the latter off the payload's mutable
 // LedgerInfo.name would split the pair whenever the two disagree, and nothing
 // would catch it: the checker's ledger passes re-derive the name from the

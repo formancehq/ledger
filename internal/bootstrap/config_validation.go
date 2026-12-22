@@ -18,12 +18,12 @@ import (
 )
 
 // CurrentStorageSchemaVersion is the storage schema version that this binary
-// expects. Schema 4 requires account incarnations, a length-framed signing-key
+// expects. Schema 5 requires account incarnations, a length-framed signing-key
 // row, and audit records whose preimage binds the signing algorithm and
 // committed effects. It also removes the incremental
 // backup Raft order. Earlier schemas are rejected because their signing and
 // backup history cannot be replayed under these contracts.
-// The old ZoneGlobal boot anchor is rejected before the current layout is read.
+// The old ZoneClusterRetained boot anchor is rejected before the current layout is read.
 const CurrentStorageSchemaVersion = dal.CurrentStorageSchemaVersion
 
 var errRestoreMarkerMissing = errors.New("restore checkpoint has no RESTORED marker; finalize a compatible backup before starting the server")
@@ -182,12 +182,12 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		return mismatches[0]
 	}
 
-	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](store, []byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy})
+	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](store, []byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy})
 	if err != nil {
 		return err
 	}
 	if policy == nil {
-		return errors.New("schema 4 is missing its cluster policy")
+		return errors.New("schema 5 is missing its cluster policy")
 	}
 
 	return nil

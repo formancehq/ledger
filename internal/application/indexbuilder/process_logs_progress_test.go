@@ -39,7 +39,7 @@ func seedQueryCheckpointState(t *testing.T, b *Builder, checkpointID, appliedInd
 
 	batch := b.pebbleStore.OpenWriteSession()
 	key := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneGlobal, dal.SubGlobQueryCheckpoint).
+		PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint).
 		PutUint64(checkpointID).
 		Build()
 	require.NoError(t, batch.SetProto(key, &raftcmdpb.QueryCheckpointState{
@@ -74,7 +74,7 @@ func TestProcessLogsRejectsCorruptTargetLog(t *testing.T) {
 	b := newTestBuilderWithStore(t)
 	b.notifications = signal.NewNotifications()
 	batch := b.pebbleStore.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(1).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(1).Build()
 	require.NoError(t, batch.SetBytes(key, []byte{0xff}))
 	require.NoError(t, state.SetAppliedIndex(batch, 9))
 	require.NoError(t, batch.Commit())

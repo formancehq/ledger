@@ -58,12 +58,12 @@ func TestValidateRCUpgrade(t *testing.T) {
 		{"development build to next rc", "v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.6.dev.1.g311dcf2d", true, ""},
 		{"published rc to next development rc", "v3.0.0-rc.5", "v3.0.0-rc.6.dev.1.g311dcf2d", true, ""},
 		{"published rc.5 to published rc.6", "v3.0.0-rc.5", "v3.0.0-rc.6", true, ""},
-		{"signing schema break", "v3.0.0-rc.6", "v3.0.0-rc.7", true, "signing schema 4 requires a fresh cluster"},
-		{"signing schema break development", "v3.0.0-rc.6", "v3.0.0-rc.7.dev.1.g311dcf2d", true, "signing schema 4 requires a fresh cluster"},
-		{"development rc.6 to rc.7", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.0.0-rc.7.dev.1.g311dcf2d", true, "signing schema 4 requires a fresh cluster"},
+		{"signing schema break", "v3.0.0-rc.6", "v3.0.0-rc.7", true, "signing schema 5 requires a fresh cluster"},
+		{"signing schema break development", "v3.0.0-rc.6", "v3.0.0-rc.7.dev.1.g311dcf2d", true, "signing schema 5 requires a fresh cluster"},
+		{"development rc.6 to rc.7", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.0.0-rc.7.dev.1.g311dcf2d", true, "signing schema 5 requires a fresh cluster"},
 		{"RC.6 to mutable alias", "v3.0.0-rc.6", "latest", true, "fresh-storage cutover"},
-		{"RC.6 development build to stable tag", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.0.0", true, "requires storage schema 4"},
-		{"later release crosses storage break", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.1.0", true, "requires storage schema 4"},
+		{"RC.6 development build to stable tag", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.0.0", true, "requires storage schema 5"},
+		{"later release crosses storage break", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.1.0", true, "requires storage schema 5"},
 		{"RC.7 to stable tag", "v3.0.0-rc.7", "v3.0.0", true, ""},
 		{"development build skips rc", "v3.0.0-rc.3.dev.1.gabcdef0", "v3.0.0-rc.5.dev.1.gabcdef0", true, "immediately next RC"},
 		{"development build rollback", "v3.0.0-rc.5.dev.1.gabcdef0", "v3.0.0-rc.4.dev.1.gabcdef0", true, "immediately next RC"},
@@ -77,8 +77,8 @@ func TestValidateRCUpgrade(t *testing.T) {
 		{"malformed RC suffix", "v3.0.0-rc.1", "v3.0.0-rc2", true, "invalid target RC"},
 		{"unfinished rollout", "v3.0.0-rc.1", "v3.0.0-rc.2", false, "rollout is complete"},
 		{"accepted target", "v3.0.0-rc.2", "v3.0.0-rc.2", false, ""},
-		{"early RC to stable", "v3.0.0-rc.2", "v3.0.0", true, "requires storage schema 4"},
-		{"RC.5 to stable", "v3.0.0-rc.5", "v3.0.0", true, "requires storage schema 4"},
+		{"early RC to stable", "v3.0.0-rc.2", "v3.0.0", true, "requires storage schema 5"},
+		{"RC.5 to stable", "v3.0.0-rc.5", "v3.0.0", true, "requires storage schema 5"},
 		{"moving source to stable", "latest", "v3.0.0", true, "cannot verify source RC"},
 		{"moving source to moving target", "latest", "latest-new", true, "cannot verify source RC"},
 	}
@@ -100,7 +100,7 @@ func TestValidateRCUpgradeUnknownImage(t *testing.T) {
 	t.Parallel()
 
 	require.NoError(t, validateRCUpgrade("v3.0.0-rc.2", nil))
-	require.NoError(t, validateRCUpgrade("v3.0.0-rc.7", nil), "fresh clusters may start at schema 4")
+	require.NoError(t, validateRCUpgrade("v3.0.0-rc.7", nil), "fresh clusters may start at schema 5")
 	require.ErrorContains(t,
 		validateRCUpgrade("v3.0.0-rc.2", rcStatefulSet("ghcr.io/formancehq/ledger@sha256:abc", true)),
 		"cannot determine the running RC",
@@ -176,7 +176,7 @@ func TestReconcileRejectsSigningSchemaUpgradeBeforeChangingStatefulSet(t *testin
 	condition := meta.FindStatusCondition(cluster.Status.Conditions, "ConfigValid")
 	require.NotNil(t, condition)
 	require.Equal(t, metav1.ConditionFalse, condition.Status)
-	require.Contains(t, condition.Message, "requires storage schema 4")
+	require.Contains(t, condition.Message, "requires storage schema 5")
 	actual := &appsv1.StatefulSet{}
 	require.NoError(t, c.Get(ctx, stsKey, actual))
 	require.Equal(t, sts.Spec, actual.Spec)

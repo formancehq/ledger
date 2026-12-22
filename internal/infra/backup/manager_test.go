@@ -78,7 +78,7 @@ func newBackupTestStore(t *testing.T) *dal.Store {
 func seedBackupTestAuditKey(t *testing.T, store *dal.Store) {
 	t.Helper()
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, batch.Commit())
 }
 
@@ -128,7 +128,7 @@ func writeCorruptColdEntry(t *testing.T, store *dal.Store, sub byte, seq uint64)
 	t.Helper()
 
 	batch := store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(seq).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, sub).PutUint64(seq).Build()
 	require.NoError(t, batch.SetBytes(key, []byte{0xff, 0xff, 0xff, 0xff}))
 	require.NoError(t, batch.Commit())
 }

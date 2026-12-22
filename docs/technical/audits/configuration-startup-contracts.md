@@ -42,7 +42,7 @@ inspect. From `v3.0.0-rc.1` onward, assess whether the target release needs a
 tested migration from the preceding release.
 
 The current layout relocates the persisted-config anchor to
-`ZoneClusterPersistent`. The loader checks the old physical `ZoneGlobal` anchor
+`ZoneClusterPersistent`. The loader checks the old physical `ZoneClusterRetained` anchor
 before reading the new one and rejects that prior layout before first-boot
 identity persistence. Test both physical keys and the unsafe-override path;
 the old probe is a rejection guard, not a compatibility read path.

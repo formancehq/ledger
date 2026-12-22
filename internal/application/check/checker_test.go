@@ -84,7 +84,7 @@ func createTestStore(t *testing.T) *dal.Store {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	batch := s.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(checkerTestAuditKey)))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte(checkerTestAuditKey)))
 	require.NoError(t, batch.Commit())
 
 	return s
@@ -417,13 +417,13 @@ func (e *testEngine) appendAuditEntry(batch *dal.WriteSession, proposal *raftcmd
 	entry.Hash = auditHash
 
 	batch.KeyBuilder.
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).
 		PutUint64(entry.GetSequence())
 	require.NoError(e.t, batch.SetProto(batch.KeyBuilder.Consume(), record))
 
 	for _, item := range items {
 		batch.KeyBuilder.
-			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+			PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 			PutUint64(entry.GetSequence()).
 			PutUint32(item.GetOrderIndex())
 		require.NoError(e.t, batch.SetProto(batch.KeyBuilder.Consume(), item))
@@ -1111,9 +1111,9 @@ func TestCheckerAuditKeyMissingCorruptOrMismatched(t *testing.T) {
 			engine.processAndCommit(createLedgerOrder("ledger"))
 			batch := engine.store.OpenWriteSession()
 			if tc.key == nil {
-				require.NoError(t, batch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+				require.NoError(t, batch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
 			} else {
-				require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, tc.key))
+				require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), tc.key))
 			}
 			require.NoError(t, batch.Commit())
 			checker := NewChecker(engine.store, engine.attrs, logging.Testing())
@@ -1651,7 +1651,7 @@ func TestCheckerSurfacesCorruptAuditEntry(t *testing.T) {
 	// UnmarshalVT these bytes, returning a non-EOF error.
 	batch := engine.store.OpenWriteSession()
 	auditKey := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).
 		PutUint64(1).
 		Build()
 	require.NoError(t, batch.SetBytes(auditKey, []byte{0xFF, 0xFF, 0xFF, 0xFF}))

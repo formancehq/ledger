@@ -17,7 +17,7 @@ import (
 )
 
 // writeQueryCheckpointRow persists a query-checkpoint row (max_sequence = id*10,
-// created_at = id*100, applied_index = id*1000) directly at its ZoneGlobal/SubGlobQueryCheckpoint key,
+// created_at = id*100, applied_index = id*1000) directly at its BucketZoneSettings/SubBucketQueryCheckpoint key,
 // matching the on-disk layout the FSM writes.
 func writeQueryCheckpointRow(t *testing.T, store *dal.Store, id uint64) {
 	t.Helper()
@@ -31,7 +31,7 @@ func writeQueryCheckpointRowKeyed(t *testing.T, store *dal.Store, keyID, payload
 	t.Helper()
 
 	batch := store.OpenWriteSession()
-	batch.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobQueryCheckpoint).PutUint64(keyID)
+	batch.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint).PutUint64(keyID)
 	require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), &raftcmdpb.QueryCheckpointState{
 		CheckpointId: payloadID,
 		MaxSequence:  maxSeq,

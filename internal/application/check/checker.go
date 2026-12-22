@@ -67,7 +67,7 @@ func NewChecker(store *dal.Store, attrs *attributes.Attributes, logger logging.L
 // invisible to the one pass built to see planted rows, the twin of the reserved
 // sequence 0 the log loop reports below. See dal.PrefixUpperBound.
 func logPrefixUpperBound() []byte {
-	return dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog)
+	return dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryLog)
 }
 
 // readHighestLogKey returns the greatest Log KEY sequence in the store, or 0
@@ -75,7 +75,7 @@ func logPrefixUpperBound() []byte {
 // field — see the head comment in pinCheckSnapshot.
 func readHighestLogKey(reader dal.PebbleReader) (uint64, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryLog},
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryLog),
 		UpperBound: logPrefixUpperBound(),
 	})
 	if err != nil {
@@ -88,7 +88,7 @@ func readHighestLogKey(reader dal.PebbleReader) (uint64, error) {
 		return 0, iter.Error()
 	}
 
-	key := iter.Key()
+	key := dal.StripBucketPrefix(iter.Key())
 	if len(key) != 10 {
 		return 0, fmt.Errorf("malformed log key of %d bytes", len(key))
 	}
@@ -723,7 +723,7 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 	state.numscripts.compare(snap, c.attrs, deletedInReplay, callback)
 
 	// Cluster-global too. Over a store with no logs derivedLiveCheckpoints is
-	// empty and every stored SubGlobQueryCheckpoint row is therefore unaudited;
+	// empty and every stored SubBucketQueryCheckpoint row is therefore unaudited;
 	// diffing against the empty derived set reports it, where skipping would
 	// load the injected row into LiveQueryCheckpointIDs unchecked (EN-1515).
 	if err := c.compareQueryCheckpoints(snap, derivedLiveCheckpoints, callback); err != nil {
@@ -1068,7 +1068,7 @@ func (c *Checker) compareMirrorV2LogID(reader dal.PebbleReader, chainBound *chai
 }
 
 // compareQueryCheckpoints verifies the live query-checkpoint rows stored in the
-// primary store (ZoneGlobal/SubGlobQueryCheckpoint) against `derived`, the live
+// primary store (BucketZoneSettings/SubBucketQueryCheckpoint) against `derived`, the live
 // set re-derived from the CreatedQueryCheckpoint / DeletedQueryCheckpoint
 // logs. It emits
 // CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH on:
@@ -4072,8 +4072,8 @@ func (c *Checker) compareIdempotencyOutcomes(
 	callback func(*servicepb.CheckStoreEvent),
 ) error {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys},
-		UpperBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys + 1},
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys+1),
 	})
 	if err != nil {
 		return fmt.Errorf("scanning idempotency keys: %w", err)
@@ -4082,7 +4082,7 @@ func (c *Checker) compareIdempotencyOutcomes(
 	defer func() { _ = iter.Close() }()
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
+		key := dal.StripBucketPrefix(iter.Key())
 		if len(key) != 2+16 {
 			callback(errorEvent(
 				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH,
@@ -4410,7 +4410,7 @@ func errorEventWithTx(errorType servicepb.CheckStoreErrorType, message, ledger s
 }
 
 // compareReversions verifies the persisted reversion bitsets
-// (ZonePerLedger/SubPLReversions) — the projection the FSM's already-reverted
+// (BucketZonePerLedger/SubPLReversions) — the projection the FSM's already-reverted
 // gate reads — against the reverted-transaction set derived from the audit's
 // replayed RevertedTransaction logs. That derivation is complete over the
 // whole history, so the comparison is exact equality both ways: a bit the audit

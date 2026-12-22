@@ -64,7 +64,7 @@ func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, source.Close()) })
 	seed := source.OpenWriteSession()
-	require.NoError(t, seed.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(auditKey)))
+	require.NoError(t, seed.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte(auditKey)))
 	require.NoError(t, seed.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
 		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
 	require.NoError(t, seed.Commit())

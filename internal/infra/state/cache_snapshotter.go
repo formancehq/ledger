@@ -25,7 +25,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// parseLeanValue decodes a persisted cache lean value from the ZoneCache
+// parseLeanValue decodes a persisted cache lean value from the BucketZoneCache
 // namespace. Lean format: [8-byte tag LE][1-byte flag][raw value bytes]. It
 // returns a contextual error — never panics or silently accepts — on any
 // malformed row (short buffer, unknown flag byte, or a tombstone carrying
@@ -471,7 +471,7 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 	currentGen := uint64(0)
 	metaAbsent := false
 
-	metaVal, closer, err := store.Get([]byte{dal.ZoneCache, dal.SubCacheMeta})
+	metaVal, closer, err := store.Get(dal.DefaultBucketKey(dal.BucketZoneCache, dal.SubCacheMeta))
 	switch {
 	case err == nil:
 		meta := &raftcmdpb.CacheSnapshotMeta{}
@@ -506,7 +506,7 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 	gen0Byte := byte(currentGen % 2)
 	gen1Byte := byte((currentGen + 1) % 2)
 
-	// Validate every row in the ZoneCache namespace before restoring. The
+	// Validate every row in the BucketZoneCache namespace before restoring. The
 	// per-slot restore below iterates only known [gen][slotCode] sub-ranges,
 	// so a row whose generation or attribute-type byte was flipped to a value
 	// outside those ranges would be silently ignored — dropping a cache entry
@@ -575,7 +575,7 @@ func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte by
 	// Read generation metadata if present.
 	baseIndex := uint64(0)
 
-	genMetaKey := []byte{dal.ZoneCache, genByte, dal.SubCacheGenMeta}
+	genMetaKey := dal.DefaultBucketKey(dal.BucketZoneCache, genByte, dal.SubCacheGenMeta)
 
 	genMetaVal, closer, err := reader.Get(genMetaKey)
 	switch {
@@ -612,8 +612,8 @@ func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte by
 	for _, slot := range s.slots {
 		restoreFn := slot.RestoreEntry(genIndex)
 
-		lower := []byte{dal.ZoneCache, genByte, slot.CacheType()}
-		upper := []byte{dal.ZoneCache, genByte, slot.CacheType() + 1}
+		lower := dal.DefaultBucketKey(dal.BucketZoneCache, genByte, slot.CacheType())
+		upper := dal.DefaultBucketKey(dal.BucketZoneCache, genByte, slot.CacheType()+1)
 
 		iter, err := reader.NewIter(&pebble.IterOptions{
 			LowerBound: lower,
@@ -624,7 +624,7 @@ func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte by
 		}
 
 		for iter.First(); iter.Valid(); iter.Next() {
-			key := iter.Key()
+			key := dal.StripBucketPrefix(iter.Key())
 			// Key format: [0xFF][gen][type][16-byte U128]. Require the exact
 			// shape — a short key would previously be skipped (dropping a live
 			// cache entry) and a longer key silently truncated to 16 bytes.
@@ -664,7 +664,7 @@ func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte by
 	return nil
 }
 
-// validateCacheNamespace scans every row under ZoneCache and fails closed on
+// validateCacheNamespace scans every row under BucketZoneCache and fails closed on
 // any row that does not match a recognised shape. restoreGeneration only reads
 // the known [gen][slotCode] sub-ranges, so this whole-namespace pass is what
 // catches a row whose generation or attribute-type byte has drifted outside
@@ -674,9 +674,9 @@ func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte by
 // negative — the invariant this PR closes (EN-1527).
 //
 // The recognised shapes are exactly what the persist path emits:
-//   - [ZoneCache][SubCacheMeta]                     (2 bytes, global meta)
-//   - [ZoneCache][gen][SubCacheGenMeta]             (3 bytes, per-gen meta)
-//   - [ZoneCache][gen][slotCode][U128]              (19 bytes, cache entry)
+//   - [BucketZoneCache][SubCacheMeta]                     (2 bytes, global meta)
+//   - [BucketZoneCache][gen][SubCacheGenMeta]             (3 bytes, per-gen meta)
+//   - [BucketZoneCache][gen][slotCode][U128]              (19 bytes, cache entry)
 //
 // where gen is one of the two live generation bytes and slotCode is a
 // registered cache slot. The valid slot set is derived from s.slots so this
@@ -688,8 +688,8 @@ func (s *CacheSnapshotter) validateCacheNamespace(reader dal.PebbleReader, gen0B
 	}
 
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneCache},
-		UpperBound: []byte{dal.ZoneCache + 1},
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneCache),
+		UpperBound: dal.PrefixUpperBound(dal.DefaultBucketKey(dal.BucketZoneCache)),
 	})
 	if err != nil {
 		return fmt.Errorf("creating cache namespace iter: %w", err)
@@ -698,9 +698,9 @@ func (s *CacheSnapshotter) validateCacheNamespace(reader dal.PebbleReader, gen0B
 	defer func() { _ = iter.Close() }()
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
+		key := dal.StripBucketPrefix(iter.Key())
 
-		// [ZoneCache][SubCacheMeta]: the single global meta key. It shares the
+		// [BucketZoneCache][SubCacheMeta]: the single global meta key. It shares the
 		// zone but never carries a generation byte, so it is validated by exact
 		// match rather than as a [gen][...] row.
 		if len(key) == 2 && key[1] == dal.SubCacheMeta {
@@ -717,12 +717,12 @@ func (s *CacheSnapshotter) validateCacheNamespace(reader dal.PebbleReader, gen0B
 
 		switch key[2] {
 		case dal.SubCacheGenMeta:
-			// [ZoneCache][gen][SubCacheGenMeta]: per-generation meta, no suffix.
+			// [BucketZoneCache][gen][SubCacheGenMeta]: per-generation meta, no suffix.
 			if len(key) != 3 {
 				return fmt.Errorf("cache gen-meta row %x has length %d, expected 3 — store corrupted", key, len(key))
 			}
 		default:
-			// [ZoneCache][gen][slotCode][U128]: a cache entry. The slot code must
+			// [BucketZoneCache][gen][slotCode][U128]: a cache entry. The slot code must
 			// be registered and the key must carry a full 16-byte U128.
 			if _, ok := validSlot[key[2]]; !ok {
 				return fmt.Errorf("cache row %x has unknown attribute-type byte 0x%02x — store corrupted or written by an incompatible binary", key, key[2])

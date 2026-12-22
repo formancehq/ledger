@@ -2099,7 +2099,7 @@ ledgerctl store dump <data-dir> [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--prefix` | | Only dump keys starting with this hex prefix (e.g. `01` for logs, `f1` for attributes) |
+| `--prefix` | | Only dump keys with this physical hex prefix (e.g. `0900000000000000000401` for default-bucket logs or `09000000000000000001` for its attributes) |
 | `--limit` | `0` | Maximum number of entries to print (0 = unlimited) |
 | `--raw` | `false` | Print raw hex values instead of decoded output; the audit key remains redacted |
 
@@ -2111,8 +2111,8 @@ The audit key is redacted in both modes. Use a full backup to transfer it for re
 # Dump all keys
 ledgerctl store dump /path/to/data
 
-# Dump keys with a specific prefix
-ledgerctl store dump /path/to/data --prefix 01
+# Dump logs from the default bucket
+ledgerctl store dump /path/to/data --prefix 0900000000000000000401
 
 # Dump first 100 entries
 ledgerctl store dump /path/to/data --limit 100
@@ -2445,7 +2445,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 1. Rejects a `RESTORED` marker, live database or incompatible checkpoint layout; reclaims a lone unmarked `checkpoints/0` left by interrupted finalization.
 2. Creates or opens the selected data directory, rejects a symlink or non-directory at `restore-staging/`, removes any old real staging directory through the data-directory root, then creates a fresh staging directory. Downloads checkpoint files sequentially through rooted filesystem operations. Rejects non-local manifest filenames and symlink escapes. Each filename is checked before its parent directories are created or its object is read; file size and sha256 verification still apply.
 3. Rejects manifests with legacy exports or cluster-policy overrides; the checkpoint already contains the complete persisted state
-4. Opens the staging as a read-only Pebble database, requires a readable source persisted config with storage schema 4, and displays a preview (ledger count, timestamps). Earlier signing schemas are rejected before preparation; this does not verify business integrity
+4. Opens the staging as a read-only Pebble database, requires a readable source persisted config with storage schema 5, and displays a preview (ledger count, timestamps). Earlier signing schemas are rejected before preparation; this does not verify business integrity
 5. Prompts for confirmation (unless `--yes`)
 6. Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Global business and governance state and the attribute zone remain intact
 7. Hard-links staging to `checkpoints/0`, writes `RESTORED` marker

@@ -233,7 +233,7 @@ func TestValidateOrPersistConfig_RejectsSchemaThreeSigningHistory(t *testing.T) 
 	t.Parallel()
 	store := newTestStore(t)
 	cfg := Config{RaftConfig: node.NodeConfig{NodeID: 1}, ClusterID: "test"}
-	key := []byte{dal.ZoneGlobal, dal.SubGlobSigningKey, 'k'}
+	key := []byte{dal.ZoneClusterRetained, dal.SubBucketSigningKey, 'k'}
 	oldRow := []byte{0x42, 0x43, 0x44}
 	batch := store.OpenWriteSession()
 	require.NoError(t, SavePersistedConfig(batch, &commonpb.PersistedConfig{
@@ -256,6 +256,28 @@ func TestValidateOrPersistConfig_RejectsSchemaThreeSigningHistory(t *testing.T) 
 		require.Equal(t, oldRow, value)
 		require.NoError(t, closer.Close())
 	}
+}
+
+func TestValidateOrPersistConfig_RejectsUnprefixedSchemaFour(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	cfg := Config{RaftConfig: node.NodeConfig{NodeID: 1}, ClusterID: "test"}
+	key := []byte{dal.BucketZoneHistory, dal.SubHistoryLog, 0, 0, 0, 0, 0, 0, 0, 1}
+	batch := store.OpenWriteSession()
+	require.NoError(t, SavePersistedConfig(batch, &commonpb.PersistedConfig{
+		NodeId: 1, ClusterId: "test", StorageSchemaVersion: 4,
+	}))
+	require.NoError(t, batch.SetBytes(key, []byte("old history")))
+	require.NoError(t, batch.Commit())
+
+	err := ValidateOrPersistConfig(store, cfg, logging.Testing(), true)
+	var schemaErr *SchemaVersionError
+	require.ErrorAs(t, err, &schemaErr)
+	require.Equal(t, uint32(4), schemaErr.Persisted)
+	require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
+	value, err := dal.GetValue(store, key)
+	require.NoError(t, err)
+	require.Equal(t, []byte("old history"), value)
 }
 
 func TestValidateOrPersistConfig_SchemaVersionTooNew(t *testing.T) {
@@ -323,7 +345,7 @@ func TestHealthThresholdsHysteresisValidation(t *testing.T) {
 }
 
 // TestValidateOrPersistConfig_AnchorKeyPhysicallyPinned seeds an old-schema
-// anchor at the raw prior-layout bytes {ZoneGlobal, 0x0C}. Startup must reject
+// anchor at the raw prior-layout bytes {ZoneClusterRetained, 0x0C}. Startup must reject
 // it before creating the current-zone anchor, including with unsafe override.
 func TestValidateOrPersistConfig_AnchorKeyPhysicallyPinned(t *testing.T) {
 	t.Parallel()
@@ -339,7 +361,7 @@ func TestValidateOrPersistConfig_AnchorKeyPhysicallyPinned(t *testing.T) {
 	require.NoError(t, err)
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, 0x0C}, raw))
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterRetained, 0x0C}, raw))
 	require.NoError(t, batch.Commit())
 
 	cfg := Config{

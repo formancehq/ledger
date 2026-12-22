@@ -124,7 +124,7 @@ func TestRecoverStateRejectsMismatchedLastLogSequence(t *testing.T) {
 	machine, store, _ := newTestMachine(t)
 	before := machine.State
 	batch := store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(30).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(30).Build()
 	require.NoError(t, batch.SetProto(key, &commonpb.Log{Sequence: 29}))
 	require.NoError(t, batch.Commit())
 

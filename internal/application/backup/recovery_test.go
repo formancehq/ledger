@@ -235,7 +235,7 @@ func (f *recoveryFixture) cleanupOrphan(ctx context.Context) {
 func (f *recoveryFixture) seedLedger(seq uint64) {
 	f.t.Helper()
 	batch := f.store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
 	log := &commonpb.Log{Sequence: seq, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
 		CreateLedger: &commonpb.CreatedLedgerLog{Name: fmt.Sprintf("ledger-%d", seq), Id: uint32(seq)},
 	}}}
@@ -343,7 +343,7 @@ func (f *recoveryFixture) assertRestorable(lastSeq uint64) {
 	require.NoError(f.t, err)
 	defer func() { require.NoError(f.t, reader.Close()) }()
 	for seq := uint64(1); seq <= lastSeq; seq++ {
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
 		want, err := dal.GetValue(f.store, key)
 		require.NoError(f.t, err)
 		got, err := dal.GetValue(reader, key)

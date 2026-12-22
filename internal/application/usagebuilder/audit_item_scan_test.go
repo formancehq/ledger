@@ -26,7 +26,7 @@ type auditItemFaultReader struct {
 }
 
 func (r auditItemFaultReader) NewIter(opts *pebble.IterOptions) (*pebble.Iterator, error) {
-	if opts == nil || !bytes.HasPrefix(opts.LowerBound, []byte{dal.ZoneHistory, dal.SubHistoryAuditItem}) {
+	if opts == nil || !bytes.HasPrefix(opts.LowerBound, dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryAuditItem)) {
 		return r.PebbleReader.NewIter(opts)
 	}
 	opts.SkipPoint = func(key []byte) bool {

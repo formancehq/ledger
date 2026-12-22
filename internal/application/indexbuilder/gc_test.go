@@ -577,7 +577,7 @@ func TestInitIndexConfig_PurgesOrphanVersionsOnBoot(t *testing.T) {
 
 	// FSM-side LedgerInfo + bucket-scoped Index entry declare the
 	// index so loadIndexRegistry registers it (the orphan sweep skips
-	// unknown indexes). LedgerInfo lives under ZoneGlobal+SubGlobLedgerInfo
+	// unknown indexes). LedgerInfo lives under BucketZoneSettings+SubBucketLedgerInfo
 	// (state.SaveLedger); the Index row lives in the bucket-scoped
 	// SubAttrIndex zone (registry).
 	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, key)

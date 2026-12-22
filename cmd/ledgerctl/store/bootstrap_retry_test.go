@@ -102,7 +102,7 @@ func TestBootstrapRejectsCheckpointWithoutSourceConfig(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, source.Close()) })
 	batch := source.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, batch.Commit())
 	require.NoError(t, source.Flush())
 
@@ -168,7 +168,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, source.Close()) })
 			batch := source.OpenWriteSession()
-			require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+			require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 			require.NoError(t, batch.Commit())
 			adm := newBootstrapRetryAdmission(t, source)
 			ctx := internalauth.WithSystemActor(t.Context(), commands.ComponentClusterPolicy)

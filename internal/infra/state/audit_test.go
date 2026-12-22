@@ -107,7 +107,7 @@ func TestApplyPersistsOneRowPerLog(t *testing.T) {
 	require.EqualValues(t, 2, first)
 	for i, expected := range verified {
 		sequence := first + uint64(i)
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
 		stored, err := dal.ReadProto[*commonpb.Log](handle, key)
 		require.NoError(t, err)
 		require.NotNil(t, stored)

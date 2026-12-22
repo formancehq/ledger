@@ -51,7 +51,7 @@ func TestAuditDeliverySelectsEntireProposalAndProjectsItems(t *testing.T) {
 	}}
 	write := store.OpenWriteSession()
 	key := func(zone byte, sequence uint64) []byte {
-		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, zone).PutUint64(sequence).Build()
+		return dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, zone).PutUint64(sequence).Build()
 	}
 	for i, log := range effects.GetLogs() {
 		require.NoError(t, write.SetProtoDeterministic(key(dal.SubHistoryLog, uint64(i+1)), log))

@@ -1233,8 +1233,8 @@ in [ledger#2025](https://github.com/formancehq/ledger/issues/2025).
 account, which gives the FSM a covered row to read and lower `first_usage`
 on, and the audit-based store checker verifies the whole projection. Date
 filtering or ordering would still need an index over these dates. RC.7
-requires a fresh schema-4 cluster. See the
-[storage break procedure](../../ops/upgrades.md#signing-schema-4-boundary-next-rc).
+requires a fresh schema-5 cluster. See the
+[storage break procedure](../../ops/upgrades.md#signing-schema-5-boundary-next-rc).
 Typed `datetime` account metadata covers the *filtering* use cases on machinery
 that already exists. Date *ordering* is not replaced — see the read side below.
 

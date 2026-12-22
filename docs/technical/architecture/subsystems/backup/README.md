@@ -21,7 +21,7 @@ under a destination namespace (`bucket-id`). Each successful backup replaces the
 current manifest. A destination has one current restore point; Kubernetes
 `BackupRun` retention does not retain object-store history.
 
-Schema-4 restore finalization requires a schema-4 persisted configuration in
+Schema-5 restore finalization requires a schema-5 persisted configuration in
 the staged checkpoint. It rejects older checkpoints before preparing or
 publishing them; older signed proofs cannot be replayed under the new audit
 hash format.
@@ -392,12 +392,12 @@ Cross-cluster preparation classifies the checkpoint's Pebble zones as follows:
 
 | Pebble keys | Restore behavior | Reason |
 |---|---|---|
-| `ZoneGlobal` / ledger info, next ledger ID, signing key/config, audit key, cluster policy, maintenance mode, event sink state, query checkpoint rows/allocator/schedule | Retained; query checkpoint rows are marked as restored | Business, governance and delivery state follows the complete checkpoint. Physical query checkpoint directories are not part of the backup. |
-| `ZoneGlobal` / `SubGlobClusterConfig`, last applied HLC timestamp and idempotency eviction cutoff | Retained | The hash algorithm, cache epoch, clock floor and eviction scan horizon must survive. |
+| `BucketZoneSettings` / ledger info, signing key/config, audit key, maintenance mode, event sink state, query checkpoint rows/allocator/schedule and idempotency eviction cutoff | Retained; query checkpoint rows are marked as restored | Business, governance and delivery state follows the complete checkpoint. Physical query checkpoint directories are not part of the backup. |
+| `ZoneClusterRetained` / cluster configuration and policy, last applied HLC timestamp and next ledger ID | Retained | The source configuration, policy, clock floor and allocation state are part of the restored business context. |
 | `ZoneClusterPersistent` / applied index | Replaced with the restored genesis boundary | Source Raft indexes do not identify destination log entries. |
 | `ZoneClusterPersistent` / node and cluster identity, peers, removed-member registry and Bloom blocks | Deleted; destination identity and Bloom blocks are rebuilt | These values belong to the source cluster. |
 | `ZoneClusterTransient` / backup jobs, publication records and node SST inventories | Deleted | Source job coordination and physical SST identities do not transfer to the destination. |
-| `ZoneCache` | Deleted | The destination re-seeds its own cache from preserved state. |
+| `BucketZoneCache` | Deleted | The destination re-seeds its own cache from preserved state. |
 
 The old export and replay implementation has been removed. Previously emitted
 incremental backup artifacts are intentionally unsupported and their remote

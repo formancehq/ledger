@@ -93,7 +93,7 @@ Business proposals wait from readiness through activation, including
 after drain release, but ordinary configuration controls continue. Retrying a
 pre-submission activation barrier must release preparation guards, respect the
 caller deadline, preserve one caller action count, and never replay a submitted
-future. RC.7 starts with a fresh schema-4 store; active state survives
+future. RC.7 starts with a fresh schema-5 store; active state survives
 same-version replay, snapshot and checkpoint restore. Exercise an
 uncommitted interrupted attempt, a committed activation with lost response,
 reopen, and an incompatible membership change winning before final admission.

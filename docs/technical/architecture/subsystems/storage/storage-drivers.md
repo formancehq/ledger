@@ -58,20 +58,37 @@ MaxConcurrentCompactions:    2          // Parallel compactions (balance CPU/IO)
 
 ### Key Schema
 
-Every Pebble key starts with a **zone byte** that groups data by access pattern, followed by a **sub-prefix** and type-specific fields. Zone bytes are defined in `internal/storage/dal/store.go`.
+The first byte identifies the main-store scope. Cluster keys use
+`[zone][sub-prefix][key fields]`. Bucket keys use
+`[0x09][bucketID BE8][bucket zone][sub-prefix][key fields]`. RC.7 starts on
+fresh volumes with schema 5 and writes to bucket ID zero.
 
-#### Zone layout
+#### Top-level zones
 
 | Zone | Byte | Description |
 |------|------|-------------|
-| Attributes | `0x01` | Hot-path attribute data (volumes, metadata, boundaries, etc.) |
-| Cache | `0x02` | Generation-based cache mirror for fast restart |
-| Per-Ledger | `0x03` | Per-ledger state (reversions, reserved prepared-query state, mirror source head and status) |
-| History | `0x04` | Permanent history (logs, audit entries) |
-| Idempotency | `0x05` | Deduplication keys with TTL |
-| Global | `0x06` | Business/governance and operational global state |
-| Cluster Transient | `0x07` | Cluster-local job/publication/drain state |
+| Cluster Retained | `0x06` | Cluster policy, configuration, HLC and the ledger ID allocator |
+| Cluster Transient | `0x07` | Backup jobs, publication and drain state |
 | Cluster Persistent | `0x08` | Applied index, identity, peers and Bloom blocks |
+| Bucket | `0x09` | Bucket ID followed by a bucket-local key |
+
+#### Zones inside a bucket
+
+| Zone | Byte | Description |
+|------|------|-------------|
+| Attributes | `0x01` | Volumes, metadata, transactions and related projections |
+| Cache | `0x02` | Generation-based cache mirror |
+| Per-Ledger | `0x03` | Reversions, prepared-query state and mirror progress |
+| History | `0x04` | Logs, audit entries and audit items |
+| Idempotency | `0x05` | Deduplication keys and the expiry index |
+| Settings | `0x06` | Ledger records, signing and audit keys, maintenance, sink progress, and query checkpoints |
+
+The zone number `0x06` has independent meanings at the two scopes. The
+bucket version always appears inside the bucket envelope. Use
+`DefaultBucketKey` or `PutDefaultBucketZonePrefix` for bucket keys and the
+declared top-level zone for cluster keys. Proto scans take an encoded prefix
+and derive its exclusive upper bound. See the [key declarations](../../../../../internal/storage/dal/keyspace.go).
+The bucket-local layouts below start immediately after the nine-byte envelope.
 
 #### Attributes zone (`0x01`)
 
@@ -141,22 +158,27 @@ History zone data is permanent: it is never purged.
 | `0x01` | `[0x05][0x01][key_hash 16B]` | `IdempotencyKeyValue` protobuf |
 | `0x02` | `[0x05][0x02][expires_at (8B BE)][key_hash 16B]` | Time index for TTL eviction |
 
-#### Global zone (`0x06`)
+#### Cluster-retained zone (`0x06`)
 
-Global sub-prefixes are defined in
-[`dal/store.go`](../../../../../internal/storage/dal/store.go). The same
-`SubGlob*` naming family also includes keys whose owning zone is
-`ZoneClusterPersistent`; the sub-prefix name alone does not determine the zone.
-For example, the last applied index is cluster-persistent, while the HLC and
-audit key are global. Signing rows are algorithm-bound length-framed values,
-not unframed Ed25519 bytes.
+Cluster-retained keys start directly with `[0x06][sub-prefix]`. They store the
+cluster policy, configuration, HLC and ledger ID allocator. The Raft applied
+index lives in the cluster-persistent zone (`0x08`).
+
+#### Bucket settings zone (`0x06`)
+
+Bucket settings keys start with `[0x09][bucketID BE8][0x06][sub-prefix]`.
+The audit key uses `SubBucketAuditKey` (`0x15`), so its physical key is
+`[0x09][bucketID BE8][0x06][0x15]`. The bucket also holds its [signing keys
+and configuration](../admission/signing.md#storage), sink progress and query
+checkpoint settings. See [keyspace.go](../../../../../internal/storage/dal/keyspace.go)
+for the scope of each sub-prefix.
 
 ### Balance Storage Model
 
 Volumes use **last-write-wins** semantics with a single entry per canonical key:
 
 ```
-Key:   [0x01][0x01][ledgerName 64B][account]\x00[color]\x00[asset_base][precision]
+Key:   [0x09][bucketID BE8][0x01][0x01][ledgerName 64B][account]\x00[color]\x00[asset_base][precision]
 Value: VolumePair protobuf (Input + Output as Uint256)
 ```
 
@@ -344,7 +366,7 @@ prepared a backup, avoiding extra reads on nodes that never execute one.
 | Compaction | `internal/storage/dal/compact.go` |
 | Metrics | `internal/storage/dal/metrics.go` |
 | SST prehash | `internal/storage/dal/sst_prehasher.go` |
-| Storage zones and sub-prefixes | `internal/storage/dal/store.go` |
+| Storage zones and sub-prefixes | `internal/storage/dal/keyspace.go` |
 | Key builder | `internal/storage/dal/key_builder.go` |
 
 ---

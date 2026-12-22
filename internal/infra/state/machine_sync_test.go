@@ -37,7 +37,7 @@ func TestSynchronizeWithLeaderRestoresCommittedBloomBeforeReplay(t *testing.T) {
 	filters := bloom.NewFilterSet(committed, meter)
 	filters.AddCanonicalKeys(&bloom.BloomUpdates{Volumes: []attributes.U128{key}})
 	batch := leader.OpenWriteSession()
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, &commonpb.PersistedClusterState{Config: committed}))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig}, &commonpb.PersistedClusterState{Config: committed}))
 	require.NoError(t, SetAppliedIndex(batch, 100))
 	require.NoError(t, filters.PersistDirtyBlocks(batch))
 	require.NoError(t, bloom.SealProjectionAt(batch, 100))
@@ -175,7 +175,7 @@ func TestSynchronizeWithLeaderResumesBloomAfterCacheRestoreError(t *testing.T) {
 	t.Cleanup(func() { _ = leaderStore.Close() })
 
 	batch := leaderStore.OpenWriteSession()
-	require.NoError(t, batch.Set([]byte{dal.ZoneCache, 0x7F}, []byte("invalid cache row"), nil))
+	require.NoError(t, batch.Set(dal.DefaultBucketKey(dal.BucketZoneCache, 0x7F), []byte("invalid cache row"), nil))
 	require.NoError(t, batch.Commit())
 
 	_, err = leaderStore.CreateSnapshot()

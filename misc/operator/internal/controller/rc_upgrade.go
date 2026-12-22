@@ -238,5 +238,5 @@ func validateRCAdjacency(source, target string) error {
 }
 
 func storageBoundaryError(source, target string) error {
-	return fmt.Errorf("unsupported RC upgrade %s -> %s: signing schema 4 requires a fresh cluster; RC.7 requires storage schema 4 for signing and account incarnations and cannot open pre-RC.7 volumes", source, target)
+	return fmt.Errorf("unsupported RC upgrade %s -> %s: signing schema 5 requires a fresh cluster; RC.7 requires storage schema 5 for bucket keys, signing and account incarnations and cannot open pre-RC.7 volumes", source, target)
 }

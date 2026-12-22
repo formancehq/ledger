@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // ComputedEntry holds a computed attribute value alongside its canonical key.
@@ -26,6 +28,7 @@ type accumulatorBase[V proto.Message] struct {
 // previous key as prev (non-nil). The caller must handle prev
 // before the next call.
 func (ab *accumulatorBase[V]) feed(pebbleKey, pebbleValue []byte) (matched bool, prev *ComputedEntry[V], err error) {
+	pebbleKey = dal.StripBucketPrefix(pebbleKey)
 	if len(pebbleKey) <= 1+AttrTypeLen {
 		return false, nil, nil
 	}

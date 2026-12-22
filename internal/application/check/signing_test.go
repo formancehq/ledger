@@ -57,7 +57,7 @@ func signingTestKey(seed byte) []byte {
 	return key
 }
 
-// writeSigningKey persists one SubGlobSigningKey row through the same helper the
+// writeSigningKey persists one SubBucketSigningKey row through the same helper the
 // FSM commit path uses, so the row layout under test is the production one.
 func writeSigningKey(t *testing.T, store *dal.Store, keyID string, publicKey []byte, parentKeyID string) {
 	t.Helper()
@@ -67,14 +67,14 @@ func writeSigningKey(t *testing.T, store *dal.Store, keyID string, publicKey []b
 	require.NoError(t, batch.Commit())
 }
 
-// writeRawSigningKeyRow plants a SubGlobSigningKey row verbatim, bypassing
+// writeRawSigningKeyRow plants a SubBucketSigningKey row verbatim, bypassing
 // SaveSigningKey. Needed for the truncated-value case: SaveSigningKey always
 // writes at least a full public key, so a short row can only be produced by
 // direct disk access — which is exactly the tampering being modelled.
 func writeRawSigningKeyRow(t *testing.T, store *dal.Store, keyID string, value []byte) {
 	t.Helper()
 
-	key := append([]byte{dal.ZoneGlobal, dal.SubGlobSigningKey}, keyID...)
+	key := append(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketSigningKey), keyID...)
 
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetBytes(key, value))

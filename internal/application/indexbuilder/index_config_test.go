@@ -1001,7 +1001,7 @@ func TestInitIndexConfig_ResumesRewriteFromPendingVersion(t *testing.T) {
 	// index — initIndexConfig reads both to populate cfg.byCanonical
 	// (where the resume path looks up the IndexID for each pending
 	// IndexVersionState entry). LedgerInfo lives under
-	// ZoneGlobal+SubGlobLedgerInfo (state.SaveLedger) and the Index
+	// BucketZoneSettings+SubBucketLedgerInfo (state.SaveLedger) and the Index
 	// row lives in the bucket-scoped SubAttrIndex zone (registry).
 	fsmBatch := b.pebbleStore.OpenWriteSession()
 	require.NoError(t, state.SaveLedger(fsmBatch, ledger, &commonpb.LedgerInfo{

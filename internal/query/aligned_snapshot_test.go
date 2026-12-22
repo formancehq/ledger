@@ -180,7 +180,7 @@ func TestAlignedIndexSnapshotDoesNotResolveLastLog(t *testing.T) {
 	const sequence = 3
 	appendLogs(t, store, sequence, &commonpb.Log{Sequence: sequence})
 	batch := store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
 	require.NoError(t, batch.SetBytes(key, []byte{0x80}))
 	require.NoError(t, batch.Commit())
 

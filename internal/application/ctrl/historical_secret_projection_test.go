@@ -152,9 +152,9 @@ func TestDefaultControllerGetAuditEntryReturnsProjectionWithoutMutatingStore(t *
 	item := &auditpb.AuditItem{OrderIndex: 0, LogSequence: 12, SerializedOrder: serializedOrder}
 
 	batch := store.OpenWriteSession()
-	batch.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence())
+	batch.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence())
 	require.NoError(t, batch.SetProtoDeterministic(batch.KeyBuilder.Consume(), entry))
-	batch.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(entry.GetSequence()).PutUint32(0)
+	batch.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).PutUint64(entry.GetSequence()).PutUint32(0)
 	require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), item))
 	require.NoError(t, batch.Commit())
 
@@ -194,7 +194,7 @@ func TestListAuditEntriesProjectsSignedSecretsOnDirectAndIndexedCheckpointPaths(
 		Signature: &signaturepb.SignedApplyBatch{KeyId: "key", Signature: []byte("signature"), Payload: payload},
 	}
 	batch := controller.store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
 	require.NoError(t, batch.SetProto(key, entry))
 	require.NoError(t, batch.Commit())
 
@@ -391,7 +391,7 @@ func TestDefaultControllerGetAuditEntryDoesNotDecodeSignedPayload(t *testing.T) 
 		KeyId: "key", Signature: []byte("signature"), Payload: malformed,
 	}}
 	write := store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(8).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(8).Build()
 	require.NoError(t, write.SetProto(key, entry))
 	require.NoError(t, write.Commit())
 

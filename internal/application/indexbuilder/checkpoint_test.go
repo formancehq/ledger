@@ -30,7 +30,7 @@ func TestAuditCheckpointRebuildsAFieldAlreadyDroppedFromLiveProjection(t *testin
 		Id: id, CreatedAt: &commonpb.Timestamp{Data: 42}, ForwardEncodingVersion: 1,
 	})
 	require.NoError(t, err)
-	require.NoError(t, batch.SetProto(dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build(), &auditpb.AuditEntry{
+	require.NoError(t, batch.SetProto(dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build(), &auditpb.AuditEntry{
 		Sequence: 1, Idempotency: &commonpb.Idempotency{Key: "history"},
 	}))
 	require.NoError(t, state.SetAppliedIndex(batch, 12))
@@ -72,7 +72,7 @@ func TestAuditCheckpointCertificationPinsPrimaryFiles(t *testing.T) {
 	const checkpointID = 29
 	batch := b.pebbleStore.OpenWriteSession()
 	require.NoError(t, state.SetAppliedIndex(batch, 12))
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
 	require.NoError(t, batch.SetProto(key, &auditpb.AuditEntry{Sequence: 1}))
 	require.NoError(t, batch.Commit())
 	_, err := b.pebbleStore.CreateQueryCheckpoint(checkpointID)
