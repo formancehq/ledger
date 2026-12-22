@@ -1,0 +1,151 @@
+// +gobra
+
+package formalmodels
+
+// Self-contained Gobra design model of Ledger v3's per-order overlay rollback
+// lifecycle (corresponding to stagedAccessor in internal/domain/processing/overlay_scope.go).
+// This file is NOT compiled into the production binary; it proves mutual
+// exclusion between active staged writes and tombstones, read-your-writes
+// precedence, and strict parent immutability on Discard.
+
+type OverlayLookup uint8
+
+const (
+	OverlayLookupParent  OverlayLookup = 0
+	OverlayLookupStaged  OverlayLookup = 1
+	OverlayLookupDeleted OverlayLookup = 2
+)
+
+decreases
+ensures inDeletes ==> res == OverlayLookupDeleted
+ensures (!inDeletes && inStaged) ==> res == OverlayLookupStaged
+ensures (!inDeletes && !inStaged) ==> res == OverlayLookupParent
+func overlayReadSource(inStaged, inDeletes bool) (res OverlayLookup) {
+	if inDeletes {
+		return OverlayLookupDeleted
+	}
+
+	if inStaged {
+		return OverlayLookupStaged
+	}
+
+	return OverlayLookupParent
+}
+
+type OverlayMap struct {
+	staged    map[uint64]uint64
+	hasStaged map[uint64]bool
+	deletes   map[uint64]bool
+}
+
+pred (o *OverlayMap) Inv() {
+	acc(&o.staged) && acc(&o.hasStaged) && acc(&o.deletes) &&
+	o.staged != nil && o.hasStaged != nil && o.deletes != nil &&
+	acc(o.staged) && acc(o.hasStaged) && acc(o.deletes) &&
+	(forall k uint64 :: !(o.hasStaged[k] && o.deletes[k]))
+}
+
+decreases
+ensures o.Inv()
+ensures unfolding o.Inv() in (len(o.staged) == 0 && len(o.hasStaged) == 0 && len(o.deletes) == 0)
+func NewOverlayMap() (o *OverlayMap) {
+	o = &OverlayMap{
+		staged:    make(map[uint64]uint64),
+		hasStaged: make(map[uint64]bool),
+		deletes:   make(map[uint64]bool),
+	}
+	fold o.Inv()
+	return o
+}
+
+decreases
+requires o.Inv()
+ensures o.Inv()
+ensures unfolding o.Inv() in (o.hasStaged[key] && o.staged[key] == val && !o.deletes[key])
+func (o *OverlayMap) Put(key, val uint64) {
+	unfold o.Inv()
+	o.deletes[key] = false
+	o.hasStaged[key] = true
+	o.staged[key] = val
+	fold o.Inv()
+}
+
+decreases
+requires o.Inv()
+ensures o.Inv()
+ensures unfolding o.Inv() in (o.deletes[key] && !o.hasStaged[key])
+func (o *OverlayMap) Delete(key uint64) {
+	unfold o.Inv()
+	o.hasStaged[key] = false
+	o.deletes[key] = true
+	fold o.Inv()
+}
+
+decreases
+requires acc(o.Inv(), 1/2)
+requires parent != nil && acc(parent, 1/4)
+ensures acc(o.Inv(), 1/2)
+ensures acc(parent, 1/4)
+ensures unfolding acc(o.Inv(), 1/2) in ((o.deletes[key] ==> !found) &&
+	(!o.deletes[key] && o.hasStaged[key] ==> found && val == o.staged[key]) &&
+	(!o.deletes[key] && !o.hasStaged[key] ==> found == (key elem domain(parent)) && (found ==> val == parent[key])))
+func (o *OverlayMap) Get(parent map[uint64]uint64, key uint64) (val uint64, found bool) {
+	unfold acc(o.Inv(), 1/2)
+	inDeletes := o.deletes[key]
+	inStaged := o.hasStaged[key]
+	stagedVal := o.staged[key]
+
+	switch overlayReadSource(inStaged, inDeletes) {
+	case OverlayLookupDeleted:
+		fold acc(o.Inv(), 1/2)
+		return 0, false
+	case OverlayLookupStaged:
+		fold acc(o.Inv(), 1/2)
+		return stagedVal, true
+	case OverlayLookupParent:
+		val, found = parent[key]
+		fold acc(o.Inv(), 1/2)
+		return val, found
+	default:
+		fold acc(o.Inv(), 1/2)
+		return 0, false
+	}
+}
+
+requires parent != nil && acc(parent, 1/2)
+ensures acc(parent, 1/2)
+ensures domain(parent) == old(domain(parent))
+ensures foundAfterPut && valAfterPut == v1
+ensures !foundAfterDelete
+ensures probeFound == old(probeKey elem domain(parent))
+decreases
+func proofDiscardLeavesParentUnchanged(
+	parent map[uint64]uint64,
+	k1, v1, k2, probeKey uint64,
+) (valAfterPut uint64, foundAfterPut, foundAfterDelete, probeFound bool) {
+	o := NewOverlayMap()
+	o.Put(k1, v1)
+	valAfterPut, foundAfterPut = o.Get(parent, k1)
+	o.Delete(k2)
+	_, foundAfterDelete = o.Get(parent, k2)
+	_, probeFound = parent[probeKey]
+	return valAfterPut, foundAfterPut, foundAfterDelete, probeFound
+}
+
+requires parent != nil && acc(parent, 1/2)
+ensures acc(parent, 1/2)
+ensures !foundMid
+ensures foundEnd && valEnd == v2
+decreases
+func proofPutThenDeleteThenPutRestoresStagedValue(
+	parent map[uint64]uint64,
+	key, v1, v2 uint64,
+) (foundMid bool, valEnd uint64, foundEnd bool) {
+	o := NewOverlayMap()
+	o.Put(key, v1)
+	o.Delete(key)
+	_, foundMid = o.Get(parent, key)
+	o.Put(key, v2)
+	valEnd, foundEnd = o.Get(parent, key)
+	return foundMid, valEnd, foundEnd
+}

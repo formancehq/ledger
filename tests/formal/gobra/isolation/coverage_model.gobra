@@ -1,0 +1,74 @@
+// +gobra
+
+package formalmodels
+
+// Self-contained Gobra design model of Ledger v3's per-order coverage gate
+// membership and slot-bounds checks (corresponding to gatedScope in
+// internal/infra/state/scope.go). NOT compiled into the production binary.
+
+type CoverageID struct {
+	Hi uint64
+	Lo uint64
+}
+
+ghost
+pure
+decreases
+func maxCoverageSliceLen() int {
+	return 9223372036854775806
+}
+
+pure
+decreases
+ensures res == (0 <= slot && slot < numSlots)
+ensures slot < 0 ==> !res
+func coverageSlotIndexValid(slot, numSlots int) (res bool) {
+	return slot >= 0 && slot < numSlots
+}
+
+decreases
+requires len(ids) <= maxCoverageSliceLen()
+requires forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> acc(&ids[k], 1/2)
+ensures forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> acc(&ids[k], 1/2)
+ensures forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> ids[k] == old(ids[k])
+ensures len(ids) == 0 ==> !res
+ensures res == (exists j int :: { &ids[j] } 0 <= j && j < len(ids) && ids[j] == target)
+func coverageContainsID(ids []CoverageID, target CoverageID) (res bool) {
+	invariant 0 <= i && i <= len(ids)
+	invariant forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> acc(&ids[k], 1/2)
+	invariant forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> ids[k] == old(ids[k])
+	invariant forall j int :: { &ids[j] } 0 <= j && j < i ==> ids[j] != target
+	decreases len(ids) - i
+	for i := 0; i < len(ids); i++ {
+		if ids[i] == target {
+			return true
+		}
+	}
+
+	return false
+}
+
+decreases
+requires len(ids) <= maxCoverageSliceLen()
+requires forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> acc(&ids[k], 1/2)
+ensures forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> acc(&ids[k], 1/2)
+ensures forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> ids[k] == old(ids[k])
+ensures !coverageSlotIndexValid(slot, numSlots) ==> !admitted
+ensures len(ids) == 0 ==> !admitted
+ensures admitted == (coverageSlotIndexValid(slot, numSlots) && (exists j int :: { &ids[j] } 0 <= j && j < len(ids) && ids[j] == target))
+func coverageAdmitsKey(slot, numSlots int, ids []CoverageID, target CoverageID) (admitted bool) {
+	if !coverageSlotIndexValid(slot, numSlots) {
+		return false
+	}
+
+	return coverageContainsID(ids, target)
+}
+
+requires len(ids) == 0
+requires forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> acc(&ids[k], 1/2)
+ensures forall k int :: { &ids[k] } 0 <= k && k < len(ids) ==> acc(&ids[k], 1/2)
+ensures !admitted
+decreases
+func proofEmptyCoverageAdmitsNothing(slot, numSlots int, ids []CoverageID, target CoverageID) (admitted bool) {
+	return coverageAdmitsKey(slot, numSlots, ids, target)
+}

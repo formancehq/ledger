@@ -2,8 +2,10 @@ package processing
 
 import (
 	"errors"
+	"fmt"
 	"math/big"
 
+	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/holiman/uint256"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -116,87 +118,120 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 		return &domain.ErrBalanceNotPreloaded{Account: posting.GetSource(), Asset: posting.GetAsset(), Color: color}
 	}
 
-	// Balance check (skip for "world" account and when skipBalanceCheck is true)
-	if !skipBalanceCheck && posting.GetSource() != "world" {
-		var inputValue uint256.Int
-		sourceVol.GetInput().IntoUint256(&inputValue)
+	isWorld := posting.GetSource() == "world"
 
-		var outputValue, outputPlusAmount uint256.Int
-		sourceVol.GetOutput().IntoUint256(&outputValue)
-
-		sum, overflow := outputPlusAmount.AddOverflow(&outputValue, &amount)
-		if overflow || inputValue.Lt(sum) {
-			// Only compute signed balance for the error message
-			balanceBig := new(big.Int).Sub(inputValue.ToBig(), outputValue.ToBig())
-
-			return &domain.ErrInsufficientFunds{
-				Account:    posting.GetSource(),
-				Asset:      posting.GetAsset(),
-				Color:      color,
-				ColorKnown: true, // direct posting resolves the exact bucket; "" is the uncolored bucket
-				Amount:     amount.Dec(),
-				Balance:    balanceBig.String(),
-			}
-		}
+	var srcInput, srcOutput uint256.Int
+	sourceVol.GetOutput().IntoUint256(&srcOutput)
+	if !skipBalanceCheck && !isWorld {
+		sourceVol.GetInput().IntoUint256(&srcInput)
 	}
 
-	// scratch is reused across both volume updates. Each mutation uses
-	// AddOverflow and rejects the order on overflow: plain uint256.Add
-	// wraps silently and would let an extreme posting (e.g. world → A of
-	// 2^256-1 followed by 1) wrap A.Input back to 0 while Output stayed
-	// unchanged — money silently created or destroyed (#321). The FSM
-	// apply path discards the WriteSet atomically on error, so erroring
-	// is safe.
-	var scratch, sum uint256.Int
+	// Balance and source-output overflow check (via Gobra-verified rules).
+	// Checked before reading destination to preserve exact error precedence.
+	newSrcOutputLimbs, srcStatus := EvaluateSourceDebit(
+		[4]uint64(srcInput),
+		[4]uint64(srcOutput),
+		[4]uint64(amount),
+		skipBalanceCheck,
+		isWorld,
+	)
+	switch srcStatus {
+	case PostingStatusOK:
+	case PostingStatusInsufficientFunds:
+		// Only compute signed balance for the error message.
+		balanceBig := new(big.Int).Sub(srcInput.ToBig(), srcOutput.ToBig())
 
-	// Increase Output for source (money going out).
-	sourceVol.GetOutput().IntoUint256(&scratch)
-
-	if _, overflow := sum.AddOverflow(&scratch, &amount); overflow {
+		return &domain.ErrInsufficientFunds{
+			Account:    posting.GetSource(),
+			Asset:      posting.GetAsset(),
+			Color:      color,
+			ColorKnown: true, // direct posting resolves the exact bucket; "" is the uncolored bucket
+			Amount:     amount.Dec(),
+			Balance:    balanceBig.String(),
+		}
+	case PostingStatusSourceOverflow:
 		return &domain.ErrVolumeOverflow{
 			Account: posting.GetSource(),
 			Asset:   posting.GetAsset(),
 			Color:   color,
 			Side:    "output",
 			Amount:  amount.Dec(),
-			Current: scratch.Dec(),
+			Current: srcOutput.Dec(),
 		}
+	default:
+		assert.Unreachable("EvaluateSourceDebit returned valid source posting status", map[string]any{
+			"ledger": ledgerName, "source": posting.GetSource(), "status": srcStatus,
+		})
+		// StoreFailure is KindInternal + UncommittedFailure so an impossible
+		// status never freezes an idempotency key or writes an audit entry.
+		return domain.StoreFailure("evaluating source debit", fmt.Errorf("invariant: unexpected source posting status %d", srcStatus))
 	}
 
-	sourceVol.GetOutput().SetFromUint256(&sum)
-	s.Volumes().Put(sourceKey, sourceVol)
-
-	// Destination receives credit - increase Input
+	// Destination receives credit - load destination volume (or reuse source
+	// on self-transfer) and validate destination Input overflow before mutating
+	// either volume in the store.
 	destKey := cachedVolumeKey(ledgerName, posting.GetDestination(), posting.GetAsset(), color, assetCache)
 
-	destReader, err := readVolumeOrZero(s, destKey)
-	if err != nil {
-		return domain.StoreFailure("loading destination volume", err)
-	}
-	if destReader == nil {
-		return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
+	var (
+		destVol  *raftcmdpb.VolumePair
+		dstInput uint256.Int
+	)
+	if destKey == sourceKey {
+		destVol = sourceVol
+		if skipBalanceCheck || isWorld {
+			sourceVol.GetInput().IntoUint256(&dstInput)
+		} else {
+			dstInput = srcInput
+		}
+	} else {
+		destReader, err := readVolumeOrZero(s, destKey)
+		if err != nil {
+			return domain.StoreFailure("loading destination volume", err)
+		}
+		if destReader == nil {
+			return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
+		}
+
+		destVol = destReader.Mutate()
+		if destVol.GetInput() == nil || destVol.GetOutput() == nil {
+			return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
+		}
+
+		destVol.GetInput().IntoUint256(&dstInput)
 	}
 
-	destVol := destReader.Mutate()
-	if destVol.GetInput() == nil || destVol.GetOutput() == nil {
-		return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
-	}
-
-	destVol.GetInput().IntoUint256(&scratch)
-
-	if _, overflow := sum.AddOverflow(&scratch, &amount); overflow {
+	newDstInputLimbs, dstStatus := EvaluateDestCredit([4]uint64(dstInput), [4]uint64(amount))
+	switch dstStatus {
+	case PostingStatusOK:
+	case PostingStatusDestOverflow:
 		return &domain.ErrVolumeOverflow{
 			Account: posting.GetDestination(),
 			Asset:   posting.GetAsset(),
 			Color:   color,
 			Side:    "input",
 			Amount:  amount.Dec(),
-			Current: scratch.Dec(),
+			Current: dstInput.Dec(),
 		}
+	default:
+		assert.Unreachable("EvaluateDestCredit returned valid destination posting status", map[string]any{
+			"ledger": ledgerName, "destination": posting.GetDestination(), "status": dstStatus,
+		})
+
+		return domain.StoreFailure("evaluating destination credit", fmt.Errorf("invariant: unexpected destination posting status %d", dstStatus))
 	}
 
-	destVol.GetInput().SetFromUint256(&sum)
-	s.Volumes().Put(destKey, destVol)
+	newSrcOutput := uint256.Int(newSrcOutputLimbs)
+	newDstInput := uint256.Int(newDstInputLimbs)
+
+	sourceVol.GetOutput().SetFromUint256(&newSrcOutput)
+	if destKey == sourceKey {
+		sourceVol.GetInput().SetFromUint256(&newDstInput)
+		s.Volumes().Put(sourceKey, sourceVol)
+	} else {
+		s.Volumes().Put(sourceKey, sourceVol)
+		destVol.GetInput().SetFromUint256(&newDstInput)
+		s.Volumes().Put(destKey, destVol)
+	}
 
 	return nil
 }

@@ -2,8 +2,64 @@
 
 package processing
 
-// Relational revert proofs verified by Gobra against the production functions
-// in internal/domain/processing/revert_rules.go.
+// Relational revert proofs verified by Gobra against the production functions in:
+//   - internal/domain/processing/posting_rules.go (EvaluateSourceDebit, EvaluateDestCredit)
+//   - internal/domain/processing/revert_rules.go (RevertTargetExists, EvaluateRevertTargetBounds, RevertPostingTargetIndex)
+
+// proofRC7ReverseOrderChainRevertPreservesNonNegativity proves the RC.7 revert
+// invariant on a 2-hop chain A -> B (amt), B -> C (amt) directly using
+// production EvaluateSourceDebit, EvaluateDestCredit, and RevertPostingTargetIndex.
+requires validUint256(amt)
+requires val256(amt)+val256(amt) < twoPow256()
+ensures fwd1 == PostingStatusOK && fwd2 == PostingStatusOK
+ensures rev1 == PostingStatusOK && rev2 == PostingStatusOK
+ensures val256(aIn)-val256(aOut1) == 0
+ensures val256(bIn1)-val256(bOut1) == 0
+ensures val256(cIn1)-val256(cOut0) == val256(amt)
+ensures val256(aInRev)-val256(aOut1) == val256(amt)
+ensures val256(bInRev)-val256(bOutRev) == 0
+ensures val256(cIn1)-val256(cOutRev) == 0
+ensures RevertPostingTargetIndex(2, 0) == 1 && RevertPostingTargetIndex(2, 1) == 0
+decreases
+func proofRC7ReverseOrderChainRevertPreservesNonNegativity(amt [4]uint64) (
+	aIn, aOut1, bIn1, bOut1, cIn1, cOut0 [4]uint64,
+	aInRev, bInRev, bOutRev, cOutRev [4]uint64,
+	fwd1, fwd2, rev1, rev2 PostingStatus,
+) {
+	zero := [4]uint64{0, 0, 0, 0}
+	aIn = amt
+	cOut0 = zero
+
+	// Forward chain: A -> B (amt), then B -> C (amt).
+	var d1, d2 PostingStatus
+	aOut1, fwd1 = EvaluateSourceDebit(aIn, zero, amt, false, false)
+	bIn1, d1 = EvaluateDestCredit(zero, amt)
+	if fwd1 == PostingStatusOK {
+		fwd1 = d1
+	}
+
+	bOut1, fwd2 = EvaluateSourceDebit(bIn1, zero, amt, false, false)
+	cIn1, d2 = EvaluateDestCredit(zero, amt)
+	if fwd2 == PostingStatusOK {
+		fwd2 = d2
+	}
+
+	// RC.7 reverse-order revert: C -> B (amt), then B -> A (amt), with force=false.
+	var rd1, rd2 PostingStatus
+	cOutRev, rev1 = EvaluateSourceDebit(cIn1, cOut0, amt, false, false)
+	bInRev, rd1 = EvaluateDestCredit(bIn1, amt)
+	if rev1 == PostingStatusOK {
+		rev1 = rd1
+	}
+
+	bOutRev, rev2 = EvaluateSourceDebit(bInRev, bOut1, amt, false, false)
+	aInRev, rd2 = EvaluateDestCredit(aIn, amt)
+	if rev2 == PostingStatusOK {
+		rev2 = rd2
+	}
+
+	return aIn, aOut1, bIn1, bOut1, cIn1, cOut0, aInRev, bInRev, bOutRev, cOutRev, fwd1, fwd2, rev1, rev2
+}
 
 // proofRevertRejectsNonExistentAndDoubleRevert proves that EvaluateRevertTargetBounds
 // strictly forbids reverting any non-existent or already-reverted transaction.

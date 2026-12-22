@@ -1,3 +1,4 @@
+./internal/domain/processing/ FuzzAddUint256Checked
 ./internal/pkg/filterexpr/ FuzzFilterExprParse
 ./internal/pkg/semver/ FuzzSemverParse
 ./internal/pkg/semver/ FuzzSemverParsePartial

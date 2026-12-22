@@ -1,0 +1,121 @@
+// +gobra
+
+package processing
+
+// Relational accounting proofs verified by Gobra directly against the
+// production posting functions EvaluateSourceDebit and EvaluateDestCredit in
+// internal/domain/processing/posting_rules.go across the full uint256 domain.
+
+// composePostingVolumes models applyPosting's sequential debit-then-credit
+// evaluation using the exact production functions EvaluateSourceDebit and
+// EvaluateDestCredit, proving end-to-end conservation and atomicity.
+requires validUint256(srcInput) && validUint256(srcOutput)
+requires validUint256(dstInput) && validUint256(dstOutput)
+requires validUint256(amount)
+ensures validUint256(newSrcOutput) && validUint256(newDstInput)
+ensures status == PostingStatusOK ==>
+	val256(newSrcOutput) == val256(srcOutput)+val256(amount) &&
+	val256(newDstInput) == val256(dstInput)+val256(amount)
+ensures (status == PostingStatusOK && !skipBalanceCheck && !isWorld) ==>
+	val256(newSrcOutput) <= val256(srcInput)
+ensures status == PostingStatusOK ==>
+	(val256(srcInput)-val256(newSrcOutput))+(val256(newDstInput)-val256(dstOutput)) ==
+		(val256(srcInput)-val256(srcOutput))+(val256(dstInput)-val256(dstOutput))
+ensures ((skipBalanceCheck || isWorld || val256(srcOutput)+val256(amount) <= val256(srcInput)) && val256(srcOutput)+val256(amount) < twoPow256() && val256(dstInput)+val256(amount) < twoPow256()) ==>
+	status == PostingStatusOK
+ensures status != PostingStatusOK ==>
+	newSrcOutput == srcOutput && newDstInput == dstInput
+decreases
+func composePostingVolumes(
+	srcInput, srcOutput [4]uint64,
+	dstInput, dstOutput [4]uint64,
+	amount [4]uint64,
+	skipBalanceCheck, isWorld bool,
+) (newSrcOutput, newDstInput [4]uint64, status PostingStatus) {
+	candidateSrcOutput, srcStatus := EvaluateSourceDebit(srcInput, srcOutput, amount, skipBalanceCheck, isWorld)
+	if srcStatus != PostingStatusOK {
+		return srcOutput, dstInput, srcStatus
+	}
+
+	candidateDstInput, dstStatus := EvaluateDestCredit(dstInput, amount)
+	if dstStatus != PostingStatusOK {
+		return srcOutput, dstInput, dstStatus
+	}
+
+	return candidateSrcOutput, candidateDstInput, PostingStatusOK
+}
+
+// proofSelfTransferPreservesNetBalance proves that posting from an account to
+// itself (source == destination) leaves its net balance strictly unchanged.
+requires validUint256(input) && validUint256(output) && validUint256(amount)
+ensures status == PostingStatusOK ==>
+	val256(newInput)-val256(newOutput) == val256(input)-val256(output)
+ensures status != PostingStatusOK ==>
+	newOutput == output && newInput == input
+decreases
+func proofSelfTransferPreservesNetBalance(
+	input, output, amount [4]uint64,
+	skipBalanceCheck, isWorld bool,
+) (newInput, newOutput [4]uint64, status PostingStatus) {
+	newOutput, newInput, status = composePostingVolumes(
+		input, output, input, output, amount, skipBalanceCheck, isWorld,
+	)
+	return newInput, newOutput, status
+}
+
+// proofPostingThenRevertRestoresNetBalances proves that applying a posting
+// (src -> dst, amount) followed by its compensating revert posting
+// (dst -> src, amount) restores both accounts' net balances identically when
+// both succeed.
+requires validUint256(srcInput) && validUint256(srcOutput)
+requires validUint256(dstInput) && validUint256(dstOutput)
+requires validUint256(amount)
+ensures (s1 == PostingStatusOK && s2 == PostingStatusOK) ==>
+	val256(finalSrcInput)-val256(finalSrcOutput) == val256(srcInput)-val256(srcOutput) &&
+	val256(finalDstInput)-val256(finalDstOutput) == val256(dstInput)-val256(dstOutput)
+decreases
+func proofPostingThenRevertRestoresNetBalances(
+	srcInput, srcOutput [4]uint64,
+	dstInput, dstOutput [4]uint64,
+	amount [4]uint64,
+	skipFwd, srcIsWorld, forceRevert, dstIsWorld bool,
+) (
+	finalSrcInput, finalSrcOutput [4]uint64,
+	finalDstInput, finalDstOutput [4]uint64,
+	s1, s2 PostingStatus,
+) {
+	midSrcOutput, midDstInput, s1 := composePostingVolumes(
+		srcInput, srcOutput, dstInput, dstOutput, amount, skipFwd, srcIsWorld,
+	)
+	if s1 != PostingStatusOK {
+		return srcInput, srcOutput, dstInput, dstOutput, s1, PostingStatusOK
+	}
+
+	finalDstOutput, finalSrcInput, s2 := composePostingVolumes(
+		midDstInput, dstOutput, srcInput, midSrcOutput, amount, forceRevert, dstIsWorld,
+	)
+	return finalSrcInput, midSrcOutput, midDstInput, finalDstOutput, s1, s2
+}
+
+// proofTwoPostingChainConservesTotalValue proves that a two-hop transfer
+// A -> B -> C preserves the sum of net balances across A, B, and C.
+requires validUint256(aIn) && validUint256(aOut)
+requires validUint256(bIn) && validUint256(bOut)
+requires validUint256(cIn) && validUint256(cOut)
+requires validUint256(amt1) && validUint256(amt2)
+ensures (s1 == PostingStatusOK && s2 == PostingStatusOK) ==>
+	(val256(aIn)-val256(aOut1))+(val256(bIn1)-val256(bOut2))+(val256(cIn2)-val256(cOut)) ==
+	(val256(aIn)-val256(aOut))+(val256(bIn)-val256(bOut))+(val256(cIn)-val256(cOut))
+decreases
+func proofTwoPostingChainConservesTotalValue(
+	aIn, aOut, bIn, bOut, cIn, cOut [4]uint64,
+	amt1, amt2 [4]uint64,
+) (aOut1, bIn1, bOut2, cIn2 [4]uint64, s1, s2 PostingStatus) {
+	aOut1, bIn1, s1 = composePostingVolumes(aIn, aOut, bIn, bOut, amt1, false, false)
+	if s1 != PostingStatusOK {
+		return aOut, bIn, bOut, cIn, s1, PostingStatusOK
+	}
+
+	bOut2, cIn2, s2 = composePostingVolumes(bIn1, bOut, cIn, cOut, amt2, false, false)
+	return aOut1, bIn1, bOut2, cIn2, s1, s2
+}

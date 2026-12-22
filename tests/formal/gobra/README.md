@@ -6,13 +6,17 @@ Run from the repository root with `just`:
 just test-formal -run TestGobra
 ```
 
-See [tests/formal/README.md](../README.md) for the full scope and trust
-boundaries of direct Gobra proofs on production Go files
-(`internal/infra/state/idempotency_rules.go`,
-`internal/domain/seqcheck/sequence_rules.go`,
-`internal/domain/processing/revert_rules.go`,
-`internal/domain/processing/deterministic_min_rules.go`), where every exported
-function has a direct production caller.
+See [tests/formal/README.md](../README.md) for the full distinction between:
+
+1. **Direct proofs on production Go files** (`internal/infra/state/idempotency_rules.go`,
+   `internal/domain/seqcheck/sequence_rules.go`,
+   `internal/domain/processing/posting_rules.go`,
+   `internal/domain/processing/revert_rules.go`,
+   `internal/domain/processing/deterministic_min_rules.go`), where every
+   exported function has a direct production caller.
+2. **Standalone `.gobra` composition and design models** under this directory
+   (`batch_lemmas.gobra`, `coverage_model.gobra`, `overlay_model.gobra`), which
+   are ignored by `go build` and never compiled into the production binary.
 
 ## `uint64` soundness note
 
@@ -35,5 +39,6 @@ body (asserting annotations remain byte-identical and matches are unique).
 ## Scope and boundaries
 
 Gobra verifies only the files passed via `-i`; call-site preconditions outside
-those files, protobuf aliasing (Invariant #10), Pebble persistence, and Raft
-replication remain covered by Go tests, TLA+ models, and Antithesis.
+those files, protobuf aliasing (Invariant #10), the separate Numscript VM
+volume path, Pebble persistence, and Raft replication remain covered by Go
+tests, TLA+ models, and Antithesis.

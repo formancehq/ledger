@@ -1,0 +1,335 @@
+// +gobra
+
+package processing
+
+// Composition models verified by Gobra against the production functions in
+// internal/domain/processing/posting_rules.go (EvaluateSourceDebit, EvaluateDestCredit).
+//
+// NOTE: This file is a `.gobra` proof/composition model (ignored by `go build`),
+// NOT compiled into the production binary. It proves:
+//   1. Real state-sum monetary conservation, non-negativity, exact functional
+//      soundness & completeness against an independent mathematical trace spec
+//      (`specPostingAdmissible` / `specStepState`), and atomic mid-batch rollback
+//      over an arbitrary N-posting batch on a 3-account model (world + 2 user
+//      accounts, covering funding, transfers, self-transfers, and arbitrary
+//      multi-hop chains) calling production EvaluateSourceDebit & EvaluateDestCredit.
+//   2. Bounded overdraft debit soundness & completeness (design model — does
+//      NOT cover the Numscript VM volume path in processor_transaction_numscript.go).
+
+type VolumeWords struct {
+	V0 uint64
+	V1 uint64
+	V2 uint64
+	V3 uint64
+}
+
+type AccountVolume struct {
+	Input  VolumeWords
+	Output VolumeWords
+}
+
+type BatchPosting struct {
+	SrcIdx int
+	DstIdx int
+	Amount VolumeWords
+}
+
+type SpecState3 struct {
+	ghost In0  integer
+	ghost Out0 integer
+	ghost In1  integer
+	ghost Out1 integer
+	ghost In2  integer
+	ghost Out2 integer
+}
+
+ghost
+pure
+decreases
+func maxBatchSliceLen() int {
+	return 1073741824 // 1 << 30
+}
+
+ghost
+pure
+decreases
+func validWords(w VolumeWords) bool {
+	return validLimb(w.V0) && validLimb(w.V1) && validLimb(w.V2) && validLimb(w.V3)
+}
+
+ghost
+pure
+decreases
+func valWords(w VolumeWords) integer {
+	return integer(w.V0) +
+		radix64()*(integer(w.V1)+radix64()*(integer(w.V2)+radix64()*integer(w.V3)))
+}
+
+ghost
+pure
+decreases
+func netBalance3(a [3]AccountVolume) integer {
+	return (valWords(a[0].Input) - valWords(a[0].Output)) +
+		(valWords(a[1].Input) - valWords(a[1].Output)) +
+		(valWords(a[2].Input) - valWords(a[2].Output))
+}
+
+ghost
+pure
+decreases
+func validAccounts3(a [3]AccountVolume) bool {
+	return validWords(a[0].Input) && validWords(a[0].Output) &&
+		validWords(a[1].Input) && validWords(a[1].Output) &&
+		validWords(a[2].Input) && validWords(a[2].Output)
+}
+
+ghost
+pure
+decreases
+func nonNegNonWorld3(a [3]AccountVolume, worldIdx int) bool {
+	return (0 == worldIdx || valWords(a[0].Output) <= valWords(a[0].Input)) &&
+		(1 == worldIdx || valWords(a[1].Output) <= valWords(a[1].Input)) &&
+		(2 == worldIdx || valWords(a[2].Output) <= valWords(a[2].Input))
+}
+
+ghost
+pure
+decreases
+func specStateOf(a [3]AccountVolume) SpecState3 {
+	return SpecState3{
+		In0:  valWords(a[0].Input),
+		Out0: valWords(a[0].Output),
+		In1:  valWords(a[1].Input),
+		Out1: valWords(a[1].Output),
+		In2:  valWords(a[2].Input),
+		Out2: valWords(a[2].Output),
+	}
+}
+
+ghost
+pure
+decreases
+func specStateEq(a, b SpecState3) bool {
+	return a.In0 == b.In0 && a.Out0 == b.Out0 &&
+		a.In1 == b.In1 && a.Out1 == b.Out1 &&
+		a.In2 == b.In2 && a.Out2 == b.Out2
+}
+
+ghost
+pure
+decreases
+func specInAt(st SpecState3, idx int) integer {
+	return idx == 0 ? st.In0 : (idx == 1 ? st.In1 : st.In2)
+}
+
+ghost
+pure
+decreases
+func specOutAt(st SpecState3, idx int) integer {
+	return idx == 0 ? st.Out0 : (idx == 1 ? st.Out1 : st.Out2)
+}
+
+ghost
+pure
+decreases
+func deltaIf(cond bool, amt integer) integer {
+	return cond ? amt : 0
+}
+
+ghost
+pure
+decreases
+func specStepState(st SpecState3, p BatchPosting) SpecState3 {
+	return SpecState3{
+		In0:  st.In0 + deltaIf(p.DstIdx == 0, valWords(p.Amount)),
+		Out0: st.Out0 + deltaIf(p.SrcIdx == 0, valWords(p.Amount)),
+		In1:  st.In1 + deltaIf(p.DstIdx == 1, valWords(p.Amount)),
+		Out1: st.Out1 + deltaIf(p.SrcIdx == 1, valWords(p.Amount)),
+		In2:  st.In2 + deltaIf(p.DstIdx == 2, valWords(p.Amount)),
+		Out2: st.Out2 + deltaIf(p.SrcIdx == 2, valWords(p.Amount)),
+	}
+}
+
+// specPostingAdmissible is an independent mathematical specification of when a
+// single posting succeeds on the 3-account integer state (without referencing
+// EvaluateSourceDebit/EvaluateDestCredit or any implementation flag).
+ghost
+pure
+decreases
+func specPostingAdmissible(st SpecState3, p BatchPosting, worldIdx int, force bool) bool {
+	return specOutAt(st, p.SrcIdx)+valWords(p.Amount) < twoPow256() &&
+		(force || p.SrcIdx == worldIdx || specOutAt(st, p.SrcIdx)+valWords(p.Amount) <= specInAt(st, p.SrcIdx)) &&
+		specInAt(st, p.DstIdx)+valWords(p.Amount) < twoPow256()
+}
+
+decreases
+requires validWords(w)
+ensures validUint256(res) && val256(res) == valWords(w)
+func wordsToLimbs(w VolumeWords) (res [4]uint64) {
+	return [4]uint64{w.V0, w.V1, w.V2, w.V3}
+}
+
+decreases
+requires validUint256(l)
+ensures validWords(res) && valWords(res) == val256(l)
+func limbsToWords(l [4]uint64) (res VolumeWords) {
+	return VolumeWords{V0: l[0], V1: l[1], V2: l[2], V3: l[3]}
+}
+
+// applyPostingBatchAtomic executes an arbitrary N-posting batch on a 3-account
+// ledger model via the REAL production EvaluateSourceDebit and EvaluateDestCredit.
+// Proves:
+//   - real state-sum conservation: netBalance3(finalAccounts) == netBalance3(accounts)
+//   - non-negativity of non-world accounts when !force
+//   - exact deterministic trace equivalence: `trace` is uniquely determined by
+//     `trace[0] == specStateOf(accounts)` and `trace[j+1] == specStepState(trace[j], ps[j])`
+//   - if `status == PostingStatusOK`: EVERY posting 0..len(ps)-1 satisfied
+//     `specPostingAdmissible` and `specStateOf(finalAccounts) == trace[len(ps)]`
+//     (so masking a failed batch as PostingStatusOK is impossible!)
+//   - if `status != PostingStatusOK`: posting `len(trace)-1` failed
+//     `specPostingAdmissible` and `finalAccounts == accounts` (complete atomic rollback)
+decreases
+requires validAccounts3(accounts)
+requires !force ==> nonNegNonWorld3(accounts, worldIdx)
+requires len(postings) <= maxBatchSliceLen()
+requires len(ps) == len(postings)
+requires forall j int :: { &postings[j] } 0 <= j && j < len(postings) ==> acc(&postings[j], 1/2)
+requires forall j int :: { &postings[j] } 0 <= j && j < len(postings) ==>
+	postings[j] == ps[j] &&
+	0 <= postings[j].SrcIdx && postings[j].SrcIdx < 3 &&
+	0 <= postings[j].DstIdx && postings[j].DstIdx < 3 &&
+	validWords(postings[j].Amount)
+ensures forall j int :: { &postings[j] } 0 <= j && j < len(postings) ==> acc(&postings[j], 1/2)
+ensures validAccounts3(finalAccounts)
+ensures !force ==> nonNegNonWorld3(finalAccounts, worldIdx)
+ensures netBalance3(finalAccounts) == netBalance3(accounts)
+ensures 1 <= len(trace) && len(trace) <= len(ps)+1
+ensures specStateEq(trace[0], specStateOf(accounts))
+ensures forall j int :: { ps[j] } 0 <= j && j < len(trace)-1 ==>
+	specPostingAdmissible(trace[j], ps[j], worldIdx, force) &&
+	specStateEq(trace[j+1], specStepState(trace[j], ps[j]))
+ensures status == PostingStatusOK ==> (len(trace) == len(ps)+1 && specStateEq(specStateOf(finalAccounts), trace[len(ps)]))
+ensures status != PostingStatusOK ==> (len(trace) <= len(ps) && !specPostingAdmissible(trace[len(trace)-1], ps[len(trace)-1], worldIdx, force) && finalAccounts == accounts)
+func applyPostingBatchAtomic(
+	accounts [3]AccountVolume,
+	postings []BatchPosting,
+	ghost ps seq[BatchPosting],
+	worldIdx int,
+	force bool,
+) (finalAccounts [3]AccountVolume, status PostingStatus, ghost trace seq[SpecState3]) {
+	staged := accounts
+	failed := false
+	failStatus := PostingStatusOK
+	trace = seq[SpecState3]{specStateOf(accounts)}
+
+	invariant 0 <= i && i <= len(postings)
+	invariant validAccounts3(staged)
+	invariant !force ==> nonNegNonWorld3(staged, worldIdx)
+	invariant netBalance3(staged) == netBalance3(accounts)
+	invariant failed ==> failStatus != PostingStatusOK
+	invariant forall j int :: { &postings[j] } 0 <= j && j < len(postings) ==> acc(&postings[j], 1/2)
+	invariant forall j int :: { &postings[j] } 0 <= j && j < len(postings) ==>
+		postings[j] == ps[j] &&
+		0 <= postings[j].SrcIdx && postings[j].SrcIdx < 3 &&
+		0 <= postings[j].DstIdx && postings[j].DstIdx < 3 &&
+		validWords(postings[j].Amount)
+	invariant !failed ==> len(trace) == i+1
+	invariant failed ==> (1 <= len(trace) && len(trace) <= len(ps))
+	invariant specStateEq(trace[0], specStateOf(accounts))
+	invariant !failed ==> specStateEq(specStateOf(staged), trace[len(trace)-1])
+	invariant forall j int :: { ps[j] } 0 <= j && j < len(trace)-1 ==>
+		specPostingAdmissible(trace[j], ps[j], worldIdx, force) &&
+		specStateEq(trace[j+1], specStepState(trace[j], ps[j]))
+	invariant failed ==> !specPostingAdmissible(trace[len(trace)-1], ps[len(trace)-1], worldIdx, force)
+	decreases len(postings) - i
+	for i := 0; i < len(postings) && !failed; i++ {
+		p := postings[i]
+		src := p.SrcIdx
+		dst := p.DstIdx
+		ghost oldSt := specStateOf(staged)
+		assert specInAt(oldSt, src) == valWords(staged[src].Input)
+		assert specOutAt(oldSt, src) == valWords(staged[src].Output)
+		assert specInAt(oldSt, dst) == valWords(staged[dst].Input)
+
+		newSrcOutLimbs, srcSt := EvaluateSourceDebit(
+			wordsToLimbs(staged[src].Input),
+			wordsToLimbs(staged[src].Output),
+			wordsToLimbs(p.Amount),
+			force,
+			src == worldIdx,
+		)
+		if srcSt != PostingStatusOK {
+			assert !specPostingAdmissible(oldSt, ps[i], worldIdx, force)
+			assert !specPostingAdmissible(trace[len(trace)-1], ps[len(trace)-1], worldIdx, force)
+			failed = true
+			failStatus = srcSt
+		} else {
+			newDstInLimbs, dstSt := EvaluateDestCredit(
+				wordsToLimbs(staged[dst].Input),
+				wordsToLimbs(p.Amount),
+			)
+			if dstSt != PostingStatusOK {
+				assert !specPostingAdmissible(oldSt, ps[i], worldIdx, force)
+				assert !specPostingAdmissible(trace[len(trace)-1], ps[len(trace)-1], worldIdx, force)
+				failed = true
+				failStatus = dstSt
+			} else {
+				staged[src].Output = limbsToWords(newSrcOutLimbs)
+				staged[dst].Input = limbsToWords(newDstInLimbs)
+				trace = trace ++ seq[SpecState3]{specStepState(oldSt, ps[i])}
+			}
+		}
+	}
+
+	if failed {
+		return accounts, failStatus, trace
+	}
+
+	return staged, PostingStatusOK, trace
+}
+
+// evaluateSourceDebitWithOverdraftModel is a design model of bounded overdraft
+// verification (soundness AND completeness) using production AddUint256Checked /
+// LtUint256. Does not cover Numscript VM overdraft execution.
+decreases
+requires validUint256(srcInput) && validUint256(srcOutput) && validUint256(amount) && validUint256(overdraftLimit)
+ensures validUint256(newSrcOutput)
+ensures status == PostingStatusOK ==> val256(newSrcOutput) == val256(srcOutput)+val256(amount)
+ensures (status == PostingStatusOK && !skipBalanceCheck && !isWorld && !hasOverdraftLimit) ==>
+	val256(newSrcOutput) <= val256(srcInput)
+ensures (status == PostingStatusOK && !skipBalanceCheck && !isWorld && hasOverdraftLimit) ==>
+	val256(newSrcOutput) <= val256(srcInput)+val256(overdraftLimit)
+ensures (!skipBalanceCheck && !isWorld && !hasOverdraftLimit && (val256(srcOutput)+val256(amount) >= twoPow256() || val256(srcInput) < val256(srcOutput)+val256(amount))) ==>
+	status == PostingStatusInsufficientFunds
+ensures (!skipBalanceCheck && !isWorld && hasOverdraftLimit && (val256(srcOutput)+val256(amount) >= twoPow256() || val256(srcInput)+val256(overdraftLimit) < val256(srcOutput)+val256(amount))) ==>
+	status == PostingStatusInsufficientFunds
+ensures ((skipBalanceCheck || isWorld || (!hasOverdraftLimit && val256(srcOutput)+val256(amount) <= val256(srcInput)) || (hasOverdraftLimit && val256(srcOutput)+val256(amount) <= val256(srcInput)+val256(overdraftLimit))) && val256(srcOutput)+val256(amount) < twoPow256()) ==>
+	status == PostingStatusOK
+ensures status != PostingStatusOK ==> newSrcOutput == srcOutput
+func evaluateSourceDebitWithOverdraftModel(
+	srcInput, srcOutput, amount, overdraftLimit [4]uint64,
+	hasOverdraftLimit, skipBalanceCheck, isWorld bool,
+) (newSrcOutput [4]uint64, status PostingStatus) {
+	if !hasOverdraftLimit {
+		return EvaluateSourceDebit(srcInput, srcOutput, amount, skipBalanceCheck, isWorld)
+	}
+
+	candidateSrcOutput, srcOverflow := AddUint256Checked(srcOutput, amount)
+
+	if !skipBalanceCheck && !isWorld {
+		if srcOverflow {
+			return srcOutput, PostingStatusInsufficientFunds
+		}
+
+		maxSpend, limitOverflow := AddUint256Checked(srcInput, overdraftLimit)
+		if !limitOverflow && LtUint256(maxSpend, candidateSrcOutput) {
+			return srcOutput, PostingStatusInsufficientFunds
+		}
+	}
+
+	if srcOverflow {
+		return srcOutput, PostingStatusSourceOverflow
+	}
+
+	return candidateSrcOutput, PostingStatusOK
+}

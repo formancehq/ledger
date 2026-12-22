@@ -416,8 +416,9 @@ func TestTLA(t *testing.T) {
 					}
 
 					faultCFG := writeTempFile(t, workDir, "Fault.cfg", []byte(mutated))
+
 					out, code := runTLC(t, tlcPath, workDir, "-workers", "1", "-config", faultCFG, tc.module)
-					require.Equal(t, 12, code, "TLC negative control %s must report invariant violation (exit 12):\n%s", neg.name, out)
+					require.Equal(t, 12, code, "expected TLC invariant violation (exit 12):\n%s", out)
 					require.Contains(t, out, neg.expectedFailure, "expected TLC failure message missing:\n%s", out)
 				})
 			}
@@ -485,6 +486,39 @@ func TestGobra(t *testing.T) {
 			},
 		},
 		{
+			name: "Posting",
+			files: []string{
+				"internal/domain/processing/posting_rules.go",
+				"tests/formal/gobra/posting/lemmas.gobra",
+			},
+			mutations: []gobraMutation{
+				{
+					name:            "missing_balance_check",
+					targetFile:      "internal/domain/processing/posting_rules.go",
+					targetFunc:      "EvaluateSourceDebit",
+					oldText:         "if !skipBalanceCheck && !isWorld {",
+					newText:         "if false {",
+					expectedPattern: "Postcondition might not hold.",
+				},
+				{
+					name:            "silent_dest_overflow",
+					targetFile:      "internal/domain/processing/posting_rules.go",
+					targetFunc:      "EvaluateDestCredit",
+					oldText:         "if dstOverflow {",
+					newText:         "if false {",
+					expectedPattern: "Postcondition might not hold.",
+				},
+				{
+					name:            "broken_carry_propagation",
+					targetFile:      "internal/domain/processing/posting_rules.go",
+					targetFunc:      "addUint256MultiLimb",
+					oldText:         "addLimbWithCarry(a[1], b[1], c)",
+					newText:         "addLimbWithCarry(a[1], b[1], 0)",
+					expectedPattern: "Postcondition might not hold.",
+				},
+			},
+		},
+		{
 			name: "FSMSequences",
 			files: []string{
 				"internal/domain/seqcheck/sequence_rules.go",
@@ -502,8 +536,50 @@ func TestGobra(t *testing.T) {
 			},
 		},
 		{
+			name: "BatchConservationModel",
+			files: []string{
+				"internal/domain/processing/posting_rules.go",
+				"tests/formal/gobra/invariants/batch_lemmas.gobra",
+			},
+			mutations: []gobraMutation{
+				{
+					name:            "drop_dest_credit_write",
+					targetFile:      "tests/formal/gobra/invariants/batch_lemmas.gobra",
+					targetFunc:      "applyPostingBatchAtomic",
+					oldText:         "\t\tstaged[dst].Input = limbsToWords(newDstInLimbs)\n",
+					newText:         "",
+					expectedPattern: "Assertion netBalance3(staged) == netBalance3(accounts) might not hold.",
+				},
+				{
+					name:            "skip_midbatch_rollback",
+					targetFile:      "tests/formal/gobra/invariants/batch_lemmas.gobra",
+					targetFunc:      "applyPostingBatchAtomic",
+					oldText:         "return accounts, failStatus, trace",
+					newText:         "return staged, failStatus, trace",
+					expectedPattern: "Postcondition might not hold.",
+				},
+				{
+					name:            "mask_midbatch_failure_as_ok",
+					targetFile:      "tests/formal/gobra/invariants/batch_lemmas.gobra",
+					targetFunc:      "applyPostingBatchAtomic",
+					oldText:         "return accounts, failStatus, trace",
+					newText:         "return staged, PostingStatusOK, trace",
+					expectedPattern: "Postcondition might not hold.",
+				},
+				{
+					name:            "overdraft_limit_bypassed",
+					targetFile:      "tests/formal/gobra/invariants/batch_lemmas.gobra",
+					targetFunc:      "evaluateSourceDebitWithOverdraftModel",
+					oldText:         "if !limitOverflow && LtUint256(maxSpend, candidateSrcOutput) {",
+					newText:         "if false {",
+					expectedPattern: "Postcondition might not hold.",
+				},
+			},
+		},
+		{
 			name: "Revert",
 			files: []string{
+				"internal/domain/processing/posting_rules.go",
 				"internal/domain/processing/revert_rules.go",
 				"tests/formal/gobra/invariants/revert_lemmas.gobra",
 			},
@@ -531,6 +607,46 @@ func TestGobra(t *testing.T) {
 					targetFunc:      "ShouldReplaceMinOffender",
 					oldText:         "return !hasCurrent || candidate < currentMin",
 					newText:         "return !hasCurrent || candidate > currentMin",
+					expectedPattern: "Postcondition might not hold.",
+				},
+			},
+		},
+		{
+			name: "CoverageGateModel",
+			files: []string{
+				"tests/formal/gobra/isolation/coverage_model.gobra",
+			},
+			mutations: []gobraMutation{
+				{
+					name:            "empty_coverage_admits_all",
+					targetFile:      "tests/formal/gobra/isolation/coverage_model.gobra",
+					targetFunc:      "coverageContainsID",
+					oldText:         "return false",
+					newText:         "return true",
+					expectedPattern: "Postcondition might not hold.",
+				},
+			},
+		},
+		{
+			name: "OverlayIsolationModel",
+			files: []string{
+				"tests/formal/gobra/isolation/overlay_model.gobra",
+			},
+			mutations: []gobraMutation{
+				{
+					name:            "put_forgets_clear_tombstone",
+					targetFile:      "tests/formal/gobra/isolation/overlay_model.gobra",
+					targetFunc:      "Put",
+					oldText:         "\to.deletes[key] = false\n",
+					newText:         "",
+					expectedPattern: "Fold might fail.",
+				},
+				{
+					name:            "tombstone_ignored_in_read",
+					targetFile:      "tests/formal/gobra/isolation/overlay_model.gobra",
+					targetFunc:      "overlayReadSource",
+					oldText:         "if inDeletes {",
+					newText:         "if false {",
 					expectedPattern: "Postcondition might not hold.",
 				},
 			},

@@ -652,7 +652,7 @@ features must not add a separate activation switch.
 ## Behavior-preserving formal-verification extractions
 
 Extracting pure Gobra-verified decision helpers in `internal/domain/processing/`
-(`revert_rules.go` and `deterministic_min_rules.go`) preserves exact FSM apply
-semantics, persisted formats, audit entries, and error precedence. No Raft
-command schema, replay rule, or capability behavior changes, so no new
-capability ID is required.
+(`revert_rules.go`, `deterministic_min_rules.go`, and `posting_rules.go`)
+preserves exact FSM apply semantics, persisted formats, audit entries, and error
+precedence. No Raft command schema, replay rule, or capability behavior changes,
+so no new capability ID is required.
