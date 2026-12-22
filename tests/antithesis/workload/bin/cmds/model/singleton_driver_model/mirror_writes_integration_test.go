@@ -59,11 +59,21 @@ func TestMirrorWritesAgainstServer(t *testing.T) {
 		{actions.CreateForceTransactionAction("M", []*commonpb.Posting{commonpb.NewPosting("world", "a:1", "USD", big.NewInt(1))}, nil), inMirror},
 		{actions.SaveAccountMetadataAction("M", "a:1", map[string]string{"k": "v"}), inMirror},
 		{actions.RevertTransactionAction("M", 1, false, false, nil), inMirror},
-		{&servicepb.Request{Type: &servicepb.Request_PromoteLedger{PromoteLedger: &servicepb.PromoteLedgerRequest{Ledger: "M"}}}, ""},
-		{actions.AddAccountTypeAction("M", "t-2", "t-2:{id}"), ""},
 	} {
 		apply(t, tc.req, tc.want)
 	}
+	// This mirror has no observed source head, so promotion must fail without
+	// changing its mode. The oracle models committed orders, not source progress.
+	promotion := oracle.Bulk{Requests: []*servicepb.Request{{Type: &servicepb.Request_PromoteLedger{
+		PromoteLedger: &servicepb.PromoteLedgerRequest{Ledger: "M"},
+	}}}}
+	require.True(t, state.Apply(promotion).OK)
+	_, err := client.Apply(ctx, applyRequest(promotion))
+	require.True(t, isUnobservedMirrorPromotion(promotion, err), "promotion error: %v", err)
+	info, err := client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: "M"})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.LedgerMode_LEDGER_MODE_MIRROR, info.GetMode())
+	apply(t, actions.AddAccountTypeAction("M", "t-2", "t-2:{id}"), "")
 	_, ok := state.Ledger("M").Types().Get("t-2")
-	require.True(t, ok, "account types remain configurable after promotion")
+	require.True(t, ok, "account types remain configurable after rejected promotion")
 }
