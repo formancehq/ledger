@@ -248,7 +248,7 @@ func TestBuildEnvVars_PebbleCompression(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Pebble max checkpoints
+// Pebble value separation
 // ---------------------------------------------------------------------------
 
 func TestBuildEnvVars_PebbleValueSeparation(t *testing.T) {
