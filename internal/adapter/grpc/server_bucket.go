@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+	libtime "github.com/formancehq/go-libs/v5/pkg/types/time"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/application/check"
@@ -70,6 +71,7 @@ type BucketServiceServerImpl struct {
 	attrs                 *attributes.Attributes
 	sharedState           *state.SharedState
 	responseSigners       map[signaturepb.Algorithm]signing.ResponseSigningKey
+	readAttestationSigner *signing.ResponseSigner
 	queryProfileThreshold time.Duration
 	clusterID             string
 	info                  version.Info
@@ -104,6 +106,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		attrs:                 attrs,
 		sharedState:           sharedState,
 		responseSigners:       responseSigners,
+		readAttestationSigner: responseSigner,
 		queryProfileThreshold: queryProfileThreshold,
 		clusterID:             clusterID,
 		info:                  info,
@@ -1203,6 +1206,29 @@ func (impl *BucketServiceServerImpl) BatchAggregateVolumes(ctx context.Context, 
 	profile.LeaveExecute()
 	if err != nil {
 		return nil, aggregateLimitError(callerCtx, ctx, err, "batch aggregate")
+	}
+
+	// A forwarded controller may return the leader's envelope. Only the
+	// serving node's key is advertised by its Discovery response.
+	result.Attestation = nil
+	if impl.readAttestationSigner != nil {
+		// The node the client called signs, also when the read was forwarded
+		// to the leader: the client verifies with this node's Discovery key.
+		attestation := &servicepb.ReadAttestation{
+			ClusterId:     impl.clusterID,
+			Items:         req.GetItems(),
+			CheckpointId:  req.GetCheckpointId(),
+			Results:       result.GetResults(),
+			LogSequence:   result.GetLogSequence(),
+			AuditSequence: result.GetAuditSequence(),
+			AuditHash:     result.GetAuditHash(),
+			SignedAt:      commonpb.NewTimestamp(libtime.Now()),
+		}
+		payload, err := attestation.MarshalVT()
+		if err != nil {
+			return nil, fmt.Errorf("encoding read attestation: %w", err)
+		}
+		result.Attestation = impl.readAttestationSigner.SignReadAttestation(payload)
 	}
 
 	return result, nil
