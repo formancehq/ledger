@@ -40,14 +40,6 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 
 	result, execErr := numscript.SafeExecFromText(p.cache, script.GetPlain(), script.GetVars(), vmStore)
 	if execErr != nil {
-		if journal != nil {
-			if _, business := errors.AsType[domain.SerializableError](execErr); business {
-				if err := journal.Complete(); err != nil {
-					return nil, err
-				}
-			}
-		}
-
 		return nil, execErr
 	}
 	if journal != nil {

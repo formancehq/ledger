@@ -1734,12 +1734,11 @@ func (a *Admission) validateBatchNumscriptCompilation(orders []*raftcmdpb.Order,
 		}
 
 		apply := ls.GetApply()
-		if hasIdempotencyKey && domain.SkipsOnReferenceConflict(order) {
-			continue
-		}
-
 		intent, ok := domain.ExecutionIntentFor(apply)
 		if !ok || intent.Source() != domain.ExecutionInlineScript {
+			continue
+		}
+		if hasIdempotencyKey && intent.ReferenceConflictIsSkippable(apply.GetSkippableReasons()) {
 			continue
 		}
 
