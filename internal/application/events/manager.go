@@ -378,7 +378,7 @@ func (m *Manager) readSinkStatus(name string) (*commonpb.SinkStatus, error) {
 	defer func() { _ = handle.Close() }()
 
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkStatus).PutString(name)
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkStatus).PutString(name)
 	status, err := dal.ReadProto[*commonpb.SinkStatus](handle, kb.Build())
 	if err != nil {
 		return nil, fmt.Errorf("reading sink status for %q: %w", name, err)

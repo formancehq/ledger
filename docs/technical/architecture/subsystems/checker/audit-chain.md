@@ -234,13 +234,13 @@ Default: **BLAKE3 keyed** (`internal/domain/processing/hash_blake3.go`). The lea
 key = blake3.Sum256([]byte("audit-hash:blake3:v1:") || auditSecret)
 ```
 
-The secret lives at `ZoneGlobal/SubGlobAuditKey`, outside the public `ClusterConfig`. Admission waits for it before proposing any audited order. Recovery rejects a malformed or missing key and recomputes the genesis hash before installing FSM state, so a different valid key cannot be used to append. The checker reads the key and entire history from the same pinned snapshot. A later initialization proposal never rotates the first committed key. Rotation requires a separate explicit, verifiable design.
+The secret lives at `BucketZoneSettings/SubBucketAuditKey`, outside the public `ClusterConfig`. Admission waits for it before proposing any audited order. Recovery rejects a malformed or missing key and recomputes the genesis hash before installing FSM state, so a different valid key cannot be used to append. The checker reads the key and entire history from the same pinned snapshot. A later initialization proposal never rotates the first committed key. Rotation requires a separate explicit, verifiable design.
 
 A `HashVersion` field on every entry selects the configured algorithm; it does not rotate the audit secret. `HASH_ALGORITHM_XXH3` provides corruption detection only, not cryptographic authentication, even when seeded from this secret.
 
 ## Companion streams and their gaps
 
-The FSM writes up to four datasets per proposal, all in `ZoneHistory`, but they diverge sharply between the possible proposal outcomes. Code that scans the audit range and iterates a companion stream in parallel MUST anchor on `SubHistoryAudit` and tolerate misses on the sibling — assuming lockstep cardinality is a recurring source of bugs (see EN-1424 for a case study).
+The FSM writes up to four datasets per proposal, all in `BucketZoneHistory`, but they diverge sharply between the possible proposal outcomes. Code that scans the audit range and iterates a companion stream in parallel MUST anchor on `SubHistoryAudit` and tolerate misses on the sibling — assuming lockstep cardinality is a recurring source of bugs (see EN-1424 for a case study).
 
 | Sub-zone | Key | Success (N orders) | Definitive failure | Idempotent replay | `UncommittedFailure` |
 |----------|-----|--------------------|--------------------|-------------------|----------------------|

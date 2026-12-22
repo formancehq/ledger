@@ -67,13 +67,12 @@ func NewCompactAccountIterator(reader dal.PebbleReader, ledgerName string) (*Com
 func newCompactSubIter(reader dal.PebbleReader, attrType, sepByte byte, ledgerName string, ledgerLen int) (*compactSubIter, error) {
 	// Bounds: [0xF1][attrType][ledgerName padded 64B] → successor (last byte +1).
 	lowerBound := make([]byte, 2+dal.LedgerNameFixedSize)
-	lowerBound[0] = dal.ZoneAttributes
+	lowerBound[0] = dal.BucketZoneAttributes
 	lowerBound[1] = attrType
 	copy(lowerBound[2:], ledgerName)
+	lowerBound = dal.DefaultBucketKey(lowerBound...)
 
-	upperBound := make([]byte, 2+dal.LedgerNameFixedSize)
-	copy(upperBound, lowerBound)
-	upperBound[len(upperBound)-1]++
+	upperBound := dal.PrefixUpperBound(lowerBound)
 
 	iter, err := dal.NewBoundedIter(reader, lowerBound, upperBound)
 	if err != nil {
@@ -109,7 +108,7 @@ func (si *compactSubIter) advance() bool {
 	}
 
 	for si.iter.Valid() {
-		key := si.iter.Key()
+		key := dal.StripBucketPrefix(si.iter.Key())
 
 		if len(key) <= 1+attributes.AttrTypeLen {
 			si.iter.Next()

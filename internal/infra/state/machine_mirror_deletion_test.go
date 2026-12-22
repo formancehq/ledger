@@ -72,7 +72,7 @@ func TestMirrorSyncAfterDeletion(t *testing.T) {
 					}
 					require.NotNil(t, info.GetDeletedAt())
 					for _, sub := range []byte{dal.SubPLMirrorSourceHead, dal.SubPLMirrorStatus} {
-						key := dal.NewKeyBuilder().PutZonePrefix(dal.ZonePerLedger, sub).PutLedgerNameFixed(ledger).Build()
+						key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZonePerLedger, sub).PutLedgerNameFixed(ledger).Build()
 						_, closer, err := store.Get(key)
 						if closer != nil {
 							require.NoError(t, closer.Close())

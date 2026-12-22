@@ -19,10 +19,10 @@ func TestCompareIdempotencyOutcomesRejectsMalformedValue(t *testing.T) {
 	store := createTestStore(t)
 	batch := store.OpenWriteSession()
 	key := make([]byte, 2+16)
-	key[0] = dal.ZoneIdempotency
+	key[0] = dal.BucketZoneIdempotency
 	key[1] = dal.SubIdempKeys
 	key[len(key)-1] = 1
-	require.NoError(t, batch.SetBytes(key, []byte{0xff}))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(key...), []byte{0xff}))
 	require.NoError(t, batch.Commit())
 
 	handle, err := store.NewReadHandle()

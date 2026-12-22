@@ -197,7 +197,7 @@ func seedParityAccountVolumes(t *testing.T, batch *dal.WriteSession, kb *dal.Key
 		account := fmt.Sprintf("accounts:%02d", i)
 
 		key := kb.Reset().
-			PutZonePrefix(dal.ZoneAttributes, dal.SubAttrVolume).
+			PutDefaultBucketZonePrefix(dal.BucketZoneAttributes, dal.SubAttrVolume).
 			PutBytes(domain.NewVolumeKey(parityLedger, account, "USD/2", "").Bytes()).
 			Build()
 		require.NoError(t, batch.SetBytes(key, []byte{1}))
@@ -215,7 +215,7 @@ func seedParityTransactions(t *testing.T, batch *dal.WriteSession, kb *dal.KeyBu
 
 	for i, id := range parityTxIDs() {
 		txKey := kb.Reset().
-			PutZonePrefix(dal.ZoneAttributes, dal.SubAttrTransaction).
+			PutDefaultBucketZonePrefix(dal.BucketZoneAttributes, dal.SubAttrTransaction).
 			PutBytes(domain.TransactionKey{LedgerName: parityLedger, ID: id}.Bytes()).
 			Build()
 		require.NoError(t, batch.SetBytes(txKey, []byte{1}))
@@ -328,7 +328,7 @@ func seedParityReferences(t *testing.T, batch *dal.WriteSession, kb *dal.KeyBuil
 
 // seedParityReversions writes the reversion bitset words behind the reverted
 // leaf. Layout is the one ReadReversionBitset scans:
-// [ZonePerLedger][SubPLReversions][ledger padded 64B][word index BE 8B] with
+// [BucketZonePerLedger][SubPLReversions][ledger padded 64B][word index BE 8B] with
 // a little-endian word value.
 func seedParityReversions(t *testing.T, batch *dal.WriteSession) {
 	t.Helper()
@@ -344,7 +344,7 @@ func seedParityReversions(t *testing.T, batch *dal.WriteSession) {
 		}
 
 		key := make([]byte, 2+dal.LedgerNameFixedSize+8)
-		key[0] = dal.ZonePerLedger
+		key[0] = dal.BucketZonePerLedger
 		key[1] = dal.SubPLReversions
 		copy(key[2:], parityLedger)
 		binary.BigEndian.PutUint64(key[2+dal.LedgerNameFixedSize:], uint64(word))
@@ -352,7 +352,7 @@ func seedParityReversions(t *testing.T, batch *dal.WriteSession) {
 		v := make([]byte, 8)
 		binary.LittleEndian.PutUint64(v, value)
 
-		require.NoError(t, batch.SetBytes(key, v))
+		require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(key...), v))
 	}
 }
 

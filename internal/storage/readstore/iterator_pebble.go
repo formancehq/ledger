@@ -40,9 +40,10 @@ type PebbleAccountIterator struct {
 func newSingleTypeAccountIterator(reader dal.PebbleReader, attrType byte, ledgerName string, addrPrefix string) (*PebbleAccountIterator, error) {
 	// Prefix for address extraction: [0xF1][attrType][ledgerName padded 64B]
 	prefix := make([]byte, 2+dal.LedgerNameFixedSize)
-	prefix[0] = dal.ZoneAttributes
+	prefix[0] = dal.BucketZoneAttributes
 	prefix[1] = attrType
 	copy(prefix[2:], ledgerName)
+	prefix = dal.DefaultBucketKey(prefix...)
 
 	// Lower bound: [prefix][addrPrefix]
 	lowerBound := make([]byte, len(prefix)+len(addrPrefix))
@@ -239,9 +240,10 @@ type PebbleReverseAccountIterator struct {
 // newSingleTypeReverseAccountIterator creates a reverse account iterator for one attribute type.
 func newSingleTypeReverseAccountIterator(reader dal.PebbleReader, attrType byte, ledgerName string, addrPrefix string) (*PebbleReverseAccountIterator, error) {
 	prefix := make([]byte, 2+dal.LedgerNameFixedSize)
-	prefix[0] = dal.ZoneAttributes
+	prefix[0] = dal.BucketZoneAttributes
 	prefix[1] = attrType
 	copy(prefix[2:], ledgerName)
+	prefix = dal.DefaultBucketKey(prefix...)
 
 	// Bounds mirror newSingleTypeAccountIterator: an empty addrPrefix scans
 	// the whole ledger, a non-empty one scans that address range.
@@ -889,12 +891,12 @@ func NewPebbleTxRangeIterator(reader dal.PebbleReader, ledgerName string, lower,
 // Format: [0xF1][T][ledgerName padded 64B][0x02].
 func txAttributeCode(ledgerName string) []byte {
 	prefix := make([]byte, 2+dal.LedgerNameFixedSize+1)
-	prefix[0] = dal.ZoneAttributes
+	prefix[0] = dal.BucketZoneAttributes
 	prefix[1] = dal.SubAttrTransaction
 	copy(prefix[2:2+dal.LedgerNameFixedSize], ledgerName)
 	prefix[2+dal.LedgerNameFixedSize] = dal.CanonicalKeySepTransaction
 
-	return prefix
+	return dal.DefaultBucketKey(prefix...)
 }
 
 // --- account address extraction ---

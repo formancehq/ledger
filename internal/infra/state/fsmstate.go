@@ -56,14 +56,14 @@ type FSMState struct {
 	QueryCheckpointSchedule string
 
 	// LiveQueryCheckpointIDs is the set of query-checkpoint IDs currently live,
-	// recovered by scanning the SubGlobQueryCheckpoint rows at boot and updated
+	// recovered by scanning the SubBucketQueryCheckpoint rows at boot and updated
 	// by the create/delete handlers. The FSM reads it to enforce the policy cap
 	// and reject deletes of non-live IDs deterministically, without a Pebble read
 	// on the apply path.
 	LiveQueryCheckpointIDs map[uint64]struct{}
 
 	// Last cluster config applied + derived hash generator. Persisted under
-	// ZoneGlobal so it survives restarts.
+	// ZoneClusterRetained so it survives restarts.
 	LastClusterConfig *commonpb.ClusterConfig
 	HashGenerator     processing.HashGenerator
 
@@ -74,7 +74,7 @@ type FSMState struct {
 	CacheEpoch uint64
 
 	// ClusterPolicy is the applied Raft-replicated cluster policy. Persisted
-	// under ZoneGlobal so it survives restarts and rides inside snapshots and
+	// under ZoneClusterRetained so it survives restarts and rides inside snapshots and
 	// backups. Never nil: NewFSMState seeds the revision-0 default so the apply
 	// path and the readiness gate can read it before any policy is committed.
 	ClusterPolicy *commonpb.ClusterPolicy

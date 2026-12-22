@@ -25,7 +25,7 @@ func TestControlStateSchemaTwoRejectedWithoutMutation(t *testing.T) {
 	legacy := ordinary.lastPolicy
 	batch := store.OpenWriteSession()
 	require.NoError(t, SavePersistedConfig(batch, &commonpb.PersistedConfig{NodeId: cfg.RaftConfig.NodeID, ClusterId: cfg.ClusterID, StorageSchemaVersion: 2}))
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, legacy))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy}, legacy))
 	require.NoError(t, batch.Commit())
 	var schemaErr *SchemaVersionError
 	require.ErrorAs(t, ValidateOrPersistConfig(store, cfg, logging.Testing(), false), &schemaErr)
@@ -38,10 +38,10 @@ func TestControlStateSchemaTwoRejectedWithoutMutation(t *testing.T) {
 	store, err = dal.NewStore(directory, logging.Testing(), noop.Meter{}, dal.DefaultConfig())
 	require.NoError(t, err)
 	require.ErrorAs(t, ValidateOrPersistConfig(store, cfg, logging.Testing(), true), &schemaErr)
-	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](store, []byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy})
+	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](store, []byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy})
 	require.NoError(t, err)
 	require.True(t, legacy.EqualVT(policy), "rejected boot must not rewrite the policy")
-	capabilityState, err := dal.ReadProto[*commonpb.CapabilityState](store, []byte{dal.ZoneGlobal, dal.SubGlobCapabilityState})
+	capabilityState, err := dal.ReadProto[*commonpb.CapabilityState](store, []byte{dal.ZoneClusterRetained, dal.SubGlobCapabilityState})
 	require.NoError(t, err)
 	require.Nil(t, capabilityState)
 	anchor, err = LoadPersistedConfig(store)

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -29,20 +30,26 @@ func TestCacheCoherenceAfterRestart(t *testing.T) {
 	// Use a small threshold so rotations happen quickly.
 	const threshold = 5
 	machine, dataStore, attrs := newTestMachineWithThreshold(t, threshold)
+	installTestClusterPolicy(machine)
 	ctx := context.Background()
+
+	apply := func(index uint64, order *raftcmdpb.Order) {
+		proposal := buildProposalWithLeaderPreloads(t, machine, dataStore, index, threshold, order)
+		result, err := machine.ApplyEntries(ctx, dataStore, mustMakeEntry(t, index, proposal))
+		require.NoError(t, err)
+		require.Len(t, result.Results, 1)
+		require.Empty(t, resultErrorString(result), "entry %d must apply", index)
+	}
 
 	const ledgerName = "test-ledger"
 
 	// ---------------------------------------------------------------
 	// Entry 1: create the ledger
 	// ---------------------------------------------------------------
-	_, err := machine.ApplyEntries(ctx, dataStore,
-		makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))),
-	)
-	require.NoError(t, err)
+	apply(1, createLedgerOrder(ledgerName))
 
 	// ---------------------------------------------------------------
-	// Entries 2..12: create transactions that touch different accounts
+	// Entries 2..11: create transactions that touch different accounts
 	// This covers 2+ cache rotations (threshold=5 → rotations at 6, 11)
 	// ---------------------------------------------------------------
 	accounts := []string{
@@ -51,20 +58,9 @@ func TestCacheCoherenceAfterRestart(t *testing.T) {
 	}
 
 	for i, account := range accounts {
-		index := uint64(i + 2)
-		proposalID := uint64(100 + i)
-
-		proposal := makeProposal(proposalID,
-			createTransactionOrder(ledgerName, true,
-				newPosting("world", account, "COIN", 1000),
-			),
-		)
-		proposal.ExecutionPlan.LastPersistedIndex = machine.Registry.Cache.BaseIndex.Gen0
-
-		_, err := machine.ApplyEntries(ctx, dataStore,
-			makeEntry(t, index, proposal),
-		)
-		require.NoError(t, err)
+		apply(uint64(i+2), createTransactionOrder(ledgerName, true,
+			newPosting("world", account, "COIN", 1000),
+		))
 	}
 
 	// Log cache state before restart (some volumes may have been evicted — that's normal).
@@ -77,7 +73,7 @@ func TestCacheCoherenceAfterRestart(t *testing.T) {
 	t.Log("Simulating restart: reset cache + restore from 0xFF")
 	machine.Registry.Cache.Reset()
 
-	err = machine.cacheSnapshotter.RestoreFromStore(dataStore)
+	err := machine.cacheSnapshotter.RestoreFromStore(dataStore)
 	require.NoError(t, err)
 
 	// After restore, the cache should match 0xFF exactly.
@@ -85,21 +81,9 @@ func TestCacheCoherenceAfterRestart(t *testing.T) {
 	verifyCacheMatchesPebbleFF(t, machine, dataStore)
 
 	for i := range 9 {
-		index := uint64(12 + i)
-		proposalID := uint64(200 + i)
-		account := accounts[i%len(accounts)]
-
-		proposal := makeProposal(proposalID,
-			createTransactionOrder(ledgerName, true,
-				newPosting("world", account, "USD", 500),
-			),
-		)
-		proposal.ExecutionPlan.LastPersistedIndex = machine.Registry.Cache.BaseIndex.Gen0
-
-		_, err := machine.ApplyEntries(ctx, dataStore,
-			makeEntry(t, index, proposal),
-		)
-		require.NoError(t, err)
+		apply(uint64(12+i), createTransactionOrder(ledgerName, true,
+			newPosting("world", accounts[i%len(accounts)], "USD", 500),
+		))
 	}
 
 	// ---------------------------------------------------------------
@@ -163,6 +147,9 @@ func verifyCacheMatchesPebbleFF(t *testing.T, machine *Machine, store *dal.Store
 	gen0Byte := byte(currentGen % 2)
 	gen1Byte := byte((currentGen + 1) % 2)
 
+	require.Positive(t, machine.Registry.Cache.Volumes.Gen0().Size()+machine.Registry.Cache.Volumes.Gen1().Size(),
+		"the restart workload must populate the active volume cache")
+
 	var missingFromPebble int
 
 	for id := range machine.Registry.Cache.Volumes.Gen0().Iter() {
@@ -204,8 +191,8 @@ func countPebbleFFVolumesMissingFromMemory(
 ) int {
 	t.Helper()
 
-	lower := []byte{dal.ZoneCache, genByte, dal.SubAttrVolume}
-	upper := []byte{dal.ZoneCache, genByte, dal.SubAttrVolume + 1}
+	lower := dal.DefaultBucketKey(dal.BucketZoneCache, genByte, dal.SubAttrVolume)
+	upper := dal.DefaultBucketKey(dal.BucketZoneCache, genByte, dal.SubAttrVolume+1)
 
 	iter, err := dal.NewBoundedIter(reader, lower, upper)
 	require.NoError(t, err)
@@ -214,13 +201,13 @@ func countPebbleFFVolumesMissingFromMemory(
 
 	for iter.First(); iter.Valid(); iter.Next() {
 		key := iter.Key()
-		if len(key) != 3+16 {
-			t.Errorf("Volume row in 0xFF byte %d has key length %d, expected %d", genByte, len(key), 3+16)
+		if len(key) != len(lower)+16 {
+			t.Errorf("Volume row in 0xFF byte %d has key length %d, expected %d", genByte, len(key), len(lower)+16)
 
 			continue
 		}
 
-		id := attributes.U128FromBytes(key[3:])
+		id := attributes.U128FromBytes(key[len(lower):])
 		if !contains(id) {
 			t.Errorf("Volume U128=%x in 0xFF byte %d but NOT in memory %s", id, genByte, generation)
 			missing++
@@ -238,12 +225,7 @@ func countPebbleFFVolumesMissingFromMemory(
 func hasCacheZoneEntry(t *testing.T, store dal.PebbleGetter, genByte, cacheType byte, id attributes.U128) bool {
 	t.Helper()
 
-	var key [3 + 16]byte
-	key[0] = dal.ZoneCache
-	key[1] = genByte
-	key[2] = cacheType
-	copy(key[3:], id[:])
-
+	key := fillCacheKey(genByte, cacheType, id)
 	_, closer, err := store.Get(key[:])
 	if err != nil {
 		return false

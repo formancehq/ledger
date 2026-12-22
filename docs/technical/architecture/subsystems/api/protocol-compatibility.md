@@ -65,7 +65,7 @@ The signature algorithm fields retain revision 40. Zero selects Ed25519;
 current servers reject nonzero algorithms before executing Apply or registering
 a key. No second algorithm is enabled. A client requiring another response
 algorithm must check the returned envelope
-and reject a mismatch. This release's schema-4 signing format requires a
+and reject a mismatch. This release's schema-5 signing format requires a
 stopped boundary and a fresh store; it cannot replay earlier signed audit
 history. Future algorithm activation needs its own consensus and client-impact
 assessment before a nonzero key or signature is committed.

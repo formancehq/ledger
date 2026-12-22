@@ -278,7 +278,7 @@ func (b *WriteSet) prepareMerge(d mergeDrained, logsOrRefs []*raftcmdpb.CreatedL
 	}
 	// Flush pending reversions to the authoritative in-memory bitset and
 	// collect the per-word dirty list. The Pebble writes for these dirty
-	// words happen in phase 3 (ZonePerLedger drain).
+	// words happen in phase 3 (BucketZonePerLedger drain).
 	var dirtyWords []mergeDirtyWord
 
 	for _, txKey := range b.Derived.PendingReversions {
@@ -317,7 +317,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 }
 
 func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d mergeDrained) error {
-	// ZoneAttributes (0x01) + ZoneCache (0x02), sub-prefix monotone.
+	// BucketZoneAttributes (0x01) + BucketZoneCache (0x02), sub-prefix monotone.
 
 	if err := b.flushVolumes(batch, genByte, d.volumeUpdates); err != nil {
 		return err
@@ -397,7 +397,7 @@ func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, updates [
 }
 
 func (b *WriteSet) flushPerLedger(batch *dal.WriteSession, dirtyWords []mergeDirtyWord) error {
-	// ZonePerLedger (0x03), sub-prefix monotone.
+	// BucketZonePerLedger (0x03), sub-prefix monotone.
 
 	// SubPLReversions (0x01)
 	for _, dw := range dirtyWords {
@@ -436,9 +436,9 @@ func (b *WriteSet) flushPerLedger(batch *dal.WriteSession, dirtyWords []mergeDir
 }
 
 func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
-	// ZoneGlobal (0x06), sub-prefix monotone.
+	// ZoneClusterRetained (0x06), sub-prefix monotone.
 
-	// SubGlobLedgerInfo (0x03)
+	// SubBucketLedgerInfo (0x03)
 	for _, update := range d.ledgerUpdates {
 		// Key off the canonical attribute key, not update.New.GetName(): this
 		// row and the SubAttrLedger attribute/cache row above are flushed from
@@ -450,7 +450,7 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		}
 	}
 
-	// SubGlobSigningKey (0x04) — Pebble write
+	// SubBucketSigningKey (0x04) — Pebble write
 	// paired with in-memory keyStore
 	// mutation; a batch.Commit failure leaves the keyStore mutated and
 	// unsynced with Pebble, matching the prior behaviour.
@@ -479,7 +479,7 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		}
 	}
 
-	// SubGlobSigningConfig (0x05)
+	// SubBucketSigningConfig (0x05)
 	if b.pendingSigningConfigUpdate != nil {
 		err := SaveSigningConfig(batch, b.pendingSigningConfigUpdate.requireSignatures)
 		if err != nil {
@@ -489,7 +489,7 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		b.fsm.sharedState.SetRequireSignatures(b.pendingSigningConfigUpdate.requireSignatures)
 	}
 
-	// SubGlobMaintenanceMode (0x09)
+	// SubBucketMaintenanceMode (0x09)
 	if b.pendingMaintenanceModeUpdate != nil {
 		err := SaveMaintenanceMode(batch, b.pendingMaintenanceModeUpdate.enabled)
 		if err != nil {
@@ -515,7 +515,7 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		b.fsm.State.CapabilityState = b.pendingCapabilityStateUpdate
 	}
 
-	// SubGlobQueryCheckpoint (0x0A) — saves then deletes, both on the same
+	// SubBucketQueryCheckpoint (0x0A) — saves then deletes, both on the same
 	// sub-prefix. The (checkpoint_id BE 8) tail keeps per-call ordering
 	// deterministic; the contract is at zone+sub only.
 	for _, cp := range b.pendingQueryCheckpointSaves {
@@ -540,14 +540,14 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		delete(b.fsm.State.LiveQueryCheckpointIDs, cpID)
 	}
 
-	// SubGlobNextQueryCheckpointID (0x0B)
+	// SubBucketNextQueryCheckpointID (0x0B)
 	if b.NextQueryCheckpointID != b.fsm.State.NextQueryCheckpointID {
 		if err := StoreNextQueryCheckpointID(batch, b.NextQueryCheckpointID); err != nil {
 			return fmt.Errorf("storing next query checkpoint ID: %w", err)
 		}
 	}
 
-	// SubGlobQueryCheckpointSchedule (0x0D)
+	// SubBucketQueryCheckpointSchedule (0x0D)
 	if b.queryCheckpointScheduleUpdate != nil {
 		if *b.queryCheckpointScheduleUpdate == "" {
 			err := DeleteQueryCheckpointScheduleFromBatch(batch)

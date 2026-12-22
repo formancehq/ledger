@@ -79,17 +79,17 @@ detect/drop/rebuild is wired (`EN-1514` / `EN-1323`, not yet wired). Reverse-map
 Persisted projections that are genuinely not yet covered — prepared
 queries (`SubAttrPreparedQuery`, read by `ExecutePreparedQuery` to drive
 user-visible results and with no `compare*` pass), persisted bloom blocks on
-the restart path, and maintenance mode (`SubGlobMaintenanceMode`, read into
+the restart path, and maintenance mode (`SubBucketMaintenanceMode`, read into
 shared state on recovery by `recovery.go` and consulted before a write is
 accepted, with no `compare*` pass) — are tracked integrity gaps, not approved
-exemptions. The signing projections (`SubGlobSigningKey`,
-`SubGlobSigningConfig`) are verified by
+exemptions. The signing projections (`SubBucketSigningKey`,
+`SubBucketSigningConfig`) are verified by
 `signingVerifier` (`internal/application/check/signing.go`) against the
 chain-bound signing orders; maintenance mode has the identical shape and gap but
 is deliberately deferred.
 
 The ledger policy pass verifies canonical `SubAttrLedger` and global
-`SubGlobLedgerInfo` independently against the existing isolated FSM replay of
+`SubBucketLedgerInfo` independently against the existing isolated FSM replay of
 successful verified audit proposals. It covers presence, embedded name, schema,
 account types, default enforcement, normal/mirror mode, complete mirror source
 and deletion timestamp, including retained tombstones. A partial chain or

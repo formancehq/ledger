@@ -90,7 +90,7 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				require.Len(t, b.backfillTasks, 1)
 
 				// Leave the log key in place while dropping its audit effects.
-				key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(3).Build()
+				key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(3).Build()
 				session := b.pebbleStore.OpenWriteSession()
 				require.NoError(t, session.SetProto(key, &auditpb.AuditEntry{
 					Sequence: 3, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: 3, MaxLogSequence: 3}},
@@ -105,7 +105,7 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				if route == "generic" {
 					process = b.processBackfill
 				}
-				corruptKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(3).Build()
+				corruptKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(3).Build()
 				corrupt := b.pebbleStore.OpenWriteSession()
 				require.NoError(t, corrupt.SetBytes(corruptKey, []byte{0x80}))
 				require.NoError(t, corrupt.Commit())

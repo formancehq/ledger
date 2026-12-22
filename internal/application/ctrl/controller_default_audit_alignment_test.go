@@ -97,7 +97,7 @@ func newAuditAlignmentController(t *testing.T, appliedIndex uint64, sequences ..
 
 	batch := store.OpenWriteSession()
 	for _, sequence := range sequences {
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
 		require.NoError(t, batch.SetProto(key, &auditpb.AuditEntry{
 			Sequence: sequence,
 			Outcome:  &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}},

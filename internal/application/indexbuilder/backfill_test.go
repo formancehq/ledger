@@ -1942,7 +1942,7 @@ func TestSchemaRewrite_EmptyScanDefersThenPromotes(t *testing.T) {
 	require.Zero(t, pending)
 }
 
-// writeLogToFSM persists a marshaled Log under [ZoneHistory][SubHistoryLog][seq] so
+// writeLogToFSM persists a marshaled Log under [BucketZoneHistory][SubHistoryLog][seq] so
 // the backfill iterator (query.ReadLogsSinceRaw) can read it back.
 func writeLogToFSM(t *testing.T, b *Builder, log *commonpb.Log) {
 	t.Helper()

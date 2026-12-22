@@ -57,7 +57,7 @@ func newMetadataReplayHarness(t testing.TB) *metadataReplayHarness {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{
 		Revision: 1, QueryCheckpointLimit: 10,
 		MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
@@ -401,7 +401,7 @@ func BenchmarkAdmitMetadataReplayLatestSignedAuditPayload(b *testing.B) {
 			require.NoError(b, reader.Close())
 			latest.Signature = &signaturepb.SignedApplyBatch{Payload: []byte(strings.Repeat("s", size))}
 			batch := h.admission.store.OpenWriteSession()
-			key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(latest.GetSequence()).Build()
+			key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(latest.GetSequence()).Build()
 			require.NoError(b, batch.SetProto(key, latest))
 			require.NoError(b, batch.Commit())
 			h.afterApply = func(*raftcmdpb.Proposal) { h.proposals = nil }

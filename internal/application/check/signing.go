@@ -32,7 +32,7 @@ const (
 )
 
 // signingKeyExpectation is the audit-derived expected value of one
-// SubGlobSigningKey row. Public-key bytes are kept verbatim and never
+// SubBucketSigningKey row. Public-key bytes are kept verbatim and never
 // normalized: the comparison must catch a single flipped byte.
 type signingKeyExpectation struct {
 	algorithm   signaturepb.Algorithm
@@ -49,8 +49,8 @@ type signingFinding struct {
 	message   string
 }
 
-// signingVerifier re-derives the two signing projections — the SubGlobSigningKey
-// rows and the SubGlobSigningConfig require-signatures flag — from chain-bound
+// signingVerifier re-derives the two signing projections — the SubBucketSigningKey
+// rows and the SubBucketSigningConfig require-signatures flag — from chain-bound
 // orders, and compares that expectation to what is persisted.
 //
 // Both projections are invariant-#8 projections with no pass before this one:
@@ -63,7 +63,7 @@ type signingFinding struct {
 // against a copy of themselves. The fold is a plain order-at-a-time method
 // with no range awareness.
 type signingVerifier struct {
-	// keys is the expected SubGlobSigningKey content, keyed by key ID. Row
+	// keys is the expected SubBucketSigningKey content, keyed by key ID. Row
 	// absence is the only representation of revocation, so this map's key set is
 	// itself load-bearing: a resurrected key and a lost key are both failures.
 	keys map[string]signingKeyExpectation

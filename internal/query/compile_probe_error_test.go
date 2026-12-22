@@ -120,20 +120,20 @@ func TestPebbleExistenceProbesPropagatePositioningError(t *testing.T) {
 
 func accountProbeKey() []byte {
 	key := make([]byte, 2+dal.LedgerNameFixedSize+len("account")+2)
-	key[0], key[1] = dal.ZoneAttributes, dal.SubAttrVolume
+	key[0], key[1] = dal.BucketZoneAttributes, dal.SubAttrVolume
 	copy(key[2:], "ledger")
 	copy(key[2+dal.LedgerNameFixedSize:], "account")
 	key[len(key)-2] = dal.CanonicalKeySepVolume
 
-	return key
+	return dal.DefaultBucketKey(key...)
 }
 
 func txProbeKey() []byte {
 	key := make([]byte, 2+dal.LedgerNameFixedSize+1+8)
-	key[0], key[1] = dal.ZoneAttributes, dal.SubAttrTransaction
+	key[0], key[1] = dal.BucketZoneAttributes, dal.SubAttrTransaction
 	copy(key[2:], "ledger")
 	key[2+dal.LedgerNameFixedSize] = dal.CanonicalKeySepTransaction
 	binary.BigEndian.PutUint64(key[len(key)-8:], 1)
 
-	return key
+	return dal.DefaultBucketKey(key...)
 }

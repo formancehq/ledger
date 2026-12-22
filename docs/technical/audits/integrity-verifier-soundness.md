@@ -111,7 +111,7 @@ fixtures exercise the verifier independently of RPC availability.
 | Boundary | Sources and required evidence |
 | --- | --- |
 | Pass selection and verdict | `internal/application/check/checker.go`: trace `Check`, every comparison and early exit. Inventory current calls, not a frozen count from the documentation table. `Check` returns execution errors and emits corruption through its callback; progress and a nil return are not alone a healthy verdict. |
-| Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `audit_replay.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. The header binds the committed logs by their deterministic effects digest. Prove that changing an independently keyed log or its date without changing the original header is detected. Verify that the key supplies the global sequence. Compare logs with independent replay. Delete individual log rows and check that the authenticated range still describes the missing interval. Every signed entry binds its algorithm number in the signature sub-payload, including zero for Ed25519. Check that changing the selector changes the hash and that schema-4 boot refuses older persisted histories before replay. |
+| Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `audit_replay.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. The header binds the committed logs by their deterministic effects digest. Prove that changing an independently keyed log or its date without changing the original header is detected. Verify that the key supplies the global sequence. Compare logs with independent replay. Delete individual log rows and check that the authenticated range still describes the missing interval. Every signed entry binds its algorithm number in the signature sub-payload, including zero for Ed25519. Check that changing the selector changes the hash and that schema-5 boot refuses older persisted histories before replay. |
 | Reconstruction | `checker.go`, `replay_store.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
 | Projection coverage | Inventory volumes, metadata, transactions and post-commit volumes, reversions, exclusions, idempotency outcomes, indexes, mirror position, numscript content/latest pointers, ledger presence/schema/account types/boundaries/references, signing and query checkpoints from actual calls. For query checkpoints include live rows, the next-ID allocator and schedule; derive the allocator from all audited creations even after deletion, and fold schedule set/delete in order. Map each field to expected-source and stored-row scans, including deletion and unmatched rows. This discovery list must be refreshed on the audited SHA. |
 | Storage boundary | `internal/storage/dal/`, `internal/infra/attributes/`: primary snapshot and cursor semantics. The checker does not read peer-store data for a verdict. Broad globs are counterevidence sources, not a general storage or index audit. |
@@ -152,7 +152,7 @@ format, snapshot or peer-store read, and leaves alignment rules unchanged.
 ## Ledger policy evidence
 
 `internal/application/check/ledger_policy.go` verifies canonical `SubAttrLedger`
-and global `SubGlobLedgerInfo` separately against ledger information exported
+and global `SubBucketLedgerInfo` separately against ledger information exported
 by `internal/infra/state/audit_replay.go`. The existing isolated FSM replay is
 fed successful chain-verified audit proposals; stored logs and either stored
 ledger projection are not its policy oracle. Record actual persisted keys as
@@ -200,9 +200,11 @@ deleted-ledger and checked sequence-exhaustion semantics; shared producer logic
 still does not independently prove accounting correctness.
 
 Inventory the independent entire-prefix `AuditItem` scan as well as the chain
-walk. Every retained item, including a zero-log item, needs an exact 14-byte key,
-a nonzero parent sequence, an existing parent whose key and payload sequences
-agree, and agreement between the item's key index and payload `OrderIndex`.
+walk. Every retained item, including a zero-log item, needs a 23-byte physical
+key. After validating and stripping the nine-byte bucket envelope, the checker
+requires a 14-byte suffix, a nonzero parent sequence, an existing parent whose
+key and payload sequences agree, and agreement between the item's key index
+and payload `OrderIndex`.
 Membership is structural evidence, never authorization to influence replay.
 Surplus items under a real parent remain subject to hash verification. Physical
 validation remains applicable even when the chain is incomplete. Inspect existing

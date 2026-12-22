@@ -108,8 +108,8 @@ func snapshotAttributeZone(t *testing.T, s *dal.Store) map[string][]byte {
 	defer func() { _ = handle.Close() }()
 
 	iter, err := handle.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneAttributes},
-		UpperBound: []byte{dal.ZoneAttributes + 1},
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneAttributes),
+		UpperBound: dal.PrefixUpperBound(dal.DefaultBucketKey(dal.BucketZoneAttributes)),
 	})
 	require.NoError(t, err)
 
@@ -144,7 +144,7 @@ func TestPrepareForBackupPreservesAttributesByteForByte(t *testing.T) {
 	// Write one entry per registered attribute prefix so every type is covered.
 	batch := s.OpenWriteSession()
 	for _, a := range New().All() {
-		require.NoError(t, batch.SetBytes([]byte{dal.ZoneAttributes, a.Prefix(), 'k'}, []byte("v")))
+		require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneAttributes, a.Prefix(), 'k'), []byte("v")))
 	}
 	require.NoError(t, batch.Commit())
 	require.NoError(t, s.Flush())
@@ -174,14 +174,14 @@ func TestPrepareForBackupResetsClusterPersistentZone(t *testing.T) {
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, []byte("node+cluster")))
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobBloom, 0x00}, []byte("stale-block")))
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, 0xFE}, []byte("future-local")))
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, 0xFE}, []byte("future-business")))
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, []byte("replicated-config")))
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, &commonpb.ClusterPolicy{
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterRetained, 0xFE}, []byte("future-business")))
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig}, []byte("replicated-config")))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy}, &commonpb.ClusterPolicy{
 		Revision: 2, TechnicalConfigPresent: true, RotationThreshold: 500,
 	}))
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobRemovedMembers, 0x01}, []byte("source-tombstone")))
 	checkpointKey := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneGlobal, dal.SubGlobQueryCheckpoint).
+		PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint).
 		PutUint64(7).
 		Build()
 	require.NoError(t, batch.SetProto(checkpointKey, &raftcmdpb.QueryCheckpointState{
@@ -212,15 +212,15 @@ func TestPrepareForBackupResetsClusterPersistentZone(t *testing.T) {
 	require.ErrorIs(t, err, pebble.ErrNotFound, "persisted bloom blocks must be dropped")
 	_, _, err = s.Get([]byte{dal.ZoneClusterPersistent, 0xFE})
 	require.ErrorIs(t, err, pebble.ErrNotFound, "the entire local zone must be dropped")
-	value, closer, err := s.Get([]byte{dal.ZoneGlobal, 0xFE})
+	value, closer, err := s.Get([]byte{dal.ZoneClusterRetained, 0xFE})
 	require.NoError(t, err)
 	require.Equal(t, []byte("future-business"), value)
 	require.NoError(t, closer.Close())
-	value, closer, err = s.Get([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig})
+	value, closer, err = s.Get([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig})
 	require.NoError(t, err)
 	require.Equal(t, []byte("replicated-config"), value)
 	require.NoError(t, closer.Close())
-	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](s, []byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy})
+	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](s, []byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy})
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), policy.GetRevision())
 	require.True(t, policy.GetTechnicalConfigPresent())
@@ -316,10 +316,10 @@ func TestPrepareForBackupClearsCacheZone(t *testing.T) {
 
 	u128 := make([]byte, 16)
 	cacheKeys := [][]byte{
-		append([]byte{dal.ZoneCache, 0x00, dal.SubAttrVolume}, u128...),
-		append([]byte{dal.ZoneCache, 0x01, dal.SubAttrLedger}, u128...),
-		{dal.ZoneCache, 0x00, dal.SubCacheGenMeta},
-		{dal.ZoneCache, dal.SubCacheMeta},
+		append(dal.DefaultBucketKey(dal.BucketZoneCache, 0x00, dal.SubAttrVolume), u128...),
+		append(dal.DefaultBucketKey(dal.BucketZoneCache, 0x01, dal.SubAttrLedger), u128...),
+		dal.DefaultBucketKey(dal.BucketZoneCache, 0x00, dal.SubCacheGenMeta),
+		dal.DefaultBucketKey(dal.BucketZoneCache, dal.SubCacheMeta),
 	}
 
 	batch := s.OpenWriteSession()

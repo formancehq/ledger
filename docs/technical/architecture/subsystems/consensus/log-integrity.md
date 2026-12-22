@@ -12,7 +12,7 @@ continuous cross-replica signal.
 
 The mechanism adds no persisted field, hash chain, Raft entry, or client API.
 Existing snapshots and backups remain readable. It reads existing primary
-Pebble log rows (`ZoneHistory/SubHistoryLog`) and runs outside admission and FSM
+Pebble log rows (`BucketZoneHistory/SubHistoryLog`) and runs outside admission and FSM
 apply. Its cost is proportional to the number of logs inspected and peers
 compared, not to writes on the request path.
 

@@ -30,21 +30,24 @@ fresh-volume cutover of its own. Persisted, Raft, snapshot, backup, and audit
 formats stay the same. Published Ledger HTTP and gRPC contracts are unchanged,
 including gRPC protocol revision 40.
 
-## Signing schema-4 boundary (next RC)
+<a id="signing-schema-4-boundary-next-rc"></a>
+
+## Signing schema-5 boundary (next RC)
 
 Ledger RC.7 uses the [one-time compatibility exception](#one-time-compatibility-break-in-rc7)
 for account incarnations, the signing-key row, signed audit hashes, and the backup format.
-RC.7 requires schema 4.
+RC.7 requires schema 5. The initial bucket uses prefixed keys from the first
+write. The storage boundary also rejects older unprefixed RC development stores.
 Starting it on an older store or restoring an RC.1–RC.6 checkpoint fails.
 The new cluster starts without the old business records, audit history, Raft
-log, snapshots or cluster configuration. Its restore paths accept schema-4
+log, snapshots or cluster configuration. Its restore paths accept schema-5
 checkpoints.
 
 RC.7 also rejects a data directory with a restore finalized by an older binary
 if it has not yet completed its first normal boot. An older `RESTORED` marker
 does not identify the checkpoint schema, and an unmarked seed checkpoint cannot
 be adopted. Use the original release to boot the older restore, or finalize a
-schema-4 backup into a fresh directory for RC.7.
+schema-5 backup into a fresh directory for RC.7.
 
 The Operator-managed procedure below requires PVC-backed WAL and data storage.
 Check that `spec.persistence.retentionPolicy.whenScaled` and `whenDeleted` are
@@ -54,7 +57,7 @@ suspension rejects `hostPath` and either explicit `Delete` policy. Do not use
 this procedure for a `hostPath` source; it needs a separately tested stop and
 fresh-storage cutover before RC.7 can be deployed.
 
-The Operator rejects in-place upgrades from earlier RCs to schema-4
+The Operator rejects in-place upgrades from earlier RCs to schema-5
 targets, including stable releases. Pin the image tag so the Operator can
 determine its version. If only PVCs remain, restore the source workload
 before requesting a new image.
@@ -363,7 +366,7 @@ for scripted orders and reverts. The FSM verifies library selectors and deferred
 planning reads strictly. For live script execution, it uses current covered
 values. A changed input that redirects execution to an uncovered key returns
 retryable `STALE_INPUTS_RESOLUTION`.
-Schema 4 requires the [fresh-storage cutover](#rc7-operator-cutover-procedure). Stop
+Schema 5 requires the [fresh-storage cutover](#rc7-operator-cutover-procedure). Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
 RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
 hash, input checkpoints, and standalone revert digest. The compact
@@ -544,7 +547,7 @@ aggregate-totals wire change, and `rc.5` → `rc.6` restore RPC removal
 are explicit operator-required stopped restarts.
 Each requires a durable drain, a full stop, and a complete restart without a
 mixed-version window. RC.7 also forbids mixed voters because of the Numscript
-resolution change. Its schema-4 upgrade uses the fresh-storage cutover.
+resolution change. Its schema-5 upgrade uses the fresh-storage cutover.
 
 | Class | When it applies | Procedure |
 |-------|-----------------|-----------|
@@ -1263,7 +1266,7 @@ skipped, so it is a release gate for the target change, not evidence that
 the source RC itself needs a stop. The RC.7 cutover instead requires every
 source Pod to stop before the new Cluster is created, and keeps the source
 volumes separate for rollback. The RC.7 path follows the
-[fresh-storage procedure](#signing-schema-4-boundary-next-rc). Other target
+[fresh-storage procedure](#signing-schema-5-boundary-next-rc). Other target
 releases still need format-specific migration, snapshot, backup/restore and
 rollback validation outside this scenario.
 

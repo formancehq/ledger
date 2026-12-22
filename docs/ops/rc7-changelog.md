@@ -1,6 +1,6 @@
 # Ledger v3.0.0-rc.7 changelog
 
-## Account incarnations and storage schema 4
+## Account incarnations and storage schema 5
 
 - RC.7 requires a fresh cluster. Previous RC data directories and backups
   cannot initialize or restore RC.7. Existing client requests to the fresh
@@ -36,8 +36,8 @@
   and cluster state stay on the retained source volumes. RC.7 uses consecutive
   field numbers for internal backup jobs and Raft completion orders. Use fresh
   volumes when replacing an earlier RC.7 development build with this layout.
-- Fresh RC.7 volumes use storage schema 4. Startup refuses schema 2 and 3
-  volumes, including an RC.6 Pod restarted with an unchanged mutable image tag.
+- Fresh RC.7 volumes use storage schema 5. Startup refuses volumes from earlier
+  schemas, including an RC.6 Pod restarted with an unchanged mutable image tag.
 - The operator requires a fresh PVC-backed Cluster when no StatefulSet or
   matching Pod can establish the image of a hostPath workload.
 - The operator rejects unverifiable image tags such as `latest` when an

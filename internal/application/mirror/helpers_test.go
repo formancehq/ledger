@@ -47,7 +47,7 @@ func newTestBuilder(t *testing.T) (*plan.Builder, *dal.Store) {
 func seedMirrorAuditKey(t *testing.T, store *dal.Store) {
 	t.Helper()
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, batch.Commit())
 }
 

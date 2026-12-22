@@ -34,7 +34,7 @@ import (
 func seedClusterState(t *testing.T, store *dal.Store, cfg *commonpb.ClusterConfig) {
 	t.Helper()
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, &commonpb.PersistedClusterState{Config: cfg}))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig}, &commonpb.PersistedClusterState{Config: cfg}))
 	require.NoError(t, batch.Commit())
 }
 

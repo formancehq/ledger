@@ -265,7 +265,7 @@ func TestPreload_FullPreloadSkipsWhenGen0HasFreshValue(t *testing.T) {
 	require.Equal(t, freshInfo.GetContent(), got.Data.GetContent(),
 		"in-memory gen0 must not be overwritten with stale preload")
 
-	gen0Key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrNumscriptContent}
+	gen0Key := dal.DefaultBucketKey(dal.BucketZoneCache, gen0Byte, dal.SubAttrNumscriptContent)
 	gen0Key = append(gen0Key, hash[:]...)
 	val, closer, err := dataStore.Get(gen0Key)
 	require.NoError(t, err)
@@ -276,7 +276,7 @@ func TestPreload_FullPreloadSkipsWhenGen0HasFreshValue(t *testing.T) {
 	require.Equal(t, freshBytes, val[cacheValueHeaderLen:],
 		"0xFF gen0 row must not be clobbered with stale preload value")
 
-	gen1Key := []byte{dal.ZoneCache, gen1Byte, dal.SubAttrNumscriptContent}
+	gen1Key := dal.DefaultBucketKey(dal.BucketZoneCache, gen1Byte, dal.SubAttrNumscriptContent)
 	gen1Key = append(gen1Key, hash[:]...)
 	gen1Val, gen1Closer, err := dataStore.Get(gen1Key)
 	require.NoError(t, err, "0xFF gen1 row should still be populated from the preload")
@@ -337,7 +337,7 @@ func TestPreload_FullPreloadIsPersistedToCacheZone(t *testing.T) {
 	require.Equal(t, scriptInfo.GetContent(), gotGen1.Data.GetContent())
 
 	for _, b := range []byte{gen0Byte, gen1Byte} {
-		key := []byte{dal.ZoneCache, b, dal.SubAttrNumscriptContent}
+		key := dal.DefaultBucketKey(dal.BucketZoneCache, b, dal.SubAttrNumscriptContent)
 		key = append(key, hash[:]...)
 
 		val, closer, getErr := dataStore.Get(key)

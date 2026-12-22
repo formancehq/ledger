@@ -96,12 +96,12 @@ Value: "production"
 
 Track whether a transaction has been reverted using an **in-memory bitset** (`ReversionBitset`).
 
-Unlike other attributes, reversions are **not** stored as Pebble attributes under zone `0x01`. Instead, each ledger maintains a `[]uint64` bitset where bit N indicates whether transaction N has been reverted. Reversion words are persisted to Pebble under zone `0x03` (Per-Ledger) with key format `[0x03][0x01][ledgerName padded 64B][wordIndex BE 8 bytes]` via the `SaveReversionWord` function in `internal/infra/state/batch.go`.
+Unlike other attributes, reversions are **not** stored as Pebble attributes under zone `0x01`. Instead, each ledger maintains a `[]uint64` bitset where bit N indicates whether transaction N has been reverted. Reversion words are persisted to Pebble under zone `0x03` (Per-Ledger) with key format `[0x09][bucketID BE8][0x03][0x01][ledgerName padded 64B][wordIndex BE 8 bytes]` via the `SaveReversionWord` function in `internal/infra/state/batch.go`.
 
 | Property | Description |
 |----------|-------------|
 | **In-memory** | `map[string]*bitset.Bitset` -- one bitset per ledger, keyed by ledger name (from `internal/pkg/bitset/bitset.go`) |
-| **Pebble persistence** | Per-word in zone `0x03` (`ZonePerLedger` + `SubPLReversions`), key: `[0x03][0x01][ledgerName padded 64B][wordIndex BE 8]`, value: `[uint64 LE 8]` |
+| **Pebble persistence** | Per-word in zone `0x03` (`BucketZonePerLedger` + `SubPLReversions`), key: `[0x09][bucketID BE8][0x03][0x01][ledgerName padded 64B][wordIndex BE 8]`, value: `[uint64 LE 8]` |
 | **Lookup** | O(1) -- `words[txID/64] & (1 << (txID%64))` |
 | **Memory** | 1 bit per transaction (vs ~82 bytes per entry with the old KeyStore approach) |
 | **Restore** | Reconstructed from Pebble via `ReadReversions` (`internal/query/reversions.go`) on startup or snapshot restore |
@@ -172,15 +172,16 @@ Track per-ledger boundaries (next log ID, next transaction ID).
 
 ### Key Structure
 
-All attributes use a unified key format in PebbleDB:
+All attributes use a unified key format in PebbleDB. RC.7 uses bucket ID zero for `default`.
 
-```
-[ZoneAttributes][attrType][canonical key bytes]
+```text
+[0x09][bucketID BE8][BucketZoneAttributes][attrType][canonical key bytes]
 ```
 
 | Component | Size | Description |
 |-----------|------|-------------|
-| `ZoneAttributes` | 1 byte | Zone prefix (`0x01`) for all attributes |
+| Bucket envelope | 9 bytes | `0x09` followed by the 8-byte big-endian bucket ID |
+| `BucketZoneAttributes` | 1 byte | Zone prefix (`0x01`) for all attributes |
 | `attrType` | 1 byte | Identifies attribute type (see table below) |
 | `canonical key bytes` | variable | Domain-specific key (e.g., ledger + account + asset for volumes) |
 
@@ -188,7 +189,7 @@ Each canonical key has exactly one Pebble entry, overwritten in place via `Set`.
 
 ### Attribute Sub-Prefixes
 
-All attributes are stored under the `ZoneAttributes` (`0x01`) zone. Each attribute type uses a sequential sub-prefix byte:
+All attributes are stored under the `BucketZoneAttributes` (`0x01`) zone. Each attribute type uses a sequential sub-prefix byte:
 
 | Attribute | Sub-Prefix | Hex |
 |-----------|------------|-----|
@@ -206,7 +207,7 @@ All attributes are stored under the `ZoneAttributes` (`0x01`) zone. Each attribu
 | Index registry | `SubAttrIndex` | `0x0C` |
 | Account incarnations | `SubAttrAccountIncarnation` | `0x0D` |
 
-> **Note:** Reversions are stored in-memory as a `bitset.Bitset` and are **not** stored as Pebble attributes in zone `0x01`. They are persisted per-word in zone `0x03` (`ZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble on startup via `ReadReversions`. Idempotency keys have their own dedicated zone (`0x05`), not stored as attributes.
+> **Note:** Reversions are stored in-memory as a `bitset.Bitset` and are **not** stored as Pebble attributes in zone `0x01`. They are persisted per-word in zone `0x03` (`BucketZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble on startup via `ReadReversions`. Idempotency keys have their own dedicated zone (`0x05`), not stored as attributes.
 
 ### Value Reads
 
@@ -214,7 +215,7 @@ Each canonical key has at most one Pebble entry. Reading a value is a simple poi
 
 ## Listing Attribute Keys
 
-The `List` method iterates over actual attribute entries in PebbleDB (prefix scan) and extracts unique canonical keys by stripping the 2-byte prefix (`[ZoneAttributes][attrType]`) from each Pebble key.
+The `List` method iterates over actual attribute entries in PebbleDB (prefix scan) and extracts unique canonical keys by removing the 11-byte header from each Pebble key. The header includes the bucket envelope, the attribute zone, and the attribute type.
 
 This enables:
 - Listing all accounts with volumes

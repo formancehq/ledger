@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
@@ -35,6 +36,8 @@ func TestCacheDivergenceAfterRestart(t *testing.T) {
 
 	leader, leaderStore, _ := newTestMachineWithThreshold(t, threshold)
 	follower, followerStore, _ := newTestMachineWithThreshold(t, threshold)
+	installTestClusterPolicy(leader)
+	installTestClusterPolicy(follower)
 	ctx := context.Background()
 
 	// Track the next entry index
@@ -44,7 +47,7 @@ func TestCacheDivergenceAfterRestart(t *testing.T) {
 	applyOnBoth := func(t *testing.T, orders ...*raftcmdpb.Order) {
 		t.Helper()
 
-		proposal := buildProposalWithLeaderPreloads(t, leader, nextIndex, threshold, orders...)
+		proposal := buildProposalWithLeaderPreloads(t, leader, leaderStore, nextIndex, threshold, orders...)
 		entry := mustMakeEntry(t, nextIndex, proposal)
 
 		resultL, err := leader.ApplyEntries(ctx, leaderStore, entry)
@@ -124,6 +127,8 @@ func TestCacheDivergenceWithPipeliningBatches(t *testing.T) {
 
 	leader, leaderStore, _ := newTestMachineWithThreshold(t, threshold)
 	follower, followerStore, _ := newTestMachineWithThreshold(t, threshold)
+	installTestClusterPolicy(leader)
+	installTestClusterPolicy(follower)
 	ctx := context.Background()
 
 	nextIndex := uint64(1)
@@ -131,7 +136,7 @@ func TestCacheDivergenceWithPipeliningBatches(t *testing.T) {
 	applyOnBoth := func(t *testing.T, orders ...*raftcmdpb.Order) {
 		t.Helper()
 
-		proposal := buildProposalWithLeaderPreloads(t, leader, nextIndex, threshold, orders...)
+		proposal := buildProposalWithLeaderPreloads(t, leader, leaderStore, nextIndex, threshold, orders...)
 		entry := mustMakeEntry(t, nextIndex, proposal)
 
 		resultL, err := leader.ApplyEntries(ctx, leaderStore, entry)
@@ -217,6 +222,8 @@ func TestCacheDivergenceBatchReplay(t *testing.T) {
 
 	leader, leaderStore, _ := newTestMachineWithThreshold(t, threshold)
 	follower, followerStore, _ := newTestMachineWithThreshold(t, threshold)
+	installTestClusterPolicy(leader)
+	installTestClusterPolicy(follower)
 	ctx := context.Background()
 
 	nextIndex := uint64(1)
@@ -224,7 +231,7 @@ func TestCacheDivergenceBatchReplay(t *testing.T) {
 	applyOnBoth := func(t *testing.T, orders ...*raftcmdpb.Order) {
 		t.Helper()
 
-		proposal := buildProposalWithLeaderPreloads(t, leader, nextIndex, threshold, orders...)
+		proposal := buildProposalWithLeaderPreloads(t, leader, leaderStore, nextIndex, threshold, orders...)
 		entry := mustMakeEntry(t, nextIndex, proposal)
 
 		resultL, err := leader.ApplyEntries(ctx, leaderStore, entry)
@@ -265,7 +272,7 @@ func TestCacheDivergenceBatchReplay(t *testing.T) {
 	leaderEntries := make([]*raftpb.Entry, 0, 30)
 	for i := range 30 {
 		account := accounts[i%len(accounts)]
-		proposal := buildProposalWithLeaderPreloads(t, leader, nextIndex, threshold,
+		proposal := buildProposalWithLeaderPreloads(t, leader, leaderStore, nextIndex, threshold,
 			createTransactionOrder(ledgerName, true,
 				newPosting("world", account, "COIN", 50),
 			),
@@ -337,6 +344,8 @@ func TestCacheDivergencePipelinedAdmission(t *testing.T) {
 
 	leader, leaderStore, _ := newTestMachineWithThreshold(t, threshold)
 	follower, followerStore, _ := newTestMachineWithThreshold(t, threshold)
+	installTestClusterPolicy(leader)
+	installTestClusterPolicy(follower)
 	ctx := context.Background()
 
 	nextIndex := uint64(1)
@@ -345,7 +354,7 @@ func TestCacheDivergencePipelinedAdmission(t *testing.T) {
 	applyOnBoth := func(t *testing.T, orders ...*raftcmdpb.Order) {
 		t.Helper()
 
-		proposal := buildProposalWithLeaderPreloads(t, leader, nextIndex, threshold, orders...)
+		proposal := buildProposalWithLeaderPreloads(t, leader, leaderStore, nextIndex, threshold, orders...)
 		entry := mustMakeEntry(t, nextIndex, proposal)
 
 		_, err := leader.ApplyEntries(ctx, leaderStore, entry)
@@ -391,7 +400,7 @@ func TestCacheDivergencePipelinedAdmission(t *testing.T) {
 		for i := range uint64(pipelineDepth) {
 			idx := nextIndex + i
 			account := fmt.Sprintf("users:%d", int(idx)%5)
-			proposal := buildProposalWithLeaderPreloads(t, leader, idx, threshold,
+			proposal := buildProposalWithLeaderPreloads(t, leader, leaderStore, idx, threshold,
 				createTransactionOrder(ledgerName, true,
 					newPosting("world", account, "COIN", 10),
 				),
@@ -469,13 +478,15 @@ func runCacheDivergenceScenario(t *testing.T, threshold uint64, crashAfterN, pip
 
 	leader, leaderStore, _ := newTestMachineWithThreshold(t, threshold)
 	follower, followerStore, _ := newTestMachineWithThreshold(t, threshold)
+	installTestClusterPolicy(leader)
+	installTestClusterPolicy(follower)
 	ctx := context.Background()
 
 	nextIndex := uint64(1)
 
 	// Synchronous apply on both
 	applyOnBoth := func(orders ...*raftcmdpb.Order) {
-		proposal := buildProposalWithLeaderPreloads(t, leader, nextIndex, threshold, orders...)
+		proposal := buildProposalWithLeaderPreloads(t, leader, leaderStore, nextIndex, threshold, orders...)
 		entry := mustMakeEntry(t, nextIndex, proposal)
 		_, err := leader.ApplyEntries(ctx, leaderStore, entry)
 		require.NoError(t, err)
@@ -505,7 +516,7 @@ func runCacheDivergenceScenario(t *testing.T, threshold uint64, crashAfterN, pip
 		entries := make([]*raftpb.Entry, 0, pipelineDepth)
 		for i := range pipelineDepth {
 			idx := nextIndex + uint64(i)
-			proposal := buildProposalWithLeaderPreloads(t, leader, idx, threshold,
+			proposal := buildProposalWithLeaderPreloads(t, leader, leaderStore, idx, threshold,
 				createTransactionOrder(ledgerName, true,
 					newPosting("world", fmt.Sprintf("u:%d", int(idx)%3), "COIN", 10),
 				),
@@ -538,6 +549,9 @@ func runCacheDivergenceScenario(t *testing.T, threshold uint64, crashAfterN, pip
 	leaderVols := readAllVolumes(t, leaderStore)
 	followerVols := readAllVolumes(t, followerStore)
 
+	require.NotEmpty(t, leaderVols, "the stress workload must persist volume rows")
+	require.Len(t, followerVols, len(leaderVols))
+
 	for key, lv := range leaderVols {
 		fv, ok := followerVols[key]
 		if !ok || lv != fv {
@@ -551,11 +565,16 @@ func runCacheDivergenceScenario(t *testing.T, threshold uint64, crashAfterN, pip
 func buildProposalWithLeaderPreloads(
 	t *testing.T,
 	leader *Machine,
+	leaderStore *dal.Store,
 	nextIndex uint64,
 	threshold uint64,
 	orders ...*raftcmdpb.Order,
 ) *raftcmdpb.Proposal {
 	t.Helper()
+
+	handle, err := leaderStore.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
 
 	boundary := cache.BoundaryIndex(nextIndex, threshold)
 
@@ -596,8 +615,9 @@ func buildProposalWithLeaderPreloads(
 		case cache.CacheHit:
 			plans = append(plans, declareTestPlan(ledgerU128, dal.SubAttrLedger))
 		case cache.CacheMiss:
-			info, _, err := leader.Registry.Ledgers.Get(ledgerCanonical)
-			if err == nil && info != nil {
+			info, err := leader.Registry.Attrs.Ledger.Get(handle, ledgerCanonical)
+			require.NoError(t, err)
+			if info != nil {
 				attrID := &raftcmdpb.AttributeID{Id: ledgerU128[:], Tag: ledgerTag}
 				plans = append(plans, preloadTestPlan(attrID, dal.SubAttrLedger, rawPreloadNoT(dal.SubAttrLedger, info)))
 			} else {
@@ -610,8 +630,9 @@ func buildProposalWithLeaderPreloads(
 		case cache.CacheHit:
 			plans = append(plans, declareTestPlan(ledgerU128, dal.SubAttrBoundary))
 		case cache.CacheMiss:
-			boundaries, _, err := leader.Registry.Boundaries.Get(ledgerCanonical)
-			if err == nil && boundaries != nil {
+			boundaries, err := leader.Registry.Attrs.Boundary.Get(handle, ledgerCanonical)
+			require.NoError(t, err)
+			if boundaries != nil {
 				attrID := &raftcmdpb.AttributeID{Id: ledgerU128[:], Tag: ledgerTag}
 				plans = append(plans, preloadTestPlan(attrID, dal.SubAttrBoundary, rawPreloadNoT(dal.SubAttrBoundary, boundaries)))
 			} else {
@@ -621,23 +642,25 @@ func buildProposalWithLeaderPreloads(
 
 		// Check volumes for each posting
 		if ct := apply.GetCreateTransaction(); ct != nil {
-			ledgerInfo, _ := leader.writeSet.Ledgers().Get(domain.LedgerKey{Name: ledger})
-			if ledgerInfo == nil {
-				// Try from parent store
-				if direct, _, _ := leader.Registry.Ledgers.GetKey(ledgerKey); direct != nil {
-					ledgerInfo = direct.AsReader()
-				}
-			}
-
-			ledgerName := ledger
-			if ledgerInfo != nil {
-				ledgerName = ledgerInfo.GetName()
-			}
-
 			for _, p := range ct.GetPostings() {
 				for _, account := range []string{p.GetSource(), p.GetDestination()} {
+					accountKey := domain.AccountKey{LedgerName: ledger, Account: account}
+					accountCanonical := accountKey.Bytes()
+					accountID, accountTag := attributes.MakeKey(accountCanonical)
+					incarnationPlan := declareTestPlan(accountID, dal.SubAttrAccountIncarnation)
+					if leader.Registry.Cache.AccountIncarnations.CheckCache(nextIndex, accountID) == cache.CacheMiss {
+						incarnation, err := leader.Registry.Attrs.AccountIncarnation.Get(handle, accountCanonical)
+						require.NoError(t, err)
+						if incarnation != nil {
+							attrID := &raftcmdpb.AttributeID{Id: accountID[:], Tag: accountTag}
+							incarnationPlan = preloadTestPlan(attrID, dal.SubAttrAccountIncarnation,
+								rawPreloadNoT(dal.SubAttrAccountIncarnation, incarnation))
+						}
+					}
+					plans = append(plans, incarnationPlan)
+
 					volKey := domain.VolumeKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
+						AccountKey: accountKey,
 						Asset:      p.GetAsset(),
 					}
 					volCanonical := volKey.Bytes()
@@ -647,8 +670,9 @@ func buildProposalWithLeaderPreloads(
 					case cache.CacheHit:
 						plans = append(plans, declareTestPlan(volU128, dal.SubAttrVolume))
 					case cache.CacheMiss:
-						vol, _, err := leader.Registry.Volumes.Get(volCanonical)
-						if err != nil || vol == nil {
+						vol, err := leader.Registry.Attrs.Volume.Get(handle, volCanonical)
+						require.NoError(t, err)
+						if vol == nil {
 							vol = &raftcmdpb.VolumePair{
 								Input:  commonpb.NewUint256FromUint64(0),
 								Output: commonpb.NewUint256FromUint64(0),
@@ -714,6 +738,8 @@ func verifyVolumeConsistency(t *testing.T, leader *Machine, leaderStore *dal.Sto
 	leaderVolumes := readAllVolumes(t, leaderStore)
 	followerVolumes := readAllVolumes(t, followerStore)
 
+	require.NotEmpty(t, leaderVolumes, "the workload must persist volume rows")
+
 	require.Equal(t, len(leaderVolumes), len(followerVolumes),
 		"volume count mismatch: leader=%d, follower=%d", len(leaderVolumes), len(followerVolumes))
 
@@ -744,34 +770,29 @@ func verifyVolumeConsistency(t *testing.T, leader *Machine, leaderStore *dal.Sto
 func readAllVolumes(t *testing.T, store *dal.Store) map[string]string {
 	t.Helper()
 
-	lower := []byte{dal.ZoneAttributes, dal.SubAttrVolume}
-	upper := []byte{dal.ZoneAttributes, dal.SubAttrVolume + 1}
+	lower := dal.DefaultBucketKey(dal.BucketZoneAttributes, dal.SubAttrVolume)
+	upper := dal.DefaultBucketKey(dal.BucketZoneAttributes, dal.SubAttrVolume+1)
 
 	handle, err := store.NewDirectReadHandle()
 	require.NoError(t, err)
 
 	defer func() { _ = handle.Close() }()
 
-	iter, err := handle.NewIter(nil)
+	iter, err := handle.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 	require.NoError(t, err)
 
 	defer func() { _ = iter.Close() }()
 
 	volumes := make(map[string]string)
 
-	iter.SeekGE(lower)
-	for iter.Valid() {
-		key := iter.Key()
-		if len(key) == 0 || key[0] > upper[0] || (key[0] == upper[0] && key[1] >= upper[1]) {
-			break
-		}
-
+	for iter.First(); iter.Valid(); iter.Next() {
 		val, err := iter.ValueAndErr()
 		require.NoError(t, err)
 
-		volumes[hex.EncodeToString(key)] = hex.EncodeToString(val)
-		iter.Next()
+		volumes[hex.EncodeToString(iter.Key())] = hex.EncodeToString(val)
 	}
+
+	require.NoError(t, iter.Error())
 
 	return volumes
 }

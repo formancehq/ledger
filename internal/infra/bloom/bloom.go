@@ -754,8 +754,8 @@ func (fs *FilterSet) ClassifyPersistedNamespace(ctx context.Context, store dal.P
 // bloom blocks exist yet.
 func (fs *FilterSet) PopulateFromStore(ctx context.Context, store dal.PebbleReader) error {
 	it, err := store.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneAttributes},
-		UpperBound: []byte{dal.ZoneAttributes + 1},
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneAttributes),
+		UpperBound: dal.PrefixUpperBound(dal.DefaultBucketKey(dal.BucketZoneAttributes)),
 	})
 	if err != nil {
 		return fmt.Errorf("creating attribute iterator: %w", err)

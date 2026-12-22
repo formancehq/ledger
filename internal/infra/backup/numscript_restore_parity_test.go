@@ -436,7 +436,7 @@ func TestBackup_NumscriptPreparationReadFailureDoesNotFreezeKey(t *testing.T) {
 	require.NoError(t, err)
 	original, err := value.MarshalVT()
 	require.NoError(t, err)
-	key := canonical.AppendBytes([]byte{dal.ZoneAttributes, dal.SubAttrMetadata})
+	key := canonical.AppendBytes(dal.DefaultBucketKey(dal.BucketZoneAttributes, dal.SubAttrMetadata))
 	writeMetadataBytes := func(bytes []byte) {
 		t.Helper()
 		session := srcStore.OpenWriteSession()

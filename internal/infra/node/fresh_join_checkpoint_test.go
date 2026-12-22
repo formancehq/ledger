@@ -64,7 +64,7 @@ func testJoinCheckpointAtIndex(t *testing.T, index uint64, withConfig bool) stri
 	batch := store.OpenWriteSession()
 	require.NoError(t, state.SetAppliedIndex(batch, index))
 	if withConfig {
-		require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig},
+		require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig},
 			&commonpb.PersistedClusterState{Config: &commonpb.ClusterConfig{RotationThreshold: 1000}, CacheEpoch: 1}))
 	}
 	require.NoError(t, batch.Commit())
@@ -226,7 +226,7 @@ func TestFreshJoinRestartAfterPreConfigCheckpointKeepsGate(t *testing.T) {
 func seedRecoveredClusterConfig(t *testing.T, setup *testApplierSetup, epoch uint64) {
 	t.Helper()
 	batch := setup.store.OpenWriteSession()
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig},
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig},
 		&commonpb.PersistedClusterState{Config: &commonpb.ClusterConfig{RotationThreshold: 1000}, CacheEpoch: epoch}))
 	require.NoError(t, batch.Commit())
 	require.NoError(t, setup.applier.recovery.RecoverState())

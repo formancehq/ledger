@@ -17,7 +17,7 @@ record, or a read-side projection:
 | Class | Definition | Examples | Required control |
 | --- | --- | --- | --- |
 | Business truth | Changes balances, transactions, metadata, reversions, ledger lifecycle, indexes, or any user-visible business decision. | `AuditEntry`, `Log`, `Volume`, `Metadata`, `Transaction`, `Reference`, reversion bitsets, idempotency outcomes, index registry. | The command must produce an audit entry, and persisted projections must be checked by `internal/application/check`. |
-| Governance truth | Changes who can write, how writes are accepted, or how business evidence is produced. It may not change balances directly, but it changes the control plane around business truth. | Signing keys, maintenance mode, ledger default enforcement mode, query-checkpoint schedules, hash algorithm selection. | Prefer an audited order. If a persisted projection of governance state can be altered after the fact so admission or lifecycle code accepts or rejects future writes differently, it must be checker-verified or read back from an audit-bound source — not merely trusted because an audited order once recorded the intent. The signing-key and signing-config rows (`SubGlobSigningKey`, `SubGlobSigningConfig`) **discharge** that obligation: `signingVerifier` (`internal/application/check/signing.go`) re-derives the framed key rows and the flag from chain-bound signing orders on every `Check()` run — see [checker/checker.md](subsystems/checker/checker.md). The query-checkpoint schedule and next-ID rows are likewise compared with audited checkpoint and schedule history. `ledgerPolicyVerifier` verifies `LedgerInfo.default_enforcement_mode`, schema, account types, mode, mirror source, name and deletion state in both canonical and global ledger rows against the existing isolated FSM replay of successful verified audit proposals; retained tombstones are included. Maintenance mode (`SubGlobMaintenanceMode`) does **not**: it is persisted, read back into shared state on recovery, gates write acceptance, and has no compare pass, so it remains a tracked gap. Non-persisted operator controls (in-memory toggles) do not carry this obligation. |
+| Governance truth | Changes who can write, how writes are accepted, or how business evidence is produced. It may not change balances directly, but it changes the control plane around business truth. | Signing keys, maintenance mode, ledger default enforcement mode, query-checkpoint schedules, hash algorithm selection. | Prefer an audited order. If a persisted projection of governance state can be altered after the fact so admission or lifecycle code accepts or rejects future writes differently, it must be checker-verified or read back from an audit-bound source — not merely trusted because an audited order once recorded the intent. The signing-key and signing-config rows (`SubBucketSigningKey`, `SubBucketSigningConfig`) **discharge** that obligation: `signingVerifier` (`internal/application/check/signing.go`) re-derives the framed key rows and the flag from chain-bound signing orders on every `Check()` run — see [checker/checker.md](subsystems/checker/checker.md). The query-checkpoint schedule and next-ID rows are likewise compared with audited checkpoint and schedule history. `ledgerPolicyVerifier` verifies `LedgerInfo.default_enforcement_mode`, schema, account types, mode, mirror source, name and deletion state in both canonical and global ledger rows against the existing isolated FSM replay of successful verified audit proposals; retained tombstones are included. Maintenance mode (`SubBucketMaintenanceMode`) does **not**: it is persisted, read back into shared state on recovery, gates write acceptance, and has no compare pass, so it remains a tracked gap. Non-persisted operator controls (in-memory toggles) do not carry this obligation. |
 | Operational consensus state | Coordinates background work or external delivery, but does not itself define ledger business truth. | Event sink cursors/status, backup job state, removed-member registry, mirror status/source-head, cluster operational quotas and TTL (exemption below). | Raft replication applies the same logical proposal on every replica; it is sufficient **only** when a value corrupted before it is proposed cannot silently change a business result. Raft cannot detect a value tampered or corrupted before it is proposed (its logical effect then applies everywhere) — any such projection needs checker coverage regardless of replication. |
 | Rebuildable local projection | Speeds reads or background work and can be regenerated from audit-bound data. **A projection only belongs here if it is genuinely thrown away and rebuilt** — not merely rebuildable in principle. | Bloom filters (discarded and rebuilt on the backup/restore path — `internal/infra/attributes/prepare.go` deletes the persisted blocks so restore rebuilds them from a full attribute scan — and on a bloom-config change applied via cluster config, where `applyClusterConfigUpdate` (`internal/infra/state/machine_technical_updates.go`) purges the `SubGlobBloom` blocks, calls `BloomFilters.Rebuild`, and signals `StartAsyncBloomPopulate`; note that on normal restart / follower sync they are instead *restored from the persisted Pebble blocks*, so those blocks are durably trusted between backups — see the floor note below), cache mirrors. | Rebuild path is the control **when the projection is actually rebuilt as part of a lifecycle path**. A *durably persisted* projection **in the main store** that is trusted between rebuilds and can shape a business-visible result (e.g. persisted bloom blocks reloaded on restart — see below) additionally needs main-store checker coverage, because nothing rebuilds it before it is served. A projection in a *peer* per-replica store (the readstore inverted index) is instead the index builder's rebuild-health concern, out of main-store checker scope as a rule. See "Readstore and Indexes" below. |
 
@@ -27,7 +27,7 @@ whether a business command is accepted or which business data is returned.
 
 ### Operational cluster policy
 
-ClusterPolicy (`ZoneGlobal/0x13`, unchanged key, with capabilities extracted)
+ClusterPolicy (`ZoneClusterRetained/0x13`, unchanged key, with capabilities extracted)
 is explicitly exempt from business-audit
 projection verification. Metadata size/count ceilings, query-checkpoint capacity
 and the idempotency TTL are operational limits. They can reject new work or
@@ -36,7 +36,7 @@ accepted transaction. This exemption does not cover signing permissions, ledger
 schemas, enforcement modes, actual metadata values or query-checkpoint records.
 Any new policy field must be classified separately.
 
-The capability aggregate (`ZoneGlobal/0x18`) is deployment compatibility
+The capability aggregate (`ZoneClusterRetained/0x18`) is deployment compatibility
 governance, not an extension of the quota exemption. Its monotonic active
 state is explicitly trusted deployment state, preserved by Raft and
 versioned backups, rather than re-derived from business audit. It controls
@@ -51,7 +51,7 @@ Native `SetClusterPolicyProposal` updates are deterministic Raft controls. They
 persist to the control-state rows and snapshots without business logs, audit items or
 business HLC advancement. The checker does not compare the current policy row
 with business audit history and skips operational quotas in isolated replay.
-For storage schema 4, the account-incarnation pass reconstructs the durable projection from authenticated audit history without consulting capability state. Older persisted schemas are unsupported.
+For storage schema 5, the account-incarnation pass reconstructs the durable projection from authenticated audit history without consulting capability state. Older persisted schemas are unsupported.
 The checker still verifies semantic
 validations, actual effects, audit integrity and the absolute expiry frozen in each
 idempotency outcome; it does not prove the historical TTL or resource ceiling.
@@ -67,7 +67,7 @@ remain required.
 
 ### Audit-key root of trust
 
-`ZoneGlobal/SubGlobAuditKey` is a 32-byte governance secret, not a derived
+`BucketZoneSettings/SubBucketAuditKey` is a 32-byte governance secret, not a derived
 business projection. It selects the authentication key for the audit chain, so
 it cannot be independently re-derived from that same chain. This is an explicit
 root-of-trust exemption from the projection comparison rule, not a claim that
@@ -117,14 +117,14 @@ comparison — logical or byte-wise — can catch it. Where the sections below
 describe a persisted main-store projection that the checker does not yet verify
 (prepared queries,
 persisted bloom blocks on the restart path, and maintenance mode
-`SubGlobMaintenanceMode`, read into shared state on recovery and consulted before
+`SubBucketMaintenanceMode`, read into shared state on recovery and consulted before
 a write is accepted), that is a tracked integrity gap, not an approved
 exemption. Such a governance projection must either be checker-verified against
 the audited orders that recorded the intent, or read back from an audit-bound
 source before it is trusted (see the Governance-truth row above). The two signing
 projections were exactly that kind of gap and no longer are: `signingVerifier`
-(`internal/application/check/signing.go`) verifies `SubGlobSigningKey` and
-`SubGlobSigningConfig` against the chain-bound `RegisterSigningKey` /
+(`internal/application/check/signing.go`) verifies `SubBucketSigningKey` and
+`SubBucketSigningConfig` against the chain-bound `RegisterSigningKey` /
 `RevokeSigningKey` / `SetSigningConfig` orders on every `Check()` run (EN-1515).
 Maintenance mode has the identical shape and is deliberately deferred, so it is
 the governance gap that remains.
@@ -137,7 +137,7 @@ against the chain-bound order when the audit fold is complete. An incomplete
 fold cannot supply expectations beyond its verified horizon; see
 [the checker contract](subsystems/checker/checker.md).
 
-Canonical `SubAttrLedger` and global `SubGlobLedgerInfo` are both primary-store
+Canonical `SubAttrLedger` and global `SubBucketLedgerInfo` are both primary-store
 projections, even though one serves cached FSM reads and the other serves query
 reads. Their ledger policy comparison is independent against audit-derived
 state, so agreement between two corrupted copies cannot establish integrity.
@@ -255,7 +255,7 @@ FSM has applied to the ledger. It is written by the FSM's order-apply path
 (`processMirrorIngest`) and verified by `compareMirrorV2LogID`.
 
 There used to be a second one. A per-ledger `MirrorCursor` row
-(`ZonePerLedger` / sub `0x05`) held the worker's own idea of the position, was
+(`BucketZonePerLedger` / sub `0x05`) held the worker's own idea of the position, was
 proposed by the worker as a `MirrorSyncUpdate` field, and drove both
 `Worker.processBatch`'s fetch offset and the public `MirrorSyncProgress`. It
 was removed in EN-1513, and sub-prefix `0x05` is now reserved and unused.

@@ -132,7 +132,7 @@ func TestReadMirrorSyncProgress_IgnoresOrphanCursorRow(t *testing.T) {
 	require.NoError(t, state.SetMirrorSourceHead(batch, "my-ledger", 100))
 	// Hand-write a row under the retired 0x05 sub-prefix, as an old store would have.
 	orphan := dal.NewKeyBuilder().Reset().
-		PutZonePrefix(dal.ZonePerLedger, 0x05).
+		PutDefaultBucketZonePrefix(dal.BucketZonePerLedger, 0x05).
 		PutLedgerNameFixed("my-ledger").
 		Build()
 	require.NoError(t, batch.SetBytes(orphan, binary.BigEndian.AppendUint64(nil, 999)))

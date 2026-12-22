@@ -28,7 +28,7 @@ support; there is no activation setting in the Cluster CRD. Binary rollback
 closes when a volume's schema migration commits, not when a capability activates.
 
 RC.7 introduces checkpoint-based Numscript input validation in its new storage
-epoch. Its schema-4 signing format also requires the fresh-storage
+epoch. Its schema-5 signing format also requires the fresh-storage
 cutover. RC.7 does not replay RC.6 orders or reuse their WAL and data volumes.
 
 ## Overview

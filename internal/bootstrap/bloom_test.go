@@ -26,7 +26,7 @@ func TestBloomBootUsesCommittedConfig(t *testing.T) {
 		BloomVolumes: &commonpb.BloomTypeConfig{ExpectedKeys: 1000, FpRate: 0.01},
 	}
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, &commonpb.PersistedClusterState{Config: committed}))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig}, &commonpb.PersistedClusterState{Config: committed}))
 	require.NoError(t, batch.Commit())
 
 	// The provider has no node-local configuration input: a restart adopts C1.

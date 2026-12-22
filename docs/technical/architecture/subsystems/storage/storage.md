@@ -255,19 +255,20 @@ A complete Pebble checkpoint captures the persisted FSM state and cache mirror:
 
 ### Snapshot Mechanism
 
-The FSM cache is persisted via `CacheSnapshotter` to Pebble zone `0x02` (`ZoneCache`). There is no aggregate snapshot message -- no `MemorySnapshot`, and no per-generation envelope either. The cache is written **one Pebble row per cache entry**, so a batch persists only the keys it touched instead of re-serializing a whole generation.
+The FSM cache is persisted via `CacheSnapshotter` to Pebble zone `0x02` (`BucketZoneCache`). There is no aggregate snapshot message -- no `MemorySnapshot`, and no per-generation envelope either. The cache is written **one Pebble row per cache entry**, so a batch persists only the keys it touched instead of re-serializing a whole generation.
 
-Each row is keyed by generation and cache type:
+Each physical key includes the bucket envelope, generation, and cache type.
+RC.7 uses bucket ID zero for `default`.
 
-```
-[ZoneCache][gen][cacheType][U128]  ->  [8-byte tag LE][1-byte flag][value bytes]
+```text
+[0x09][bucketID BE8][BucketZoneCache][gen][cacheType][U128]  ->  [8-byte tag LE][1-byte flag][value bytes]
 ```
 
 The value uses the "lean" format (`internal/infra/state/cache_incremental.go`, `cacheValueHeaderLen = 9`): an 8-byte little-endian tag, a one-byte live/tombstone flag, then the attribute value marshalled with vtproto. `protoSnapshotSlot[V]` (`internal/infra/state/cache_snapshotter.go`) supplies the per-type marshalling, so each cache type (volumes, metadata, ledger info, boundaries, references, transaction state) persists its own proto value rather than a field in a shared message.
 
 Tombstones are exactly the 9-byte header with no payload -- the pre-delete value is deliberately not marshalled. `KeyStore.Tombstone` writes `Entry{Tag: tag, Data: zero, Deleted: true}`, clearing the payload before the tombstone reaches disk, which prevents a stale value from being resurrected on restore. On the read path `parseLeanValue` fails closed on any malformed row (short buffer, unknown flag byte, or a tombstone carrying trailing bytes) rather than restoring partial or forged cache state (EN-1527).
 
-Reversions are **not** part of the cache snapshot. They are stored per-word in Pebble zone `0x03` (`ZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble via `ReadReversions` on startup or snapshot restore.
+Reversions are **not** part of the cache snapshot. They are stored per-word in Pebble zone `0x03` (`BucketZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble via `ReadReversions` on startup or snapshot restore.
 
 ### Restoration from Snapshot
 
@@ -321,20 +322,12 @@ For detailed information on available storage backends and their configuration, 
 
 ### What the Store Persists
 
-All Pebble keys start with a zone byte that groups data by access pattern:
-
-| Zone | Byte | Purpose | Lifecycle |
-|------|------|---------|-----------|
-| **Attributes** | `0x01` | Volumes, metadata, boundaries, tx state, references, sink configs, numscript | Hot storage |
-| **Cache** | `0x02` | Generation-based cache mirror for fast restart | Rotated per generation |
-| **Per-Ledger** | `0x03` | Reversions, prepared queries, mirror state | Per-ledger lifecycle |
-| **History** | `0x04` | Logs + audit entries/items | Permanent |
-| **Idempotency** | `0x05` | Deduplication keys + time index | TTL-based eviction |
-| **Global** | `0x06` | Timestamp, ledger info, signing, policy/configuration, audit key | Owning state lifecycle |
-| **Cluster Transient** | `0x07` | Backup jobs/publication and drain state | Cleared on cross-cluster restore |
-| **Cluster Persistent** | `0x08` | Applied index, identity, peers and Bloom blocks | Retained within a cluster; reset during cross-cluster preparation |
-
-See [Storage Drivers](storage-drivers.md) for the complete key schema.
+The main store separates bucket data from cluster state at the outermost key
+prefix. Every bucket has a contiguous range for its business state and
+history. Cluster keys retain separate lifetimes for governance, operational
+coordination, and persisted identity. See [Storage Drivers](storage-drivers.md#key-schema)
+for the key schema and [backup restore classification](../backup/README.md#global-key-lifetimes)
+for the restore lifetimes.
 
 ### Decision record — permanent history
 
@@ -358,7 +351,7 @@ storage, and purged from Pebble.
   query checkpoints are capped (EN-1501), but there is no retention
   mechanism.
 - **Operational consequences.** Disk sizing must assume permanent history;
-  the storage schema bump (3 → 4) makes pre-removal stores refuse to boot.
+  the storage schema bump (3 → 5) makes pre-removal stores refuse to boot.
 - **Revisit criteria.** Reintroduce a retention mechanism when a deployment's
   main store approaches its disk budget on realistic volume, or when a
   compliance requirement demands provable off-store archival. Any successor

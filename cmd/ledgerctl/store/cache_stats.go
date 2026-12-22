@@ -45,7 +45,7 @@ func runCacheStats(cmd *cobra.Command, args []string) error {
 	// Read cache metadata
 	currentGen := uint64(0)
 
-	if val, closer, getErr := db.Get([]byte{dal.ZoneCache, dal.SubCacheMeta}); getErr == nil {
+	if val, closer, getErr := db.Get(dal.DefaultBucketKey(dal.BucketZoneCache, dal.SubCacheMeta)); getErr == nil {
 		meta := &raftcmdpb.CacheSnapshotMeta{}
 		if unmarshalErr := meta.UnmarshalVT(val); unmarshalErr == nil {
 			currentGen = meta.GetCurrentGeneration()
@@ -85,8 +85,8 @@ func runCacheStats(cmd *cobra.Command, args []string) error {
 	totalGen1 := uint64(0)
 
 	for _, ct := range cacheTypes {
-		g0 := countPebbleEntries(db, dal.ZoneCache, gen0Byte, ct.code)
-		g1 := countPebbleEntries(db, dal.ZoneCache, gen1Byte, ct.code)
+		g0 := countPebbleEntries(db, dal.BucketZoneCache, gen0Byte, ct.code)
+		g1 := countPebbleEntries(db, dal.BucketZoneCache, gen1Byte, ct.code)
 		totalGen0 += g0
 		totalGen1 += g1
 		fmt.Printf("  %-15s %8d %8d\n", ct.name, g0, g1)
@@ -128,7 +128,7 @@ func runCacheStats(cmd *cobra.Command, args []string) error {
 }
 
 func readGenBase(db *pebble.DB, genByte byte) uint64 {
-	val, closer, err := db.Get([]byte{dal.ZoneCache, genByte, dal.SubCacheGenMeta})
+	val, closer, err := db.Get(dal.DefaultBucketKey(dal.BucketZoneCache, genByte, dal.SubCacheGenMeta))
 	if err != nil {
 		return 0
 	}
@@ -144,8 +144,8 @@ func readGenBase(db *pebble.DB, genByte byte) uint64 {
 }
 
 func countPebbleEntries(db *pebble.DB, zone, genByte, cacheType byte) uint64 {
-	lower := []byte{zone, genByte, cacheType}
-	upper := []byte{zone, genByte, cacheType + 1}
+	lower := dal.DefaultBucketKey(zone, genByte, cacheType)
+	upper := dal.PrefixUpperBound(lower)
 
 	iter, err := db.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 	if err != nil {
@@ -156,7 +156,7 @@ func countPebbleEntries(db *pebble.DB, zone, genByte, cacheType byte) uint64 {
 
 	var count uint64
 	for iter.First(); iter.Valid(); iter.Next() {
-		if len(iter.Key()) >= 3+16 {
+		if len(dal.StripBucketPrefix(iter.Key())) >= 3+16 {
 			count++
 		}
 	}
@@ -165,8 +165,8 @@ func countPebbleEntries(db *pebble.DB, zone, genByte, cacheType byte) uint64 {
 }
 
 func countPebbleAttrEntries(db *pebble.DB, attrType byte) uint64 {
-	lower := []byte{dal.ZoneAttributes, attrType}
-	upper := []byte{dal.ZoneAttributes, attrType + 1}
+	lower := dal.DefaultBucketKey(dal.BucketZoneAttributes, attrType)
+	upper := dal.DefaultBucketKey(dal.BucketZoneAttributes, attrType+1)
 
 	iter, err := db.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 	if err != nil {
@@ -184,8 +184,8 @@ func countPebbleAttrEntries(db *pebble.DB, attrType byte) uint64 {
 }
 
 func findVolumesNotInCache(db *pebble.DB, attrType, gen0Byte, gen1Byte byte, hasher *attributes.KeyHasher) [][]byte {
-	lower := []byte{dal.ZoneAttributes, attrType}
-	upper := []byte{dal.ZoneAttributes, attrType + 1}
+	lower := dal.DefaultBucketKey(dal.BucketZoneAttributes, attrType)
+	upper := dal.DefaultBucketKey(dal.BucketZoneAttributes, attrType+1)
 
 	iter, err := db.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 	if err != nil {
@@ -197,7 +197,7 @@ func findVolumesNotInCache(db *pebble.DB, attrType, gen0Byte, gen1Byte byte, has
 	var missing [][]byte
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
+		key := dal.StripBucketPrefix(iter.Key())
 		if len(key) < 2 {
 			continue
 		}
@@ -215,12 +215,12 @@ func findVolumesNotInCache(db *pebble.DB, attrType, gen0Byte, gen1Byte byte, has
 
 func hasCacheEntry(db *pebble.DB, genByte, cacheType byte, u128 attributes.U128) bool {
 	var key [3 + 16]byte
-	key[0] = dal.ZoneCache
+	key[0] = dal.BucketZoneCache
 	key[1] = genByte
 	key[2] = cacheType
 	copy(key[3:], u128[:])
 
-	_, closer, err := db.Get(key[:])
+	_, closer, err := db.Get(dal.DefaultBucketKey(key[:]...))
 	if err != nil {
 		return false
 	}

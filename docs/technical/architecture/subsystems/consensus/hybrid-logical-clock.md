@@ -112,7 +112,7 @@ Logs and state persisted with monotonic timestamps
 
 The `State.LastAppliedTimestamp` is persisted through three mechanisms:
 
-1. **Per-batch persistence**: Written to PebbleDB in the same atomic batch as the applied index. Key: `[0x06][0x02]` (`ZoneGlobal` + `SubGlobLastAppliedTimestamp`). This ensures the timestamp survives node restarts.
+1. **Per-batch persistence**: Written to PebbleDB in the same atomic batch as the applied index. Key: `[0x06][0x02]` (`ZoneClusterRetained` + `SubGlobLastAppliedTimestamp`). This ensures the timestamp survives node restarts.
 
 2. **Checkpoint transfer**: The persisted row travels with the complete Pebble
    checkpoint. `PreviewRestoreResponse.last_applied_timestamp` reports backup
@@ -123,7 +123,7 @@ The `State.LastAppliedTimestamp` is persisted through three mechanisms:
 ### Storage Format
 
 ```
-Key:   [0x06][0x02]              (2-byte prefix: ZoneGlobal + SubGlobLastAppliedTimestamp)
+Key:   [0x06][0x02]              (2-byte prefix: ZoneClusterRetained + SubGlobLastAppliedTimestamp)
 Value: [uint64 big-endian]       (8 bytes, microseconds since epoch)
 ```
 

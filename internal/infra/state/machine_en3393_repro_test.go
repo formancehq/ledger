@@ -102,7 +102,7 @@ func TestEN3393CheckpointPreservesHistoricalFirstConfigEpoch(t *testing.T) {
 	t.Parallel()
 	_, leaderStore, _ := newTestMachineWithThreshold(t, 1000)
 	batch := leaderStore.OpenWriteSession()
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig},
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig},
 		&commonpb.PersistedClusterState{Config: &commonpb.ClusterConfig{RotationThreshold: 1000}, CacheEpoch: 1}))
 	require.NoError(t, SetAppliedIndex(batch, 2))
 	require.NoError(t, batch.Commit())

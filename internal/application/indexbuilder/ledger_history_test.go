@@ -941,7 +941,7 @@ func TestCreateIndexTrackerAndVersionRollbackTogether(t *testing.T) {
 	}, 20))
 
 	corruptKey := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 		PutUint64(2).
 		PutUint32(0).
 		Build()

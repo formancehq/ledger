@@ -20,10 +20,10 @@ type responseAuditReadCounter struct {
 }
 
 func (c *responseAuditReadCounter) Get(key []byte) ([]byte, io.Closer, error) {
-	if bytes.HasPrefix(key, []byte{dal.ZoneHistory, dal.SubHistoryAudit}) {
+	if bytes.HasPrefix(key, dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryAudit)) {
 		c.auditReads++
 	}
-	if bytes.HasPrefix(key, []byte{dal.ZoneHistory, dal.SubHistoryLog}) {
+	if bytes.HasPrefix(key, dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryLog)) {
 		c.logReads++
 	}
 
@@ -38,7 +38,7 @@ func TestResolveResponseLogsReadsIndividualLogRows(t *testing.T) {
 	references := make([]*raftcmdpb.CreatedLogOrReference, 0, logCount)
 	batch := store.OpenWriteSession()
 	for seq := uint64(1); seq <= logCount; seq++ {
-		key := keys.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+		key := keys.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
 		require.NoError(t, batch.SetProto(key, &commonpb.Log{}))
 		references = append(references, &raftcmdpb.CreatedLogOrReference{
 			Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{ReferenceSequence: seq},

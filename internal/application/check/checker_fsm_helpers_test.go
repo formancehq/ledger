@@ -43,7 +43,7 @@ func newFSMMachine(t *testing.T) (*state.Machine, *dal.Store, *attributes.Attrib
 	t.Cleanup(func() { _ = store.Close() })
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(fsmAuditKey)))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte(fsmAuditKey)))
 	require.NoError(t, batch.Commit())
 
 	attrs := attributes.New()

@@ -40,7 +40,7 @@ func TestLogIntegrityServiceAppliedHorizonAndDataLoss(t *testing.T) {
 	require.Equal(t, codes.NotFound, status.Code(err), "an empty log has a distinct status")
 
 	batch = store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(1).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(1).Build()
 	require.NoError(t, batch.SetProto(key, &commonpb.Log{Sequence: 1}))
 	require.NoError(t, batch.Commit())
 	response, err := service.GetRangeDigest(t.Context(), req)
