@@ -249,6 +249,11 @@ func checkRevertTargetObservation(
 	if failure != nil {
 		return failure
 	}
+	// Revert preparation observes just the target. Validate the trace length
+	// before a mismatch can become an audited same-batch rejection.
+	if len(journal.Reads()) != 1 {
+		return &domain.ErrInvalidExecutionPlan{Reason_: "revert preparation journal must contain exactly one target observation"}
+	}
 	observed := read.Observe(string(domain.RevertTargetDigest(originalPostings)), true)
 	if observed == nil {
 		return journal.Complete()

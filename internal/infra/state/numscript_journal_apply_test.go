@@ -230,7 +230,20 @@ func TestFSMApplyAuditsRevertTargetCreatedInBatch(t *testing.T) {
 
 		return proposal
 	}
-	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, batch(2)))
+	malformed := batch(2)
+	journal := malformed.GetBatch().GetOrders()[1].GetTechnical().GetPreparationReadJournal()
+	require.Len(t, journal.GetReads(), 1)
+	journal.Reads = append(journal.Reads, journal.GetReads()[0])
+	refused, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, malformed))
+	require.NoError(t, err)
+	var invalid *domain.ErrInvalidExecutionPlan
+	require.ErrorAs(t, refused.Results[0].Error, &invalid)
+	require.False(t, refused.Results[0].AuditEntryWritten)
+	require.False(t, refused.Results[0].Replayed)
+	require.Empty(t, refused.Results[0].Logs)
+	require.Equal(t, before, machine.State.NextAuditSequenceID)
+
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, batch(3)))
 	require.NoError(t, err)
 	var sameBatch *domain.ErrRevertTargetCreatedInBatch
 	require.ErrorAs(t, result.Results[0].Error, &sameBatch)
@@ -239,7 +252,7 @@ func TestFSMApplyAuditsRevertTargetCreatedInBatch(t *testing.T) {
 	require.True(t, result.Results[0].AuditEntryWritten)
 	require.Equal(t, before+1, machine.State.NextAuditSequenceID)
 
-	replay, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, batch(3)))
+	replay, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 4, batch(4)))
 	require.NoError(t, err)
 	var replayed *domain.ReplayedFailure
 	require.ErrorAs(t, replay.Results[0].Error, &replayed)
