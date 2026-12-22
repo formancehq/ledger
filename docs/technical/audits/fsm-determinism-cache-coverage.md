@@ -373,7 +373,10 @@ ledger. Check that ledger prerequisites, transaction references and
 revert target checks still take precedence over their own preparation.
 Exercise `TestFSMApplyAuditsRevertTargetCreatedInBatch` and
 `TestRevertOfSameBatchTargetAgainstServer`: a verified mismatch on a
-target created in the proposal keeps its permanent audited verdict.
+target created in the proposal keeps its permanent audited verdict when
+the journal contains exactly one target observation. Extra entries reject
+without audit or a retained outcome. A corrected submission under the same
+key must still produce the permanent verdict.
 Use `TestSkipPredictionChangeUsesActualCoverage` to commit a conflicting
 reference after preparation. The predicted effect must disappear at apply.
 Compare a covered fallback that commits with an uncovered fallback that
