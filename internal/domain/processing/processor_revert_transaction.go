@@ -233,8 +233,8 @@ func checkRevertTargetObservation(
 	if ctx.auditReplay {
 		return nil
 	}
-	if failure := ctx.preparation.checkUnhandledPreparationFailure(); failure != nil {
-		return failure
+	if ctx.preparation.outcome != raftcmdpb.PreparationReadJournal_READY {
+		return &domain.ErrInvalidExecutionPlan{Reason_: "revert target verification requires a READY preparation journal"}
 	}
 	journal := ctx.preparation.reads
 	if journal == nil {

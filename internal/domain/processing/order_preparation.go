@@ -70,15 +70,6 @@ func (p *orderPreparation) handledFailure(failure domain.Describable) domain.Des
 }
 
 func (p orderPreparation) complete() domain.Describable {
-	if failure := p.checkUnhandledPreparationFailure(); failure != nil {
-		return failure
-	}
-
-	return p.reads.Complete()
-}
-
-// checkUnhandledPreparationFailure rejects unhandled preparation failure markers.
-func (p orderPreparation) checkUnhandledPreparationFailure() domain.Describable {
 	switch p.outcome {
 	case raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE:
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preparation failure requires verification"}
@@ -86,7 +77,7 @@ func (p orderPreparation) checkUnhandledPreparationFailure() domain.Describable 
 		return &domain.ErrInvalidExecutionPlan{Reason_: "unhandled preparation read limit"}
 	}
 
-	return nil
+	return p.reads.Complete()
 }
 
 // outputNeedsRetry reports whether an observed input change can explain

@@ -290,7 +290,7 @@ func TestFSMApplyRevertChecksPreparationWhenItNeedsTheTarget(t *testing.T) {
 	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, makeProposal(2, marked.CloneVT())))
 	require.NoError(t, err)
 	require.ErrorAs(t, result.Results[0].Error, new(*domain.ErrInvalidExecutionPlan))
-	require.ErrorContains(t, result.Results[0].Error, "unhandled preparation read limit")
+	require.ErrorContains(t, result.Results[0].Error, "revert target verification requires a READY preparation journal")
 	require.False(t, result.Results[0].AuditEntryWritten)
 
 	prepared := makeProposal(3, revert)
