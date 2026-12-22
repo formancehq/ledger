@@ -136,11 +136,11 @@ var _ = Describe("Out-of-sync election", func() {
 
 			By("Waiting for the leader to snapshot beyond that range")
 			Eventually(func(g Gomega) uint64 {
-				snapshot, err := latestRaftSnapshot(servers[lid-1].WalDir)
+				snapshot, err := latestWALSnapshot(servers[lid-1].WalDir)
 				g.Expect(err).To(Succeed())
 				g.Expect(snapshot).NotTo(BeNil())
 
-				return snapshot.GetMetadata().GetIndex()
+				return snapshot.GetIndex()
 			}).Within(15 * time.Second).ProbeEvery(100 * time.Millisecond).Should(BeNumerically(">=", targetIndex))
 
 			By(fmt.Sprintf("Restarting follower %d into a held checkpoint fetch", followerID))

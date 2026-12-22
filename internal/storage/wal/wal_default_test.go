@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -372,7 +371,7 @@ func TestNew_MarkerMissing_TornTail_FailsClosed(t *testing.T) {
 }
 
 // TestNew_MarkerMissing_SnapshotConfStateOnly_FailsClosed pins the snapshot-record
-// gap: CreateSnapshot persists a walpb.Snapshot carrying the cluster ConfState
+// gap: CreateSnapshot persists a snapshot record carrying the cluster ConfState
 // but writes no HardState or log entry. wal.ReadAll drops snapshot records, so
 // such a WAL — the initial CreateSnapshot(0, initialConfState) crashing before
 // any consensus write — would read as empty and be deleted, discarding the
@@ -1216,7 +1215,7 @@ func TestCreateSnapshot_UncertainWriteFencesForcedRemovalUntilRestart(t *testing
 
 	err := w.createSnapshot(1, nil, nil, func(log *etcdwal.WAL, record *walmembershippb.SnapshotRecord) error {
 		// Model an error reported after the snapshot record reached disk.
-		require.NoError(t, log.SaveSnapshotRecord(record))
+		require.NoError(t, log.SaveSnapshot(record))
 
 		return syscall.EIO
 	})
@@ -1327,16 +1326,16 @@ func TestReceivedSnapshotRestartDiscardsReplacedTail(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), last)
 	require.NoError(t, w.Close())
-	legacyReader, err := etcdwal.OpenForRead(w.zapLogger, filepath.Join(dir, etcdWalDir), &walpb.Snapshot{
+	reader, err := etcdwal.OpenForRead(w.zapLogger, filepath.Join(dir, etcdWalDir), &walmembershippb.SnapshotRecord{
 		Index: new(uint64(4)), Term: new(uint64(2)),
 	})
 	require.NoError(t, err)
-	_, legacyState, legacyEntries, err := legacyReader.ReadAll()
+	_, readState, readEntries, err := reader.ReadAll()
 	require.NoError(t, err)
-	require.Empty(t, legacyEntries, "the unchanged etcd WAL reader must not find the old tail")
-	require.Equal(t, uint64(4), legacyState.GetTerm())
+	require.Empty(t, readEntries, "opening the replacement WAL at its snapshot must not find the old tail")
+	require.Equal(t, uint64(4), readState.GetTerm())
 	// etcd's Close syncs the read-only file and may return EINVAL after closing it.
-	_ = legacyReader.Close()
+	_ = reader.Close()
 
 	restarted := newTestWALAt(t, dir)
 	last, err = restarted.LastIndex()

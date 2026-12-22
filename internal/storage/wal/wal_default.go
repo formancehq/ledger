@@ -256,7 +256,7 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		return nil, fmt.Errorf("checking DefaultWAL creation completion marker: %w", err)
 	}
 
-	snap := &walpb.Snapshot{}
+	snap := &walmembershippb.SnapshotRecord{}
 	fresh := err != nil
 
 	if !fresh {
@@ -265,7 +265,7 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		// List valid snapshot records from the etcd WAL (source of truth).
 		validStart := time.Now()
 		s.logger.Infof("Scanning WAL for valid snapshot entries")
-		walSnaps, err := wal.ValidSnapshotEntriesForFormat(zapLogger, s.etcdWalDir, []byte(walFormat))
+		walSnaps, err := wal.ValidSnapshotEntries(zapLogger, s.etcdWalDir, []byte(walFormat))
 		if err != nil {
 			return nil, fmt.Errorf("reading valid snapshot entries from WAL: %w", err)
 		}
@@ -275,24 +275,28 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		}).Infof("WAL valid snapshot entries scanned")
 
 		if len(walSnaps) > 0 {
-			s.snapshot = walSnaps[len(walSnaps)-1]
-		}
-		snap = &walpb.Snapshot{
-			Index: new(s.snapshot.GetMetadata().GetIndex()),
-			Term:  new(s.snapshot.GetMetadata().GetTerm()),
-		}
-
-		meta := s.snapshot.GetMetadata()
-		s.confState = meta.GetConfState()
-		s.confStateIndex = meta.GetIndex()
-		routes, err := decodeSnapshotRoutes(s.snapshot)
-		if err != nil {
-			return nil, err
-		}
-		s.peerRoutes = routes.GetPeers()
-		s.removedMembers, err = s.removedMembers.with(routes.GetRemovedMembers())
-		if err != nil {
-			return nil, err
+			snap = walSnaps[len(walSnaps)-1]
+			routes := snap.GetRoutes()
+			if err := validatePeerRoutes(snap.GetConfState(), routes.GetPeers()); err != nil {
+				return nil, err
+			}
+			data, err := wal.EncodeSnapshotRoutes(routes)
+			if err != nil {
+				return nil, fmt.Errorf("encoding routes from WAL snapshot: %w", err)
+			}
+			s.snapshot = &raftpb.Snapshot{
+				Metadata: &raftpb.SnapshotMetadata{
+					Index: snap.Index, Term: snap.Term, ConfState: snap.GetConfState(),
+				},
+				Data: data,
+			}
+			s.confState = snap.GetConfState()
+			s.confStateIndex = snap.GetIndex()
+			s.peerRoutes = routes.GetPeers()
+			s.removedMembers, err = s.removedMembers.with(routes.GetRemovedMembers())
+			if err != nil {
+				return nil, err
+			}
 		}
 
 		walOpenStart := time.Now()
@@ -457,7 +461,7 @@ func writeWALCreationMarker(markerFilePath string) error {
 
 // replay loads the opened WAL's HardState and entries, repairing a torn tail
 // record left by a crash.
-func (s *DefaultWAL) replay(zapLogger *zap.Logger, snap *walpb.Snapshot) (repaired bool, err error) {
+func (s *DefaultWAL) replay(zapLogger *zap.Logger, snap *walmembershippb.SnapshotRecord) (repaired bool, err error) {
 	s.logger.Infof("Loading WAL entries into memory")
 	var metadata []byte
 	metadata, s.hardState, s.entries, err = s.wal.ReadAll()
@@ -835,7 +839,7 @@ func hardStateEqual(a, b *raftpb.HardState) bool {
 
 // CreateSnapshot creates a snapshot at the given index.
 func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []byte) error {
-	return s.createSnapshot(index, cs, data, (*wal.WAL).SaveSnapshotRecord)
+	return s.createSnapshot(index, cs, data, (*wal.WAL).SaveSnapshot)
 }
 
 func (s *DefaultWAL) createSnapshot(index uint64, cs *raftpb.ConfState, data []byte,
@@ -1193,7 +1197,8 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err := s.checkWALDirectory(); err != nil {
 		return err
 	}
-	if err := s.prepareReplacementWAL(snapshotRecord(snap, snapshotRoutes), state, suffix, cs, routes, removed, membershipIndex); err != nil {
+	record := snapshotRecord(snap, snapshotRoutes)
+	if err := s.prepareReplacementWAL(record, state, suffix, cs, routes, removed, membershipIndex); err != nil {
 		return err
 	}
 	if err := s.checkWALDirectory(); err != nil {
@@ -1211,8 +1216,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err := switchWALDirectory(s.dataDir); err != nil {
 		return fmt.Errorf("switching WAL directory: %w", err)
 	}
-	walsnap := &walpb.Snapshot{Index: new(snapIndex), Term: new(snapTerm)}
-	newWAL, err := wal.Open(s.zapLogger, s.etcdWalDir, walsnap)
+	newWAL, err := wal.Open(s.zapLogger, s.etcdWalDir, record)
 	if err != nil {
 		return fmt.Errorf("opening replacement WAL: %w", err)
 	}

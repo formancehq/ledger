@@ -25,12 +25,12 @@ to it with the Save method:
 	...
 	err := w.Save(s, ents)
 
-After saving a raft snapshot to disk, SaveSnapshot method should be called to
-record it. So WAL can match with the saved snapshot when restarting.
+SaveSnapshot persists a complete snapshot record in the WAL. After restart,
+the WAL reader can resume from that record's index and term.
 
 	index := uint64(10)
 	term := uint64(2)
-	err := w.SaveSnapshot(&walpb.Snapshot{Index: new(index), Term: new(term)})
+	err := w.SaveSnapshot(&walmembershippb.SnapshotRecord{Index: new(index), Term: new(term), ConfState: confState})
 
 When a user has finished using a WAL it must be closed:
 
@@ -62,7 +62,7 @@ snapshot, nil or an empty snapshot should be passed in.
 
 	index := uint64(10)
 	term := uint64(2)
-	w, err := wal.Open(zap.NewExample(), "/var/lib/etcd", &walpb.Snapshot{Index: &index, Term: &term})
+	w, err := wal.Open(zap.NewExample(), "/var/lib/etcd", &walmembershippb.SnapshotRecord{Index: &index, Term: &term})
 	...
 
 The snapshot must have been written to the WAL.

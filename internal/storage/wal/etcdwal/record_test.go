@@ -53,7 +53,7 @@ func TestSnapshotPayloadUsesSnapshotRecordType(t *testing.T) {
 			NodeId: 2, RaftAddress: "node-2:7000", InstanceId: []byte("0000000000000002"),
 		}}},
 	}
-	require.NoError(t, w.SaveSnapshotRecord(snapshot))
+	require.NoError(t, w.SaveSnapshot(snapshot))
 	require.NoError(t, w.Close())
 
 	file, err := os.Open(filepath.Join(dir, walName(0, 0)))

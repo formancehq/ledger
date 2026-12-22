@@ -8,7 +8,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
 
@@ -39,10 +38,10 @@ var _ = Describe("Forced removal replication", func() {
 		Expect(err).To(Succeed())
 		Expect(instance).To(HaveLen(membership.InstanceIDLen))
 
-		priorSnapshot, err := latestRaftSnapshot(survivor.WalDir)
+		priorSnapshot, err := latestWALSnapshot(survivor.WalDir)
 		Expect(err).To(Succeed())
-		priorIndex := priorSnapshot.GetMetadata().GetIndex()
-		priorTerm := priorSnapshot.GetMetadata().GetTerm()
+		priorIndex := priorSnapshot.GetIndex()
+		priorTerm := priorSnapshot.GetTerm()
 
 		testutil.StopNode(ctx, target)
 		_, err = source.ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{NodeId: target.NodeID, Force: true})
@@ -51,20 +50,18 @@ var _ = Describe("Forced removal replication", func() {
 		// With restart reconstruction, the physical snapshot keeps its own
 		// configuration. Observe the confirming commit in the live WAL.
 		Eventually(func(g Gomega) {
-			log, err := etcdwal.OpenForRead(nil, filepath.Join(survivor.WalDir, "etcd"), &walpb.Snapshot{
-				Index: &priorIndex, Term: &priorTerm,
-			})
+			log, err := etcdwal.OpenForRead(nil, filepath.Join(survivor.WalDir, "etcd"), priorSnapshot)
 			g.Expect(err).To(Succeed())
 			_, hard, entries, err := log.ReadAll()
 			g.Expect(err).To(Succeed())
 			g.Expect(countCommittedRemovals(g, entries, hard.GetCommit(), target.NodeID, instance)).To(Equal(1))
 		}).WithTimeout(20 * time.Second).Should(Succeed())
 
-		snap, err := latestRaftSnapshot(survivor.WalDir)
+		snap, err := latestWALSnapshot(survivor.WalDir)
 		Expect(err).To(Succeed())
-		Expect(snap.GetMetadata().GetIndex()).To(Equal(priorIndex))
-		Expect(snap.GetMetadata().GetTerm()).To(Equal(priorTerm))
-		Expect(snap.GetMetadata().GetConfState().GetVoters()).To(Equal(priorSnapshot.GetMetadata().GetConfState().GetVoters()))
+		Expect(snap.GetIndex()).To(Equal(priorIndex))
+		Expect(snap.GetTerm()).To(Equal(priorTerm))
+		Expect(snap.GetConfState().GetVoters()).To(Equal(priorSnapshot.GetConfState().GetVoters()))
 
 		testutil.StopNode(ctx, survivor)
 		log, err := raftwal.New(survivor.WalDir, logging.FromContext(ctx), noop.Meter{})

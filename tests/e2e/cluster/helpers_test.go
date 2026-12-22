@@ -7,11 +7,11 @@ import (
 	"errors"
 	"path/filepath"
 
-	"go.etcd.io/raft/v3/raftpb"
 	"go.uber.org/zap"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 	etcdwal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 )
@@ -37,8 +37,8 @@ func listAllTransactions(ctx context.Context, client servicepb.BucketServiceClie
 	return actions.ListTransactionsFiltered(ctx, client, ledgerName, pageSize, afterTxID, filter)
 }
 
-func latestRaftSnapshot(dir string) (*raftpb.Snapshot, error) {
-	snapshots, err := etcdwal.ValidSnapshotEntriesForFormat(zap.NewNop(), filepath.Join(dir, "etcd"), nil)
+func latestWALSnapshot(dir string) (*walmembershippb.SnapshotRecord, error) {
+	snapshots, err := etcdwal.ValidSnapshotEntries(zap.NewNop(), filepath.Join(dir, "etcd"), nil)
 	if err != nil {
 		return nil, err
 	}

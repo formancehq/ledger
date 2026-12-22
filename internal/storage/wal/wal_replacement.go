@@ -180,7 +180,7 @@ func (s *DefaultWAL) prepareReplacementWAL(snap *walmembershippb.SnapshotRecord,
 
 		return err
 	}
-	if err := w.SaveSnapshotRecord(snap); err != nil {
+	if err := w.SaveSnapshot(snap); err != nil {
 		return cleanup(fmt.Errorf("saving replacement WAL snapshot: %w", err))
 	}
 	if cs != nil {

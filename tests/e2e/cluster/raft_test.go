@@ -259,11 +259,11 @@ var _ = Describe("Simple cluster", func() {
 
 			By("Waiting for leader maintenance to snapshot beyond the follower's retained range")
 			Eventually(func(g Gomega) uint64 {
-				snapshot, err := latestRaftSnapshot(servers[lid-1].WalDir)
+				snapshot, err := latestWALSnapshot(servers[lid-1].WalDir)
 				g.Expect(err).To(Succeed())
 				g.Expect(snapshot).NotTo(BeNil())
 
-				return snapshot.GetMetadata().GetIndex()
+				return snapshot.GetIndex()
 			}).Within(15 * time.Second).ProbeEvery(100 * time.Millisecond).Should(BeNumerically(">=", targetIndex))
 
 			By("Allowing only snapshot catch-up while recording the real Raft MsgSnap")

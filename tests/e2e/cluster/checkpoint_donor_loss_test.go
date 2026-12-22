@@ -82,11 +82,11 @@ var _ = Describe("Checkpoint donor loss", func() {
 		}).Within(15 * time.Second).Should(Succeed())
 
 		Eventually(func(g Gomega) uint64 {
-			snapshot, err := latestRaftSnapshot(servers[donorID-1].WalDir)
+			snapshot, err := latestWALSnapshot(servers[donorID-1].WalDir)
 			g.Expect(err).To(Succeed())
 			g.Expect(snapshot).NotTo(BeNil())
 
-			return snapshot.GetMetadata().GetIndex()
+			return snapshot.GetIndex()
 		}).Within(15 * time.Second).Should(BeNumerically(">=", checkpointIndex))
 
 		By("Holding the real checkpoint preparation RPC after the recovering voter installs its WAL snapshot")

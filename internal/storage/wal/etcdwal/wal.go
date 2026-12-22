@@ -86,9 +86,9 @@ type WAL struct {
 	state      *raftpb.HardState // hardstate recorded at the head of WAL
 	membership *walmembershippb.MembershipState
 
-	start     *walpb.Snapshot // snapshot to start reading
-	decoder   Decoder         // decoder to Decode records
-	readClose func() error    // closer for Decode reader
+	start     *walmembershippb.SnapshotRecord // snapshot to start reading
+	decoder   Decoder                         // decoder to Decode records
+	readClose func() error                    // closer for Decode reader
 
 	unsafeNoSync bool // if set, do not fsync
 
@@ -184,7 +184,7 @@ func create(lg *zap.Logger, dirpath string, metadata []byte, syncParent func(*os
 		return nil, err
 	}
 	// Create an empty snapshot record during the initial bootstrap only.
-	if err = w.SaveSnapshot(&walpb.Snapshot{Index: new(uint64(0)), Term: new(uint64(0))}); err != nil {
+	if err = w.SaveSnapshot(&walmembershippb.SnapshotRecord{Index: new(uint64(0)), Term: new(uint64(0))}); err != nil {
 		return nil, err
 	}
 
@@ -280,7 +280,7 @@ func createNewWALFile[T *os.File | *fileutil.LockedFile](path string, forceNew b
 	return any(file).(T), nil
 }
 
-func (w *WAL) Reopen(lg *zap.Logger, snap *walpb.Snapshot) (*WAL, error) {
+func (w *WAL) Reopen(lg *zap.Logger, snap *walmembershippb.SnapshotRecord) (*WAL, error) {
 	err := w.Close()
 	if err != nil {
 		lg.Panic("failed to close WAL during reopen", zap.Error(err))
@@ -348,7 +348,7 @@ func (w *WAL) renameWALUnlock(tmpdirpath string) (*WAL, error) {
 	}
 
 	// reopen and relock
-	newWAL, oerr := Open(w.lg, w.dir, &walpb.Snapshot{})
+	newWAL, oerr := Open(w.lg, w.dir, &walmembershippb.SnapshotRecord{})
 	if oerr != nil {
 		return nil, oerr
 	}
@@ -367,7 +367,7 @@ func (w *WAL) renameWALUnlock(tmpdirpath string) (*WAL, error) {
 // The returned WAL is ready to read and the first record will be the one after
 // the given snap. The WAL cannot be appended to before reading out all of its
 // previous records.
-func Open(lg *zap.Logger, dirpath string, snap *walpb.Snapshot) (*WAL, error) {
+func Open(lg *zap.Logger, dirpath string, snap *walmembershippb.SnapshotRecord) (*WAL, error) {
 	w, err := openAtIndex(lg, dirpath, snap, true)
 	if err != nil {
 		return nil, fmt.Errorf("openAtIndex failed: %w", err)
@@ -381,15 +381,16 @@ func Open(lg *zap.Logger, dirpath string, snap *walpb.Snapshot) (*WAL, error) {
 
 // OpenForRead only opens the wal files for read.
 // Write on a read only wal panics.
-func OpenForRead(lg *zap.Logger, dirpath string, snap *walpb.Snapshot) (*WAL, error) {
+func OpenForRead(lg *zap.Logger, dirpath string, snap *walmembershippb.SnapshotRecord) (*WAL, error) {
 	return openAtIndex(lg, dirpath, snap, false)
 }
 
-func openAtIndex(lg *zap.Logger, dirpath string, startSnap *walpb.Snapshot, write bool) (*WAL, error) {
+func openAtIndex(lg *zap.Logger, dirpath string, startSnap *walmembershippb.SnapshotRecord, write bool) (*WAL, error) {
 	if lg == nil {
 		lg = zap.NewNop()
 	}
-	snap := startSnap.Clone()
+	// Keep only the replay cursor, independently of the caller's record.
+	snap := &walmembershippb.SnapshotRecord{Index: new(startSnap.GetIndex()), Term: new(startSnap.GetTerm())}
 	names, nameIndex, err := selectWALFiles(lg, dirpath, snap)
 	if err != nil {
 		return nil, fmt.Errorf("[openAtIndex] selectWALFiles failed: %w", err)
@@ -425,7 +426,7 @@ func openAtIndex(lg *zap.Logger, dirpath string, startSnap *walpb.Snapshot, writ
 	return w, nil
 }
 
-func selectWALFiles(lg *zap.Logger, dirpath string, snap *walpb.Snapshot) ([]string, int, error) {
+func selectWALFiles(lg *zap.Logger, dirpath string, snap *walmembershippb.SnapshotRecord) ([]string, int, error) {
 	names, err := readWALNames(lg, dirpath)
 	if err != nil {
 		return nil, -1, fmt.Errorf("readWALNames failed: %w", err)
@@ -627,7 +628,7 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 		_ = w.readClose() // Replay has already consumed and validated the read stream.
 		w.readClose = nil
 	}
-	w.start = &walpb.Snapshot{}
+	w.start = &walmembershippb.SnapshotRecord{}
 
 	w.metadata = metadata
 	w.state = state
@@ -687,54 +688,9 @@ func decodeSnapshotRecord(rec *walpb.Record) (*walmembershippb.SnapshotRecord, e
 	return &record, nil
 }
 
-func snapshotFromRecord(record *walmembershippb.SnapshotRecord) (*raftpb.Snapshot, error) {
-	data, err := EncodeSnapshotRoutes(record.GetRoutes())
-	if err != nil {
-		return nil, fmt.Errorf("encoding routes from WAL snapshot: %w", err)
-	}
-
-	return &raftpb.Snapshot{
-		Metadata: &raftpb.SnapshotMetadata{
-			Index: record.Index, Term: record.Term, ConfState: record.GetConfState(),
-		},
-		Data: data,
-	}, nil
-}
-
-func (w *WAL) LatestSnapshotEntry() (*walpb.Snapshot, error) {
-	walSnaps, err := ValidSnapshotEntries(w.lg, w.dir)
-	if err != nil || len(walSnaps) == 0 {
-		return &walpb.Snapshot{}, err
-	}
-
-	return walSnaps[len(walSnaps)-1], nil
-}
-
-// ValidSnapshotEntries returns all the valid snapshot entries in the wal logs in the given directory.
-// Snapshot entries are valid if their index is less than or equal to the most recent committed hardstate.
-func ValidSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, error) {
-	snapshots, err := validSnapshotEntries(lg, walDir, nil)
-	if err != nil {
-		return nil, err
-	}
-	metadata := make([]*walpb.Snapshot, 0, len(snapshots))
-	for _, snapshot := range snapshots {
-		meta := snapshot.GetMetadata()
-		metadata = append(metadata, &walpb.Snapshot{
-			Index: meta.Index, Term: meta.Term, ConfState: meta.GetConfState(),
-		})
-	}
-
-	return metadata, nil
-}
-
-// ValidSnapshotEntriesForFormat verifies the segment format before accepting
-// snapshots or allowing the caller to reopen the WAL for writing.
-func ValidSnapshotEntriesForFormat(lg *zap.Logger, walDir string, metadata []byte) ([]*raftpb.Snapshot, error) {
-	return validSnapshotEntries(lg, walDir, metadata)
-}
-
-func validSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*raftpb.Snapshot, error) {
+// ValidSnapshotEntries returns the WAL snapshots covered by the most recent
+// committed HardState. When metadata is supplied, all segments must match it.
+func ValidSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*walmembershippb.SnapshotRecord, error) {
 	const maxReadAttempts = 3
 
 	var lastErr error
@@ -761,8 +717,8 @@ func validSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*ra
 	return nil, lastErr
 }
 
-func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*raftpb.Snapshot, error) {
-	var snaps []*raftpb.Snapshot
+func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*walmembershippb.SnapshotRecord, error) {
+	var snaps []*walmembershippb.SnapshotRecord
 	state := &raftpb.HardState{}
 	var err error
 
@@ -800,11 +756,7 @@ func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*raf
 			if decodeErr != nil {
 				return nil, decodeErr
 			}
-			snap, err := snapshotFromRecord(record)
-			if err != nil {
-				return nil, err
-			}
-			snaps = append(snaps, snap)
+			snaps = append(snaps, record)
 		case StateType:
 			state = MustUnmarshalState(rec.GetData())
 		case MembershipType:
@@ -837,7 +789,7 @@ func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*raf
 	// filter out any snaps that are newer than the committed hardstate
 	n := 0
 	for _, s := range snaps {
-		if s.GetMetadata().GetIndex() <= state.GetCommit() {
+		if s.GetIndex() <= state.GetCommit() {
 			snaps[n] = s
 			n++
 		}
@@ -854,7 +806,7 @@ func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*raf
 // If it cannot read out the expected snap, it will return ErrSnapshotNotFound.
 // If the loaded snap doesn't match with the expected one, it will
 // return error ErrSnapshotMismatch.
-func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardState, error) {
+func Verify(lg *zap.Logger, walDir string, snap *walmembershippb.SnapshotRecord) (*raftpb.HardState, error) {
 	var metadata []byte
 	var err error
 	var match bool
@@ -1279,26 +1231,18 @@ func (w *WAL) save(st *raftpb.HardState, ents []*raftpb.Entry, membership *walme
 	return w.cut()
 }
 
-func (w *WAL) SaveSnapshot(e *walpb.Snapshot) error {
-	if e == nil {
+// SaveSnapshot persists the metadata and typed routes needed to reconstruct
+// the Raft snapshot from the WAL.
+func (w *WAL) SaveSnapshot(record *walmembershippb.SnapshotRecord) error {
+	switch {
+	case record == nil:
 		return errors.New("snapshot is nil")
-	}
-
-	return w.SaveSnapshotRecord(&walmembershippb.SnapshotRecord{
-		Index: e.Index, Term: e.Term, ConfState: e.GetConfState(),
-	})
-}
-
-// SaveSnapshotRecord persists the metadata and typed routes needed to
-// reconstruct the Raft snapshot from the WAL.
-func (w *WAL) SaveSnapshotRecord(record *walmembershippb.SnapshotRecord) error {
-	if record == nil {
-		return errors.New("snapshot is missing metadata")
-	}
-	if err := walpb.ValidateSnapshotForWrite(&walpb.Snapshot{
-		Index: record.Index, Term: record.Term, ConfState: record.GetConfState(),
-	}); err != nil {
-		return err
+	case record.Index == nil:
+		return fmt.Errorf("snapshot is missing index: %v", record)
+	case record.Term == nil:
+		return fmt.Errorf("snapshot is missing term: %v", record)
+	case record.GetIndex() > 0 && record.GetConfState() == nil:
+		return fmt.Errorf("saved (not-initial) snapshot is missing ConfState: %v", record)
 	}
 
 	data := pbutil.MustMarshalMessage(record)
