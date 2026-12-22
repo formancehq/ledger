@@ -464,14 +464,14 @@ The error report marks the status as needing a clear *before* it proposes, not a
 
 ## Storage layout
 
-`internal/query/mirror.go` — reporting keys under the per-ledger zone:
+The mirror reporting keys use `BucketZonePerLedger` (`0x03`) inside the
+bucket envelope. RC.7 uses bucket ID zero for `default`. The ledger name
+in both keys is a 64-byte, zero-padded field.
 
-| Key prefix | Content | Read helper |
-|------------|---------|-------------|
-| `[BucketZonePerLedger][SubPLMirrorStatus][ledger]` | Persisted last error. | `ReadMirrorStatus` |
-| `[BucketZonePerLedger][SubPLMirrorSourceHead][ledger]` | `uint64` — latest count observed from source. | `ReadMirrorSourceHead` |
-
-Sub-prefix `0x05` under this zone is **reserved and unused**: it formerly held a `MirrorCursor` row, removed in EN-1513.
+| Physical key | Content | Read helper |
+|--------------|---------|-------------|
+| `[0x09][bucketID BE8][0x03][0x04][ledger 64B]` | Persisted last error (`SubPLMirrorStatus`). | `ReadMirrorStatus` |
+| `[0x09][bucketID BE8][0x03][0x03][ledger 64B]` | Latest count observed from the source as a big-endian `uint64` (`SubPLMirrorSourceHead`). | `ReadMirrorSourceHead` |
 
 The ingestion position is not stored here. It lives on the per-ledger `LedgerBoundaries` record as `last_mirror_v2_log_id`, which `ReadMirrorSyncProgress` derives the reported `cursor`, `FOLLOWING` state, and `remaining_logs` from. It is **monotone** by design: the FSM only ever advances it by one contiguous source log at a time, so it never moves backwards even if the source is reconfigured.
 
