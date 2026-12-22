@@ -231,7 +231,13 @@ for full store restoration.
 
 ### Snapshot Creation
 
-Snapshots are created automatically by a periodic background maintenance timer (`--maintenance-interval`, default 30s). On each tick, if `lastPersistedIndex` has advanced since the last snapshot, a new snapshot is created. The maintenance cycle also compacts the WAL and creates Pebble checkpoints.
+Snapshots are created automatically by a periodic background maintenance timer (`--maintenance-interval`, default 30s). On each tick, if `lastPersistedIndex` has advanced since the last snapshot, a new snapshot is created. The timer also advances WAL compaction behind the acknowledged Raft apply
+cursor.
+
+A normal restart opens `live/`. A newly finalized backup restore seeds it
+from `checkpoints/0` after marker validation. Peer synchronization uses its
+own temporary transfer directory, released when the installation attempt
+finishes. See [follower checkpoint installation](follower-sync.md#receiver-installation).
 
 ### Snapshot Contents
 

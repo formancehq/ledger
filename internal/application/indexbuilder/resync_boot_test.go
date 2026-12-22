@@ -3,6 +3,8 @@ package indexbuilder
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,7 +31,7 @@ type resyncFixture struct {
 	b                *Builder
 	ledger           string
 	folded           uint64
-	leaderCheckpoint uint64
+	leaderCheckpoint string
 }
 
 func newResyncFixture(t *testing.T) resyncFixture {
@@ -56,8 +58,8 @@ func newResyncFixture(t *testing.T) resyncFixture {
 		require.NoError(t, err)
 	})
 	// The durable main-store image the crashed node reopens with.
-	staleMain, err := b.pebbleStore.CreateSnapshot()
-	require.NoError(t, err)
+	staleMain := filepath.Join(t.TempDir(), "stale")
+	require.NoError(t, b.pebbleStore.Checkpoint(staleMain))
 
 	commitBootQueryState(t, b, 3, []*commonpb.Log{{Sequence: 3, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeleteLedger{
 		DeleteLedger: &commonpb.DeletedLedgerLog{Name: ledger},
@@ -75,10 +77,12 @@ func newResyncFixture(t *testing.T) resyncFixture {
 	}}}}, func(batch *dal.WriteSession) {
 		require.NoError(t, state.SaveLedger(batch, other, &commonpb.LedgerInfo{Name: other}))
 	})
-	leaderCheckpoint, err := b.pebbleStore.CreateSnapshot()
-	require.NoError(t, err)
+	leaderCheckpoint := filepath.Join(t.TempDir(), "leader")
+	require.NoError(t, b.pebbleStore.Checkpoint(leaderCheckpoint))
 
-	require.NoError(t, b.pebbleStore.RestoreCheckpoint(staleMain))
+	require.NoError(t, dal.NewIncomingRestoreFactory(b.pebbleStore).Run(func(staging string) error {
+		return os.CopyFS(staging, os.DirFS(staleMain))
+	}))
 	require.Equal(t, uint64(2), mainLastSequence(t, b))
 
 	return resyncFixture{b: b, ledger: ledger, folded: folded, leaderCheckpoint: leaderCheckpoint}
@@ -86,7 +90,9 @@ func newResyncFixture(t *testing.T) resyncFixture {
 
 func (f resyncFixture) installLeaderCheckpoint(t *testing.T) {
 	t.Helper()
-	require.NoError(t, f.b.pebbleStore.RestoreCheckpoint(f.leaderCheckpoint))
+	require.NoError(t, dal.NewIncomingRestoreFactory(f.b.pebbleStore).Run(func(staging string) error {
+		return os.CopyFS(staging, os.DirFS(f.leaderCheckpoint))
+	}))
 	require.Equal(t, uint64(4), mainLastSequence(t, f.b))
 }
 

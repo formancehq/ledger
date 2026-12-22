@@ -2,6 +2,7 @@ package dal
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -62,28 +63,22 @@ func TestSentinelFactory_Enabled_PropagatesCallbackError(t *testing.T) {
 	require.ErrorIs(t, err, sentinel)
 }
 
-// TestIncomingRestoreFactory_Run_CallbackErrorSkipsActivate pins the failure
-// contract: if fn errors, the factory must not activate or restore — the
-// staging directory is left for offline inspection and the original error
-// surfaces.
-func TestIncomingRestoreFactory_Run_CallbackErrorSkipsActivate(t *testing.T) {
+func TestIncomingRestoreFactory_Run_CallbackErrorReleasesTransfer(t *testing.T) {
 	t.Parallel()
 
 	s := newTestStore(t)
-
 	factory := NewIncomingRestoreFactory(s)
-
 	fetchErr := errors.New("simulated fetch failure")
-	checkpointID, err := factory.Run(func(stagingDir string) error {
-		require.NotEmpty(t, stagingDir, "Run must hand a non-empty staging dir to fn")
+	var incomingPath string
+
+	err := factory.Run(func(stagingDir string) error {
+		incomingPath = stagingDir
+		require.DirExists(t, stagingDir)
 
 		return fetchErr
 	})
 
-	require.ErrorIs(t, err, fetchErr, "Run must surface the callback error verbatim")
-	require.Zero(t, checkpointID, "Run must not return a checkpoint id on callback error")
-
-	// No checkpoint should have been activated; CurrentCheckpointID stays 0.
-	require.Equal(t, uint64(0), s.GetCurrentCheckpointID(),
-		"Run must not activate a checkpoint when fn errors")
+	require.ErrorIs(t, err, fetchErr)
+	require.NoDirExists(t, incomingPath)
+	require.NoDirExists(t, filepath.Join(s.DataDir(), checkpointsDir))
 }

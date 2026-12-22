@@ -62,6 +62,13 @@ targets, including stable releases. Pin the image tag so the Operator can
 determine its version. If only PVCs remain, restore the source workload
 before requesting a new image.
 
+Remove `spec.pebble.maxCheckpoints` and `spec.readIndex.pebble.maxCheckpoints`
+from Cluster manifests before applying them against the RC.7 CRD. Remove
+`--pebble-max-checkpoints` and `PEBBLE_MAX_CHECKPOINTS` from server launch
+configuration. Remove invocations of `ledgerctl store checkpoint` from operator
+scripts. Use `ledgerctl store backup` to publish a checkpoint backup.
+Follower synchronization releases its transfer files when the attempt finishes.
+
 Follow the [RC.7 operator cutover procedure](#rc7-operator-cutover-procedure) after these preflight checks.
 
 Outside Kubernetes, stop every RC.6 process before starting RC.7 with separate

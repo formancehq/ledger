@@ -82,6 +82,15 @@ is backward-compatible with existing Raft entries and needs no capability ID.
 An older binary does not perform this repair; operators must upgrade the node
 before restarting it after a failed force-removal batch.
 
+## Local checkpoint maintenance
+
+RC.7 schedules Pebble WAL synchronization, Raft snapshot publication, and
+Raft WAL compaction on each member. Follower synchronizations release their local transfer files
+after the installation attempt.
+This change preserves the Raft snapshot metadata, proposal encodings and
+FSM apply results, so it requires no capability declaration or activation.
+See [checkpoint creation and retention](../storage/storage.md#snapshot-creation).
+
 ## Query-checkpoint admission
 
 Query-checkpoint admission accepts the existing proposal independently of the

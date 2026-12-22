@@ -57,11 +57,6 @@ type Config struct {
 	// Default: 0 (immediate sync)
 	WALMinSyncInterval time.Duration `yaml:"walMinSyncInterval"`
 
-	// MaxCheckpoints is the maximum number of checkpoints to keep.
-	// Older checkpoints beyond this limit are deleted during snapshot creation.
-	// Default: 10
-	MaxCheckpoints int `yaml:"maxCheckpoints"`
-
 	// WALFailoverDir is the secondary WAL directory for automatic failover
 	// when the primary disk experiences high latency. When set, Pebble monitors
 	// WAL write latency and switches to this directory if the primary becomes
@@ -97,7 +92,6 @@ func DefaultConfig() Config {
 		},
 		WALBytesPerSync:    1 << 20, // 1MB
 		WALMinSyncInterval: 0,       // immediate sync
-		MaxCheckpoints:     10,
 		ValueSeparation: ValueSeparationConfig{
 			Enabled:               false,
 			MinimumSize:           256,

@@ -35,6 +35,22 @@ For recovery, give the final log an explicit sequence below its key. Verify
 that recovery rejects the row before swapping the FSM state or deriving a
 next sequence that would reuse the committed key.
 
+### Local checkpoint lifecycle
+
+Raft maintenance advances the Raft snapshot without creating a numbered
+Pebble checkpoint. Reopen healthy local state from `live/` and the retained
+WALs. Follower installation
+publishes and synchronizes the replacement `live/` before discarding the
+rollback copy. It releases its temporary transfer directory when the attempt
+returns. Install two successive donor images and verify each transfer is
+released, no numbered checkpoint is allocated, and the live store exposes
+each image. On fetch failure, verify transfer cleanup without installation.
+
+After a finalized backup restore, verify startup durably initializes the Raft
+snapshot before deleting `checkpoints/0` and consumes `RESTORED` last. Restart
+with the snapshot already published and with the seed respectively present and
+absent. Both restarts must clear the marker and preserve the restored live data.
+
 ## Main-store ownership
 
 The bucket envelope bounds one physical key range. Verify that a range deletion

@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -76,10 +77,8 @@ func TestEN3393CheckpointRestoresDonorEpochBeforeNextEntry(t *testing.T) {
 		require.NoError(t, leader.CommitPreparedBatch(t.Context(), prepared))
 	}
 	require.Equal(t, uint64(2), leader.Registry.Cache.Epoch())
-	checkpointID, err := leaderStore.CreateSnapshot()
-	require.NoError(t, err)
-	checkpointPath, err := leaderStore.GetCheckpointPath(checkpointID)
-	require.NoError(t, err)
+	checkpointPath := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, leaderStore.Checkpoint(checkpointPath))
 
 	joiner, joinerStore, _ := newTestMachineWithThreshold(t, 5000)
 	syncer := NewSynchronizer(joiner, NewRecovery(joiner, joinerStore), dal.NewIncomingRestoreFactory(joinerStore))
@@ -107,14 +106,12 @@ func TestEN3393CheckpointPreservesHistoricalFirstConfigEpoch(t *testing.T) {
 		&commonpb.PersistedClusterState{Config: &commonpb.ClusterConfig{RotationThreshold: 1000}, CacheEpoch: 1}))
 	require.NoError(t, SetAppliedIndex(batch, 2))
 	require.NoError(t, batch.Commit())
-	checkpointID, err := leaderStore.CreateSnapshot()
-	require.NoError(t, err)
-	checkpointPath, err := leaderStore.GetCheckpointPath(checkpointID)
-	require.NoError(t, err)
+	checkpointPath := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, leaderStore.Checkpoint(checkpointPath))
 
 	joiner, joinerStore, _ := newTestMachineWithThreshold(t, 5000)
 	syncer := NewSynchronizer(joiner, NewRecovery(joiner, joinerStore), dal.NewIncomingRestoreFactory(joinerStore))
-	_, err = syncer.SynchronizeWithLeader(t.Context(), &copyDirFetcher{srcDir: checkpointPath}, nil)
+	_, err := syncer.SynchronizeWithLeader(t.Context(), &copyDirFetcher{srcDir: checkpointPath}, nil)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), joiner.Registry.Cache.Epoch(), "released persisted epoch must survive a fresh join")
 	require.Equal(t, uint64(1000), joiner.Registry.Cache.GenerationThreshold())

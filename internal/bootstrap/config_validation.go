@@ -105,11 +105,11 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 	if persisted == nil {
 		// A prior boot may have copied checkpoint 0 to live/ before a crash.
 		// Without a marker or a persisted config, that copy has no schema.
-		id, found, err := dal.ScanLatestCheckpointID(store.DataDir())
+		found, err := dal.RestoreSeedExists(store.DataDir())
 		if err != nil {
 			return fmt.Errorf("checking first-boot checkpoint: %w", err)
 		}
-		if found && id == 0 {
+		if found {
 			marker, err := node.ReadRestoredMarker(store.DataDir())
 			if err != nil {
 				return fmt.Errorf("reading restored marker: %w", err)

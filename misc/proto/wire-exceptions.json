@@ -61,6 +61,12 @@
       "stop": "v3.0.0-rc.7"
     },
     {
+      "declaration": "cluster.ClusterService",
+      "rule": "RPC_NO_DELETE",
+      "message": "Previously present RPC \"CreateCheckpoint\" on service \"ClusterService\" was deleted.",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
       "declaration": "cluster.BackupHistoryEntry",
       "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
       "message": "Previously present field \"20\" with name \"kind\" on message \"BackupHistoryEntry\" was deleted without reserving the number \"20\".",

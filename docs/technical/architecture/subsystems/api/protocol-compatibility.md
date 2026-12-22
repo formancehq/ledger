@@ -1,5 +1,10 @@
 # Service gRPC protocol compatibility
 
+RC.7 removes `ClusterService.CreateCheckpoint` and its operator CLI command
+`ledgerctl store checkpoint`. Existing clients calling the RPC receive
+`Unimplemented`. Object-store backup and query checkpoint operations remain
+available under their existing methods. RC.7 keeps protocol revision 40.
+
 RC.7 removes `ClusterService.IncrementalBackup`. Existing clients calling it
 receive `Unimplemented`. Use `Backup` for synchronous completion or
 `StartBackup` followed by `GetBackupStatus`. Status and history omit the

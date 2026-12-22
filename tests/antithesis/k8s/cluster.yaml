@@ -26,7 +26,6 @@ spec:
     memTableSize: 32Mi
     cacheSize: 64Mi
     targetFileSize: 32Mi
-    maxCheckpoints: 2
 
   # Bloom filters: reduced from defaults (100M) — antithesis is not a large-scale workload.
   bloom:

@@ -2434,12 +2434,6 @@ spec:
                       Accepts Kubernetes quantity format.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
-                  maxCheckpoints:
-                    description: |-
-                      MaxCheckpoints is the maximum number of Pebble checkpoints to keep.
-                      Default: 10.
-                    format: int32
-                    type: integer
                   maxConcurrentCompactions:
                     description: MaxConcurrentCompactions is the maximum concurrent
                       compactions.
@@ -3069,7 +3063,7 @@ spec:
                     type: integer
                   maintenanceInterval:
                     description: |-
-                      MaintenanceInterval is the interval for background WAL snapshot + Pebble checkpoint.
+                      MaintenanceInterval is the interval for Raft WAL snapshots and compaction.
                       Default: 30s.
                     type: string
                   maxInflightMsgs:
@@ -3196,12 +3190,6 @@ spec:
                           Accepts Kubernetes quantity format.
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                         x-kubernetes-int-or-string: true
-                      maxCheckpoints:
-                        description: |-
-                          MaxCheckpoints is the maximum number of Pebble checkpoints to keep.
-                          Default: 10.
-                        format: int32
-                        type: integer
                       maxConcurrentCompactions:
                         description: MaxConcurrentCompactions is the maximum concurrent
                           compactions.

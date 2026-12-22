@@ -3,6 +3,7 @@ package query_test
 import (
 	"context"
 	"math/big"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -70,9 +71,7 @@ func TestReadLastSequenceAfterSnapshot(t *testing.T) {
 	appendLogs(t, s, 0, testLogs...)
 
 	// Create snapshot
-	checkpointID, err := s.CreateSnapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), checkpointID)
+	require.NoError(t, s.Checkpoint(filepath.Join(t.TempDir(), "checkpoint")))
 
 	// Verify data still accessible after snapshot
 	handle, err := s.NewDirectReadHandle()

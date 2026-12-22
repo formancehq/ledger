@@ -2302,40 +2302,6 @@ ledgerctl store secondary compact
 ledgerctl store secondary compact --json
 ```
 
-#### store checkpoint
-
-Create a Pebble checkpoint of the current live database state. Checkpoints are used for follower sync and as a safety fallback.
-
-**Aliases:** `cp`
-
-```bash
-ledgerctl store checkpoint [flags]
-```
-
-**Flags:**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--json` | `false` | Output as JSON |
-| `--timeout` | `10s` | Request timeout |
-
-**Behavior:**
-- Creates a new Pebble checkpoint from the current `live/` directory (node-local, not forwarded to leader)
-- Returns the new checkpoint ID
-
-**Example:**
-
-```bash
-# Create a checkpoint after compaction
-ledgerctl store primary compact && ledgerctl store checkpoint
-
-# Output as JSON (for scripting)
-ledgerctl store checkpoint --json
-
-# Short form
-ledgerctl s cp
-```
-
 #### store backup
 
 Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.
@@ -4386,7 +4352,6 @@ Tune the Pebble (LSM-tree) storage engine. Size flags accept Kubernetes-style qu
 | `--pebble-wal-bytes-per-sync` | ByteSize | `1Mi` | WAL bytes written before sync |
 | `--pebble-max-concurrent-compactions` | int | `2` | Maximum concurrent compactions |
 | `--pebble-wal-min-sync-interval` | duration | `0` | Minimum interval between WAL syncs (0 = immediate) |
-| `--pebble-max-checkpoints` | int | `10` | Maximum number of Pebble checkpoints to keep |
 | `--pebble-wal-failover-dir` | string | _(empty)_ | Secondary WAL directory for automatic failover on primary disk latency spikes. Set to a path on a different volume for best results. |
 | `--pebble-compression` | string | `fastest,...,fast,fast,balanced` | Per-level compression L0-L6, comma-separated (`none\|snappy\|zstd\|fastest\|fast\|balanced\|good\|default`) |
 | `--pebble-value-separation` | bool | `false` | Enable value separation (large values stored in blob files) |
@@ -4431,7 +4396,7 @@ Tune the Raft consensus layer. These flags control election timing, message size
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--raft-compaction-margin` | uint64 | `1000` | Minimum log entries between snapshots (0 = use default 1000) |
-| `--maintenance-interval` | duration | `30s` | Interval for background WAL snapshot + Pebble checkpoint (0 = use default 30s) |
+| `--maintenance-interval` | duration | `30s` | Interval for Raft WAL snapshots and compaction (0 = use default 30s) |
 | `--raft-propose-queue-capacity` | int | `100` | Capacity of the propose queue (0 = use default 100) |
 | `--raft-tick-interval` | duration | `100ms` | Interval between Raft ticks (0 = 100ms); must be at least 10ns when processing uses its default |
 | `--raft-processing-tick-interval` | duration | `tick-interval/10` | Idle Ready polling interval, retained after Ready drains (0 = effective tick-interval/10) |

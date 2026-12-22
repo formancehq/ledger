@@ -602,7 +602,7 @@ One finalization owns the staged generation from preparation through publication
 
 If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. Finalization can be retried in the same restore-mode process: the source persisted-config presence check is retained for this staging handle even if preparation removed that config before a flush failure. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process. A marker-write failure removes the newly placed checkpoint; if that rollback fails, remove the leftover checkpoint manually. Restart restore mode with a fresh target and repeat download before retrying. Never treat a failed finalization as a committed restore.
 
-On next startup, `ScanLatestCheckpointID()` scans the `checkpoints/` directory for the highest numbered subdirectory to find the active checkpoint.
+On next startup, the server validates the `RESTORED` marker and seeds the new live store from `checkpoints/0`. After the live store and its Raft snapshot are durable, it removes the seed and synchronizes its parent directory before removing the marker. If this cleanup is interrupted, the next startup retries it, including when the Raft snapshot already exists.
 
 After finalize, the server stays running but refuses new uploads. Restart without `--restore` to use the restored data.
 
@@ -743,7 +743,7 @@ On startup, the node detects the `RESTORED` marker in `NewNode()`:
      - `lastAuditHash` and `nextAuditSequenceID` from the last audit entry
    - Creates an FSM snapshot (`fsm.CreateSnapshot()`)
    - Creates a WAL snapshot at `marker.LastAppliedIndex` with `ConfState{Voters: [nodeID]}` (single-node bootstrap); a marker carrying 0 is refused — the snapshot must sit above the log start so joiners are forced through checkpoint sync
-   - Removes the RESTORED marker
+   - Removes the restore seed and then the RESTORED marker
    - Continues with normal Raft startup
 
 2. WAL is empty AND no marker: falls through to normal bootstrap/join logic.
@@ -800,7 +800,7 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 | **Checkpoint transfer integrity** | Manifest paths are confined to staging; each downloaded file must match its declared size and content-addressed SHA-256. These checks do not authenticate a coordinated rewrite of manifest and objects or verify business state. |
 | **Fresh directory required** | Restore mode refuses to start if existing checkpoints are found in `checkpoints/`, preventing accidental overwrites. |
 | **Atomic finalize** | Checkpoint placement uses `HardLink()` (temp directory + atomic `os.Rename`) for crash safety. |
-| **Idempotent marker** | The RESTORED marker is consumed exactly once on the next normal boot, then deleted. |
+| **Idempotent marker** | Normal startup consumes the seed and marker after establishing the durable Raft boundary. Interrupted cleanup resumes at the next boot. |
 | **No data loss** | The original cluster is unaffected by the restore operation. Backup is a read-only operation on the source cluster. |
 
 ---
