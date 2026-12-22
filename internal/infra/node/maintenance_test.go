@@ -324,8 +324,8 @@ func TestDoMaintenance_SyncWALFailure_SkipsRaftSnapshot(t *testing.T) {
 		"WAL snapshot must not advance when SyncWAL fails")
 }
 
-// TestBackgroundMaintenance_WALDirectoryMissing_StopsTheLoop exercises the one
-// failure the next tick cannot retry: with the WAL directory gone, everything
+// TestBackgroundMaintenance_WALDirectoryMissing_StopsTheLoop covers a failure
+// the next tick cannot retry: with the WAL directory gone, everything
 // this node acknowledges as persisted is unrecoverable, so the maintenance loop
 // must exit with the error — which stops the node — rather than log it and tick
 // again.
@@ -360,12 +360,13 @@ type retryMaintenanceSnapshotWAL struct {
 	wal.WAL
 
 	attempts int
+	firstErr error
 }
 
 func (w *retryMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []byte) error {
 	w.attempts++
 	if w.attempts == 1 {
-		return errors.New("injected WAL snapshot record failure")
+		return w.firstErr
 	}
 
 	return w.WAL.CreateSnapshot(index, cs, data)
@@ -375,7 +376,7 @@ func TestDoMaintenance_SnapshotSaveFailure_RetriesNextTick(t *testing.T) {
 	t.Parallel()
 	ctx := logging.TestingContext()
 	node, setup := newTestMaintenanceNode(t)
-	w := &retryMaintenanceSnapshotWAL{WAL: setup.wal}
+	w := &retryMaintenanceSnapshotWAL{WAL: setup.wal, firstErr: errors.New("injected failure before WAL snapshot write")}
 	node.wal = w
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
@@ -389,4 +390,32 @@ func TestDoMaintenance_SnapshotSaveFailure_RetriesNextTick(t *testing.T) {
 	require.NoError(t, node.doMaintenance())
 	require.Equal(t, 2, w.attempts)
 	require.EqualValues(t, 1, node.wal.SnapshotMetadata().GetIndex())
+}
+
+func TestBackgroundMaintenance_UncertainSnapshotWrite_StopsTheLoop(t *testing.T) {
+	t.Parallel()
+
+	ctx := logging.TestingContext()
+	node, setup := newTestMaintenanceNode(t)
+	node.config.MaintenanceInterval = time.Millisecond
+	w := &retryMaintenanceSnapshotWAL{WAL: setup.wal, firstErr: wal.ErrWALSnapshotPersistence}
+	node.wal = w
+
+	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: entry.Term, Commit: entry.Index}, []*raftpb.Entry{entry}))
+	setup.applyEntry(t, ctx, entry)
+
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	exited := make(chan error, 1)
+	go func() { exited <- node.runBackgroundMaintenance(ctx, stop) }()
+	select {
+	case err := <-exited:
+		require.ErrorIs(t, err, wal.ErrWALSnapshotPersistence)
+	case <-time.After(10 * time.Second):
+		t.Fatal("maintenance did not stop after uncertain snapshot write")
+	}
+	require.Equal(t, 1, w.attempts)
+	require.Zero(t, setup.wal.SnapshotMetadata().GetIndex())
+	require.Zero(t, node.lastCheckpointPersistedIndex)
 }

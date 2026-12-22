@@ -44,9 +44,7 @@ type Option func(*DefaultWAL)
 type DefaultWAL struct {
 	// mu protects all mutable state (entries, snapshot, hardState)
 	mu sync.RWMutex
-	// walWriteMu serializes snapshot persistence, compaction, directory
-	// replacement, and Close. Append is serialized with ApplySnapshot by
-	// processReadies and must not wait for background snapshot I/O.
+	// walWriteMu serializes WAL mutations and protects snapshotWriteErr.
 	// It precedes mu.
 	walWriteMu sync.Mutex
 
@@ -71,8 +69,9 @@ type DefaultWAL struct {
 	compactedTerm  uint64
 
 	// DefaultWAL for storing log entries
-	wal       *wal.WAL
-	walClosed bool
+	wal              *wal.WAL
+	walClosed        bool
+	snapshotWriteErr error
 
 	// In-memory cache of entries (for fast access)
 	// This is rebuilt from DefaultWAL on startup
@@ -698,6 +697,10 @@ func (s *DefaultWAL) IsRemoved(nodeID uint64, instanceID []byte) (bool, error) {
 func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
+
+	if s.snapshotWriteErr != nil {
+		return s.snapshotWriteErr
+	}
 	s.mu.Lock()
 
 	if hardStateEqual(hardState, s.hardState) && len(entries) == 0 {
@@ -832,8 +835,18 @@ func hardStateEqual(a, b *raftpb.HardState) bool {
 
 // CreateSnapshot creates a snapshot at the given index.
 func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []byte) error {
+	return s.createSnapshot(index, cs, data, (*wal.WAL).SaveSnapshotRecord)
+}
+
+func (s *DefaultWAL) createSnapshot(index uint64, cs *raftpb.ConfState, data []byte,
+	saveSnapshotRecord func(*wal.WAL, *walmembershippb.SnapshotRecord) error,
+) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
+
+	if s.snapshotWriteErr != nil {
+		return s.snapshotWriteErr
+	}
 
 	s.mu.Lock()
 
@@ -922,10 +935,16 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	}
 
 	if err := s.checkWALDirectory(); err != nil {
+		s.snapshotWriteErr = err
+
 		return err
 	}
-	if err := s.wal.SaveSnapshotRecord(snapshotRecord(snap, routes)); err != nil {
-		return errors.Join(fmt.Errorf("saving WAL snapshot record: %w", err), s.checkWALDirectory())
+	if err := saveSnapshotRecord(s.wal, snapshotRecord(snap, routes)); err != nil {
+		// The record may have reached disk despite the error. A later write
+		// could otherwise commit against the stale in-memory snapshot.
+		s.snapshotWriteErr = errors.Join(fmt.Errorf("%w: saving WAL snapshot record: %w", ErrWALSnapshotPersistence, err), s.checkWALDirectory())
+
+		return s.snapshotWriteErr
 	}
 	// A restored cluster has a nonzero genesis in its business checkpoint,
 	// with no preceding Raft log. Make that covered index durable before
@@ -935,16 +954,20 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	if isEmptyStorage && index > 0 {
 		genesisState = &raftpb.HardState{Term: new(term), Commit: new(index)}
 		if err := s.wal.Save(genesisState, nil); err != nil {
-			return errors.Join(fmt.Errorf("saving restored Raft genesis: %w", err), s.checkWALDirectory())
+			s.snapshotWriteErr = errors.Join(fmt.Errorf("%w: saving restored Raft genesis: %w", ErrWALSnapshotPersistence, err), s.checkWALDirectory())
+
+			return s.snapshotWriteErr
 		}
 	}
 
 	if err := s.checkWALDirectory(); err != nil {
+		s.snapshotWriteErr = err
+
 		return err
 	}
 
-	// Publish only after the WAL record is durable, so an unsuccessful
-	// attempt cannot cause a retry to compact against an unpublished snapshot.
+	// Publish only after the WAL record is durable. Compaction may rely on
+	// this boundary once it is visible in memory.
 	s.mu.Lock()
 	s.snapshot = snap
 	if genesisState != nil {
@@ -997,6 +1020,10 @@ func (s *DefaultWAL) VerifyAppliedConfState(cs *raftpb.ConfState, index uint64) 
 func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState, retired *raftcmdpb.RemovedMemberEntry) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
+
+	if s.snapshotWriteErr != nil {
+		return s.snapshotWriteErr
+	}
 
 	if s.walClosed {
 		return errors.New("cannot persist membership in a closed WAL")
@@ -1094,6 +1121,10 @@ func (s *DefaultWAL) termLocked(i uint64) (uint64, error) {
 func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.HardState, suffix []*raftpb.Entry) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
+
+	if s.snapshotWriteErr != nil {
+		return s.snapshotWriteErr
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1218,6 +1249,10 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 func (s *DefaultWAL) Compact(compactIndex uint64) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
+
+	if s.snapshotWriteErr != nil {
+		return s.snapshotWriteErr
+	}
 	s.mu.Lock()
 
 	if compactIndex > s.snapshot.GetMetadata().GetIndex() {

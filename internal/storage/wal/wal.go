@@ -13,12 +13,15 @@ import (
 // the active WAL segment directory opened by this process.
 var ErrWALDirectoryMissing = errors.New("WAL directory is missing")
 
+// ErrWALSnapshotPersistence reports an uncertain snapshot write. The WAL
+// refuses further mutations until restart and recovery.
+var ErrWALSnapshotPersistence = errors.New("WAL snapshot persistence failed")
+
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source wal.go -destination wal_generated.go -typed -package wal . WAL
 type WAL interface {
 	raft.Storage
-	// Snapshot publication and forced membership writes can return
-	// ErrWALDirectoryMissing. That error is
-	// terminal: the caller must stop the node rather than retry.
+	// ErrWALDirectoryMissing and ErrWALSnapshotPersistence are terminal.
+	// The caller must stop the node and recover on restart.
 	// A nil configuration carries forward the live ConfState once the
 	// snapshot index covers it.
 	CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error

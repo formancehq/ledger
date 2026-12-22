@@ -1059,9 +1059,7 @@ func (node *Node) doMaintenance() error {
 	switch {
 	case err == nil, errors.Is(err, raft.ErrSnapOutOfDate):
 		snapshotUsable = true
-	case errors.Is(err, wal.ErrWALDirectoryMissing):
-		// The WAL directory is gone: every later acknowledgement is unrecoverable,
-		// so the next tick has nothing to retry.
+	case errors.Is(err, wal.ErrWALDirectoryMissing), errors.Is(err, wal.ErrWALSnapshotPersistence):
 		return fmt.Errorf("background maintenance: %w", err)
 	case errors.Is(err, raft.ErrSnapshotTemporarilyUnavailable):
 		snapshotUsable = false
@@ -3063,8 +3061,9 @@ func (node *Node) completeCommittedConfChange(ctx context.Context, committedInde
 		switch {
 		case err == nil, errors.Is(err, raft.ErrSnapOutOfDate):
 			return nil
-		case errors.Is(err, wal.ErrWALDirectoryMissing):
-			return node.execClusterCommand(ctx, true, func() error {
+		case errors.Is(err, wal.ErrWALDirectoryMissing), errors.Is(err, wal.ErrWALSnapshotPersistence):
+			// The failed WAL must stop the node even if the RPC has ended.
+			return node.execClusterCommand(context.WithoutCancel(ctx), true, func() error {
 				return &terminalNodeError{cause: fmt.Errorf("membership committed at %d, publishing snapshot: %w", committedIndex, err)}
 			})
 		case errors.Is(err, raft.ErrSnapshotTemporarilyUnavailable) && node.wal.MembershipIndex() > index:

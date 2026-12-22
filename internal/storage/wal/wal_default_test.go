@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 	etcdwal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
@@ -1190,31 +1193,57 @@ func TestCreateSnapshot_DoesNotPublishBeforeWALRecord(t *testing.T) {
 	}))
 	require.NoError(t, w.CreateSnapshot(1, cs, testSnapshotRouteData(t, "old")))
 
-	// Losing the writable WAL handle prevents publication. Maintenance must
-	// keep using the previous boundary until the retry can persist the record.
+	// Losing the writable WAL handle prevents publication.
 	require.NoError(t, w.wal.Close())
-	require.Error(t, w.CreateSnapshot(2, cs, testSnapshotRouteData(t, "new")))
+	require.ErrorIs(t, w.CreateSnapshot(2, cs, testSnapshotRouteData(t, "new")), ErrWALDirectoryMissing)
 
 	snap, err := w.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), snap.GetMetadata().GetIndex())
 	require.Equal(t, testSnapshotRouteData(t, "old"), snap.GetData())
+}
 
-	// Reopen the WAL to model the next idle maintenance tick after the
-	// transient record-write failure. The retry must still be able to publish
-	// the same snapshot because the failed attempt did not advance memory.
-	reopened, err := etcdwal.Open(w.zapLogger, w.etcdWalDir, &walpb.Snapshot{
-		Index: new(uint64(1)),
-		Term:  new(uint64(1)),
+func TestCreateSnapshot_UncertainWriteFencesForcedRemovalUntilRestart(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	w := newTestWALAt(t, dir)
+	before := &raftpb.ConfState{Voters: []uint64{1, 2}}
+	after := &raftpb.ConfState{Voters: []uint64{1}}
+	retired := &raftcmdpb.RemovedMemberEntry{NodeId: 2, InstanceId: []byte("0000000000000002"), Reason: "force"}
+	require.NoError(t, w.CreateSnapshot(0, before, nil))
+	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{ent(1, 1, nil)}))
+
+	err := w.createSnapshot(1, nil, nil, func(log *etcdwal.WAL, record *walmembershippb.SnapshotRecord) error {
+		// Model an error reported after the snapshot record reached disk.
+		require.NoError(t, log.SaveSnapshotRecord(record))
+
+		return syscall.EIO
 	})
+	require.ErrorIs(t, err, ErrWALSnapshotPersistence)
+	require.ErrorIs(t, err, syscall.EIO)
+	require.Zero(t, w.SnapshotMetadata().GetIndex())
+	require.ErrorIs(t, w.PersistForcedConfState(after, retired), ErrWALSnapshotPersistence)
+	require.ErrorIs(t, w.Append(hs(1, 1, 2), []*raftpb.Entry{ent(2, 1, nil)}), ErrWALSnapshotPersistence)
+	require.ErrorIs(t, w.CreateSnapshot(1, nil, nil), ErrWALSnapshotPersistence)
+	require.ErrorIs(t, w.Compact(0), ErrWALSnapshotPersistence)
+	snapshot, err := w.Snapshot()
 	require.NoError(t, err)
-	_, _, _, err = reopened.ReadAll()
+	require.ErrorIs(t, w.ApplySnapshot(snapshot, nil, nil), ErrWALSnapshotPersistence)
+	require.NoError(t, w.Close())
+
+	reopened := newTestWALAt(t, dir)
+	require.EqualValues(t, 1, reopened.SnapshotMetadata().GetIndex())
+	require.NoError(t, reopened.PersistForcedConfState(after, retired))
+	require.NoError(t, reopened.Close())
+
+	reopened = newTestWALAt(t, dir)
+	_, recovered, err := reopened.InitialState()
 	require.NoError(t, err)
-	w.wal = reopened
-	require.NoError(t, w.CreateSnapshot(2, cs, testSnapshotRouteData(t, "new")))
-	snap, err = w.Snapshot()
+	require.Equal(t, after.GetVoters(), recovered.GetVoters())
+	isRetired, err := reopened.IsRemoved(retired.GetNodeId(), retired.GetInstanceId())
 	require.NoError(t, err)
-	require.Equal(t, uint64(2), snap.GetMetadata().GetIndex())
+	require.True(t, isRetired)
 }
 
 func TestPersistForcedConfStateSerializesSnapshotPersistence(t *testing.T) {

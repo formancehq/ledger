@@ -945,8 +945,12 @@ Raft logs grow indefinitely. Snapshots allow:
 Periodic maintenance creates a Raft snapshot when `lastPersistedIndex`
 advances. It synchronizes the business store, then appends and synchronizes
 the snapshot record in the consensus WAL. The node publishes the snapshot in
-memory and allows compaction only after the record is durable. A failed
-record write leaves the previous snapshot active so maintenance can retry.
+memory and allows compaction only after the record is durable. Readiness
+checks can defer publication to a later tick. An append or sync error leaves
+the previous snapshot in memory and fences subsequent WAL mutations before
+releasing the write lock. The node stops, and startup again selects the
+latest valid snapshot covered by the durable commit. This prevents a local
+forced removal from being acknowledged against a stale snapshot boundary.
 
 Compaction stays below both the durable FSM cursor and Raft's acknowledged
 applied cursor, minus the compaction margin.

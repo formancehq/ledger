@@ -221,9 +221,12 @@ partition and benchmark growing per-ordinal history separately from unrelated
 nodes; no set lock may span apply, store reads or proposal waits.
 
 For maintenance snapshots, append and synchronize the WAL snapshot record
-before publishing the snapshot in memory or allowing compaction. On failure,
-the previous snapshot remains authoritative and maintenance can retry at the
-same index without compacting against an unpublished record.
+before publishing the snapshot in memory or allowing compaction. A failure
+before the write can be retried if the WAL is intact. Model an append or sync
+error after the record reaches disk. Require the previous snapshot to remain
+in memory, subsequent mutations (including forced removal) to fail before
+persistence, and the node to stop. After reopening, verify startup selects
+the durable snapshot and a retried forced removal survives another restart.
 Separately, compaction must remain behind the minimum of the durable FSM cursor
 and the Raft apply-ack cursor, preserving the unapplied interval for election
 scans until `MsgStorageApplyResp` advances that frontier.
