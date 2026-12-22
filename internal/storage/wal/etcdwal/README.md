@@ -3,7 +3,7 @@
 This package is based on `server/storage/wal` from etcd `server/v3.7.5`
 (`fa584c3d18508839a18415675572391aeacd0646`). It retains
 upstream's Apache-2.0 license, copyright notices, and package tests. It uses
-the upstream `walpb` record and snapshot types directly. `TestNew.wal.hex`
+the upstream `walpb` record framing. `TestNew.wal.hex`
 encodes the original upstream golden fixture byte for byte. The upstream WAL
 version scanner imports a local copy of etcd’s `server/internal/legacyv2`
 helper. Ledger does not call that scanner during WAL replay. A Ledger patch
@@ -11,8 +11,9 @@ preserves parent-directory `fsync` errors during WAL creation. Ledger also
 uses a local record type to publish and sync the HardState and committed
 membership together, using the upstream WAL framing and checksum. A forced
 removal writes the membership record without HardState. New segment headers
-carry forward the record until a snapshot covers it. The Ledger snapshot
-record includes the opaque routing payload so a missing snapshot file can
+carry forward the record until a snapshot covers it. The `SnapshotType`
+payload keeps the upstream snapshot fields at their original numbers and
+adds the opaque routing payload at field 4, so a missing snapshot file can
 be rebuilt from the WAL.
 
 After updating the upstream base, compare the WAL package changes and run both

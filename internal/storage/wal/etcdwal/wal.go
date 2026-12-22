@@ -45,7 +45,6 @@ const (
 	CrcType
 	SnapshotType
 	MembershipType
-	SnapshotWithDataType
 
 	// warnSyncDuration is the amount of time allotted to an fsync before
 	// logging a warning.
@@ -563,7 +562,7 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 			}
 			decoder.UpdateCRC(rec.GetCrc())
 
-		case SnapshotType, SnapshotWithDataType:
+		case SnapshotType:
 			snap, decodeErr := decodeSnapshotRecord(rec)
 			if decodeErr != nil {
 				return nil, state, nil, decodeErr
@@ -681,25 +680,17 @@ func validateMembership(record *walmembershippb.MembershipState) error {
 }
 
 func decodeSnapshotRecord(rec *walpb.Record) (*raftpb.Snapshot, error) {
-	if rec.GetType() == SnapshotWithDataType {
-		snap := &raftpb.Snapshot{}
-		if err := proto.Unmarshal(rec.GetData(), snap); err != nil {
-			return nil, fmt.Errorf("decoding WAL snapshot: %w", err)
-		}
-		if snap.GetMetadata() == nil {
-			return nil, errors.New("WAL snapshot has no metadata")
-		}
-
-		return snap, nil
-	}
-	var snapshot walpb.Snapshot
-	if err := proto.Unmarshal(rec.GetData(), &snapshot); err != nil {
-		return nil, fmt.Errorf("decoding WAL snapshot metadata: %w", err)
+	var record walmembershippb.SnapshotRecord
+	if err := proto.Unmarshal(rec.GetData(), &record); err != nil {
+		return nil, fmt.Errorf("decoding WAL snapshot: %w", err)
 	}
 
-	return &raftpb.Snapshot{Metadata: &raftpb.SnapshotMetadata{
-		Index: snapshot.Index, Term: snapshot.Term, ConfState: snapshot.GetConfState(),
-	}}, nil
+	return &raftpb.Snapshot{
+		Metadata: &raftpb.SnapshotMetadata{
+			Index: record.Index, Term: record.Term, ConfState: record.GetConfState(),
+		},
+		Data: record.GetData(),
+	}, nil
 }
 
 func (w *WAL) LatestSnapshotEntry() (*walpb.Snapshot, error) {
@@ -796,7 +787,7 @@ func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*raf
 				return nil, fmt.Errorf("unsupported Ledger WAL format %q", rec.GetData())
 			}
 			formatSeen = true
-		case SnapshotType, SnapshotWithDataType:
+		case SnapshotType:
 			snap, decodeErr := decodeSnapshotRecord(rec)
 			if decodeErr != nil {
 				return nil, decodeErr
@@ -897,7 +888,7 @@ func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardSt
 				return nil, ErrCRCMismatch
 			}
 			decoder.UpdateCRC(rec.GetCrc())
-		case SnapshotType, SnapshotWithDataType:
+		case SnapshotType:
 			loaded, decodeErr := decodeSnapshotRecord(rec)
 			if decodeErr != nil {
 				return nil, decodeErr
@@ -1279,11 +1270,10 @@ func (w *WAL) SaveSnapshot(e *walpb.Snapshot) error {
 	if e == nil {
 		return errors.New("snapshot is nil")
 	}
-	if err := walpb.ValidateSnapshotForWrite(e); err != nil {
-		return err
-	}
 
-	return w.saveSnapshotRecord(SnapshotType, pbutil.MustMarshalMessage(e), e.GetIndex())
+	return w.SaveSnapshotWithData(&raftpb.Snapshot{Metadata: &raftpb.SnapshotMetadata{
+		Index: e.Index, Term: e.Term, ConfState: e.GetConfState(),
+	}})
 }
 
 // SaveSnapshotWithData keeps the snapshot and its application payload in a
@@ -1299,17 +1289,17 @@ func (w *WAL) SaveSnapshotWithData(snap *raftpb.Snapshot) error {
 		return err
 	}
 
-	return w.saveSnapshotRecord(SnapshotWithDataType, pbutil.MustMarshalMessage(snap), meta.GetIndex())
-}
-
-func (w *WAL) saveSnapshotRecord(recordType int64, data []byte, index uint64) error {
+	data := pbutil.MustMarshalMessage(&walmembershippb.SnapshotRecord{
+		Index: meta.Index, Term: meta.Term, ConfState: meta.GetConfState(), Data: snap.GetData(),
+	})
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	rec := &walpb.Record{Type: new(recordType), Data: data}
+	rec := &walpb.Record{Type: new(SnapshotType), Data: data}
 	if err := w.encoder.encode(rec); err != nil {
 		return err
 	}
+	index := meta.GetIndex()
 	// update enti only when snapshot is ahead of last index
 	if w.enti < index {
 		w.enti = index

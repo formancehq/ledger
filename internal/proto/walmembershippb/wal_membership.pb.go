@@ -146,6 +146,75 @@ func (x *SnapshotRoutes) GetPeers() []*raftcmdpb.PeerAddress {
 	return nil
 }
 
+// SnapshotType's WAL payload. Fields 1-3 match etcd's walpb.Snapshot.
+type SnapshotRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Index         *uint64                `protobuf:"varint,1,opt,name=index,proto3,oneof" json:"index,omitempty"`
+	Term          *uint64                `protobuf:"varint,2,opt,name=term,proto3,oneof" json:"term,omitempty"`
+	ConfState     *raftpb.ConfState      `protobuf:"bytes,3,opt,name=conf_state,json=confState,proto3" json:"conf_state,omitempty"`
+	Data          []byte                 `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SnapshotRecord) Reset() {
+	*x = SnapshotRecord{}
+	mi := &file_wal_membership_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SnapshotRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SnapshotRecord) ProtoMessage() {}
+
+func (x *SnapshotRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_wal_membership_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SnapshotRecord.ProtoReflect.Descriptor instead.
+func (*SnapshotRecord) Descriptor() ([]byte, []int) {
+	return file_wal_membership_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SnapshotRecord) GetIndex() uint64 {
+	if x != nil && x.Index != nil {
+		return *x.Index
+	}
+	return 0
+}
+
+func (x *SnapshotRecord) GetTerm() uint64 {
+	if x != nil && x.Term != nil {
+		return *x.Term
+	}
+	return 0
+}
+
+func (x *SnapshotRecord) GetConfState() *raftpb.ConfState {
+	if x != nil {
+		return x.ConfState
+	}
+	return nil
+}
+
+func (x *SnapshotRecord) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 var File_wal_membership_proto protoreflect.FileDescriptor
 
 const file_wal_membership_proto_rawDesc = "" +
@@ -161,7 +230,15 @@ const file_wal_membership_proto_rawDesc = "" +
 	"\x15forced_snapshot_index\x18\x05 \x01(\x04H\x00R\x13forcedSnapshotIndex\x88\x01\x01B\x18\n" +
 	"\x16_forced_snapshot_index\"9\n" +
 	"\x0eSnapshotRoutes\x12'\n" +
-	"\x05peers\x18\x01 \x03(\v2\x11.raft.PeerAddressR\x05peersB@Z>github.com/formancehq/ledger/v3/internal/proto/walmembershippbb\x06proto3"
+	"\x05peers\x18\x01 \x03(\v2\x11.raft.PeerAddressR\x05peers\"\x9d\x01\n" +
+	"\x0eSnapshotRecord\x12\x19\n" +
+	"\x05index\x18\x01 \x01(\x04H\x00R\x05index\x88\x01\x01\x12\x17\n" +
+	"\x04term\x18\x02 \x01(\x04H\x01R\x04term\x88\x01\x01\x120\n" +
+	"\n" +
+	"conf_state\x18\x03 \x01(\v2\x11.raftpb.ConfStateR\tconfState\x12\x12\n" +
+	"\x04data\x18\x04 \x01(\fR\x04dataB\b\n" +
+	"\x06_indexB\a\n" +
+	"\x05_termB@Z>github.com/formancehq/ledger/v3/internal/proto/walmembershippbb\x06proto3"
 
 var (
 	file_wal_membership_proto_rawDescOnce sync.Once
@@ -175,24 +252,26 @@ func file_wal_membership_proto_rawDescGZIP() []byte {
 	return file_wal_membership_proto_rawDescData
 }
 
-var file_wal_membership_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_wal_membership_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_wal_membership_proto_goTypes = []any{
 	(*MembershipState)(nil),       // 0: wal_membership.MembershipState
 	(*SnapshotRoutes)(nil),        // 1: wal_membership.SnapshotRoutes
-	(*raftpb.HardState)(nil),      // 2: raftpb.HardState
-	(*raftpb.ConfState)(nil),      // 3: raftpb.ConfState
-	(*raftcmdpb.PeerAddress)(nil), // 4: raft.PeerAddress
+	(*SnapshotRecord)(nil),        // 2: wal_membership.SnapshotRecord
+	(*raftpb.HardState)(nil),      // 3: raftpb.HardState
+	(*raftpb.ConfState)(nil),      // 4: raftpb.ConfState
+	(*raftcmdpb.PeerAddress)(nil), // 5: raft.PeerAddress
 }
 var file_wal_membership_proto_depIdxs = []int32{
-	2, // 0: wal_membership.MembershipState.hard_state:type_name -> raftpb.HardState
-	3, // 1: wal_membership.MembershipState.conf_state:type_name -> raftpb.ConfState
-	4, // 2: wal_membership.MembershipState.peers:type_name -> raft.PeerAddress
-	4, // 3: wal_membership.SnapshotRoutes.peers:type_name -> raft.PeerAddress
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	3, // 0: wal_membership.MembershipState.hard_state:type_name -> raftpb.HardState
+	4, // 1: wal_membership.MembershipState.conf_state:type_name -> raftpb.ConfState
+	5, // 2: wal_membership.MembershipState.peers:type_name -> raft.PeerAddress
+	5, // 3: wal_membership.SnapshotRoutes.peers:type_name -> raft.PeerAddress
+	4, // 4: wal_membership.SnapshotRecord.conf_state:type_name -> raftpb.ConfState
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_wal_membership_proto_init() }
@@ -201,13 +280,14 @@ func file_wal_membership_proto_init() {
 		return
 	}
 	file_wal_membership_proto_msgTypes[0].OneofWrappers = []any{}
+	file_wal_membership_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wal_membership_proto_rawDesc), len(file_wal_membership_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

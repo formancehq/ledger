@@ -31,7 +31,7 @@ const (
 	walCreationCompletedFile = "WAL_CREATION_COMPLETED"
 	etcdWalDir               = "etcd"
 	snapDir                  = "snap"
-	walFormat                = "ledger-wal-v4"
+	walFormat                = "ledger-wal-v5"
 
 	defaultPurgeInterval = 30 * time.Second
 )
@@ -169,14 +169,8 @@ func walDirPopulated(walDir string) (bool, error) {
 		case wal.EntryType, wal.MembershipType:
 			// Any log entry or committed membership means real consensus activity.
 			populated = true
-		case wal.SnapshotWithDataType:
-			var snap raftpb.Snapshot
-			if uErr := proto.Unmarshal(rec.GetData(), &snap); uErr != nil {
-				return false, fmt.Errorf("decoding WAL snapshot record for verification: %w", uErr)
-			}
-			populated = populated || len(snap.GetMetadata().GetConfState().GetVoters()) > 0
 		case wal.SnapshotType:
-			var snap walpb.Snapshot
+			var snap walmembershippb.SnapshotRecord
 			if uErr := proto.Unmarshal(rec.GetData(), &snap); uErr != nil {
 				return false, fmt.Errorf("decoding WAL snapshot record for verification: %w", uErr)
 			}

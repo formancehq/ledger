@@ -70,6 +70,16 @@ func TestSyncDonor(t *testing.T) {
 	}
 }
 
+func TestSnapshotDonorRequiresAnInstalledPeerRoute(t *testing.T) {
+	t.Parallel()
+
+	n := &Node{config: NodeConfig{NodeID: 1}}
+	n.lastSoftState.Store(&raft.SoftState{Lead: 2})
+	cs := &raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+	require.Zero(t, n.syncDonorFrom(cs, 0, []uint64{1}), "the local route cannot supply a checkpoint")
+	require.EqualValues(t, 3, n.syncDonorFrom(cs, 0, []uint64{1, 3}), "skip the leader until it has a route")
+}
+
 // TestRetryReadySnapshotSyncRotatesDonors drives the out-of-sync retry from
 // a node that leads its own term: the request must target another voter,
 // a Ready inside syncRetryInterval must not enqueue a second request, and

@@ -1541,19 +1541,22 @@ const syncRetryInterval = time.Second
 // sync has no leader other than itself. The node is never its own donor.
 // Returns 0 when no peer can serve.
 func (node *Node) syncDonor(attempt uint64) uint64 {
-	return node.syncDonorFrom(node.confState.Load(), attempt)
+	return node.syncDonorFrom(node.confState.Load(), attempt, nil)
 }
 
-func (node *Node) syncDonorFrom(cs *raftpb.ConfState, attempt uint64) uint64 {
+func (node *Node) syncDonorFrom(cs *raftpb.ConfState, attempt uint64, peersWithRoutes []uint64) uint64 {
 	self := node.config.NodeID
 
 	var lead uint64
-	if ss := node.lastSoftState.Load(); ss != nil && ss.Lead != self {
+	if ss := node.lastSoftState.Load(); ss != nil && ss.Lead != self &&
+		(peersWithRoutes == nil || slices.Contains(peersWithRoutes, ss.Lead)) {
 		lead = ss.Lead
 	}
 
 	peers := slices.Sorted(slices.Values(cs.GetVoters()))
-	peers = slices.DeleteFunc(peers, func(id uint64) bool { return id == self || id == lead })
+	peers = slices.DeleteFunc(peers, func(id uint64) bool {
+		return id == self || id == lead || (peersWithRoutes != nil && !slices.Contains(peersWithRoutes, id))
+	})
 	if lead != 0 {
 		peers = slices.Insert(peers, 0, lead)
 	}
@@ -1720,8 +1723,7 @@ func (node *Node) installReadySnapshot(ctx context.Context, stop chan struct{}, 
 		// peerStore.LoadAll here, it would read the pre-restore DB.
 		if !isStopping(stop) {
 			node.syncDonorAttempts = 0
-			if donor := node.syncDonorFrom(cs, node.syncDonorAttempts); donor != 0 &&
-				len(node.membership.SnapshotDonorCandidates()) != 0 {
+			if donor := node.syncDonorFrom(cs, node.syncDonorAttempts, node.membership.SnapshotDonorCandidates()); donor != 0 {
 				node.syncDonorAttempts++
 				node.lastSyncAttempt = time.Now()
 				node.applier.SyncSnapshot(donor, stop)

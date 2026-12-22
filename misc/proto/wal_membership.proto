@@ -21,3 +21,11 @@ message MembershipState {
 message SnapshotRoutes {
   repeated raft.PeerAddress peers = 1;
 }
+
+// SnapshotType's WAL payload. Fields 1-3 match etcd's walpb.Snapshot.
+message SnapshotRecord {
+  optional uint64 index = 1;
+  optional uint64 term = 2;
+  raftpb.ConfState conf_state = 3;
+  bytes data = 4;
+}

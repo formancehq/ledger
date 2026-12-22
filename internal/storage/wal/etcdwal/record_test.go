@@ -21,12 +21,15 @@ import (
 	"hash/crc32"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/etcd/client/pkg/v3/fileutil"
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
+	"go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 )
 
@@ -34,6 +37,50 @@ var (
 	infoData   = []byte("\b\xef\xfd\x02")
 	infoRecord = append([]byte("\x0e\x00\x00\x00\x00\x00\x00\x00\b\x01\x10\x99\xb5\xe4\xd0\x03\x1a\x04"), infoData...)
 )
+
+func TestSnapshotPayloadUsesSnapshotRecordType(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	w, err := Create(nil, dir, nil)
+	require.NoError(t, err)
+	snapshot := &raftpb.Snapshot{
+		Metadata: &raftpb.SnapshotMetadata{
+			Index: new(uint64(5)), Term: new(uint64(2)), ConfState: &raftpb.ConfState{Voters: []uint64{1, 2}},
+		},
+		Data: []byte("routing payload"),
+	}
+	require.NoError(t, w.SaveSnapshotWithData(snapshot))
+	require.NoError(t, w.Close())
+
+	file, err := os.Open(filepath.Join(dir, walName(0, 0)))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, file.Close()) }()
+	decoder := NewDecoder(fileutil.NewFileReader(file))
+	var latest walpb.Record
+	for {
+		var record walpb.Record
+		err := decoder.Decode(&record)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+		if record.GetType() == CrcType {
+			decoder.UpdateCRC(record.GetCrc())
+		}
+		latest.Type, latest.Data = record.Type, record.GetData()
+	}
+
+	require.Equal(t, SnapshotType, latest.GetType())
+	var metadata walpb.Snapshot
+	require.NoError(t, proto.Unmarshal(latest.GetData(), &metadata))
+	require.EqualValues(t, 5, metadata.GetIndex())
+	require.EqualValues(t, 2, metadata.GetTerm())
+	require.True(t, proto.Equal(snapshot.GetMetadata().GetConfState(), metadata.GetConfState()))
+	decoded, err := decodeSnapshotRecord(&latest)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(snapshot, decoded))
+}
 
 func TestReadRecord(t *testing.T) {
 	badInfoRecord := make([]byte, len(infoRecord))
