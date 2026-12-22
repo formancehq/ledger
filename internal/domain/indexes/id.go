@@ -29,6 +29,18 @@ func LogBuiltinID(kind commonpb.LogBuiltinIndex) *commonpb.IndexID {
 	return &commonpb.IndexID{Kind: &commonpb.IndexID_LogBuiltin{LogBuiltin: kind}}
 }
 
+// AuditID builds the bucket-scoped identity of a secondary audit field.
+func AuditID(field commonpb.AuditField) *commonpb.IndexID {
+	return &commonpb.IndexID{Kind: &commonpb.IndexID_Audit{Audit: field}}
+}
+
+// SupportsAuditField reports whether a field has an optional audit projection.
+func SupportsAuditField(field commonpb.AuditField) bool {
+	_, known := commonpb.AuditFieldName(field)
+
+	return known && field != commonpb.AuditField_AUDIT_FIELD_SEQUENCE
+}
+
 // AccountBuiltinID builds an IndexID for an account builtin field.
 func AccountBuiltinID(kind commonpb.AccountBuiltinIndex) *commonpb.IndexID {
 	return &commonpb.IndexID{Kind: &commonpb.IndexID_AccountBuiltin{AccountBuiltin: kind}}
@@ -89,6 +101,8 @@ func Supported(id *commonpb.IndexID) bool {
 		return k.LogBuiltin == commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE
 	case *commonpb.IndexID_Metadata:
 		return SupportsMetadataTarget(k.Metadata.GetTarget())
+	case *commonpb.IndexID_Audit:
+		return SupportsAuditField(k.Audit)
 	default:
 		return false
 	}
@@ -113,6 +127,10 @@ func Equal(a, b *commonpb.IndexID) bool {
 		kb, ok := b.GetKind().(*commonpb.IndexID_AccountBuiltin)
 
 		return ok && ka.AccountBuiltin == kb.AccountBuiltin
+	case *commonpb.IndexID_Audit:
+		kb, ok := b.GetKind().(*commonpb.IndexID_Audit)
+
+		return ok && ka.Audit == kb.Audit
 	case *commonpb.IndexID_Metadata:
 		kb, ok := b.GetKind().(*commonpb.IndexID_Metadata)
 		if !ok {
@@ -142,6 +160,13 @@ func Canonical(id *commonpb.IndexID) string {
 		return "account_builtin:" + k.AccountBuiltin.String()
 	case *commonpb.IndexID_Metadata:
 		return fmt.Sprintf("metadata:%s:%s", k.Metadata.GetTarget().String(), k.Metadata.GetKey())
+	case *commonpb.IndexID_Audit:
+		name, ok := commonpb.AuditFieldName(k.Audit)
+		if !ok {
+			return "audit:" + k.Audit.String()
+		}
+
+		return "audit:" + name
 	}
 
 	return "unknown"
@@ -182,6 +207,14 @@ func ParseCanonical(s string) (*commonpb.IndexID, error) {
 		}
 
 		return AccountBuiltinID(commonpb.AccountBuiltinIndex(v)), nil
+
+	case "audit":
+		spec, ok := commonpb.LookupAuditField(rest)
+		if !ok || !SupportsAuditField(spec.Field) {
+			return nil, fmt.Errorf("%w: unknown secondary audit field %q", ErrInvalidCanonical, rest)
+		}
+
+		return AuditID(spec.Field), nil
 
 	case "metadata":
 		targetStr, key, ok := strings.Cut(rest, ":")

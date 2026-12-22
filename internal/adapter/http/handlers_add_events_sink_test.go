@@ -23,7 +23,7 @@ func TestHandleAddEventsSink_Types(t *testing.T) {
 	for _, tc := range []struct{ name, sink string }{
 		{"nats", `"nats":{"url":"nats://localhost:4222","topic":"events"}`},
 		{"clickhouse", `"clickhouse":{"dsn":"clickhouse://localhost/db","table":"events"}`},
-		{"kafka", `"kafka":{"brokers":["localhost:9092"],"topic":"events","tls":true,"saslMechanism":"PLAIN","saslUsername":"u","saslPassword":"secret"}`},
+		{"kafka", `"kafka":{"brokers":["localhost:9092"],"topic":"events","maxMessageBytes":4194304,"tls":true,"saslMechanism":"PLAIN","saslUsername":"u","saslPassword":"secret"}`},
 		{"http", `"http":{"endpoint":"https://example.com/events","secret":"secret"}`},
 		{"databricks token", `"databricks":{"serverHostname":"example.com","httpPath":"/sql/warehouse","catalog":"main","schema":"default","port":443,"token":"secret"}`},
 		{"databricks oauth", `"databricks":{"serverHostname":"example.com","httpPath":"/sql/warehouse","oauthM2m":{"clientId":"id","clientSecret":"secret"}}`},

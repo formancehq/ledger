@@ -18,7 +18,7 @@ type Sink interface {
 	// It must return promptly when ctx is canceled, including while I/O is in flight.
 	// Returns an error if any event could not be delivered.
 	// Events are provided in sequence order.
-	Publish(ctx context.Context, events []*eventspb.Event) error
+	Publish(ctx context.Context, events []*eventspb.AuditEvent) error
 
 	// Close releases resources held by the sink.
 	Close() error

@@ -662,11 +662,14 @@ paths:
         through the `filter` query parameter.
 
         This endpoint always performs a live read and does not expose pinned
-        checkpoint reads. Filters containing indexed audit conditions wait for
-        the audit projection to certify the request's fixed main-store horizon;
-        matching entries are loaded from that same main snapshot. Unfiltered
-        reads and sequence-only bounds scan the audit zone directly without
-        waiting for the audit projection.
+        checkpoint reads. A filter on an undeclared secondary audit field returns
+        HTTP 400 with `INDEX_NOT_FOUND`, including references in AND or OR.
+        If the required audit index is building, the
+        endpoint returns HTTP 503 with `INDEX_BUILDING`. Other indexed reads
+        wait for the audit projection to certify the fixed main-store horizon
+        and load matching entries from that same main snapshot. Unfiltered reads
+        and sequence-only bounds scan the audit zone directly without waiting
+        for the audit projection.
 
         Requires `ledger:ReadAudit` scope.
       operationId: v3ListAuditEntries
@@ -1936,9 +1939,9 @@ paths:
           in: path
           required: true
           description: |
-            Canonical form of the target IndexID, e.g.
-            `metadata:TARGET_TYPE_ACCOUNT:color`. Must resolve to a metadata
-            index; builtin indexes (`tx_builtin:...`, etc.) are rejected.
+            Metadata index name such as `account:metadata:color`, or a legacy
+            identifier such as `metadata:TARGET_TYPE_ACCOUNT:color`.
+            URL-encode the name as a single path segment.
           schema:
             type: string
         - name: mode
@@ -3736,6 +3739,64 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+    post:
+      summary: Create a bucket audit index
+      description: |
+        Requires `ledger:WriteIndexes`. The field is backfilled on each replica
+        after creation. A non-empty `controllerId` returns a validation error.
+      operationId: v3CreateBucketIndex
+      x-speakeasy-name-override: CreateBucketIndex
+      tags: [Indexes]
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/SkipResponse'
+        - name: Idempotency-Key
+          in: header
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  enum: [audit:outcome, audit:ledger, audit:caller_subject, audit:order_type, audit:timestamp, audit:proposal_id, audit:log_seq, audit:idempotency_key]
+      responses:
+        '201':
+          description: The audit index is registered.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/CreateIndexResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/CreateIndexResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/ResourceExhausted'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v3/_/indexes/{canonicalId}:
     get:
@@ -3761,7 +3822,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3798,13 +3859,51 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+    delete:
+      summary: Drop a bucket audit index
+      description: Requires ledger:WriteIndexes. Dropping an absent audit index succeeds.
+      operationId: v3DropBucketIndex
+      x-speakeasy-name-override: DropBucketIndex
+      tags: [Indexes]
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - name: canonicalId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Canonical ID in the form audit:<field>.
+        - name: Idempotency-Key
+          in: header
+          schema:
+            type: string
+      responses:
+        '204':
+          description: The audit index is absent.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/ResourceExhausted'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v3/_/indexes/{canonicalId}/status:
     get:
       summary: Get the per-replica status of a single bucket-scoped index
       description: |
-        Returns the `IndexEntry` (registry entry + backfill cursor +
-        per-replica IndexVersionState) for a bucket-scoped index.
+        Returns the registry definition and this replica's local audit projection state.
         Requires `ledger:ReadIndexes` scope.
       operationId: v3GetBucketIndexEntryStatus
       x-speakeasy-name-override: GetBucketIndexEntryStatus
@@ -3820,7 +3919,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3834,9 +3933,7 @@ paths:
                   - data
                 properties:
                   data:
-                    type: object
-                    additionalProperties: true
-                    description: IndexEntry (protobuf JSON representation)
+                    $ref: '#/components/schemas/IndexEntryStatus'
             application/vnd.formance.typed-metadata+json:
               schema:
                 type: object
@@ -3844,9 +3941,7 @@ paths:
                   - data
                 properties:
                   data:
-                    type: object
-                    additionalProperties: true
-                    description: IndexEntry (protobuf JSON representation)
+                    $ref: '#/components/schemas/IndexEntryStatus'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3862,9 +3957,9 @@ paths:
     get:
       summary: Get aggregated index registry status
       description: |
-        Returns the aggregated index registry status: per-index backfill cursor,
-        per-replica IndexVersionState (current/pending), and cluster-wide
-        counters (LastIndexedSequence, LastLogSequence, Lag, IndexFileSize).
+        Returns per-replica status for registered indexes and bucket-wide counters.
+        Business entries carry backfill cursors and keyspace versions. Audit
+        entries carry their local audit sequence and Raft certificate in `auditStatus`.
         The optional `ledger` query parameter narrows the per-index entries to
         a single ledger; the aggregated counters always cover the bucket.
         Requires `ledger:ReadIndexes` scope.
@@ -3899,6 +3994,11 @@ paths:
                     type: object
                     additionalProperties: true
                     description: GetIndexStatusResponse (protobuf JSON representation)
+                    properties:
+                      indexes:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/IndexEntryStatus'
             application/vnd.formance.typed-metadata+json:
               schema:
                 type: object
@@ -3909,6 +4009,11 @@ paths:
                     type: object
                     additionalProperties: true
                     description: GetIndexStatusResponse (protobuf JSON representation)
+                    properties:
+                      indexes:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/IndexEntryStatus'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3921,7 +4026,8 @@ paths:
       summary: List indexes for a ledger
       description: |
         Streams the indexes registered on a specific ledger. Requires
-        `ledger:ReadIndexes` scope.
+        `ledger:ReadIndexes` scope. The returned Index includes `controllerId`
+        for controller-created indexes; an empty value denotes an ownerless index.
       operationId: v3ListLedgerIndexes
       x-speakeasy-name-override: ListLedgerIndexes
       tags:
@@ -3980,9 +4086,9 @@ paths:
         while building or retyping, without changing its definition or progress.
         Replaying an identical batch with its retained `Idempotency-Key` returns
         the original result. The indexbuilder processes the accepted creation.
-        The request body carries the target `IndexID` in
-        canonical form (see `DELETE /v3/{ledgerName}/indexes/{canonicalId}`
-        for the format). Requires `ledger:WriteIndexes` scope.
+        The request body carries the index name. Optional `controllerId` is stored as an opaque owner
+        identity; omission creates an ownerless index. Requires
+        `ledger:WriteIndexes` scope.
       operationId: v3CreateIndex
       x-speakeasy-name-override: CreateIndex
       tags:
@@ -4008,12 +4114,13 @@ paths:
                 id:
                   type: string
                   description: |
-                    Canonical form of the target IndexID. One of:
-                      `tx_builtin:<TX_BUILTIN_INDEX_*>`
-                      `log_builtin:<LOG_BUILTIN_INDEX_*>`
-                      `account_builtin:<ACCT_BUILTIN_INDEX_*>`
-                      `metadata:<TARGET_TYPE_*>:<key>`
-                  example: metadata:TARGET_TYPE_ACCOUNT:color
+                    Public index name such as `transaction:timestamp`,
+                    `account:asset`, `log:date`, or `account:metadata:color`.
+                    Legacy canonical identifiers remain accepted.
+                  example: account:metadata:color
+                controllerId:
+                  type: string
+                  description: Opaque controller identity, empty for an ownerless index.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4021,7 +4128,7 @@ paths:
           description: |
             Index creation queued. With skipResponse=true the body carries only
             the compact sequence acknowledgement. Otherwise it carries the
-            canonical id of the created index (round-trip normalized), usable directly on the
+            normalized public name of the created index, usable on the
             follow-up GET/DELETE `/v3/{ledgerName}/indexes/{canonicalId}` routes.
           content:
             application/json:
@@ -4061,7 +4168,7 @@ paths:
     get:
       summary: Get a single index registry entry
       description: |
-        Returns the `Index` registry entry (id, ledger, createdAt,
+        Returns the `Index` registry entry (id, ledger, createdAt, controllerId,
         forwardEncodingVersion) for a single index, serialized in
         protobuf-JSON camelCase. Requires `ledger:ReadIndexes` scope.
       operationId: v3GetIndex
@@ -4079,7 +4186,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4119,9 +4226,8 @@ paths:
     delete:
       summary: Drop an index from a ledger
       description: |
-        Removes an index from a ledger. The path parameter carries the target
-        `IndexID` in canonical form (e.g. `metadata:TARGET_TYPE_ACCOUNT:color`,
-        `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`). Requires `ledger:WriteIndexes` scope.
+        Removes an index from a ledger by public name or legacy canonical
+        identifier. Requires `ledger:WriteIndexes` scope.
 
         The drop is idempotent. An `IndexID` that has no registry entry on the
         ledger (never created, or already dropped) also answers `204`, and each
@@ -4143,7 +4249,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
         - name: Idempotency-Key
           in: header
           schema:
@@ -4198,7 +4304,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4954,7 +5060,11 @@ components:
       type: object
     AtomicApplyCreateIndexRequest:
       additionalProperties: false
+      description: Omit ledger for a bucket audit index and supply it for a ledger index.
       properties:
+        controllerId:
+          description: Optional controller identity for ledger indexes. A non-empty value is rejected for bucket audit indexes.
+          type: string
         id:
           $ref: '#/components/schemas/AtomicApplyIndexID'
         ledger:
@@ -5253,6 +5363,7 @@ components:
       type: object
     AtomicApplyDropIndexRequest:
       additionalProperties: false
+      description: Omit ledger for a bucket audit index and supply it for a ledger index.
       properties:
         id:
           $ref: '#/components/schemas/AtomicApplyIndexID'
@@ -5332,10 +5443,26 @@ components:
                 - accountBuiltin
             - required:
                 - metadata
+            - required:
+                - audit
             - additionalProperties: false
               properties: {}
               type: object
       properties:
+        audit:
+          anyOf:
+            - enum:
+                - AUDIT_FIELD_PROPOSAL_ID
+                - AUDIT_FIELD_TIMESTAMP
+                - AUDIT_FIELD_LOG_SEQUENCE
+                - AUDIT_FIELD_OUTCOME
+                - AUDIT_FIELD_CALLER_SUBJECT
+                - AUDIT_FIELD_LEDGER
+                - AUDIT_FIELD_ORDER_TYPE
+                - AUDIT_FIELD_IDEMPOTENCY_KEY
+              type: string
+            - format: int32
+              type: integer
         accountBuiltin:
           anyOf:
             - enum:
@@ -5405,6 +5532,11 @@ components:
           items:
             type: string
           type: array
+        maxMessageBytes:
+          type: integer
+          minimum: 0
+          maximum: 104857599
+          description: Kafka producer record size limit in bytes. Zero uses the 1 MiB default.
         saslMechanism:
           type: string
         saslPassword:
@@ -6785,6 +6917,11 @@ components:
         topic:
           type: string
           description: Kafka topic name
+        maxMessageBytes:
+          type: integer
+          minimum: 0
+          maximum: 104857599
+          description: Kafka producer record size limit in bytes. Zero uses the 1 MiB default.
         tls:
           type: boolean
           description: Enable TLS
@@ -7067,6 +7204,32 @@ components:
         data:
           $ref: '#/components/schemas/LedgerInfo'
 
+    IndexEntryStatus:
+      type: object
+      additionalProperties: true
+      description: Index registry entry with replica-local build status.
+      properties:
+        auditStatus:
+          type: object
+          description: |
+            Local state of a bucket audit index. Compare createdAt with the
+            registry timestamp before using its sequence or appliedIndex.
+            Ledger index entries omit this object.
+          required: [sequence, appliedIndex]
+          properties:
+            createdAt:
+              type: string
+              format: date-time
+              description: Timestamp of the local incarnation. Omitted before local state exists.
+            sequence:
+              type: integer
+              format: uint64
+              description: Highest audit sequence folded into the local incarnation.
+            appliedIndex:
+              type: integer
+              format: uint64
+              description: Latest Raft index certified by the local incarnation. Zero until certified.
+
     CreateIndexResponse:
       type: object
       required:
@@ -7080,10 +7243,9 @@ components:
             id:
               type: string
               description: |
-                Canonical form of the created IndexID (round-trip normalized),
-                e.g. `metadata:TARGET_TYPE_ACCOUNT:color` or
-                `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`.
-              example: metadata:TARGET_TYPE_ACCOUNT:color
+                Normalized public index name such as `account:metadata:color`
+                or `transaction:timestamp`.
+              example: account:metadata:color
 
     GetLedgerResponse:
       type: object
@@ -10030,10 +10192,8 @@ components:
         A single audit trail entry for a proposal (success or failure). Exactly
         one of `success` / `failure` is set. `items` is populated only by the
         single-entry lookup, not by the list endpoint.
-        Historical connection credentials are redacted in public responses.
-        Serialized orders and signed payloads are projections when redacted;
-        signature bytes are then omitted because they do not verify the
-        projected payload. Stored audit evidence is unchanged.
+        A signed proposal exposes its signing key ID. The stored orders,
+        signed request payload, and cryptographic signature are private.
       properties:
         sequence:
           type: integer
@@ -10086,26 +10246,22 @@ components:
           type: object
           additionalProperties: true
           description: Batch identity / idempotency information (protobuf JSON)
-        signature:
-          type: object
-          additionalProperties: true
-          description: Client signature over the ApplyBatch (protobuf JSON); absent for unsigned batches
+        signingKeyId:
+          type: string
+          description: ID of the client's signing key for a signed proposal. Omitted for unsigned proposals.
 
     AuditItem:
       type: object
-      description: One order within a proposal.
+      description: Position of one order within a proposal and the sequence of its committed log.
       properties:
         orderIndex:
           type: integer
           format: uint32
           description: Zero-based position of this order within the proposal
-        serializedOrder:
-          type: string
-          description: Hex-encoded deterministic serialized bytes of the order at apply time
         logSequence:
           type: integer
           format: uint64
-          description: Sequence of the log produced by this order (0 for idempotent replay or failed proposals)
+          description: Sequence of the committed log produced by the order. Zero when no log was committed.
 
     AuditSuccess:
       type: object

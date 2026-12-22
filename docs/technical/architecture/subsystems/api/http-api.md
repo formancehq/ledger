@@ -736,8 +736,7 @@ The FSM can also reject a committed proposal before audit capture for
 maintenance mode or malformed caller attribution. Maintenance mode remains a
 public operational error; malformed caller attribution is internal-only and
 has no public reason. Neither implements `SerializableError`. The write gate's
-`WRITES_BLOCKED_*` sentinels and `AUDIT_DISABLED` likewise have no audited
-details.
+`WRITES_BLOCKED_*` sentinels likewise have no audited details.
 
 A `Reason` is a versioned wire contract: once shipped, clients match on it and
 it can never be renamed. `Classifiable` exists so a layer can classify a
@@ -1447,12 +1446,12 @@ Query parameters:
   snapshot whose Raft certificate covers the fixed main-store snapshot horizon;
   matching `AuditEntry` values are loaded from that same main snapshot.
   Unfiltered reads and sequence-only bounds scan the authoritative audit zone
-  directly and do not wait for the asynchronous audit index. A disabled,
-  rebuilding, cancelled, or deadline-bound required index fails explicitly
-  rather than returning a partial page. The consistency guarantee matches the
-  gRPC surface.
+  directly. A filter that requires an absent or rebuilding index fails
+  explicitly. A caller can cancel or set a deadline on a wait for a
+  certificate. The consistency guarantee matches the gRPC surface.
 
-**Response**: `{ "data": [ AuditEntry, ... ], "next": …, "previous": …, "hasMore": … }` (list omits per-order `items`).
+**Response**: `{ "data": [ AuditEntry, ... ], "next": …, "previous": …, "hasMore": … }` (list omits per-order `items`). Signed proposals expose `signingKeyId`. See
+[the public audit view](historical-secret-projection.md).
 
 #### Get Audit Entry
 
@@ -1460,13 +1459,19 @@ Query parameters:
 GET /v3/_/audit-entries/{sequence}
 ```
 
-Returns a single `AuditEntry` by its global sequence, with per-order `items`
+Returns a single `AuditEntry` by its global sequence, with public per-order `items`
 populated. Missing sequences return `404`.
 ### Indexes
 
 Per-ledger and bucket-wide index management. See `openapi.yml` for the exhaustive schema; the flow below covers the create → observe → drop cycle.
 
-**Canonical form**: index identifiers are exchanged as opaque strings produced by `indexes.Canonical` (`internal/domain/indexes/id.go`) — e.g. `metadata:TARGET_TYPE_ACCOUNT:color`, `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`, `log_builtin:LOG_BUILTIN_INDEX_DATE`. Only metadata indexes carry a target + key; builtin indexes name a proto enum value.
+HTTP index names use the same syntax as [ledgerctl](../../../../ops/cli.md#indexes-create).
+Typical names are `transaction:timestamp`, `account:asset`, `log:date`,
+`account:metadata:color`, and `audit:timestamp`. In a metadata name, everything
+after `<target>:metadata:` is the key. URL-encode the name as a single path
+segment. Requests also accept legacy identifiers such as
+`metadata:TARGET_TYPE_ACCOUNT:color` and `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`.
+Both spellings resolve to the same typed `IndexID`.
 
 #### Create an index
 
@@ -1475,11 +1480,11 @@ POST /v3/{ledgerName}/indexes
 Content-Type: application/json
 
 {
-  "id": "metadata:TARGET_TYPE_ACCOUNT:color"
+  "id": "account:metadata:color"
 }
 ```
 
-Returns `201 Created` once the FSM has accepted creation. If the canonical index already exists on the ledger, returns `409 Conflict` with `errorCode: "INDEX_ALREADY_EXISTS"`, including while building or retyping. The existing index remains unchanged. An identical batch replay using its retained `Idempotency-Key` returns the original result. Poll `GET /v3/{ledgerName}/indexes/{canonicalId}/status` and wait for `currentVersion > 0` with `pendingVersion == 0` before running queries that need it. After a *retype*, the pre-retype keyspace stays live, so capture `currentVersion` before issuing the change and wait until it has advanced past that value with `pendingVersion == 0` (per-replica version numbers are local and not comparable to `forwardEncodingVersion`).
+Returns `201 Created` with the normalized public name in `data.id`. If the index already exists on the ledger, returns `409 Conflict` with `errorCode: "INDEX_ALREADY_EXISTS"`, including while building or retyping. The existing index remains unchanged. An identical batch replay using its retained `Idempotency-Key` returns the original result. Poll `GET /v3/{ledgerName}/indexes/{canonicalId}/status` and wait for `currentVersion > 0` with `pendingVersion == 0` before running queries that need it. After a *retype*, the pre-retype keyspace stays live, so capture `currentVersion` before issuing the change and wait until it has advanced past that value with `pendingVersion == 0` (per-replica version numbers are local and not comparable to `forwardEncodingVersion`).
 
 #### List indexes on a ledger
 
@@ -1539,25 +1544,48 @@ idempotent: an index id with no registry entry on the ledger (never created,
 or already dropped) also returns `204` and appends a `DROP_INDEX` log entry.
 Only an unknown ledger returns `404`.
 
-#### Bucket-wide index reads
+#### Bucket audit indexes
 
 All index registry and status reads require `ledger:ReadIndexes`, for both
 ledger-targeted and bucket-wide routes. `ReadLedger` and `ReadOps` alone do not
 open these routes. Create and drop require `ledger:WriteIndexes`.
+The `/status` routes expose replica-local `auditStatus` for audit indexes. See
+[local build status](../indexer/audit-indexes.md#local-build-status).
 
-Cluster-wide observability (registry entries whose owning ledger is empty, aggregated indexer progress):
+A new bucket has no secondary audit indexes. Each `audit:<field>` index is
+registered once for the bucket and serves audit queries across its ledgers.
+Its registry entry has an empty `ledger`.
+
+```http
+POST /v3/_/indexes
+Content-Type: application/json
+
+{
+  "id": "audit:timestamp"
+}
+```
+
+Creation returns `201 Created` after registration. Each replica backfills the
+field asynchronously. Poll the per-index status route until
+`auditStatus.createdAt` matches the registry entry's `createdAt` and
+`auditStatus.appliedIndex` is nonzero. See the
+[local build status contract](../indexer/audit-indexes.md#local-build-status)
+for how the certificate affects filtered reads.
 
 ```http
 GET /v3/_/indexes                        # ?scope=all (default) | bucket
-GET /v3/_/indexes/status?ledger=         # aggregate: LastIndexedSequence, Lag, IndexFileSize
-GET /v3/_/indexes/{canonicalId}          # single bucket-scoped Index entry
-GET /v3/_/indexes/{canonicalId}/status   # single bucket-scoped IndexEntry
+GET /v3/_/indexes/status?ledger=         # aggregate indexer progress
+GET /v3/_/indexes/{canonicalId}          # bucket index registry entry
+GET /v3/_/indexes/{canonicalId}/status   # per-replica index status
 ```
 
-The bucket-scoped single-index routes are a hook: no production write hits
-`SubAttrIndex` with an empty ledger. The cross-ledger audit index uses a separate
-read-store keyspace and serves filters on `GET /v3/_/audit-entries`, rather than
-appearing in these index registry routes.
+```http
+DELETE /v3/_/indexes/{canonicalId}
+```
+
+Deletion returns `204 No Content` after the drop commits, including when the
+index is already absent. See the [audit index contract](../indexer/audit-indexes.md)
+for supported fields and filtered-query behavior.
 
 ### Signing policy
 
@@ -1627,7 +1655,7 @@ The [OpenAPI contract](../../../../../openapi.yml) describes all fields. These
 examples are directly usable as POST bodies for the other supported types:
 
 ```json
-{"name":"analytics","clickhouse":{"dsn":"clickhouse://clickhouse:9000/default","table":"ledger_events"}}
+{"name":"analytics","clickhouse":{"dsn":"clickhouse://clickhouse:9000/default","table":"ledger_audit_events"}}
 ```
 
 ```json
@@ -1639,7 +1667,7 @@ examples are directly usable as POST bodies for the other supported types:
 ```
 
 ```json
-{"name":"warehouse","databricks":{"serverHostname":"adb-example.azuredatabricks.net","httpPath":"/sql/1.0/warehouses/example","catalog":"main","schema":"default","table":"ledger_events","token":"<pat>"}}
+{"name":"warehouse","databricks":{"serverHostname":"adb-example.azuredatabricks.net","httpPath":"/sql/1.0/warehouses/example","catalog":"main","schema":"default","table":"ledger_audit_events","token":"<pat>"}}
 ```
 
 For Databricks OAuth M2M, replace `token` with

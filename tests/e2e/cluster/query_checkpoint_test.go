@@ -11,12 +11,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/pkg/actions"
-	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
@@ -24,6 +18,12 @@ import (
 
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 )
 
@@ -38,15 +38,9 @@ func withQueryCheckpointLimit(n uint64) testservice.InstrumentationFunc {
 	}
 }
 
-func withDisabledAuditIndex(_ context.Context, cfg *testservice.RunConfiguration) error {
-	cfg.AppendArgs("--disable-audit-index")
-
-	return nil
-}
-
 var _ = Describe("Query Checkpoints", func() {
-	It("commits a scheduled query checkpoint while audit indexing is disabled", func() {
-		ctx, node := testutil.SetupSingleNode(testservice.InstrumentationFunc(withDisabledAuditIndex))
+	It("commits a scheduled query checkpoint with no declared audit indexes", func() {
+		ctx, node := testutil.SetupSingleNode()
 		_, err := node.Client.Apply(ctx, servicepb.UnsignedApplyRequest("", setQueryCheckpointScheduleAction("@every 1s")))
 		Expect(err).To(Succeed())
 
@@ -57,19 +51,17 @@ var _ = Describe("Query Checkpoints", func() {
 		}).WithTimeout(5 * time.Second).Should(Succeed())
 	})
 
-	It("commits an atomic batch with a query checkpoint while audit indexing is disabled", func() {
-		ctx, node := testutil.SetupSingleNode(testservice.InstrumentationFunc(withDisabledAuditIndex))
+	It("commits an atomic batch with a query checkpoint with no declared audit indexes", func() {
+		ctx, node := testutil.SetupSingleNode()
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		const ledger = "checkpoint-without-audit-index"
 		req := servicepb.UnsignedApplyRequest("checkpoint-without-audit-index",
 			actions.CreateLedgerAction(ledger, nil), actions.CreateQueryCheckpointAction())
 
-		_, err := node.Client.Apply(ctx, req)
-		st := status.Convert(err)
-		Expect(st.Code()).To(Equal(codes.FailedPrecondition))
-		Expect(st.Details()).To(ContainElement(HaveField("Reason", "CHECKPOINT_COMMITTED_NOT_READY")))
-		Expect(st.Details()).To(ContainElement(HaveField("Metadata", HaveKeyWithValue("checkpointId", "1"))))
+		first, err := node.Client.Apply(ctx, req)
+		Expect(err).To(Succeed())
+		Expect(first.GetLogs()).To(HaveLen(2))
 
 		// A repeated key recovers both logs from the original commit. A fresh
 		// execution would hit ledger-already-exists before the checkpoint.
@@ -86,8 +78,7 @@ var _ = Describe("Query Checkpoints", func() {
 		Expect(checkpoints.GetCheckpoints()).To(HaveLen(1))
 
 		_, err = node.Client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: ledger, Read: &commonpb.ReadOptions{CheckpointId: id}})
-		Expect(status.Code(err)).To(Equal(codes.Unavailable))
-		Expect(status.Convert(err).Details()).To(ContainElement(HaveField("Reason", domain.ErrReasonCheckpointNotReady)))
+		Expect(err).To(Succeed())
 
 		_, err = node.Client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: ledger})
 		Expect(err).To(Succeed())

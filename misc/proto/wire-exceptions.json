@@ -1,6 +1,18 @@
 {
   "exceptions": [
     {
+      "declaration": "ledger.BucketService",
+      "rule": "RPC_SAME_RESPONSE_TYPE",
+      "message": "RPC \"ListAuditEntries\" on service \"BucketService\" changed response type from \"audit.AuditEntry\" to \"audit.AuditEntryView\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "ledger.BucketService",
+      "rule": "RPC_SAME_RESPONSE_TYPE",
+      "message": "RPC \"GetAuditEntry\" on service \"BucketService\" changed response type from \"audit.AuditEntry\" to \"audit.AuditEntryView\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
       "declaration": "common.AggregatedVolume",
       "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
       "message": "Field \"2\" with name \"input\" on message \"AggregatedVolume\" changed type from \"common.Uint256\" to \"common.BigUint\".",

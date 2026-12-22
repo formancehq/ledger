@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"strings"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -27,59 +26,17 @@ func init() {
 	})
 }
 
-const defaultClickHouseTable = "ledger_events"
+const defaultClickHouseTable = "ledger_audit_events"
 
-// clickhouseTransactionColumns defines the typed sub-columns for a transaction
-// inside the JSON column. Reused for both `transaction` and `revertTransaction`.
-const clickhouseTransactionColumns = `JSON(
-            id UInt64,
-            postings Array(JSON(
-                source String,
-                destination String,
-                amount UInt256,
-                asset String,
-                color String
-            )),
-            metadata Map(String, String),
-            reference Nullable(String),
-            timestamp DateTime64(6, 'UTC'),
-            reverted Bool,
-            insertedAt DateTime64(6, 'UTC')
-        )`
-
-// ClickHouseCreateTableDDL returns the CREATE TABLE statement for the events table
-// with a fully-typed JSON column matching the analytical event projection.
-// Account metadata retains its account -> metadata key -> string shape.
-//
-// Delivery is at-least-once, so a redelivered batch re-inserts rows with an
-// identical (ledger, log_sequence). ReplacingMergeTree collapses those duplicates
-// during background merges; dedup is therefore eventual, and exact queries must
-// use FINAL or GROUP BY to avoid transiently counting an un-merged duplicate.
+// ClickHouseCreateTableDDL stores one audit envelope per row. ReplacingMergeTree
+// collapses rows re-delivered at the same audit sequence.
 func ClickHouseCreateTableDDL(table string) string {
-	//nolint:dupword // Nested ClickHouse map types and closing parentheses are required SQL syntax.
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-    log_sequence UInt64,
-    type         LowCardinality(String),
-    ledger       LowCardinality(String),
-    date         DateTime64(6, 'UTC'),
-    data         JSON(
-        transaction %s,
-        accountMetadata Map(String, Map(String, String)),
-        revertedTransactionId Nullable(UInt64),
-        revertTransaction %s,
-        targetType Nullable(String),
-        targetId Variant(UInt64, String),
-        metadata Map(String, String),
-        key Nullable(String),
-        ledgerName Nullable(String),
-        signingKeyId Nullable(String),
-        publicKey Nullable(String),
-        requireSignatures Nullable(Bool),
-        sinkName Nullable(String),
-        hash Nullable(String)
-    )
+    audit_sequence UInt64,
+    date           DateTime64(6, 'UTC'),
+    data           String
 ) ENGINE = ReplacingMergeTree()
-ORDER BY (ledger, log_sequence)`, table, clickhouseTransactionColumns, clickhouseTransactionColumns)
+ORDER BY audit_sequence`, table)
 }
 
 // clickhouseRequiredSettings are connection-level settings required for the
@@ -99,10 +56,8 @@ type ClickHouseSinkConfig struct {
 	Table string
 }
 
-// ClickHouseSink publishes events to a ClickHouse table with a fully-typed
-// JSON column. Events are always serialized as ClickHouse-friendly JSON
-// (with quoted decimal posting amounts) — the Format field from SinkConfig
-// is irrelevant for ClickHouse.
+// ClickHouseSink persists complete audit envelopes as exact JSON strings.
+// The byte representation preserves posting amounts beyond UInt64 and Float64.
 type ClickHouseSink struct {
 	errors sinkErrorSanitizer
 	conn   driver.Conn
@@ -181,7 +136,7 @@ func initializeClickHouseSink(ctx context.Context, conn driver.Conn, configuredT
 	}, nil
 }
 
-func (s *ClickHouseSink) Publish(ctx context.Context, events []*eventspb.Event) (retErr error) {
+func (s *ClickHouseSink) Publish(ctx context.Context, events []*eventspb.AuditEvent) (retErr error) {
 	defer s.errors.sanitizeReturned(&retErr)
 	batch, err := s.conn.PrepareBatch(ctx, "INSERT INTO "+s.table)
 	if err != nil {
@@ -189,22 +144,19 @@ func (s *ClickHouseSink) Publish(ctx context.Context, events []*eventspb.Event) 
 	}
 
 	for _, event := range events {
-		data, err := eventToClickHouseJSON(event)
+		data, err := serializeAuditEvent(event, FormatJSON)
 		if err != nil {
-			return fmt.Errorf("serializing event seq=%d: %w", event.GetLogSequence(), err)
+			return fmt.Errorf("serializing event seq=%d: %w", event.GetAudit().GetSequence(), err)
 		}
 
-		eventType := strings.ToLower(event.GetType().String())
-		eventDate := event.GetDate().AsTime().Time
+		eventDate := event.GetAudit().GetTimestamp().AsTime().Time
 
 		if err := batch.Append(
-			event.GetLogSequence(),
-			eventType,
-			event.GetLedger(),
+			event.GetAudit().GetSequence(),
 			eventDate,
 			string(data),
 		); err != nil {
-			return fmt.Errorf("appending event seq=%d to batch: %w", event.GetLogSequence(), err)
+			return fmt.Errorf("appending event seq=%d to batch: %w", event.GetAudit().GetSequence(), err)
 		}
 	}
 

@@ -2,6 +2,7 @@ package indexes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
+	domainindexes "github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
@@ -25,20 +27,22 @@ func NewInspectCommand() *cobra.Command {
 
 Examples:
   # Get a summary of the "category" index
-  ledgerctl indexes inspect --ledger my-ledger --key category
+  ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category
 
   # List distinct values
-  ledgerctl indexes inspect --ledger my-ledger --key category --mode distinct-values
+  ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category --mode distinct-values
 
   # List facets (value + count)
-  ledgerctl indexes inspect --ledger my-ledger --key status --mode facets --target transaction`,
+  ledgerctl indexes inspect --ledger my-ledger --type transaction:metadata:status --mode facets`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE:              runInspectIndex,
 	}
 
 	cmdutil.AddLedgerFlag(cmd)
-	cmd.Flags().String("key", "", "Metadata key to inspect (required)")
+	cmd.Flags().String("type", "", "Metadata index name (e.g. account:metadata:category)")
+	cmdutil.RegisterEnumCompletion(cmd, "type", "account:metadata", "transaction:metadata")
+	cmd.Flags().String("key", "", "Metadata key when the index name omits it")
 	cmd.Flags().String("target", "account", "Target type: account or transaction")
 	cmdutil.RegisterEnumCompletion(cmd, "target", "account", "transaction")
 	cmd.Flags().String("mode", "summary", "Mode: summary, distinct-values, facets")
@@ -48,7 +52,7 @@ Examples:
 	cmdutil.AddOutputFlags(cmd)
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
-	_ = cmd.MarkFlagRequired("key")
+	cmd.MarkFlagsOneRequired("type", "key")
 
 	return cmd
 }
@@ -63,16 +67,14 @@ func runInspectIndex(cmd *cobra.Command, _ []string) error {
 
 	ledgerName, _ := cmd.Flags().GetString(cmdutil.LedgerFlagName)
 
-	key, _ := cmd.Flags().GetString("key")
-	target, _ := cmd.Flags().GetString("target")
+	id, err := resolveInspectIndex(cmd, ledgerName)
+	if err != nil {
+		return err
+	}
+	targetType, key := id.GetMetadata().GetTarget(), id.GetMetadata().GetKey()
 	mode, _ := cmd.Flags().GetString("mode")
 	pageSize, _ := cmd.Flags().GetUint32("page-size")
 	cursor, _ := cmd.Flags().GetString("cursor")
-
-	targetType := commonpb.TargetType_TARGET_TYPE_ACCOUNT
-	if target == "transaction" {
-		targetType = commonpb.TargetType_TARGET_TYPE_TRANSACTION
-	}
 
 	var inspectMode servicepb.InspectIndexMode
 	switch mode {
@@ -106,7 +108,7 @@ func runInspectIndex(cmd *cobra.Command, _ []string) error {
 	declaredType := declaredMetadataType(ctx, client, ledgerName, targetType, key)
 
 	pterm.Println()
-	pterm.Printf("Index: %s on %s (ledger: %s)\n", pterm.Cyan(key), pterm.Cyan(target), pterm.Cyan(ledgerName))
+	pterm.Printf("Index: %s (ledger: %s)\n", pterm.Cyan(domainindexes.Name(id)), pterm.Cyan(ledgerName))
 	pterm.Println(pterm.Gray("─────────────────────────────────"))
 
 	switch result := resp.GetResult().(type) {
@@ -119,6 +121,36 @@ func runInspectIndex(cmd *cobra.Command, _ []string) error {
 	}
 
 	return nil
+}
+
+func resolveInspectIndex(cmd *cobra.Command, ledgerName string) (*commonpb.IndexID, error) {
+	indexType, _ := cmd.Flags().GetString("type")
+	if indexType != "" {
+		id, _, err := resolveMutationIndex(cmd, indexType, ledgerName)
+		if err != nil {
+			return nil, err
+		}
+		if id.GetMetadata() == nil {
+			return nil, errors.New("inspect is only supported on metadata indexes")
+		}
+
+		return id, nil
+	}
+
+	key, _ := cmd.Flags().GetString("key")
+	if key == "" {
+		return nil, errors.New("metadata key is required")
+	}
+	target, _ := cmd.Flags().GetString("target")
+	targetType, err := cmdutil.ParseTargetType(target)
+	if err != nil {
+		return nil, err
+	}
+	if !domainindexes.SupportsMetadataTarget(targetType) {
+		return nil, fmt.Errorf("invalid metadata index target %q: expected account or transaction", target)
+	}
+
+	return domainindexes.MetadataID(targetType, key), nil
 }
 
 // declaredMetadataType resolves the schema-declared MetadataType for

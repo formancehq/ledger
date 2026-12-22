@@ -6,20 +6,19 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/eventspb"
 )
 
-func TestLogToEvent(t *testing.T) {
+func TestLogEventType(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name         string
 		log          *commonpb.Log
 		expectedType commonpb.EventType
-		expectedName string
 	}{
 		{
 			name: "CREATED_LEDGER",
@@ -35,7 +34,6 @@ func TestLogToEvent(t *testing.T) {
 				},
 			},
 			expectedType: commonpb.EventType_CREATED_LEDGER,
-			expectedName: "orders",
 		},
 		{
 			name: "DELETED_LEDGER",
@@ -51,7 +49,6 @@ func TestLogToEvent(t *testing.T) {
 				},
 			},
 			expectedType: commonpb.EventType_DELETED_LEDGER,
-			expectedName: "orders",
 		},
 		{
 			name: "COMMITTED_TRANSACTION",
@@ -77,7 +74,6 @@ func TestLogToEvent(t *testing.T) {
 				},
 			},
 			expectedType: commonpb.EventType_COMMITTED_TRANSACTION,
-			expectedName: "payments",
 		},
 		{
 			name: "REVERTED_TRANSACTION",
@@ -104,7 +100,6 @@ func TestLogToEvent(t *testing.T) {
 				},
 			},
 			expectedType: commonpb.EventType_REVERTED_TRANSACTION,
-			expectedName: "payments",
 		},
 		{
 			name: "SAVED_METADATA",
@@ -134,7 +129,6 @@ func TestLogToEvent(t *testing.T) {
 				},
 			},
 			expectedType: commonpb.EventType_SAVED_METADATA,
-			expectedName: "orders",
 		},
 		{
 			name: "ACCOUNT_METADATA_UPDATED",
@@ -162,7 +156,6 @@ func TestLogToEvent(t *testing.T) {
 				},
 			},
 			expectedType: commonpb.EventType_ACCOUNT_METADATA_UPDATED,
-			expectedName: "orders",
 		},
 		{
 			name: "DELETED_METADATA",
@@ -193,7 +186,6 @@ func TestLogToEvent(t *testing.T) {
 				},
 			},
 			expectedType: commonpb.EventType_DELETED_METADATA,
-			expectedName: "orders",
 		},
 		{
 			name: "SKIPPED_ORDER",
@@ -220,7 +212,6 @@ func TestLogToEvent(t *testing.T) {
 				},
 			},
 			expectedType: commonpb.EventType_SKIPPED_ORDER,
-			expectedName: "orders",
 		},
 	}
 
@@ -228,17 +219,7 @@ func TestLogToEvent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			event := LogToEvent(tc.log, nil)
-
-			require.Equal(t, EventApp, event.GetApp())
-			require.Equal(t, EventVersion, event.GetVersion())
-			require.Equal(t, tc.expectedType, event.GetType())
-			require.Equal(t, tc.expectedName, event.GetLedger())
-			require.Equal(t, tc.log.GetSequence(), event.GetLogSequence())
-			require.True(t, proto.Equal(tc.log, event.GetLog()))
-			if tc.expectedType != commonpb.EventType_CREATED_LEDGER {
-				require.Same(t, tc.log, event.GetLog())
-			}
+			require.Equal(t, tc.expectedType, logEventType(tc.log))
 		})
 	}
 }
@@ -246,17 +227,19 @@ func TestLogToEvent(t *testing.T) {
 func TestAccountMetadataUpdatedEventTypeFilter(t *testing.T) {
 	t.Parallel()
 
-	event := &eventspb.Event{Type: commonpb.EventType_ACCOUNT_METADATA_UPDATED}
+	log := &commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{
+		Log: &commonpb.LedgerLog{Data: &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{}}},
+	}}}}
 
 	savedMetadataOnly := &Emitter{config: EmitterConfig{
 		EventTypes: map[commonpb.EventType]struct{}{commonpb.EventType_SAVED_METADATA: {}},
 	}}
-	require.False(t, savedMetadataOnly.shouldEmit(event))
+	require.False(t, matchesAuditEvent(savedMetadataOnly.config.EventTypes, []*commonpb.Log{log}))
 
 	accountMetadataOnly := &Emitter{config: EmitterConfig{
 		EventTypes: map[commonpb.EventType]struct{}{commonpb.EventType_ACCOUNT_METADATA_UPDATED: {}},
 	}}
-	require.True(t, accountMetadataOnly.shouldEmit(event))
+	require.True(t, matchesAuditEvent(accountMetadataOnly.config.EventTypes, []*commonpb.Log{log}))
 }
 
 func TestAccountMetadataUpdatedEventProjection(t *testing.T) {
@@ -280,48 +263,17 @@ func TestAccountMetadataUpdatedEventProjection(t *testing.T) {
 			},
 		}},
 	}
-	event := LogToEvent(log, nil)
-	require.Equal(t, commonpb.EventType_ACCOUNT_METADATA_UPDATED, event.GetType())
+	require.Equal(t, commonpb.EventType_ACCOUNT_METADATA_UPDATED, logEventType(log))
 
-	eventJSON, err := SerializeEvent(event, FormatJSON)
+	envelope, err := serializeAuditEvent(projectAuditEvent(nil, &auditpb.AuditEntry{}, nil, []*commonpb.Log{log}), FormatJSON)
 	require.NoError(t, err)
-	require.Contains(t, string(eventJSON), `"type":"ACCOUNT_METADATA_UPDATED"`)
-
-	projectionJSON, err := eventToSinkJSON(event)
-	require.NoError(t, err)
-	var projection map[string]any
-	require.NoError(t, json.Unmarshal(projectionJSON, &projection))
-	require.Equal(t, "gold", projection["accountMetadata"].(map[string]any)["users:alice"].(map[string]any)["tier"])
-	require.NotContains(t, projection, "targetType")
-	require.NotContains(t, projection, "targetId")
-	require.NotContains(t, projection, "transaction")
+	require.Contains(t, string(envelope), "users:alice")
+	require.Contains(t, string(envelope), "gold")
+	require.NotContains(t, string(envelope), "targetType")
+	require.NotContains(t, string(envelope), "targetId")
 }
 
-func TestSerializeEvent_JSON(t *testing.T) {
-	t.Parallel()
-
-	event := &eventspb.Event{
-		App:         EventApp,
-		Version:     EventVersion,
-		Type:        commonpb.EventType_COMMITTED_TRANSACTION,
-		Ledger:      "orders",
-		LogSequence: 42,
-		Date:        &commonpb.Timestamp{Data: 1000},
-	}
-
-	data, err := SerializeEvent(event, FormatJSON)
-	require.NoError(t, err)
-	require.NotEmpty(t, data)
-
-	decoded := map[string]any{}
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	require.Equal(t, EventApp, decoded["app"])
-	require.Equal(t, EventVersion, decoded["version"])
-	require.Equal(t, "COMMITTED_TRANSACTION", decoded["type"])
-	require.Equal(t, "orders", decoded["ledger"])
-}
-
-func TestSerializeEvent_JSONLedgerLogOutput(t *testing.T) {
+func TestSerializeAuditEvent_JSONLedgerLogOutput(t *testing.T) {
 	t.Parallel()
 
 	wantLog := &commonpb.LedgerLog{
@@ -343,27 +295,28 @@ func TestSerializeEvent_JSONLedgerLogOutput(t *testing.T) {
 			},
 		}},
 	}
-	event := LogToEvent(&commonpb.Log{
+	log := &commonpb.Log{
 		Sequence: 42,
 		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{
 			Apply: &commonpb.ApplyLedgerLog{LedgerName: "orders", Log: wantLog},
 		}},
-	}, nil)
+	}
+	event := projectAuditEvent(nil, &auditpb.AuditEntry{Sequence: 5}, nil, []*commonpb.Log{log})
 
-	data, err := SerializeEvent(event, FormatJSON)
+	data, err := serializeAuditEvent(event, FormatJSON)
 	require.NoError(t, err)
 	require.NotContains(t, string(data), `"createdTransaction":`)
 	require.Contains(t, string(data), `"data":{"transaction":`)
 	require.Contains(t, string(data), `"type":"NEW_TRANSACTION"`)
-	require.Contains(t, string(data), `"logSequence":42`)
+	require.Equal(t, uint64(42), event.GetLogs()[0].GetSequence())
 	var response struct {
-		Log struct {
+		Logs []struct {
 			Payload struct {
 				Apply struct {
 					Log json.RawMessage `json:"log"`
 				} `json:"apply"`
 			} `json:"payload"`
-		} `json:"log"`
+		} `json:"logs"`
 	}
 	require.NoError(t, json.Unmarshal(data, &response))
 	require.JSONEq(t, `{
@@ -374,41 +327,12 @@ func TestSerializeEvent_JSONLedgerLogOutput(t *testing.T) {
 				"metadata":{"note":"checkout"}},
 			"accountMetadata":{"alice":{"tier":"gold"}}
 		}
-	}`, string(response.Log.Payload.Apply.Log))
+	}`, string(response.Logs[0].Payload.Apply.Log))
 }
 
-func TestSerializeEvent_Proto(t *testing.T) {
+func TestSerializeAuditEvent_UnsupportedFormat(t *testing.T) {
 	t.Parallel()
 
-	event := &eventspb.Event{
-		App:         EventApp,
-		Version:     EventVersion,
-		Type:        commonpb.EventType_COMMITTED_TRANSACTION,
-		Ledger:      "orders",
-		LogSequence: 42,
-		Date:        &commonpb.Timestamp{Data: 1000},
-	}
-
-	data, err := SerializeEvent(event, FormatProto)
-	require.NoError(t, err)
-	require.NotEmpty(t, data)
-
-	// Verify we can unmarshal back
-	decoded := &eventspb.Event{}
-	require.NoError(t, decoded.UnmarshalVT(data))
-	require.Equal(t, event.GetApp(), decoded.GetApp())
-	require.Equal(t, event.GetVersion(), decoded.GetVersion())
-	require.Equal(t, event.GetType(), decoded.GetType())
-	require.Equal(t, event.GetLedger(), decoded.GetLedger())
-	require.Equal(t, event.GetLogSequence(), decoded.GetLogSequence())
-}
-
-func TestSerializeEvent_UnsupportedFormat(t *testing.T) {
-	t.Parallel()
-
-	event := &eventspb.Event{Type: commonpb.EventType_COMMITTED_TRANSACTION}
-
-	_, err := SerializeEvent(event, Format("xml"))
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "unsupported event format")
+	_, err := serializeAuditEvent(&eventspb.AuditEvent{}, Format("xml"))
+	require.ErrorContains(t, err, "unsupported event format")
 }

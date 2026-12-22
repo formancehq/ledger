@@ -28,7 +28,7 @@ type countedClickHouseSink struct {
 	successes atomic.Int64
 }
 
-func (s *countedClickHouseSink) Publish(ctx context.Context, batch []*eventspb.Event) error {
+func (s *countedClickHouseSink) Publish(ctx context.Context, batch []*eventspb.AuditEvent) error {
 	err := s.ClickHouseSink.Publish(ctx, batch)
 	if err != nil {
 		s.failures.Add(1)
@@ -82,7 +82,7 @@ func TestClickHouseSinkIntegration_ExactAmountsAndCursorRecovery(t *testing.T) {
 	// Force a real Send rejection and observe the applied error before retrying.
 	// Removing the constraint repairs the external destination without changing
 	// logs, sink identity or cursor. This is same-process resume, not crash proof.
-	require.NoError(t, conn.Exec(t.Context(), "ALTER TABLE "+table+" ADD CONSTRAINT delivery_blocked CHECK log_sequence = 0"))
+	require.NoError(t, conn.Exec(t.Context(), "ALTER TABLE "+table+" ADD CONSTRAINT delivery_blocked CHECK audit_sequence = 0"))
 	cfg := events.DefaultEmitterConfig()
 	cfg.BatchSize = 1
 	newEmitter := func() *events.Emitter {
@@ -125,11 +125,10 @@ func TestClickHouseSinkIntegration_ExactAmountsAndCursorRecovery(t *testing.T) {
 	require.NoError(t, conn.QueryRow(t.Context(), "SELECT count() FROM "+table+" FINAL").Scan(&rowCount))
 	require.Equal(t, uint64(len(logs)), rowCount)
 	for i, expected := range amounts {
-		for j, key := range []string{"transaction", "revertTransaction"} {
-			var amount, amountType string
-			require.NoError(t, conn.QueryRow(t.Context(), "SELECT toString(data."+key+".postings.amount[1]), toTypeName(data."+key+".postings.amount) FROM "+table+" FINAL WHERE log_sequence = ?", uint64(i*2+j+1)).Scan(&amount, &amountType))
-			require.Equal(t, expected, amount)
-			require.Equal(t, "Array(UInt256)", amountType)
+		for j := range 2 {
+			var data string
+			require.NoError(t, conn.QueryRow(t.Context(), "SELECT data FROM "+table+" FINAL WHERE audit_sequence = ?", uint64(i*2+j+1)).Scan(&data))
+			require.Contains(t, data, `"amount":`+expected+`,`)
 		}
 	}
 }

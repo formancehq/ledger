@@ -15,8 +15,17 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
+
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
@@ -29,13 +38,6 @@ import (
 	"github.com/formancehq/ledger/v3/pkg/grpcprotocol"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
 )
 
 const (
@@ -116,7 +118,7 @@ var _ = Describe("Restore", Ordered, func() {
 		scheduleDeletionLogSequence uint64
 	)
 
-	checkpointAuditByCaller := func(client servicepb.BucketServiceClient, checkpointID uint64, filtered bool) ([]*auditpb.AuditEntry, error) {
+	checkpointAuditByCaller := func(client servicepb.BucketServiceClient, checkpointID uint64, filtered bool) ([]*auditpb.AuditEntryView, error) {
 		options := &commonpb.ListOptions{Read: &commonpb.ReadOptions{CheckpointId: checkpointID}}
 		if filtered {
 			options.Filter = &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{
@@ -305,6 +307,12 @@ var _ = Describe("Restore", Ordered, func() {
 			Expect(err).To(Succeed())
 			Expect(deleteResp.GetLogs()).To(HaveLen(1))
 			scheduleDeletionLogSequence = deleteResp.GetLogs()[0].GetSequence()
+
+			// The audit index is declared after the first backup and must
+			// be present in the primary registry restored on the destination.
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateAuditIndexAction(commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY)))
+			Expect(err).To(Succeed())
 
 			// This transaction is written after the first checkpoint and must
 			// appear in the next checkpoint.
@@ -753,7 +761,7 @@ var _ = Describe("Restore", Ordered, func() {
 			// freezes its restored audit index for the source-history comparison.
 			restoredCheckpointID, _, err := actions.CreateQueryCheckpoint(ctx, client)
 			Expect(err).To(Succeed())
-			var unfilteredCheckpoint []*auditpb.AuditEntry
+			var unfilteredCheckpoint []*auditpb.AuditEntryView
 			Eventually(func(g Gomega) {
 				var readErr error
 				unfilteredCheckpoint, readErr = checkpointAuditByCaller(client, restoredCheckpointID, false)
@@ -784,7 +792,7 @@ var _ = Describe("Restore", Ordered, func() {
 
 			entries, err := actions.ListAuditEntries(ctx, client, false)
 			Expect(err).To(Succeed())
-			var deltaEntry *auditpb.AuditEntry
+			var deltaEntry *auditpb.AuditEntryView
 			for _, entry := range entries {
 				if entry.GetIdempotency().GetKey() == deltaCallerKey {
 					deltaEntry = entry

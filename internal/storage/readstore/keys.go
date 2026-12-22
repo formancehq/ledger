@@ -33,6 +33,7 @@ const (
 	// New internal keys should be added as sub-prefixes here.
 	PrefixInternal      byte = 0xFE
 	SubInternalProgress byte = 0x01 // [0xFE][0x01] — last indexed log sequence
+	_                   byte = 0x02 // former AppliedProposal progress key
 	SubInternalBackfill byte = 0x03 // [0xFE][0x03][ledgerName padded 64B][kind][...] — backfill cursors
 	// SubInternalIndexVersion stores the per-replica (current_version,
 	// pending_version, rewrite_progress) for each indexed metadata
@@ -55,6 +56,13 @@ const (
 	// EMPTY/NON_EMPTY history classification for the current incarnation.
 	// Layout: [0xFE][0x09][ledgerName padded 64B] -> state byte.
 	SubInternalLedgerHistory byte = 0x09
+	// SubInternalAuditFieldState records local progress for one declared audit index.
+	SubInternalAuditFieldState byte = 0x0C
+	// SubInternalBusinessAuditProgress is the business projection resume cursor.
+	SubInternalBusinessAuditProgress byte = 0x0D
+	// SubInternalPendingCheckpointLog marks the first unfinished filesystem
+	// action in the most recently committed business projection batch.
+	SubInternalPendingCheckpointLog byte = 0x0E
 )
 
 // AuditField discriminates the indexed field within the audit-index keyspace.
@@ -666,6 +674,14 @@ func BackfillBuiltinKey(ledgerName string, kind, builtin byte) []byte {
 	return append(key, kind, builtin)
 }
 
+// BusinessAuditProgressKey stores the last completely folded audit entry.
+func BusinessAuditProgressKey() []byte {
+	return []byte{PrefixInternal, SubInternalBusinessAuditProgress}
+}
+
+// AuditProgressKey returns the full key for the audit indexing cursor.
+//
+//	[0xFE][0x06]
 func AuditProgressKey() []byte {
 	return []byte{PrefixInternal, SubInternalAuditProgress}
 }

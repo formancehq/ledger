@@ -66,7 +66,7 @@ func (s *Server) handleListAuditEntries(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	entries, links, ok := drainPage(w, r, page, cursor, func(e *auditpb.AuditEntry) string {
+	entries, links, ok := drainPage(w, r, page, cursor, func(e *auditpb.AuditEntryView) string {
 		return strconv.FormatUint(e.GetSequence(), 10)
 	})
 	if !ok {

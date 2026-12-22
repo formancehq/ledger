@@ -141,8 +141,8 @@ func TestLedgerctlCommandUsesExplicitScopes(t *testing.T) {
 		{[]string{"ledgers", "create", "--mirror-ledger-name=--index", "--", "orders"}, []string{"ledger:WriteLedger"}},
 		{[]string{"ledgers", "create", "--mirror-ledger-name", "--index", "--index", "reference", "--", "orders"}, []string{"ledger:WriteLedger", "ledger:WriteIndexes"}},
 		{[]string{"ledgers", "create", "--", "--index"}, []string{"ledger:WriteLedger"}},
-		{[]string{"indexes", "list", "--ledger", "--creation-key-prefix", "--json"}, []string{"ledger:ReadIndexes"}},
-		{[]string{"indexes", "list", "--ledger", "orders", "--json", "--creation-key-prefix", "p"}, []string{"ledger:ReadIndexes", "ledger:ReadAudit"}},
+		{[]string{"indexes", "list", "--ledger", "--controller-id", "--json"}, []string{"ledger:ReadIndexes"}},
+		{[]string{"indexes", "list", "--ledger", "orders", "--json", "--controller-id", "p"}, []string{"ledger:ReadIndexes"}},
 	} {
 		command := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, ledgerctlInvocation{Args: tc.args, Scopes: tc.want})
 		require.Equal(t, tc.want, tokenScopes(t, command[2]), "%v", tc.args)

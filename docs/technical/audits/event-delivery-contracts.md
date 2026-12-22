@@ -1,7 +1,17 @@
 # Event delivery audit evidence and ownership
 
+For RC.7, the delivery unit is an audit envelope. Record its audit sequence,
+ordered log sequences, filter decision and remote acknowledgment. Use a
+multi-log proposal with exactly one matching event type and require delivery of
+its whole envelope. Repeat with an unfiltered audited rejection and verify that
+the transport receives an empty log list. A sink rejecting an envelope retains
+the preceding acknowledged audit cursor, even when it partially transmitted a
+batch. Check the JSON and Protobuf view for order positions and associated
+log sequences, omitted serialized orders and signed proof, and credential
+redaction in committed logs.
+
 The [manifest](event-delivery-contracts.json) covers the boundary from already
-committed global logs to selected event representations, external sink
+committed audit entries and their logs to selected envelope representations, external sink
 acknowledgement and the corresponding per-sink cursor. A focused domain is
 useful because optional sinks have different completion and representation
 contracts that the existing lifecycle and retry domains do not inventory.
@@ -11,13 +21,12 @@ It adds scope to the native workflow, not a runner, schema or product guarantee.
 
 A committed `AccountMetadataUpdated` ledger log maps to
 `ACCOUNT_METADATA_UPDATED` and retains its ledger, date and global log
-sequence. Trace it through `LogToEvent`,
-the sink allow-list and each selected output projection. It represents account
-metadata without a committed transaction or transaction ID. Public LedgerLog
-JSON places account addresses directly under `data`; the analytical projection
-must retain the account-address-to-key/value mapping. A sink that
-filters out `ACCOUNT_METADATA_UPDATED` may still advance past this log according
-to the filtered-log cursor contract.
+sequence. Trace `logEventType` and `matchesAuditEvent` to see whether it
+selects the proposal. The log represents account metadata without a transaction
+ID. Public LedgerLog JSON places account addresses directly under `data`.
+Each analytical sink retains that representation inside its envelope JSON.
+If another log in the proposal matches the allow-list, the envelope still
+includes the metadata log.
 
 For each hypothesis identify the exact audited SHA, compiled sink implementation,
 reachable sink configuration, committed source log, selection decision, output
@@ -48,10 +57,10 @@ Creating this manifest does not authorize running an audit or publishing Jira.
 
 | Boundary | Existing paths and required proof |
 | --- | --- |
-| Log scan and selection | `internal/query/log.go`, `internal/application/events/event.go`, `emitter.go`: establish `ReadLogsSince`, `LogToEvent` and `shouldEmit` for the actual committed variant and allow-list. Unspecified/internal logs are intentionally dropped. |
-| Envelope and payload | `misc/proto/events.proto`, `internal/proto/eventspb/event.go`, `internal/proto/commonpb/{log,log_payload,ledger_log,posting}.go`, `internal/adapter/json/`: compare the source to the JSON or Protobuf contract. The global sequence differs from ledger-local log and transaction IDs. |
+| Audit scan and selection | `internal/query/audit.go`, `internal/application/events/emitter.go`, `audit_event.go`: trace `ReadAuditEntries`, the committed log range and `matchesAuditEvent`. An empty filter selects every entry. A matching log selects the whole proposal with all logs. |
+| Envelope and payload | `misc/proto/events.proto`, `internal/application/events/audit_event.go`, `internal/proto/commonpb/{log,log_payload,ledger_log,posting}.go`, `internal/adapter/json/`: compare the source to the JSON or Protobuf contract. The global sequence differs from ledger-local log and transaction IDs. |
 | Structured skipped outcome | For an `OrderSkipped` source log, derive `reason` and stable `code` from the selected typed `FailureDetails` arm, then compare these with rendered public `facts` through event conversion and each supported output representation. Capture the original audit-bound order and its skipped projection as evidence; `Error()` wording and the former `context` field are not outcome identifiers. |
-| Analytical projection | `internal/application/events/sink_data_common.go`, `sink_clickhouse.go`, `sink_databricks.go`: compare flattened fields, target types, exact amounts, colors, metadata strings and UTC timestamp precision to the receiving column representation. This projection is not a full protobuf or backup representation. |
+| Analytical row | `sink_clickhouse.go` and `sink_databricks.go` store `audit_sequence`, `date` and full envelope JSON in the text column `data`. Check the audit sequence, date and exact JSON amounts, colors, identities and metadata against the source envelope. |
 | Sink reachability | `internal/application/events/registry.go`, `manager.go`, `internal/domain/processing/processor_events_sink.go`: establish installed build tags, the name-keyed existence and batch-size guards, factory and emitter options. `internal/application/admission/validate_order.go` supplies source-business-input preconditions, not SinkConfig validation. These paths do not widen the domain to startup validation or lifecycle reconciliation. |
 | Delivery to cursor | `internal/application/events/emitter.go`, `internal/infra/state/machine_technical_updates.go`, `internal/infra/state/batch.go`, `internal/query/sink.go`: trace publication, `EventsSinkUpdate` and named cursor/status writes and reads. Distinguish proposal acceptance from completed apply and durable state. |
 | Existing probes | `internal/application/events/*_test.go`, `tests/e2e/cluster/events_sinks*_test.go`: inspect the assertion actually reached and the chosen fixture, tags and dependencies. Emitter reopen within one process does not prove OS crash recovery. |
@@ -64,11 +73,11 @@ file contains other subsystems; only the event handoff belongs here.
 
 | Sink | Publication path and evidence required | Limits |
 | --- | --- | --- |
-| HTTP (default build) | `HTTPSink.Publish` serializes and POSTs each event; `post` accepts 2xx from the configured endpoint only; the client follows no redirect and reports every 3xx as a failure. Inspect every response and the matching body, event headers and configured endpoint. | An earlier POST may succeed before a later one fails; 2xx does not prove receiver business processing. Optional HMAC binds the transmitted body; credential storage, redaction and trust policy are excluded. |
-| NATS (`nats`) | `NATSSink.Publish` waits on JetStream `Publish` for each serialized event. Inspect the pinned client acknowledgement contract and `subject` routing. | A broker acknowledgement is not consumer acknowledgement. Do not require dedup headers or exactly-once delivery without a repository contract. |
-| Kafka (`kafka`) | `KafkaSink.Publish` submits through an async producer, then awaits each per-message delivery channel; `dispatchDeliveries` correlates Successes/Errors through message metadata. Inspect effective Sarama acknowledgement settings. | Input-channel acceptance alone is not success. A nil result does not promise downstream consumption or all-replica durability. Ledger keys do not impose global consumer order across partitions. |
-| ClickHouse (`clickhouse`) | `PrepareBatch`, per-event projection/`Append`, then `Send`. Inspect the pinned driver and effective settings before deciding what successful Send acknowledges. | Prepared/appended rows are not completion. `ReplacingMergeTree` deduplicates `(ledger, log_sequence)` eventually; use `FINAL` or grouping for exact counts. |
-| Databricks (`databricks`) | Build one parameterized multi-row INSERT of the analytical projection; await `ExecContext` through the pinned SQL Warehouse driver. | Do not assume transaction/rollback guarantees, ClickHouse replacement semantics or exactly-once inserts. Configuration-only tests cannot prove remote completion. |
+| HTTP (default build) | `HTTPSink.Publish` serializes and POSTs each event; `post` accepts 2xx from the configured endpoint only; the client follows no redirect and reports every 3xx as a failure. Inspect every response and the matching body, `X-Event-Version`, `X-Audit-Sequence` and configured endpoint. | An earlier POST may succeed before a later one fails; 2xx does not prove receiver business processing. Optional HMAC binds the transmitted body; credential storage, redaction and trust policy are excluded. |
+| NATS (`nats`) | `NATSSink.Publish` waits on JetStream `Publish` for each serialized event. Inspect JetStream acknowledgement and the configured `{topic}.audit` subject. | A broker acknowledgement is not consumer acknowledgement. Do not require dedup headers or exactly-once delivery without a repository contract. |
+| Kafka (`kafka`) | `KafkaSink.Publish` submits through an async producer, then awaits each per-message delivery channel; `dispatchDeliveries` correlates Successes/Errors through message metadata. Inspect effective Sarama acknowledgement and record size settings, plus the topic record-batch limit. Verify that a message over the default producer limit is rejected at the default and acknowledged with a larger configured limit on a topic that accepts it. | Input-channel acceptance alone is not success. A nil result does not promise downstream consumption or all-replica durability. Ledger uses the constant record key `ledger` and the `event_version` header. |
+| ClickHouse (`clickhouse`) | `PrepareBatch`, per-event projection/`Append`, then `Send`. Inspect the pinned driver and effective settings before deciding what successful Send acknowledges. | Prepared/appended rows are not completion. `ReplacingMergeTree` deduplicates by `audit_sequence` within the stream table eventually; use `FINAL` or grouping for exact counts. |
+| Databricks (`databricks`) | Build one parameterized multi-row INSERT of the audit envelopes; await `ExecContext` through the pinned SQL Warehouse driver. | Do not assume transaction/rollback guarantees, ClickHouse replacement semantics or exactly-once inserts. Configuration-only tests cannot prove remote completion. |
 
 No finding may promote local enqueue, notification, error-status clearing or a
 cursor proposal into stronger acknowledgement than the selected transport
@@ -85,19 +94,17 @@ An unchanged retry must not repeatedly propose the same message. A configured
 sink with cursor zero and no error is pending; a delivery error from a prior
 emitter must remain until successful publication. Trace the persisted status,
 read API, CLI and Operator views before calling the sink healthy. A nonzero
-cursor is log-processing progress, not evidence of a `Publish` call: filtered
-or internal logs can advance it alone.
+cursor records audit scan progress. Filtered entries alone can advance it.
 
 ### Cursor and partial effects
 
-`processLogBatch` scans after its current cursor. Filtered logs can advance the
-local position immediately only when no selected event is pending; otherwise
-`pendingFilteredCursor` defers them. `publishBatch` calls the sink first, resets
-in-memory failure bookkeeping after success, and then proposes the last selected
-sequence with `ClearError`. The apply handler writes cursor/status through the
-main-store write session. A trailing filtered scan may require another update.
-Inspect completion and persistence through the actual call chain; invoking the
-apply helper alone is not proof of durable commit.
+`processAuditBatch` scans after its audit cursor. If the scan contains selected
+entries, `publishBatch` waits for the entire selected batch before proposing the
+last scanned audit sequence with `ClearError`. This includes filtered entries
+in the scanned interval. A scan containing only filtered entries can propose
+progress without publishing. The apply handler commits the named cursor and
+status through the main-store write session. Trace the proposed and applied
+values separately.
 
 Record residual state at each failure point. If publication fails after an
 accepted prefix, those external effects may remain while the pending selected
@@ -108,56 +115,26 @@ nor its absence certifies the cursor or the remote effect. Multiple ambiguous
 attempts may produce repeated duplicates: there is no unconditional one-batch
 duplicate-count bound or atomic transaction between a sink and Raft.
 
-### Documentation ambiguities are not new invariants
-
-At the discovery base, the event specification's broad “every committed log”
-sentence must be read with `shouldEmit` and the event allow-list. Schema and
-technical logs can remain unspecified. Analytical helper branches for signing
-or sink-management payloads do not establish that the emitter selects them.
-`LogToEvent` sets the created ledger's name even though an envelope comment uses
-an empty-ledger example. The Kafka implementation uses an async producer with
-synchronous waiting for correlated results despite the specification's
-“synchronous producer” wording. HTTP publishes one POST per event despite a
-contradictory batch comment. These are cautions for interpreting evidence, not
-confirmed product findings or fixes in this scope.
-
-Output formats intentionally differ: JSON metadata can lose internal type
-distinctions, analytical metadata is string-valued, timestamps follow their
-representation's precision, and Protobuf retains its own typed encoding. Do not
-require format equality, byte-for-byte round trips, a consumer-global order, or
-new event types solely because an internal payload exists. For an alleged
-representation loss, name the specific supported field/value and contract.
-
 ## Ownership and deduplication
 
-For ClickHouse, account metadata is account address → metadata key → string,
-with the hint `Map(String, Map(String, String))`; only the leaf values are
-strings. Inspect both the typed subcolumn and `toJSONString(data)` through the
-real sink. The explicit [existing-table migration](../../ops/clickhouse-account-metadata.md)
-and its [SQL](../../ops/clickhouse-account-metadata.sql) and
-`scripts/clickhouse-account-metadata` converter must preserve source
-rows and untouched values, refuse unrepresentable legacy strings before copy,
-and retain exact `UInt256` amounts. Its integration regression executes the
-documented statements and converter. Inspect raw-number preservation separately
-from typed UInt256 transport quoting, for both transaction and revert postings;
-unknown numeric fields must not change type. A failed conversion can leave a
-partial local output file, which must never be imported. Do not infer successful
-migration or round-trip delivery
-from the DDL assertion alone; Docker-backed execution remains a CI obligation.
+For RC.7 ClickHouse, inspect the JSON in `data`. Use `FINAL` or group by
+`audit_sequence` when counting logical entries after replay. The default table
+is `ledger_audit_events`. Databricks writes the same envelope JSON and binds the
+audit sequence as decimal text for casting to `DECIMAL(20,0)`. Compare each
+output to its representation and retain exact numeric values without
+intermediate floating-point conversion.
 
-Live ClickHouse insertion additionally passes through `sink_clickhouse_data.go`:
-the shared typed projection is serialized once with a call-scoped `*big.Int`
-marshaler; only transaction and revert posting amounts have that type.
-`TestSinkProjectionBigIntsAreOnlyPostingAmounts` guards this scope, and UInt256
-hints restore numeric storage. Preserve raw unrelated numbers,
-metadata and the source protobuf. `TestClickHousePublishExactAmounts` captures
-the actual Publish/native-driver boundary without a server; the tagged
-`TestClickHouseSinkIntegration_ExactAmountsAndCursorRecovery` checks both
-variants at 2^53+1, UInt64 max, 2^64+1 and MaxUInt256 through typed decimal
-queries with FINAL. Its real constraint rejection and same-process emitter
-restart check retained applied cursor/error and successful backlog delivery;
-the proposer fixture applies updates directly, so this does not prove Raft
-consensus or process-crash recovery. Docker-backed execution remains in CI.
+`TestClickHousePublishExactAmounts` captures the Publish/native-driver boundary.
+`TestClickHouseSinkIntegration_ExactAmountsAndCursorRecovery` covers exact JSON
+amounts, rejection and replay with a real ClickHouse server. Its proposer fixture
+applies cursor updates directly. This proves neither Raft consensus nor
+process-crash recovery.
+
+The [existing-table migration](../../ops/clickhouse-account-metadata.md),
+its [SQL](../../ops/clickhouse-account-metadata.sql) and the
+`scripts/clickhouse-account-metadata` converter apply to legacy ClickHouse
+tables with typed JSON subcolumns. Verify row preservation, conversion failure
+and exact `UInt256` values separately from RC.7 delivery.
 
 Attribute a symptom to the mechanism and required correction, not every domain
 whose files it touches. Keep one logical root cause across formats, sinks and
@@ -203,7 +180,7 @@ before a later audit; this list is not a permanent status assertion.
   NATS sink reconciliation; do not duplicate its control-plane work.
 - EN-1790 / [PR #1947](https://github.com/formancehq/ledger/pull/1947) was merged:
   use the current LedgerLog JSON representation rather than the old wrapper.
-- The existing filtered-log failure regression in
+- The filtered-entry failure regression in
   `emitter_integration_test.go` and technical-proposal retry/buffer tests must
   be inspected before alleging a previously unguarded cursor skip or retry.
 
@@ -219,7 +196,7 @@ changing tracked content.
 
 NATS tests use an embedded server. Kafka and ClickHouse tags register Docker
 setup in package `TestMain`, even for narrow selectors. Databricks currently has
-configuration/constructor tests rather than a remote Publish integration test.
+configuration, local publication and cursor-failure tests. Remote warehouse acknowledgement requires a separate integration test.
 Any future credentialed warehouse test needs separate authorization. List tests
 actually selected, skipped setup and unavailable remote evidence; never label
 an untagged root build as optional-sink delivery verification. Synthetic driver

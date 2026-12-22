@@ -47,9 +47,10 @@ func TestStatsAllowsUsageLagAndConverges(t *testing.T) {
 	key := func(sub byte) *dal.KeyBuilder {
 		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(1)
 	}
-	require.NoError(t, batch.SetProto(key(dal.SubHistoryAudit).Build(), &auditpb.AuditEntry{Sequence: 1, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}}}))
+	require.NoError(t, batch.SetProto(key(dal.SubHistoryAudit).Build(), &auditpb.AuditEntry{Sequence: 1, OrderCount: 1, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 1}}}))
+
 	require.NoError(t, batch.SetProto(key(dal.SubHistoryAuditItem).PutUint32(0).Build(), &auditpb.AuditItem{SerializedOrder: raw, LogSequence: 1}))
-	require.NoError(t, batch.SetProto(key(dal.SubHistoryLog).Build(), &commonpb.Log{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{
+	require.NoError(t, batch.SetProto(key(dal.SubHistoryLog).Build(), &commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{
 		LedgerName: ledger, Log: &commonpb.LedgerLog{Id: 1, Data: &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{
 			Transaction: &commonpb.Transaction{Id: 1, Postings: []*commonpb.Posting{{Source: "world", Destination: "user", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}}},
 		}}}},

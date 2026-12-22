@@ -56,6 +56,10 @@ finding persists, the legitimate intervening skip has no `INVALID_SKIP`, and
 the forged or mismatched projections still do. A helper-only timeline test is
 useful branch evidence, but it does not prove the full `CheckStore` outcome.
 
+Distinguish a committed-effects integrity failure from a storage read error.
+`TestVerifyCheckAuditPropagatesLogIteratorFailure` verifies that the check
+returns the injected cause without a hash finding and succeeds on a clean retry.
+
 For each candidate record the exact audited SHA, production entry point, primary
 snapshot, persisted keyspace/field, corruption,
 authoritative witness, verification pass and interval, comparison direction,
@@ -107,7 +111,7 @@ fixtures exercise the verifier independently of RPC availability.
 | Boundary | Sources and required evidence |
 | --- | --- |
 | Pass selection and verdict | `internal/application/check/checker.go`: trace `Check`, every comparison and early exit. Inventory current calls, not a frozen count from the documentation table. `Check` returns execution errors and emits corruption through its callback; progress and a nil return are not alone a healthy verdict. |
-| Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. Every signed entry binds its algorithm number in the signature sub-payload, including zero for Ed25519. Check that changing the selector changes the hash and that schema-4 boot refuses older persisted histories before replay. |
+| Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `audit_replay.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. The header binds the committed logs by their deterministic effects digest. Prove that changing an independently keyed log or its date without changing the original header is detected. Verify that the key supplies the global sequence. Compare logs with independent replay. Delete individual log rows and check that the authenticated range still describes the missing interval. Every signed entry binds its algorithm number in the signature sub-payload, including zero for Ed25519. Check that changing the selector changes the hash and that schema-4 boot refuses older persisted histories before replay. |
 | Reconstruction | `checker.go`, `replay_store.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
 | Projection coverage | Inventory volumes, metadata, transactions and post-commit volumes, reversions, exclusions, idempotency outcomes, indexes, mirror position, numscript content/latest pointers, ledger presence/schema/account types/boundaries/references, signing and query checkpoints from actual calls. For query checkpoints include live rows, the next-ID allocator and schedule; derive the allocator from all audited creations even after deletion, and fold schedule set/delete in order. Map each field to expected-source and stored-row scans, including deletion and unmatched rows. This discovery list must be refreshed on the audited SHA. |
 | Storage boundary | `internal/storage/dal/`, `internal/infra/attributes/`: primary snapshot and cursor semantics. The checker does not read peer-store data for a verdict. Broad globs are counterevidence sources, not a general storage or index audit. |
@@ -379,6 +383,22 @@ exactly one "no matching CreateIndex" `INDEX_MISMATCH`, and an audited row
 stripped of its `Id` must produce exactly one `Id`-drift `INDEX_MISMATCH`.
 Peer reverse-map contents remain outside the checker verdict; this regression
 tests only the primary-store index registry comparison.
+
+## Ledger index controller identity
+
+The surviving audited creation supplies the expected `controller_id`. Compare
+it with the registry row and report a forged or missing owner as
+`INDEX_MISMATCH`. `TestCompareIndexes_ControllerDrift` exercises the comparison
+with a changed owner.
+
+## Bucket audit index creation identity
+
+`checker_bucket_index_test.go` runs the FSM through bucket audit index creation,
+deletion and recreation, then modifies only the live registry timestamp. An
+absent date, zero, an unrelated date and the previous incarnation must each
+produce one `INDEX_MISMATCH`. The expected date is the timestamp of the most
+recent surviving creation in chain-verified audit. A fallback to an ordinary
+stored log cannot provide that timestamp evidence.
 
 ## Operational policy exemption
 

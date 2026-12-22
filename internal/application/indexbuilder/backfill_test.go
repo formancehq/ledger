@@ -1946,15 +1946,8 @@ func TestSchemaRewrite_EmptyScanDefersThenPromotes(t *testing.T) {
 // the backfill iterator (query.ReadLogsSinceRaw) can read it back.
 func writeLogToFSM(t *testing.T, b *Builder, log *commonpb.Log) {
 	t.Helper()
-
-	data, err := log.MarshalVT()
-	require.NoError(t, err)
-
-	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence())
-
 	session := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, session.SetBytes(kb.Build(), data))
+	require.NoError(t, appendAuditedTestLogs(session, []*commonpb.Log{log}))
 	require.NoError(t, session.Commit())
 }
 
@@ -1973,7 +1966,7 @@ func TestAccountAssetBackfillLifecycle(t *testing.T) {
 	const ledger = "test"
 
 	// Historical logs: two CreatedTransaction touching USD/2, one
-	// RevertedTransaction touching EUR/2. The fold consumes the logs directly.
+	// RevertedTransaction touching EUR/2. Each log belongs to an audit entry.
 	writeLogToFSM(t, b, makeCreatedTxLog(1, ledger, 100, []*commonpb.Posting{
 		{Source: "accounts:alice", Destination: "accounts:bob", Asset: "USD/2"},
 	}))
@@ -2418,4 +2411,8 @@ func TestPurgeBackfillTaskGenerationRejectsInvalidTasks(t *testing.T) {
 			b.rollbackFoldBatch()
 		})
 	}
+}
+
+func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log) error {
+	return b.indexBackfillLogEntry(cfg, log)
 }

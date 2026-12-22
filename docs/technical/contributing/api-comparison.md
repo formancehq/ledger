@@ -517,7 +517,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Audit log (success + failure) | ✅ | ❌ | Replicated via Raft, stored in Pebble |
 | List audit entries | ✅ | ❌ | `GET /v3/_/audit-entries` (HTTP) + gRPC stream. Bucket-wide; `pageSize`/`cursor`/`reverse` ([pagination](#pagination)) + a bare-audit-field filter expression (`outcome`, `ledger`, `seq`, `proposal_id`, `timestamp`, `log_seq`, `caller_subject`, `order_type`, `idempotency_key`; the last supports `==`, `in`, and `^=` prefix matching), resolved against the audit query target in both the textual and the structured JSON form (`{"$match":{"outcome":"failure"}}`; the `^=` prefix is textual-only) — EN-1549 replaced the old `audit[...]` namespaced syntax — see [Filter input formats](#filter-input-formats-dual-format-contract-en-1511) |
 | Get audit entry by sequence | ✅ | ❌ | `GET /v3/_/audit-entries/{sequence}` (HTTP) + gRPC. Populates per-order `items` |
-| Historical audit and system-log secret projection | ✅ | ❌ | Get/list responses redact annotated connection credentials, including serialized orders and signed batches; redacted responses are not original audit evidence. |
+| Historical audit and system-log secret projection | ✅ | ❌ | Audit responses expose typed order summaries and signing key IDs. Historical log responses redact annotated connection credentials. |
 | Audit log disable/enable | ❌ | ❌ | Not implemented |
 | **Error Handling** |
 | Structured client gRPC errors | ✅ | ❌ | V3 exposes ErrorInfo details; v2 business operations use HTTP |
@@ -1602,8 +1602,9 @@ Read endpoints comparison with the original ledger:
 | `GET /v3/{ledgerName}/indexes/{canonicalId}` | ✅ | ❌ | Get a single Index registry entry |
 | `GET /v3/{ledgerName}/indexes/{canonicalId}/status` | ✅ | ❌ | IndexEntry (backfill cursor + per-replica IndexVersionState) |
 | `GET /v3/{ledgerName}/indexes/{canonicalId}/inspect` | ✅ | ❌ | Inspect metadata index (distinct values, facets, summary) — path unified with the DELETE/create routes |
-| `POST /v3/{ledgerName}/indexes` | ✅ | ❌ | Create an index (body: `{"id": "<canonical>"}`) |
+| `POST /v3/{ledgerName}/indexes` | ✅ | ❌ | Create an index (body: `{"id": "<canonical>", "controllerId": "<optional owner>"}`); gRPC uses `CreateIndexRequest.controller_id`, and Index reads expose it |
 | `DELETE /v3/{ledgerName}/indexes/{canonicalId}` | ✅ | ❌ | Drop an index |
+| `POST /v3/_/indexes` | ✅ | ❌ | Create a bucket audit index. The dedicated route and HTTP/gRPC Atomic Apply reject a non-empty controller ID. |
 | `GET /v3/_/indexes?scope=all\|bucket` | ✅ | ❌ | List bucket-wide indexes (cluster-wide) |
 | `GET /v3/_/indexes/status?ledger=` | ✅ | ❌ | Aggregate indexer progress + IndexEntry list; requires `ReadIndexes` |
 | `GET /v3/_/indexes/{canonicalId}` | ✅ | ❌ | Get a single bucket-scoped Index entry |
@@ -1932,3 +1933,13 @@ this addition. Upgrade every HTTP-serving node before clients opt in: older
 nodes reject the new query name. The service protocol stays unchanged. See the
 [HTTP contract](../architecture/subsystems/api/http-api.md#compact-write-acknowledgements)
 for retained internal work and rollout limits.
+
+### Optional audit secondary indexes
+
+An audit predicate beyond sequence requires a matching bucket index. When
+that index is missing, the server returns `INDEX_NOT_FOUND`. When the index
+is building locally, the server returns `INDEX_BUILDING`. A fresh bucket has
+no secondary audit indexes. Create and drop them with the standard
+`ledger:WriteIndexes` permission using `POST /v3/_/indexes` and
+`DELETE /v3/_/indexes/{canonicalId}` or the corresponding `Apply` variants
+with an empty ledger. See the [audit index contract](../architecture/subsystems/indexer/audit-indexes.md).

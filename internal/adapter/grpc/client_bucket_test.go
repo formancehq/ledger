@@ -403,7 +403,7 @@ func TestListAuditEntries_Success(t *testing.T) {
 
 	ctrl := gomock.NewController(t)
 	mock := NewMockBucketServiceClient(ctrl)
-	stream := newRecvStream[auditpb.AuditEntry](ctrl, []*auditpb.AuditEntry{
+	stream := newRecvStream[auditpb.AuditEntryView](ctrl, []*auditpb.AuditEntryView{
 		{Sequence: 1},
 	}, nil)
 	mock.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -464,7 +464,7 @@ func TestGetLog_Error(t *testing.T) {
 func TestGetAuditEntry_Success(t *testing.T) {
 	t.Parallel()
 
-	expected := &auditpb.AuditEntry{Sequence: 7}
+	expected := &auditpb.AuditEntryView{Sequence: 7}
 	ctrl := gomock.NewController(t)
 	mock := NewMockBucketServiceClient(ctrl)
 	mock.EXPECT().GetAuditEntry(gomock.Any(), gomock.Any()).Return(expected, nil)

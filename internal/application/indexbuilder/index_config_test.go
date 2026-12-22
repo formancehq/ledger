@@ -665,14 +665,15 @@ func TestAddSchemaRewriteTask_ResetsInFlightBackfill(t *testing.T) {
 
 	// Backfill already in flight: persisted cursor at seq 50.
 	bbKey := backfillBBKey("ledger1", id)
-	require.NoError(t, store.WriteBackfillProgress(store.NewBatch(), bbKey, 50))
+	require.NoError(t, store.WriteBackfillProgress(store.NewBatch(), bbKey, 50, 50))
 
 	b.backfillTasks = []*backfillTask{
 		{
-			ledger: "ledger1",
-			index:  id,
-			cursor: 50,
-			bbKey:  bbKey,
+			ledger:        "ledger1",
+			index:         id,
+			cursor:        50,
+			auditSequence: 7,
+			bbKey:         bbKey,
 		},
 	}
 
@@ -700,6 +701,7 @@ func TestAddSchemaRewriteTask_ResetsInFlightBackfill(t *testing.T) {
 	require.Len(t, b.backfillTasks, 1)
 	assert.Equal(t, uint64(0), b.backfillTasks[0].cursor,
 		"existing backfill must restart from 0 so it replays under the new declared_type")
+	assert.Equal(t, uint64(0), b.backfillTasks[0].auditSequence, "audit cursor must reset too")
 
 	state, ok := b.versionStateFor("ledger1", indexes.Canonical(id))
 	require.True(t, ok)
@@ -744,14 +746,15 @@ func TestAddSchemaRewriteTask_ResetsBackfillEvenWhenIndexStripped(t *testing.T) 
 	b.indexConfig["ledger1"] = cfg
 
 	bbKey := backfillBBKey("ledger1", id)
-	require.NoError(t, store.WriteBackfillProgress(store.NewBatch(), bbKey, 250))
+	require.NoError(t, store.WriteBackfillProgress(store.NewBatch(), bbKey, 250, 250))
 
 	b.backfillTasks = []*backfillTask{
 		{
-			ledger: "ledger1",
-			index:  id,
-			cursor: 250,
-			bbKey:  bbKey,
+			ledger:        "ledger1",
+			index:         id,
+			cursor:        250,
+			auditSequence: 9,
+			bbKey:         bbKey,
 		},
 	}
 
@@ -777,6 +780,7 @@ func TestAddSchemaRewriteTask_ResetsBackfillEvenWhenIndexStripped(t *testing.T) 
 	require.Len(t, b.backfillTasks, 1)
 	assert.Equal(t, uint64(0), b.backfillTasks[0].cursor,
 		"stripped index must not block the retype reset — backfill must restart from 0")
+	assert.Equal(t, uint64(0), b.backfillTasks[0].auditSequence)
 	assert.Empty(t, b.schemaRewriteTasks, "no separate schema rewrite needed; backfill replay covers it")
 
 	state, ok := b.versionStateFor("ledger1", indexes.Canonical(id))
@@ -805,10 +809,11 @@ func TestAddSchemaRewriteTask_DoesNotResetOtherLedgersBackfill(t *testing.T) {
 	otherBBKey := backfillBBKey("other-ledger", id)
 	b.backfillTasks = []*backfillTask{
 		{
-			ledger: "other-ledger",
-			index:  id,
-			cursor: 42,
-			bbKey:  otherBBKey,
+			ledger:        "other-ledger",
+			index:         id,
+			cursor:        42,
+			auditSequence: 3,
+			bbKey:         otherBBKey,
 		},
 	}
 
@@ -821,6 +826,7 @@ func TestAddSchemaRewriteTask_DoesNotResetOtherLedgersBackfill(t *testing.T) {
 	require.Len(t, b.backfillTasks, 1)
 	assert.Equal(t, uint64(42), b.backfillTasks[0].cursor,
 		"the other ledger's backfill cursor must NOT be touched")
+	assert.Equal(t, uint64(3), b.backfillTasks[0].auditSequence)
 
 	require.Len(t, b.schemaRewriteTasks, 1, "the retyped ledger must still get its schema rewrite")
 	assert.Equal(t, "retyped-ledger", b.schemaRewriteTasks[0].ledger)
@@ -1066,7 +1072,7 @@ func TestInitIndexConfig_CurrentZeroPendingResumesOnlyBackfill(t *testing.T) {
 
 	backfillKey := backfillBBKey(ledger, id)
 	progressBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteBackfillProgress(progressBatch, backfillKey, 77))
+	require.NoError(t, b.readStore.WriteBackfillProgress(progressBatch, backfillKey, 77, 77))
 	require.NoError(t, progressBatch.Commit())
 
 	fsmBatch := b.pebbleStore.OpenWriteSession()
@@ -1138,7 +1144,7 @@ func TestRetypeDuringBackfill_CursorResetSurvivesRestart(t *testing.T) {
 
 	backfillKey := backfillBBKey(ledger, id)
 	progressBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteBackfillProgress(progressBatch, backfillKey, 77))
+	require.NoError(t, b.readStore.WriteBackfillProgress(progressBatch, backfillKey, 77, 77))
 	require.NoError(t, progressBatch.Commit())
 
 	fsmBatch := b.pebbleStore.OpenWriteSession()
@@ -1175,7 +1181,7 @@ func TestRetypeDuringBackfill_CursorResetSurvivesRestart(t *testing.T) {
 	}))
 	require.NoError(t, b.wb.Flush())
 
-	_, hasCursor := b.readStore.ReadBackfillProgress(backfillKey)
+	_, _, hasCursor := b.readStore.ReadBackfillProgress(backfillKey)
 	assert.False(t, hasCursor,
 		"the reset must be persisted by the retype's own commit, not left to a separate direct-DB delete")
 

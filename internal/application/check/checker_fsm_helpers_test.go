@@ -149,6 +149,13 @@ func applyFSMProposalResult(
 			add(dal.SubAttrIndex, domain.IndexKey{LedgerName: ledger, Canonical: indexes.Canonical(createIndex.GetId())}.Bytes())
 		}
 
+		if createIndex := order.GetSystemScoped().GetCreateBucketIndex(); createIndex != nil {
+			add(dal.SubAttrIndex, indexes.KeyFor("", createIndex.GetId()).Bytes())
+		}
+		if dropIndex := order.GetSystemScoped().GetDropBucketIndex(); dropIndex != nil {
+			add(dal.SubAttrIndex, indexes.KeyFor("", dropIndex.GetId()).Bytes())
+		}
+
 		create := order.GetLedgerScoped().GetApply().GetCreateTransaction()
 		if create == nil {
 			continue

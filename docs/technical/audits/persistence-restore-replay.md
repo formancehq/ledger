@@ -21,6 +21,20 @@ The audit covers primary-store durability, backup publication, cross-cluster
 checkpoint restore, and committed-history replay. It does not turn an audit run
 into permission to modify code, tickets, or GitHub state.
 
+Use the second complete checkpoint after a meaningful mutation to confirm
+that audit records retain their new volume counts and the authenticated
+effects digest and that each log retains its own row. Read every log of a
+multi-log proposal by its global sequence key and compare its date and
+payload with the source. Verify the effects digest on the destination. Run the checker
+before admitting new work into the restored history.
+Verify that controller-stamped index creations before and after the first
+checkpoint retain their controller IDs in both the registry and audited
+creation orders after restoring the second checkpoint.
+
+For recovery, give the final log an explicit sequence below its key. Verify
+that recovery rejects the row before swapping the FSM state or deriving a
+next sequence that would reuse the committed key.
+
 ## Evidence boundary
 
 A successful backup captures a flushed Pebble checkpoint. The manifest points to

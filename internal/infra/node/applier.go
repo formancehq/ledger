@@ -1160,6 +1160,13 @@ func (a *Applier) startSyncSnapshot(ctx context.Context, leader uint64) {
 
 		a.syncProgress.Store(nil)
 
+		// A donor snapshot can end at a query checkpoint's creation without
+		// including its local directory. Recover that exact primary image
+		// while the applier is still gated, before replay advances the store.
+		if err := recoverQueryCheckpointMainStores(a.store, a.logger, syncedIndex); err != nil {
+			return maintenanceTaskResult{}, fmt.Errorf("recovering query checkpoints after follower sync: %w", err)
+		}
+
 		// The snapshot membership hook is deliberately NOT fired here.
 		// The outer maintenance wrapper fires it AFTER replaySpool so
 		// any post-snapshot ConfChange sitting in the spool has landed

@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"fmt"
+	"hash"
 	"slices"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
@@ -166,6 +167,10 @@ type mergeDrained struct {
 // in zone/sub-prefix order. Deleted-ledger range deletes run during finalization.
 // LogsOrRefs may include idempotency references; only fresh logs are persisted.
 func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference) error {
+	return b.merge(batch, logsOrRefs, nil)
+}
+
+func (b *WriteSet) merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference, digest hash.Hash) error {
 	// A generation byte is shared by every attribute/cache flush in this batch.
 	genByte := byte(b.fsm.Registry.Cache.CurrentGeneration() % 2)
 	d, err := b.drainDerived()
@@ -184,7 +189,7 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 		return err
 	}
 	// History logs precede the later history rows written by applyProposal.
-	if err := AppendLogs(batch, createdLogs); err != nil {
+	if err := appendLogRows(batch, createdLogs, digest); err != nil {
 		return fmt.Errorf("failed appending pending logs: %w", err)
 	}
 	if err := b.Derived.Idempotency.Merge(batch); err != nil {

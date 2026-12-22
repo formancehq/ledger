@@ -90,15 +90,10 @@ func appendU64(buf []byte, v uint64) []byte {
 	return append(buf, lenBuf[:]...)
 }
 
-// BuildHashedHeaderPayload returns the canonical bytes that bind every
-// AuditEntry field except `hash` (the chain output itself). The caller
-// is responsible for filling the entry completely — Sequence, Timestamp,
-// ProposalId, Outcome, OrderCount, Ledgers, HashVersion, CallerSnapshot —
-// BEFORE invoking this function. The result feeds the hash pre-image at
-// the apply side and is rebuilt on the verifier side, so any tampering
-// with a typed field is structurally detectable. `entry.Items` is
-// intentionally NOT bound here: items are stored under their own Pebble
-// keys and bound separately via BuildPerItemPayload.
+// BuildHashedHeaderPayload returns the canonical bytes for the audit header
+// and its committed-effects digest. Apply fills the header before hashing.
+// The verifier rebuilds these bytes and verifies the effects against the digest.
+// Each item lives under its own Pebble key and is bound by BuildPerItemPayload.
 //
 // Returns ErrAuditEntryMissingOutcome if the entry has neither a success
 // nor a failure outcome. Apply path callers treat this as a fatal FSM
@@ -127,7 +122,11 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 	switch out := entry.GetOutcome().(type) {
 	case *auditpb.AuditEntry_Success:
 		buf = appendU8(buf, outcomeTagSuccess)
-		buf = appendLenBytes(buf, buildAuditSuccessPayload(out.Success))
+		success := buildAuditSuccessPayload(out.Success)
+		if effectsHash := entry.GetEffectsHash(); len(effectsHash) != 0 {
+			success = appendLenBytes(success, effectsHash)
+		}
+		buf = appendLenBytes(buf, success)
 	case *auditpb.AuditEntry_Failure:
 		buf = appendU8(buf, outcomeTagFailure)
 		buf = appendLenBytes(buf, buildAuditFailurePayload(out.Failure))
@@ -144,7 +143,7 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 
 	// Batch identity: the idempotency key and its server-derived expires_at, then
 	// the signature sub-payload (0-length when unsigned). Binding all three makes
-	// the outcome's retention window,
+	// the idempotency outcome projection, the outcome's retention window,
 	// and the batch's non-repudiation proof tamper-evident via the chain.
 	buf = appendLenString(buf, entry.GetIdempotency().GetKey())
 	buf = appendU64(buf, entry.GetIdempotency().GetExpiresAt())

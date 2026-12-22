@@ -126,6 +126,10 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 
 	defer func() { _ = handle.Close() }()
 
+	return b.processAuditEntriesFrom(ctx, handle, cursor, deadline)
+}
+
+func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.PebbleReader, cursor uint64, deadline time.Time) (uint64, error) {
 	// afterSequence is passed by pointer to opt into the ">= cursor+1" filter;
 	// nil would stream from the very first entry.
 	afterSeq := cursor
@@ -180,7 +184,7 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				continue
 			}
 
-			items, err := query.ReadAuditItems(ctx, handle, entry.GetSequence())
+			items, err := query.ReadCompleteAuditItems(ctx, handle, entry)
 			if err != nil {
 				return cursor, fmt.Errorf("reading audit items for seq %d: %w", entry.GetSequence(), err)
 			}
@@ -249,7 +253,7 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 // ingests).
 func (b *Builder) dispatchOrder(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	order *raftcmdpb.Order,
 	logSeq uint64,
 	state *batchState,
@@ -270,6 +274,13 @@ func (b *Builder) dispatchOrder(
 	// keeps stale rows for the dropped ledger indefinitely. Same story as
 	// the readstore's DeleteLedgerIndexes.
 	if scoped.GetDeleteLedger() != nil {
+		log, err := readReferencedLog(ctx, logs, logSeq)
+		if err != nil {
+			return err
+		}
+		if deletion := log.GetPayload().GetDeleteLedger(); deletion == nil || deletion.GetName() != ledger {
+			return fmt.Errorf("log at seq %d: expected deletion of ledger %q", logSeq, ledger)
+		}
 		state.markLedgerDeleted(ledger)
 
 		return nil
@@ -282,7 +293,7 @@ func (b *Builder) dispatchOrder(
 	// do not carry per-template invocation metadata, so we skip
 	// CounterNumscriptExecution and template usage for mirrored logs.
 	if mirror := scoped.GetMirrorIngest(); mirror != nil {
-		return b.dispatchMirrorIngest(ctx, handle, ledger, mirror.GetEntry(), logSeq, state)
+		return b.dispatchMirrorIngest(ctx, logs, ledger, mirror.GetEntry(), logSeq, state)
 	}
 
 	apply := scoped.GetApply()
@@ -294,11 +305,11 @@ func (b *Builder) dispatchOrder(
 
 	switch data := apply.GetData().(type) {
 	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		return b.dispatchCreateTransaction(ctx, handle, ledger, data.CreateTransaction, logSeq, state)
+		return b.dispatchCreateTransaction(ctx, logs, ledger, data.CreateTransaction, logSeq, state)
 	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		return b.dispatchExecuteNumscript(ctx, handle, ledger, data.ExecuteNumscript, logSeq, state)
+		return b.dispatchExecuteNumscript(ctx, logs, ledger, data.ExecuteNumscript, logSeq, state)
 	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
-		return b.dispatchRevertTransaction(ctx, handle, ledger, logSeq, state)
+		return b.dispatchRevertTransaction(ctx, logs, ledger, logSeq, state)
 	}
 
 	return nil
@@ -310,7 +321,7 @@ func (b *Builder) dispatchOrder(
 // travel across the mirror wire.
 func (b *Builder) dispatchMirrorIngest(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	mle *raftcmdpb.MirrorLogEntry,
 	logSeq uint64,
@@ -322,7 +333,7 @@ func (b *Builder) dispatchMirrorIngest(
 
 	switch data := mle.GetData().(type) {
 	case *raftcmdpb.MirrorLogEntry_CreatedTransaction:
-		ann, err := b.readLog(ctx, handle, logSeq)
+		ann, err := b.readLog(ctx, logs, logSeq)
 		if err != nil {
 			return err
 		}
@@ -341,7 +352,7 @@ func (b *Builder) dispatchMirrorIngest(
 		if err := state.addCounter(ledger, usagestore.CounterRevert, 1); err != nil {
 			return err
 		}
-		ann, err := b.readLog(ctx, handle, logSeq)
+		ann, err := b.readLog(ctx, logs, logSeq)
 		if err != nil {
 			return err
 		}
@@ -358,26 +369,26 @@ func (b *Builder) dispatchMirrorIngest(
 // dispatchCreateTransaction projects the effects of a transaction creation.
 func (b *Builder) dispatchCreateTransaction(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	order *raftcmdpb.CreateTransactionOrder,
 	logSeq uint64,
 	state *batchState,
 ) error {
-	return b.dispatchTransactionUsage(ctx, handle, ledger, order, logSeq, state)
+	return b.dispatchTransactionUsage(ctx, logs, ledger, order, logSeq, state)
 }
 
 // dispatchExecuteNumscript projects either a created transaction or a
 // metadata-only execution without changing the order's type.
 func (b *Builder) dispatchExecuteNumscript(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	order *raftcmdpb.ExecuteNumscriptOrder,
 	logSeq uint64,
 	state *batchState,
 ) error {
-	return b.dispatchTransactionUsage(ctx, handle, ledger, order, logSeq, state)
+	return b.dispatchTransactionUsage(ctx, logs, ledger, order, logSeq, state)
 }
 
 type transactionUsageSource interface {
@@ -389,7 +400,7 @@ type transactionUsageSource interface {
 
 func (b *Builder) dispatchTransactionUsage(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	order transactionUsageSource,
 	logSeq uint64,
@@ -398,7 +409,7 @@ func (b *Builder) dispatchTransactionUsage(
 	// Resolved posting count live on the log — the
 	// order carries raw postings only for the non-scripted path, and never
 	// carries purge info.
-	ann, err := b.readLog(ctx, handle, logSeq)
+	ann, err := b.readLog(ctx, logs, logSeq)
 	if err != nil {
 		return err
 	}
@@ -449,12 +460,12 @@ func (b *Builder) dispatchTransactionUsage(
 // Resolved reverse-postings live on the produced log.
 func (b *Builder) dispatchRevertTransaction(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	logSeq uint64,
 	state *batchState,
 ) error {
-	ann, err := b.readLog(ctx, handle, logSeq)
+	ann, err := b.readLog(ctx, logs, logSeq)
 	if err != nil {
 		return err
 	}
@@ -489,15 +500,24 @@ type logTransactionAnnotations struct {
 	isMetadataOnly bool
 }
 
-// readLog fetches posting counts and timing for one ledger log.
-func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq uint64) (logTransactionAnnotations, error) {
-	log, err := query.ReadLogBySequence(ctx, handle, logSeq)
+func readReferencedLog(ctx context.Context, logs dal.PebbleReader, logSeq uint64) (*commonpb.Log, error) {
+	log, err := query.ReadLogBySequence(ctx, logs, logSeq)
 	if err != nil {
-		return logTransactionAnnotations{}, fmt.Errorf("reading log at seq %d: %w", logSeq, err)
+		return nil, fmt.Errorf("reading log at seq %d: %w", logSeq, err)
 	}
 
 	if log == nil {
-		return logTransactionAnnotations{}, nil
+		return nil, fmt.Errorf("missing log referenced by audit item at seq %d", logSeq)
+	}
+
+	return log, nil
+}
+
+// readLog reads the transaction annotations from a referenced log.
+func (b *Builder) readLog(ctx context.Context, logs dal.PebbleReader, logSeq uint64) (logTransactionAnnotations, error) {
+	log, err := readReferencedLog(ctx, logs, logSeq)
+	if err != nil {
+		return logTransactionAnnotations{}, err
 	}
 
 	apply, ok := log.GetPayload().GetType().(*commonpb.LogPayload_Apply)

@@ -1,8 +1,6 @@
-package auditindexer
+package indexbuilder
 
 import (
-	"fmt"
-
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -92,7 +90,7 @@ func appendEntryKeys(kb *dal.KeyBuilder, emit emitFn, entry *auditpb.AuditEntry,
 		}
 		order := &raftcmdpb.Order{}
 		if err := proto.Unmarshal(raw, order); err != nil {
-			return fmt.Errorf("unmarshaling order for audit seq %d item %d: %w", seq, item.GetOrderIndex(), err)
+			return historyReplayInvariantf("unmarshaling order for audit seq %d item %d: %v", seq, item.GetOrderIndex(), err)
 		}
 		token := domain.AuditOrderType(order)
 		if _, done := seenType[token]; done {

@@ -41,7 +41,7 @@ import (
 const DefaultBatchSize = 200
 
 // TickInterval is the steady-state polling interval. Same rationale as the
-// audit indexer: the audit sequence advances on every proposal (including
+// index builder: the audit sequence advances on every proposal (including
 // failures that emit no log), so a ticker is what guarantees pickup.
 const TickInterval = 100 * time.Millisecond
 

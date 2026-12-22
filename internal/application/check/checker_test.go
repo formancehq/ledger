@@ -390,9 +390,20 @@ func (e *testEngine) appendAuditEntry(batch *dal.WriteSession, proposal *raftcmd
 		},
 	}
 
+	record := entry
+	if minLogSeq != 0 {
+		effects := &auditpb.AuditEffectsPreimage{}
+		for _, result := range results {
+			if log := result.GetCreatedLog(); log != nil {
+				effects.Logs = append(effects.Logs, log.WithoutSequence())
+			}
+		}
+		record.EffectsHash = effects.Digest()
+	}
+
 	items := testAuditItems(serializedOrders, results)
 
-	headerPayload, err := state.BuildHashedHeaderPayload(entry)
+	headerPayload, err := state.BuildHashedHeaderPayload(record)
 	require.NoError(e.t, err)
 
 	hashSlices := make([][]byte, 0, 1+len(items))
@@ -408,7 +419,7 @@ func (e *testEngine) appendAuditEntry(batch *dal.WriteSession, proposal *raftcmd
 	batch.KeyBuilder.
 		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
 		PutUint64(entry.GetSequence())
-	require.NoError(e.t, batch.SetProto(batch.KeyBuilder.Consume(), entry))
+	require.NoError(e.t, batch.SetProto(batch.KeyBuilder.Consume(), record))
 
 	for _, item := range items {
 		batch.KeyBuilder.
@@ -1907,6 +1918,9 @@ func writeVolumes(batch *dal.WriteSession, attrs *attributes.Attributes, posting
 	return err
 }
 
+// indexCheckerFor wires a Checker against a fresh store and writes the given
+// Index entries directly so the projection-compare path can be exercised
+// without driving CreateIndex orders through the full pipeline.
 func indexCheckerFor(t *testing.T, stored map[domain.IndexKey]*commonpb.Index) (*Checker, *dal.Store) {
 	t.Helper()
 
@@ -1949,6 +1963,24 @@ func TestCompareIndexes_Identical(t *testing.T) {
 	}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
 
 	require.Empty(t, events, "compareIndexes must stay silent on matching sets")
+}
+
+func TestCompareIndexes_ControllerDrift(t *testing.T) {
+	t.Parallel()
+	id := indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE)
+	key := domain.IndexKey{LedgerName: "L1", Canonical: indexes.Canonical(id)}
+	checker, store := indexCheckerFor(t, map[domain.IndexKey]*commonpb.Index{
+		key: {Id: id, Ledger: "L1", ControllerId: "forged"},
+	})
+	reader, err := store.NewReadHandle()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	var events []*servicepb.CheckStoreEvent
+	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{
+		key: {Id: id, Ledger: "L1", ControllerId: "actual"},
+	}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	require.Len(t, events, 1)
+	require.Contains(t, events[0].GetError().GetMessage(), "ControllerId diverges")
 }
 
 // TestCompareIndexes_ExtraInStored covers the tampering shape: a registry

@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -29,7 +28,7 @@ func seedLogTarget(t *testing.T, b *Builder, appliedIndex uint64, count int) {
 
 	batch := b.pebbleStore.OpenWriteSession()
 	if len(logs) > 0 {
-		require.NoError(t, state.AppendLogs(batch, logs))
+		require.NoError(t, appendAuditedTestLogs(batch, logs))
 	}
 	require.NoError(t, state.SetAppliedIndex(batch, appliedIndex))
 	require.NoError(t, batch.Commit())
@@ -178,7 +177,7 @@ func TestProcessLogsPublishesRaftHorizonOnlyAfterFinalNativeBatch(t *testing.T) 
 	// must finish the original (H=23, seq=3) target rather than chase this newer
 	// head; the next target is captured only after H=23 is published.
 	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{Sequence: 4}}))
+	require.NoError(t, appendAuditedTestLogs(batch, []*commonpb.Log{{Sequence: 4}}))
 	require.NoError(t, state.SetAppliedIndex(batch, 24))
 	require.NoError(t, batch.Commit())
 
@@ -232,7 +231,7 @@ func TestProcessLogsEmptyBatchDoesNotCrossFixedTargetOnContinuation(t *testing.T
 	// target. The continuation must consume only sequences 3..5 even though its
 	// first batch (3..4) produces no projection writes.
 	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{
+	require.NoError(t, appendAuditedTestLogs(batch, []*commonpb.Log{{
 		Sequence: 6,
 		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
 			CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{
@@ -245,10 +244,6 @@ func TestProcessLogsEmptyBatchDoesNotCrossFixedTargetOnContinuation(t *testing.T
 	require.NoError(t, state.SetAppliedIndex(batch, checkpointHorizon))
 	require.NoError(t, batch.Commit())
 	seedQueryCheckpointState(t, b, checkpointID, checkpointHorizon, false)
-
-	auditBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteAuditRaftProgress(auditBatch, checkpointHorizon))
-	require.NoError(t, auditBatch.Commit())
 
 	cursor, err = b.processLogs(context.Background(), cursor, time.Time{})
 	require.NoError(t, err)
@@ -272,162 +267,42 @@ func TestProcessLogsEmptyBatchDoesNotCrossFixedTargetOnContinuation(t *testing.T
 		"the checkpoint must freeze its own projection horizon")
 }
 
-func TestProcessLogsWaitsForAuditBeforeFreezingQueryCheckpoint(t *testing.T) {
+func TestProcessLogsFreezesBothProjectionCertificates(t *testing.T) {
 	t.Parallel()
-
 	b := newTestBuilderWithStore(t)
 	b.notifications = signal.NewNotifications()
-	b.batchSize = 1
-
-	const (
-		checkpointID = uint64(41)
-		horizon      = uint64(31)
-	)
-	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{
-		Sequence: 1,
-		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
-			CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{
-				CheckpointId: checkpointID,
-				MaxSequence:  1,
-				AppliedIndex: horizon,
-			},
-		}},
-	}}))
-	require.NoError(t, state.SetAppliedIndex(batch, horizon))
-	require.NoError(t, batch.Commit())
-	seedQueryCheckpointState(t, b, checkpointID, horizon, false)
-
-	type result struct {
-		cursor uint64
-		err    error
-	}
-	done := make(chan result, 1)
-	go func() {
-		cursor, err := b.processLogs(context.Background(), 0, time.Time{})
-		done <- result{cursor: cursor, err: err}
-	}()
-
-	require.Eventually(t, func() bool {
-		progress, err := b.readStore.ReadRaftProgress()
-
-		return err == nil && progress == horizon
-	}, 5*time.Second, 10*time.Millisecond,
-		"the normal projection must reach the checkpoint log before waiting for audit")
-	require.False(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)),
-		"the checkpoint must not be exposed while audit is behind")
-
-	auditBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteAuditRaftProgress(auditBatch, horizon))
-	require.NoError(t, auditBatch.Commit())
-	b.readStore.NotifyProgress()
-
-	select {
-	case got := <-done:
-		require.NoError(t, got.err)
-		require.Equal(t, uint64(1), got.cursor)
-	case <-time.After(5 * time.Second):
-		t.Fatal("processLogs did not resume after audit reached the fixed checkpoint horizon")
-	}
-
+	const checkpointID, horizon = 41, 31
+	seedCheckpointScenario(t, b, horizon, createCheckpointLog(1, checkpointID, horizon))
+	cursor, err := b.processLogs(t.Context(), 0, time.Time{})
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), cursor)
 	dir := b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)
 	require.True(t, dal.CheckpointDirReady(dir))
 	frozen, err := readstore.OpenReadOnly(dir, noopLogger{})
 	require.NoError(t, err)
-	defer func() { _ = frozen.Close() }()
-	frozenAuditProgress, err := frozen.ReadAuditRaftProgress()
+	defer func() { require.NoError(t, frozen.Close()) }()
+	audit, err := frozen.ReadAuditRaftProgress()
 	require.NoError(t, err)
-	require.Equal(t, horizon, frozenAuditProgress,
-		"the ready checkpoint must contain the audit certificate it promised")
+	checkpoint, err := frozen.ReadRaftProgress()
+	require.NoError(t, err)
+	require.Equal(t, uint64(horizon), audit)
+	require.Equal(t, audit, checkpoint)
 }
 
-func TestProcessLogsWaitsWhenAuditStartsRebuilding(t *testing.T) {
-	t.Parallel()
-
-	synctest.Test(t, func(t *testing.T) {
-		b := newTestBuilderWithStore(t)
-		b.notifications = signal.NewNotifications()
-		b.batchSize = 1
-
-		const (
-			checkpointID = uint64(42)
-			horizon      = uint64(32)
-		)
-		batch := b.pebbleStore.OpenWriteSession()
-		require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{
-			Sequence: 1,
-			Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
-				CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{
-					CheckpointId: checkpointID,
-					MaxSequence:  1,
-					AppliedIndex: horizon,
-				},
-			}},
-		}}))
-		require.NoError(t, state.SetAppliedIndex(batch, horizon))
-		require.NoError(t, batch.Commit())
-		seedQueryCheckpointState(t, b, checkpointID, horizon, false)
-
-		type result struct {
-			cursor uint64
-			err    error
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		done := make(chan result, 1)
-		go func() {
-			cursor, err := b.processLogs(ctx, 0, time.Time{})
-			done <- result{cursor: cursor, err: err}
-		}()
-
-		// Wait returns once processLogs is parked on the audit wait.
-		synctest.Wait()
-		progress, err := b.readStore.ReadRaftProgress()
-		require.NoError(t, err)
-		require.Equal(t, horizon, progress)
-		b.readStore.SetAuditProjectionState(false, true)
-		auditBatch := b.readStore.NewBatch()
-		require.NoError(t, b.readStore.WriteAuditRaftProgress(auditBatch, horizon))
-		require.NoError(t, auditBatch.Commit())
-		b.readStore.NotifyProgress()
-
-		// Wait returns only after processLogs has observed the rebuilding
-		// projection and parked again.
-		synctest.Wait()
-		select {
-		case <-done:
-			t.Fatal("processLogs must not abandon a checkpoint while the audit projection rebuilds")
-		default:
-		}
-		require.False(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)),
-			"a rebuilding audit projection must keep the checkpoint unmaterialized")
-
-		b.readStore.SetAuditProjectionState(false, false)
-		select {
-		case got := <-done:
-			require.NoError(t, got.err)
-			require.Equal(t, uint64(1), got.cursor)
-		case <-time.After(5 * time.Second):
-			t.Fatal("processLogs did not resume after the audit projection became ready")
-		}
-		require.True(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)))
-	})
-}
-
-func TestProcessLogsLeavesCheckpointUnavailableWhenAuditIsDisabled(t *testing.T) {
+func TestProcessLogsLeavesCheckpointUnavailableWhileAuditRebuilds(t *testing.T) {
 	t.Parallel()
 
 	b := newTestBuilderWithStore(t)
 	b.notifications = signal.NewNotifications()
 	b.batchSize = 1
-	b.readStore.SetAuditProjectionState(true, false)
+	b.readStore.SetAuditProjectionState(true)
 
 	const (
 		checkpointID = uint64(43)
 		horizon      = uint64(33)
 	)
 	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{
+	require.NoError(t, appendAuditedTestLogs(batch, []*commonpb.Log{{
 		Sequence: 1,
 		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
 			CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{
@@ -461,7 +336,7 @@ func TestProcessLogsRetriesCheckpointMaterializationWithoutReplayingCommittedBat
 		laterLedger  = "after-checkpoint"
 	)
 	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{
+	require.NoError(t, appendAuditedTestLogs(batch, []*commonpb.Log{
 		{
 			Sequence: 1,
 			Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
@@ -488,9 +363,6 @@ func TestProcessLogsRetriesCheckpointMaterializationWithoutReplayingCommittedBat
 	require.NoError(t, state.SetAppliedIndex(batch, horizon))
 	require.NoError(t, batch.Commit())
 	seedQueryCheckpointState(t, b, checkpointID, horizon, false)
-	auditBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteAuditRaftProgress(auditBatch, horizon))
-	require.NoError(t, auditBatch.Commit())
 
 	finalDir := b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)
 	checkpointDir := filepath.Dir(finalDir)
@@ -499,8 +371,8 @@ func TestProcessLogsRetriesCheckpointMaterializationWithoutReplayingCommittedBat
 
 	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
 	require.ErrorContains(t, err, "clearing stale read index checkpoint")
-	require.Equal(t, uint64(1), cursor, "the projection batch committed; the cursor stays before the checkpoint log until its materialization succeeds")
-	require.Equal(t, checkpointID, b.pendingCheckpointMaterialization.id)
+	require.Equal(t, uint64(2), cursor, "the entire projection batch committed")
+	require.Equal(t, uint64(2), b.pendingCheckpointLog)
 	state, exists := b.historyStateFor(ledger)
 	require.True(t, exists)
 	require.Equal(t, ledgerHistoryEmpty, state)
@@ -512,7 +384,7 @@ func TestProcessLogsRetriesCheckpointMaterializationWithoutReplayingCommittedBat
 	cursor, err = b.processLogs(context.Background(), cursor, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), cursor)
-	require.Zero(t, b.pendingCheckpointMaterialization.id)
+	require.Zero(t, b.pendingCheckpointLog)
 	require.True(t, dal.CheckpointDirReady(finalDir))
 	_, exists = b.historyStateFor(laterLedger)
 	require.True(t, exists)
@@ -531,66 +403,6 @@ func TestProcessLogsRetriesCheckpointMaterializationWithoutReplayingCommittedBat
 		"the retried checkpoint must remain frozen before later ledger mutations")
 }
 
-func TestProcessLogsContinuesPastCheckpointWhenAuditCannotCertify(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name     string
-		setState func(*readstore.Store)
-	}{
-		{"failed", (*readstore.Store).SetAuditProjectionFailed},
-		{"disabled", func(s *readstore.Store) { s.SetAuditProjectionState(true, false) }},
-		{"rebuilding", func(s *readstore.Store) { s.SetAuditProjectionState(false, true) }},
-		{"lagging", func(*readstore.Store) {}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				b := newTestBuilderWithStore(t)
-				b.notifications = signal.NewNotifications()
-				b.batchSize = 1
-				tc.setState(b.readStore)
-
-				const (
-					checkpointID = uint64(46)
-					horizon      = uint64(36)
-				)
-				batch := b.pebbleStore.OpenWriteSession()
-				require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{
-					{
-						Sequence: 1,
-						Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
-							CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{
-								CheckpointId: checkpointID,
-								MaxSequence:  1,
-								AppliedIndex: horizon,
-							},
-						}},
-					},
-					{
-						Sequence: 2,
-						Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
-							CreateLedger: &commonpb.CreatedLedgerLog{Name: "after-uncertified-checkpoint"},
-						}},
-					},
-				}))
-				require.NoError(t, state.SetAppliedIndex(batch, horizon))
-				require.NoError(t, batch.Commit())
-				seedQueryCheckpointState(t, b, checkpointID, horizon, false)
-
-				cursor, err := b.processLogs(t.Context(), 0, time.Time{})
-				require.NoError(t, err)
-				require.Equal(t, uint64(2), cursor,
-					"uncertified audit progress must not park subsequent normal projection progress")
-				history, exists := b.historyStateFor("after-uncertified-checkpoint")
-				require.True(t, exists)
-				require.Equal(t, ledgerHistoryEmpty, history)
-				require.False(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)))
-			})
-		})
-	}
-}
-
 func TestProcessLogsCertifiesCheckpointHorizonBeforeLaterTarget(t *testing.T) {
 	t.Parallel()
 
@@ -604,7 +416,7 @@ func TestProcessLogsCertifiesCheckpointHorizonBeforeLaterTarget(t *testing.T) {
 		targetHorizon     = uint64(35)
 	)
 	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{
+	require.NoError(t, appendAuditedTestLogs(batch, []*commonpb.Log{
 		{
 			Sequence: 1,
 			Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
@@ -620,10 +432,6 @@ func TestProcessLogsCertifiesCheckpointHorizonBeforeLaterTarget(t *testing.T) {
 	require.NoError(t, state.SetAppliedIndex(batch, targetHorizon))
 	require.NoError(t, batch.Commit())
 	seedQueryCheckpointState(t, b, checkpointID, checkpointHorizon, false)
-
-	auditBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteAuditRaftProgress(auditBatch, checkpointHorizon))
-	require.NoError(t, auditBatch.Commit())
 
 	cursor, err := b.processLogs(context.Background(), 0, time.Unix(1, 0))
 	require.NoError(t, err)
@@ -660,7 +468,7 @@ func TestProcessLogsUsesRestoreProvenanceAfterNewRaftOvertakesSourceCheckpoint(t
 		restoredTargetHorizon   = uint64(120)
 	)
 	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{
+	require.NoError(t, appendAuditedTestLogs(batch, []*commonpb.Log{
 		{
 			Sequence: 1,
 			Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
@@ -677,15 +485,11 @@ func TestProcessLogsUsesRestoreProvenanceAfterNewRaftOvertakesSourceCheckpoint(t
 	require.NoError(t, batch.Commit())
 	seedQueryCheckpointState(t, b, checkpointID, sourceCheckpointHorizon, true)
 
-	auditBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteAuditRaftProgress(auditBatch, restoredTargetHorizon))
-	require.NoError(t, auditBatch.Commit())
-
 	cursor, err := b.processLogs(context.Background(), 0, time.Unix(1, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), cursor,
 		"the restored checkpoint must not wait for new-cluster writes")
-	require.True(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)))
+	require.False(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)), "restore cannot supply the physical main checkpoint")
 
 	progress, err := b.readStore.ReadRaftProgress()
 	require.NoError(t, err)

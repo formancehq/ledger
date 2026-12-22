@@ -214,7 +214,14 @@ func decodeValue(key, val []byte) string {
 		}
 
 		if len(key) >= 2 && key[1] == dal.SubHistoryAudit {
-			return tryProtoJSON(val, &auditpb.AuditEntry{})
+			var entry auditpb.AuditEntry
+			if err := entry.UnmarshalVT(val); err != nil {
+				return "(invalid audit entry)"
+			}
+
+			entry.EffectsHash = nil
+
+			return tryProtoJSON(entry.MarshalDeterministicVT(nil), &auditpb.AuditEntry{})
 		}
 
 		return tryProtoJSON(val, &commonpb.Log{})
