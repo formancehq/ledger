@@ -313,10 +313,23 @@ bound long enough to claim the number for this process and then released, so
 connections are refused and no later allocation can reuse it. `phantomPeer()` in
 `tests/e2e/cluster` is built from it.
 
-One window remains, by design: between a node's stop and its restart the ports
-are unbound, so only an unrelated process could interpose. Closing that too
-would mean putting a proxy in front of every node, which these suites do not
-justify.
+Between a node's stop and its restart its ports are unbound, so the fixtures
+choose them where nothing else lands by accident:
+
+- **Below the kernel's ephemeral range.** The kernel picks the local port of
+  every outgoing connection from that range, so a client or a peer redialing
+  the stopped node cannot take one of its ports. The fixtures read the range at
+  runtime (`/proc/sys/net/ipv4/ip_local_port_range` on Linux,
+  `net.inet.ip.portrange.first` on macOS) and allocate from port 10000 up to
+  its start.
+- **In a slice per Ginkgo process.** That window is split evenly between the
+  suite's parallel processes, so sibling processes never bind each other's
+  ports.
+
+Allocation still binds each candidate and moves on when the port is busy, so a
+concurrent test binary sharing the window cannot be handed a port that is held.
+Only a process that explicitly binds a stopped node's port can still make the
+restart fail.
 
 ### Test Helpers
 
