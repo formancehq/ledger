@@ -1128,3 +1128,12 @@ func TestCommitPreparedBatchDefersCheckpointDeletionForAcquiredReader(t *testing
 	_, err = os.Stat(checkpointDir)
 	require.True(t, os.IsNotExist(err), "the final release must complete FSM-triggered deletion")
 }
+
+func TestValidateRestoredCapabilitiesRejectsUnsupportedActiveCapability(t *testing.T) {
+	t.Parallel()
+	fsm := &Machine{State: &FSMState{}}
+	fsm.State.CapabilityState = &commonpb.CapabilityState{
+		Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
+	}
+	require.PanicsWithError(t, "snapshot requires unsupported capability: active capability 7 is not supported by this binary", fsm.ValidateRestoredCapabilities)
+}

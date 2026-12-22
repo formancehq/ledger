@@ -1,7 +1,6 @@
 package wal
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -25,7 +24,7 @@ func TestForcedMembershipRetainsCoverageWithoutSnapshotFile(t *testing.T) {
 	require.NoError(t, w.VerifyAppliedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}, 1))
 	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, nil))
 	require.NoError(t, w.Close())
-	require.NoError(t, os.Remove(filepath.Join(dir, snapDir, snapFileName(0, 0))))
+	require.NoDirExists(t, filepath.Join(dir, legacySnapshotDir))
 
 	reopened := newTestWALAt(t, dir)
 	index := reopened.MembershipIndex()

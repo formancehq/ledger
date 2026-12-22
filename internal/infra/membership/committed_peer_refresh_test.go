@@ -90,10 +90,10 @@ func TestCommittedPeerRefreshUpdatesRaftTransport(t *testing.T) {
 		"the next Raft dial must use the committed address")
 	require.Equal(t, "new:8000", servicePool.GetPeerAddress(2),
 		"the service pool must converge with the same committed registration")
-	require.NoError(t, m.ValidateConfChange(&raftpb.Entry{
+	require.NoError(t, membership.ValidateConfChange(&raftpb.Entry{
 		Type: new(raftpb.EntryConfChangeV2),
 		Data: data,
-	}))
+	}, nil))
 
 	require.Equal(t, []uint64{2}, raftPool.PeerIDs(),
 		"an address refresh must preserve the single peer identity")

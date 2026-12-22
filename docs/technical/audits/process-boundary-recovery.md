@@ -19,7 +19,7 @@ death case, use process death that cannot invoke shutdown hooks. Verify the
 sentinel directly on the replacement node with forwarding or peer repair
 excluded where the test claims local recovery.
 
-For a received snapshot that replaces `raft/etcd/`, capture the snapshot file,
+For a received snapshot that replaces `raft/etcd/`, capture the snapshot record in the selected WAL,
 complete candidate WAL, retired directory and published directory boundaries.
 After each interruption, a new process must select the old complete WAL or the
 new complete WAL at the same configured path. Verify term, vote, committed

@@ -40,7 +40,7 @@ func TestReceivedSnapshotReplacementSurvivesSegmentRollover(t *testing.T) {
 
 func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 	for _, stage := range []string{
-		"snapshot file only",
+		"before candidate publication",
 		"replacement prepared",
 		"old directory retired",
 		"candidate lost after retire",
@@ -67,7 +67,7 @@ func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 			term, err := restarted.Term(5)
 			require.NoError(t, err)
 			require.Equal(t, uint64(6), term)
-			if stage == "snapshot file only" || stage == "replacement prepared" || stage == "candidate lost after retire" {
+			if stage == "before candidate publication" || stage == "replacement prepared" || stage == "candidate lost after retire" {
 				require.Equal(t, uint64(0), restarted.SnapshotMetadata().GetIndex(), "old WAL remains selected before the switch")
 				_, err := restarted.Snapshot()
 				require.ErrorIs(t, err, raft.ErrSnapshotTemporarilyUnavailable)
@@ -122,8 +122,10 @@ func TestWALReplacementCrashChild(t *testing.T) {
 	require.NoError(t, w.VerifyAppliedConfState(&raftpb.ConfState{Voters: []uint64{1, 2, 4}}, 2))
 	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
 	snap := &raftpb.Snapshot{Metadata: snapshotMeta(4, 2, cs), Data: testSnapshotRouteData(t, "received")}
-	require.NoError(t, w.snapshotter.Save(snap))
-	if stage != "snapshot file only" {
+	if stage == "before candidate publication" {
+		candidate := filepath.Join(dir, replacementWALDir)
+		require.NoError(t, os.Mkdir(candidate, 0700)) // #nosec G703 -- The parent test process passes its temporary WAL directory.
+	} else {
 		routes, err := decodeSnapshotRoutes(snap)
 		require.NoError(t, err)
 		require.NoError(t, w.prepareReplacementWAL(snapshotRecord(snap, routes), hs(6, 2, 5), []*raftpb.Entry{ent(5, 6, nil)}, nil, nil, removalHistory{}, 0))
@@ -139,7 +141,7 @@ func TestWALReplacementCrashChild(t *testing.T) {
 		require.NoError(t, os.Rename(filepath.Join(dir, replacementWALDir), filepath.Join(dir, etcdWalDir))) // #nosec G703 -- The parent test process passes its temporary WAL directory.
 		require.NoError(t, syncDirectory(dir))
 	}
-	// Exit without WAL Close, snapshotter cleanup or purge shutdown. The
+	// Exit without WAL Close or purge shutdown. The
 	// parent must recover the durable bytes in a different OS process.
 	os.Exit(0)
 }

@@ -88,7 +88,6 @@ func newTestWALAt(t *testing.T, dir string, opts ...Option) *DefaultWAL {
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_ = w.Close()
-		_ = w.snapshotter.Close()
 	})
 
 	return w
@@ -1191,9 +1190,8 @@ func TestCreateSnapshot_DoesNotPublishBeforeWALRecord(t *testing.T) {
 	}))
 	require.NoError(t, w.CreateSnapshot(1, cs, testSnapshotRouteData(t, "old")))
 
-	// The snapshot file write succeeds, but the WAL snapshot-record write fails.
-	// This leaves an orphan file on disk and must not advance the in-memory
-	// authority that maintenance uses to decide whether compaction is safe.
+	// Losing the writable WAL handle prevents publication. Maintenance must
+	// keep using the previous boundary until the retry can persist the record.
 	require.NoError(t, w.wal.Close())
 	require.Error(t, w.CreateSnapshot(2, cs, testSnapshotRouteData(t, "new")))
 
@@ -1352,25 +1350,26 @@ func TestApplySnapshot(t *testing.T) {
 	require.Equal(t, uint64(10), idx, "last index should be snapshot index after apply")
 }
 
-func TestApplySnapshotUnlocksOnSnapshotSaveFailure(t *testing.T) {
+func TestApplySnapshotUnlocksOnReplacementWALFailure(t *testing.T) {
 	t.Parallel()
-
 	w := newTestWAL(t)
-
-	// A regular file occupying the snapshot directory fails the save without
-	// touching the WAL directory, so the failure stays retryable.
-	require.NoError(t, os.RemoveAll(w.snapshotter.dir))
-	require.NoError(t, os.WriteFile(w.snapshotter.dir, nil, 0600))
-
-	err := w.ApplySnapshot(&raftpb.Snapshot{
+	blocked := filepath.Join(w.dataDir, replacementWALDir)
+	require.NoError(t, os.Mkdir(blocked, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(blocked, "occupied.wal"), nil, 0600))
+	snap := &raftpb.Snapshot{
 		Metadata: snapshotMeta(10, 2, &raftpb.ConfState{Voters: []uint64{1}}),
-	}, nil, nil)
-	require.ErrorContains(t, err, "saving snapshot file")
+	}
+
+	require.ErrorContains(t, w.ApplySnapshot(snap, nil, nil), "creating replacement WAL")
 	require.True(t, w.mu.TryLock(), "ApplySnapshot must unlock after a persistence failure")
 	w.mu.Unlock()
-	last, lastErr := w.LastIndex()
-	require.NoError(t, lastErr)
-	require.Equal(t, uint64(0), last, "a pre-switch failure must leave the old in-memory log active")
+	last, err := w.LastIndex()
+	require.NoError(t, err)
+	require.Zero(t, last, "a pre-switch failure leaves the old WAL active")
+
+	require.NoError(t, os.RemoveAll(blocked))
+	require.NoError(t, w.ApplySnapshot(snap, nil, nil))
+	require.EqualValues(t, 10, w.SnapshotMetadata().GetIndex())
 }
 
 // --- Append edge cases ---
@@ -1609,7 +1608,8 @@ func TestCreateSnapshot_EmptyStorage(t *testing.T) {
 func TestCreateSnapshot_RestoreOnEmptyStorage(t *testing.T) {
 	t.Parallel()
 
-	w := newTestWAL(t)
+	dir := t.TempDir()
+	w := newTestWALAt(t, dir)
 
 	// On empty storage, creating a snapshot at a non-zero index (restore scenario)
 	// should use term 1
@@ -1620,6 +1620,13 @@ func TestCreateSnapshot_RestoreOnEmptyStorage(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(100), snap.GetMetadata().GetIndex())
 	require.Equal(t, uint64(1), snap.GetMetadata().GetTerm(), "restore snapshot should use term 1")
+	require.NoError(t, w.Close())
+	w = newTestWALAt(t, dir)
+	hardState, recovered, err := w.InitialState()
+	require.NoError(t, err)
+	require.EqualValues(t, 100, hardState.GetCommit())
+	require.NoError(t, cs.Equivalent(recovered))
+	require.EqualValues(t, 100, w.SnapshotMetadata().GetIndex())
 }
 
 func TestCreateSnapshot_OutOfDate(t *testing.T) {
@@ -1957,40 +1964,6 @@ func TestAppend_StaleEntriesPiggybackedHardStateIsPersisted(t *testing.T) {
 		"piggy-backed HardState commit on a stale-entry Append must survive across restart (#301)")
 }
 
-// TestCreateSnapshot_SaveFailure_KeepsPreviousSnapshotRetryable makes the
-// snapshot file unwritable for a reason a later attempt can retry. The previous
-// snapshot must stay published, so the same index is accepted again once the
-// directory is usable.
-func TestCreateSnapshot_SaveFailure_KeepsPreviousSnapshotRetryable(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	w := newTestWALAt(t, dir)
-	require.NoError(t, w.Append(hs(1, 1, 3), []*raftpb.Entry{ent(1, 1, nil), ent(2, 1, nil), ent(3, 1, nil)}))
-
-	cs := &raftpb.ConfState{Voters: []uint64{1}}
-
-	snapPath := filepath.Join(dir, snapDir)
-	require.NoError(t, os.RemoveAll(snapPath))
-	require.NoError(t, os.WriteFile(snapPath, nil, 0600))
-
-	err := w.CreateSnapshot(2, cs, nil)
-	require.ErrorContains(t, err, "saving snapshot file")
-	require.NotErrorIs(t, err, ErrWALDirectoryMissing)
-
-	snap, err := w.Snapshot()
-	require.NoError(t, err)
-	require.Zero(t, snap.GetMetadata().GetIndex(), "a snapshot whose file was never written must not be published")
-
-	require.NoError(t, os.Remove(snapPath))
-
-	require.NoError(t, w.CreateSnapshot(2, cs, nil))
-
-	snap, err = w.Snapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(2), snap.GetMetadata().GetIndex())
-}
-
 // TestCreateSnapshot_WALDirectoryMissing_IsTerminal removes the whole WAL
 // directory underneath a live WAL. CreateSnapshot must report the terminal
 // sentinel, publish nothing and recreate nothing.
@@ -2017,4 +1990,16 @@ func TestCreateSnapshot_WALDirectoryMissing_IsTerminal(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, snap.GetMetadata().GetIndex())
 	require.NoDirExists(t, dir)
+}
+
+func TestCreateSnapshotIgnoresLegacySnapshotFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	w := newTestWALAt(t, dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, legacySnapshotDir), []byte("legacy"), 0600))
+	require.NoError(t, w.Append(hs(1, 1, 2), []*raftpb.Entry{ent(1, 1, nil), ent(2, 1, nil)}))
+	require.NoError(t, w.CreateSnapshot(2, &raftpb.ConfState{Voters: []uint64{1}}, nil))
+	require.NoError(t, w.Close())
+	w = newTestWALAt(t, dir)
+	require.EqualValues(t, 2, w.SnapshotMetadata().GetIndex())
 }

@@ -4,9 +4,15 @@ package cluster
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
+
+	"go.etcd.io/raft/v3/raftpb"
+	"go.uber.org/zap"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	etcdwal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 )
 
@@ -29,4 +35,16 @@ func listAllTransactions(ctx context.Context, client servicepb.BucketServiceClie
 	}
 
 	return actions.ListTransactionsFiltered(ctx, client, ledgerName, pageSize, afterTxID, filter)
+}
+
+func latestRaftSnapshot(dir string) (*raftpb.Snapshot, error) {
+	snapshots, err := etcdwal.ValidSnapshotEntriesForFormat(zap.NewNop(), filepath.Join(dir, "etcd"), nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(snapshots) == 0 {
+		return nil, errors.New("no committed snapshot in the WAL")
+	}
+
+	return snapshots[len(snapshots)-1], nil
 }

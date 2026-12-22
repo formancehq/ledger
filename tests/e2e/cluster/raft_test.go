@@ -6,22 +6,19 @@ import (
 	"context"
 	"fmt"
 	"math/big"
-	"path/filepath"
 	"time"
 
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-
-	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	raftwal "github.com/formancehq/ledger/v3/internal/storage/wal"
-	"github.com/formancehq/ledger/v3/pkg/actions"
-	"github.com/formancehq/ledger/v3/pkg/testserver"
-	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/testserver"
+	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 )
 
 var _ = Describe("Simple cluster", func() {
@@ -261,15 +258,8 @@ var _ = Describe("Simple cluster", func() {
 			}).Within(15 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Succeed())
 
 			By("Waiting for leader maintenance to snapshot beyond the follower's retained range")
-			leaderSnapshotter, err := raftwal.NewSnapshotter(
-				filepath.Join(servers[lid-1].WalDir, "snap"),
-				logging.FromContext(ctx),
-			)
-			Expect(err).To(Succeed())
-			defer func() { Expect(leaderSnapshotter.Close()).To(Succeed()) }()
-
 			Eventually(func(g Gomega) uint64 {
-				snapshot, err := leaderSnapshotter.Load()
+				snapshot, err := latestRaftSnapshot(servers[lid-1].WalDir)
 				g.Expect(err).To(Succeed())
 				g.Expect(snapshot).NotTo(BeNil())
 

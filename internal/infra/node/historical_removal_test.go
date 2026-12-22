@@ -12,7 +12,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // A lagging follower can receive several completed membership cycles in one
@@ -32,9 +31,7 @@ func TestHistoricalRemovalFollowerReplay(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				var m *membership.Membership
-				setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-					return m.ValidateConfChange(entry)
-				})
+				setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 				var err error
 				m, err = membership.NewMembership(setup.wal, noopMemTransport{}, noopMemPool{},
 					3, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)

@@ -1,11 +1,17 @@
 package wal
 
 import (
+	"errors"
+
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+// ErrWALDirectoryMissing reports that the configured path no longer contains
+// the active WAL segment directory opened by this process.
+var ErrWALDirectoryMissing = errors.New("WAL directory is missing")
 
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source wal.go -destination wal_generated.go -typed -package wal . WAL
 type WAL interface {

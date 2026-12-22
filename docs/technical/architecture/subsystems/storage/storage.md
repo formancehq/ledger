@@ -15,7 +15,7 @@ For detailed information on the Pebble storage backend, see [Storage Drivers](st
 ## Storage Architecture
 
 Raft storage and application storage have separate ownership. The Raft WAL
-stores entries and HardState; Raft snapshot files contain consensus metadata.
+stores entries, HardState, and Raft snapshots with their consensus metadata.
 The main Pebble store holds business state and cache mirrors. Complete Pebble
 checkpoints provide the business-data transfer for follower synchronization.
 The read and usage stores are separately maintained projections.
@@ -77,7 +77,6 @@ data/
 │   │   ├── 0000000000000000-0000000000000000.wal
 │   │   ├── 0000000000000001-0000000000000001.wal
 │   │   └── ...
-│   ├── snap/                                         # Raft snapshot files
 │   └── WAL_CREATION_COMPLETED                        # WAL creation marker
 └── runtime/ (Pebble)
 ```
@@ -143,7 +142,7 @@ snapshot. Ordinary Ready persistence does not create a new WAL.
 
 | Interruption point | Restart source |
 | --- | --- |
-| Before the first rename | Existing `etcd/` and its checkpoint; an orphan snapshot file or `etcd.next/` is ignored |
+| Before the first rename | Existing `etcd/` and its checkpoint; an unpublished `etcd.next/` is ignored |
 | Between renames | Complete `etcd.next/` and its checkpoint are promoted to `etcd/`; `etcd.previous/` remains as fallback |
 | After the second rename | New `etcd/`; the previous directory is removed after successful replay |
 
@@ -193,14 +192,14 @@ When a new WAL is created, the system uses a marker file (`WAL_CREATION_COMPLETE
 This mechanism ensures that an incomplete, state-free first creation can be
 retried without deleting a WAL that contains votes or entries.
 
-#### 2. Atomic Snapshot File Writes
+#### 2. Publishing a Raft snapshot
 
-Snapshot files use the repository's `Snapshotter` in
-`internal/storage/wal/snapshotter.go`. It writes a temporary file, syncs its
-contents, closes it, renames it into the snapshot directory, and synchronizes
-the directory before reporting success. Snapshot publication also requires its
-matching WAL record; see [the snapshot persistence contract](../consensus/raft-consensus.md#snapshot-creation).
-Do not treat a rename alone as a power-loss durability guarantee.
+The snapshot record is synchronized in the WAL before in-memory publication
+or compaction. A received snapshot is included in the replacement WAL and
+becomes authoritative when that generation is installed. On fresh restore, the
+node persists HardState covering the restored genesis before consuming the
+restore marker. See the [snapshot
+persistence contract](../consensus/raft-consensus.md#snapshot-creation).
 
 ## HardState
 
@@ -398,7 +397,6 @@ separate volumes.
   spool/                 # Committed-entry spool segments
 <wal-dir>/
   etcd/                  # etcd WAL segments, including HardState
-  snap/                  # Raft snapshot files
   INSTANCE_ID            # Node process/storage incarnation identity
   WAL_CREATION_COMPLETED # Completed WAL initialization
 ```

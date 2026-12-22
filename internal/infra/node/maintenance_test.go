@@ -2,8 +2,8 @@ package node
 
 import (
 	"context"
+	"errors"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -356,36 +356,37 @@ func TestBackgroundMaintenance_WALDirectoryMissing_StopsTheLoop(t *testing.T) {
 	}
 }
 
-// TestDoMaintenance_SnapshotSaveFailure_RetriesNextTick makes the snapshot file
-// unwritable for a reason the next tick can retry: a file occupies the snapshot
-// directory. The WAL must keep reporting the previous snapshot, so the next
-// tick is not short-circuited by the no-new-index fast path, and the retry
-// lands the snapshot once the directory is usable again.
+type retryMaintenanceSnapshotWAL struct {
+	wal.WAL
+
+	attempts int
+}
+
+func (w *retryMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []byte) error {
+	w.attempts++
+	if w.attempts == 1 {
+		return errors.New("injected WAL snapshot record failure")
+	}
+
+	return w.WAL.CreateSnapshot(index, cs, data)
+}
+
 func TestDoMaintenance_SnapshotSaveFailure_RetriesNextTick(t *testing.T) {
 	t.Parallel()
-
 	ctx := logging.TestingContext()
 	node, setup := newTestMaintenanceNode(t)
+	w := &retryMaintenanceSnapshotWAL{WAL: setup.wal}
+	node.wal = w
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
 	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: entry.Term, Commit: entry.Index}, []*raftpb.Entry{entry}))
 	setup.applyEntry(t, ctx, entry)
 
-	snapDir := filepath.Join(setup.walDir, "snap")
-	require.NoError(t, os.RemoveAll(snapDir))
-	require.NoError(t, os.WriteFile(snapDir, nil, 0600))
+	require.NoError(t, node.doMaintenance())
+	require.Equal(t, 1, w.attempts)
+	require.Zero(t, node.wal.SnapshotMetadata().GetIndex())
 
 	require.NoError(t, node.doMaintenance())
-
-	snap, err := node.wal.Snapshot()
-	require.NoError(t, err)
-	require.Zero(t, snap.GetMetadata().GetIndex(), "a snapshot whose file was never written must not be published")
-
-	require.NoError(t, os.Remove(snapDir))
-
-	require.NoError(t, node.doMaintenance())
-
-	snap, err = node.wal.Snapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), snap.GetMetadata().GetIndex())
+	require.Equal(t, 2, w.attempts)
+	require.EqualValues(t, 1, node.wal.SnapshotMetadata().GetIndex())
 }

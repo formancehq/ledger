@@ -20,7 +20,7 @@ func TestWriteConfChangeRejectsRemovalWithoutContext(t *testing.T) {
 	}}})
 	require.NoError(t, err)
 
-	err = m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: data})
+	err = ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: data}, nil)
 	require.ErrorContains(t, err, "ConfChange removal for peer 9 has no context")
 
 	require.Equal(t, original, m.PeerAddresses())

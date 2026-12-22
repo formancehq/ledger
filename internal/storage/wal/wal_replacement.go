@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"go.etcd.io/raft/v3/raftpb"
 
@@ -85,6 +86,70 @@ func cleanupReplacementWALs(dataDir string) error {
 	}
 
 	return syncDirectory(dataDir)
+}
+
+// mkdirSynced creates dir inside an existing parent and fsyncs that parent: a
+// directory entry is only durable once the directory holding it has been
+// fsynced.
+func mkdirSynced(dir string) error {
+	dir = filepath.Clean(dir)
+
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		// An existing directory is usable; anything else occupying the path is not.
+		info, statErr := os.Stat(dir)
+		if statErr != nil || !info.IsDir() {
+			return fmt.Errorf("creating %s: %w", dir, err)
+		}
+	}
+
+	parent := filepath.Dir(dir)
+	if err := syncDirectory(parent); err != nil {
+		return fmt.Errorf("syncing %s: %w", parent, err)
+	}
+
+	return nil
+}
+
+// mkdirAllSynced creates dir and any missing ancestor, outermost first so every
+// new entry is fsynced into a directory that already exists.
+func mkdirAllSynced(dir string) error {
+	missing, err := missingAncestors(dir)
+	if err != nil {
+		return err
+	}
+
+	for _, path := range slices.Backward(missing) {
+		if err := mkdirSynced(path); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// missingAncestors returns dir and each of its ancestors that does not exist,
+// deepest first, stopping at the first one that does.
+func missingAncestors(dir string) ([]string, error) {
+	var missing []string
+
+	for path := filepath.Clean(dir); path != filepath.Dir(path); path = filepath.Dir(path) {
+		info, err := os.Stat(path) // #nosec G703 -- Walks ancestors of a directory selected by local configuration.
+		if err == nil {
+			if !info.IsDir() {
+				return nil, fmt.Errorf("%s is not a directory", path)
+			}
+
+			return missing, nil
+		}
+
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("checking %s: %w", path, err)
+		}
+
+		missing = append(missing, path)
+	}
+
+	return missing, nil
 }
 
 func syncDirectory(path string) error {

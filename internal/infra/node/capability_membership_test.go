@@ -15,7 +15,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
@@ -26,9 +25,7 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 			raftNode := newConfiguredPeersTestNode(t)
 			raftNode.logger = logging.Testing()
 			raftNode.config = NodeConfig{AdvertisedCapabilities: []uint32{1}, NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id")}
-			setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-				return raftNode.membership.ValidateConfChange(entry)
-			})
+			setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 			var err error
 			raftNode.membership, err = membership.NewMembership(raftNode.wal, noopMemTransport{}, noopMemPool{}, 1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 			require.NoError(t, err)

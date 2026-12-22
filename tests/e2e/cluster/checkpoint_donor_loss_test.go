@@ -5,11 +5,11 @@ package cluster
 import (
 	"context"
 	"math/big"
-	"path/filepath"
 	"sync"
 	"time"
 
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -19,12 +19,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/snapshotpb"
-	raftwal "github.com/formancehq/ledger/v3/internal/storage/wal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("Checkpoint donor loss", func() {
@@ -84,11 +81,8 @@ var _ = Describe("Checkpoint donor loss", func() {
 			g.Expect(state(g, survivorID).GetRaftStatus().GetLastPersistedIndex()).To(BeNumerically(">=", checkpointIndex))
 		}).Within(15 * time.Second).Should(Succeed())
 
-		snapshotter, err := raftwal.NewSnapshotter(filepath.Join(servers[donorID-1].WalDir, "snap"), logging.FromContext(ctx))
-		Expect(err).To(Succeed())
-		defer func() { Expect(snapshotter.Close()).To(Succeed()) }()
 		Eventually(func(g Gomega) uint64 {
-			snapshot, err := snapshotter.Load()
+			snapshot, err := latestRaftSnapshot(servers[donorID-1].WalDir)
 			g.Expect(err).To(Succeed())
 			g.Expect(snapshot).NotTo(BeNil())
 

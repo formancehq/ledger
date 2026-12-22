@@ -139,8 +139,8 @@ surviving peer. The operator does not select that path automatically.
 
 - `internal/storage/wal/confstate_commit_test.go` covers torn records,
   recovery, segment rotation, and committed membership in a replacement suffix.
-- `internal/storage/wal/snapshot_routes_test.go` covers restart without a
-  snapshot file and combines donor history with local forced retirement.
+- `internal/storage/wal/snapshot_routes_test.go` covers restart from a WAL snapshot and combines donor history with local
+  forced retirement.
 - `internal/infra/node/learner_admission_test.go` and
   `remove_node_post_commit_test.go` cover admission and cancelled callers.
 - `internal/infra/node/force_remove_durability_test.go` covers publication

@@ -3043,16 +3043,8 @@ func (node *Node) SetObserver(obs *Observer) {
 
 // completeCommittedConfChange waits for durable FSM application and publishes
 // a routing snapshot before the ordinary membership reservation is released.
-func (node *Node) completeCommittedConfChange(
-	ctx context.Context,
-	committedIndex uint64,
-	postApplyFn func(ctx context.Context, committedIndex uint64) error,
-) error {
-	if postApplyFn != nil {
-		if err := postApplyFn(ctx, committedIndex); err != nil {
-			return err
-		}
-	} else if err := node.fsm.WaitForApplied(ctx, committedIndex); err != nil {
+func (node *Node) completeCommittedConfChange(ctx context.Context, committedIndex uint64) error {
+	if err := node.fsm.WaitForApplied(ctx, committedIndex); err != nil {
 		return err
 	}
 
@@ -3271,7 +3263,7 @@ func (node *Node) RefreshMembership(ctx context.Context, nodeID uint64, raftAddr
 			}},
 			Context: ccCtx,
 		})
-	}, nil)
+	})
 }
 
 // RefreshSelfMembership commits the leader's own support before activation,
@@ -3283,12 +3275,6 @@ func (node *Node) RefreshSelfMembership(ctx context.Context, capabilityIDs []uin
 	}
 
 	return node.RefreshMembership(ctx, node.config.NodeID, node.config.AdvertiseAddr, node.config.ServiceAdvertiseAddr, node.config.InstanceID, capabilityIDs)
-}
-
-// SetCapabilityGate updates the leader-side membership admission gate from a
-// committed ClusterPolicy projection.
-func (node *Node) SetCapabilityGate(required []uint32) error {
-	return node.membership.SetCapabilityGate(required)
 }
 
 // addLearner is kept as a compatibility shim for package-local tests and
@@ -3389,7 +3375,7 @@ func (node *Node) addLearnerWithCapabilities(ctx context.Context, nodeID uint64,
 			}},
 			Context: ccCtx,
 		})
-	}, nil)
+	})
 }
 
 // PromoteLearner proposes promoting a learner node to a full voter.
@@ -3438,7 +3424,7 @@ func (node *Node) PromoteLearner(ctx context.Context, nodeID uint64) error {
 			}},
 			Context: ccCtx,
 		})
-	}, nil)
+	})
 }
 
 // promotionContext captures the registered learner payload on the orchestrate
@@ -3471,13 +3457,6 @@ func (node *Node) promotionContext(nodeID uint64, proposalID string) ([]byte, er
 func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 	proposalID := uuid.NewString()
 
-	// The target's identity is captured INSIDE the propose closure below,
-	// after confChangeMu has been acquired. Reading it outside would race
-	// with a concurrent ConfChangeUpdateNode (reprovisioned learner
-	// refresh) that mutates the Membership row: we'd blacklist the stale
-	// identity and let the current pod rejoin freely.
-	var capturedInstanceID []byte
-
 	proposeFn := func() error {
 		if node.drainActiveOrPending() {
 			return domain.ErrMaintenanceMode
@@ -3508,7 +3487,6 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		if err := membership.ValidateInstanceID(instanceID); err != nil {
 			return fmt.Errorf("invariant: raft member %d has invalid identity: %w", nodeID, err)
 		}
-		capturedInstanceID = instanceID
 
 		confChangeCtx := membership.ConfChangeContext{
 			InstanceID: instanceID,
@@ -3529,13 +3507,6 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		})
 	}
 
-	// The WAL already fences the incarnation. Keep the existing RPC barrier
-	// for durable FSM progress and the covering snapshot.
-
-	postApplyFn := func(ctx context.Context, committedIndex uint64) error {
-		return node.waitForRemovalApplied(ctx, nodeID, capturedInstanceID, committedIndex)
-	}
-
 	// An absent target is already removed once no unapplied entry would add
 	// it; a node that is still joining must not be reported removed.
 	onAbsent := func(ctx context.Context) error {
@@ -3549,25 +3520,8 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		"RemoveNode",
 		[]raftpb.ConfChangeType{raftpb.ConfChangeRemoveNode},
 		proposeFn,
-		postApplyFn,
 		onAbsent,
 	)
-}
-
-// waitForRemovalApplied preserves committed-index detail if the caller stops
-// waiting for the local FSM. Admission depends only on the durable WAL record.
-func (node *Node) waitForRemovalApplied(ctx context.Context, nodeID uint64, instanceID []byte, committedIndex uint64) error {
-	err := node.verifyRemovalTombstone(nodeID, instanceID)
-	if err == nil {
-		err = node.fsm.WaitForApplied(ctx, committedIndex)
-	}
-	if err != nil {
-		return &RemoveNodeCommittedError{
-			NodeID: nodeID, CommittedIndex: committedIndex, Cause: err,
-		}
-	}
-
-	return nil
 }
 
 func (node *Node) verifyRemovalTombstone(nodeID uint64, instanceID []byte) error {

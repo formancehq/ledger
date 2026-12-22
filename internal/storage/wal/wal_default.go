@@ -31,7 +31,7 @@ import (
 const (
 	walCreationCompletedFile = "WAL_CREATION_COMPLETED"
 	etcdWalDir               = "etcd"
-	snapDir                  = "snap"
+	legacySnapshotDir        = "snap"
 	walFormat                = "ledger-wal-v7"
 
 	defaultPurgeInterval = 30 * time.Second
@@ -78,11 +78,10 @@ type DefaultWAL struct {
 	// This is rebuilt from DefaultWAL on startup
 	entries []*raftpb.Entry
 
-	logger      logging.Logger
-	meter       metric.Meter
-	dataDir     string
-	snapshotter *Snapshotter
-	etcdWalDir  string
+	logger     logging.Logger
+	meter      metric.Meter
+	dataDir    string
+	etcdWalDir string
 
 	// Purger for old WAL segment files
 	stopPurge     chan struct{}
@@ -195,7 +194,7 @@ func walDirPopulated(walDir string) (bool, error) {
 }
 
 // New creates a new DefaultWAL instance.
-func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Option) (_ *DefaultWAL, retErr error) {
+func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Option) (*DefaultWAL, error) {
 	if err := mkdirAllSynced(dataDir); err != nil {
 		return nil, fmt.Errorf("creating data directory: %w", err)
 	}
@@ -205,16 +204,7 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 
 	logger = logger.WithFields(map[string]any{"cmp": "wal"})
 
-	snapshotter, err := NewSnapshotter(filepath.Join(dataDir, snapDir), logger)
-	if err != nil {
-		return nil, err
-	}
-
-	defer func() {
-		if retErr != nil {
-			_ = snapshotter.Close()
-		}
-	}()
+	var err error
 
 	s := &DefaultWAL{
 		entries:       make([]*raftpb.Entry, 0),
@@ -223,7 +213,6 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		logger:        logger,
 		meter:         meter,
 		dataDir:       dataDir,
-		snapshotter:   snapshotter,
 		etcdWalDir:    filepath.Join(dataDir, etcdWalDir),
 		purgeInterval: defaultPurgeInterval,
 	}
@@ -286,46 +275,14 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			"count":    len(walSnaps),
 		}).Infof("WAL valid snapshot entries scanned")
 
-		// Load the newest snap file that matches a WAL snapshot record.
-		// This ensures orphaned snap files (written before a crash, without
-		// a corresponding WAL record) are not used.
-		loadStart := time.Now()
-		loadedSnap, err := s.snapshotter.LoadNewestAvailable(walSnaps)
-		if err != nil {
-			return nil, fmt.Errorf("loading snapshot matching WAL: %w", err)
-		}
-
-		recovered := recoverSnapshotFromWAL(walSnaps)
-		if recovered != nil && recovered.GetMetadata().GetIndex() >= loadedSnap.GetMetadata().GetIndex() &&
-			!proto.Equal(recovered, loadedSnap) {
-			loadedSnap = nil
-		}
-
-		if loadedSnap != nil {
-			s.snapshot = loadedSnap
-			s.logger.WithFields(map[string]any{
-				"index": s.snapshot.GetMetadata().GetIndex(), "term": s.snapshot.GetMetadata().GetTerm(),
-				"duration": time.Since(loadStart).String(),
-			}).Infof("Loaded snapshot from disk")
-		} else if recovered != nil {
-			assert.Reachable("snap file recovered from WAL snapshot records", map[string]any{
-				"index": recovered.GetMetadata().GetIndex(), "term": recovered.GetMetadata().GetTerm(), "walRecords": len(walSnaps),
-			})
-			s.snapshot = recovered
-			s.logger.Infof("Recovered missing snapshot file from the WAL")
+		if len(walSnaps) > 0 {
+			s.snapshot = walSnaps[len(walSnaps)-1]
 		}
 		snap = &walpb.Snapshot{
 			Index: new(s.snapshot.GetMetadata().GetIndex()),
 			Term:  new(s.snapshot.GetMetadata().GetTerm()),
 		}
 
-		if loadedSnap == nil && s.snapshot.GetMetadata() != nil {
-			// Regenerate the standard file from the WAL snapshot record.
-			if err := s.snapshotter.Save(s.snapshot); err != nil {
-				s.logger.WithFields(map[string]any{"error": err}).
-					Errorf("Failed to persist recovered snapshot (node will retry recovery on next restart)")
-			}
-		}
 		meta := s.snapshot.GetMetadata()
 		s.confState = meta.GetConfState()
 		s.confStateIndex = meta.GetIndex()
@@ -551,16 +508,6 @@ func (s *DefaultWAL) replay(zapLogger *zap.Logger, snap *walpb.Snapshot) (repair
 	}
 
 	return repaired, nil
-}
-
-func recoverSnapshotFromWAL(walSnaps []*raftpb.Snapshot) *raftpb.Snapshot {
-	for i := range slices.Backward(walSnaps) {
-		if len(walSnaps[i].GetMetadata().GetConfState().GetVoters()) > 0 {
-			return walSnaps[i]
-		}
-	}
-
-	return nil
 }
 
 // InitialState returns the saved HardState and ConfState information.
@@ -974,28 +921,35 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 		return err
 	}
 
-	// The snapshot is published once its file is durable, so a failed save
-	// leaves the previous snapshot in place and the same index can be retried.
-	if err := s.snapshotter.Save(snap); err != nil {
-		return fmt.Errorf("saving snapshot file: %w", err)
+	if err := s.checkWALDirectory(); err != nil {
+		return err
 	}
-
-	// Write the WAL snapshot record BEFORE cleaning up old snap files.
-	// If a crash occurs between Save and SaveSnapshot, the old snap file
-	// is still on disk and LoadNewestAvailable will fall back to it.
-	// Without this ordering, a crash would leave zero matching snap files,
-	// causing the node to enter the fresh-start branch and lose cache state.
 	if err := s.wal.SaveSnapshotRecord(snapshotRecord(snap, routes)); err != nil {
-		return fmt.Errorf("saving snapshot record: %w", err)
+		return errors.Join(fmt.Errorf("saving WAL snapshot record: %w", err), s.checkWALDirectory())
+	}
+	// A restored cluster has a nonzero genesis in its business checkpoint,
+	// with no preceding Raft log. Make that covered index durable before
+	// startup consumes the restore marker. If a crash interrupts this
+	// sequence, the marker lets startup retry the uncommitted snapshot.
+	var genesisState *raftpb.HardState
+	if isEmptyStorage && index > 0 {
+		genesisState = &raftpb.HardState{Term: new(term), Commit: new(index)}
+		if err := s.wal.Save(genesisState, nil); err != nil {
+			return errors.Join(fmt.Errorf("saving restored Raft genesis: %w", err), s.checkWALDirectory())
+		}
 	}
 
-	// Publish the in-memory snapshot only after its WAL record is persisted.
-	// Until both authorities agree, a retry must be able to create the same
-	// snapshot again; publishing first would make the next maintenance tick
-	// treat ErrSnapOutOfDate as success and compact against an unrecorded
-	// snapshot.
+	if err := s.checkWALDirectory(); err != nil {
+		return err
+	}
+
+	// Publish only after the WAL record is durable, so an unsuccessful
+	// attempt cannot cause a retry to compact against an unpublished snapshot.
 	s.mu.Lock()
 	s.snapshot = snap
+	if genesisState != nil {
+		s.hardState = genesisState
+	}
 	s.confState = cs
 	s.confStateIndex = index
 	s.peerRoutes = routes.GetPeers()
@@ -1005,10 +959,6 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 		s.compactedTerm = term
 	}
 	s.mu.Unlock()
-
-	// Safe to clean up old snap files now — the WAL record guarantees that
-	// LoadNewestAvailable will match the new snap file on restart.
-	s.snapshotter.CleanupOlderThan(snap.GetMetadata().GetIndex())
 
 	s.logger.WithFields(map[string]any{"index": index}).Infof("Snapshot created")
 
@@ -1051,7 +1001,7 @@ func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState, retired *raftc
 	if s.walClosed {
 		return errors.New("cannot persist membership in a closed WAL")
 	}
-	if err := s.checkForcedMembershipDirectory(); err != nil {
+	if err := s.checkWALDirectory(); err != nil {
 		return err
 	}
 	s.mu.RLock()
@@ -1086,7 +1036,7 @@ func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState, retired *raftc
 	}, nil); err != nil {
 		return fmt.Errorf("saving local WAL membership: %w", err)
 	}
-	if err := s.checkForcedMembershipDirectory(); err != nil {
+	if err := s.checkWALDirectory(); err != nil {
 		return err
 	}
 
@@ -1100,7 +1050,7 @@ func (s *DefaultWAL) PersistForcedConfState(cs *raftpb.ConfState, retired *raftc
 	return nil
 }
 
-func (s *DefaultWAL) checkForcedMembershipDirectory() error {
+func (s *DefaultWAL) checkWALDirectory() error {
 	if err := s.wal.CheckDirectory(); err != nil {
 		return fmt.Errorf("%w: checking WAL segment directory: %w", ErrWALDirectoryMissing, err)
 	}
@@ -1208,12 +1158,14 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 		return err
 	}
 
-	// The full snapshot must be durable before a WAL generation can refer to it.
-	// Until the first directory rename the previous WAL remains the recovery source.
-	if err := s.snapshotter.Save(snap); err != nil {
-		return fmt.Errorf("saving snapshot file: %w", err)
+	// The active WAL remains the recovery source until the directory switch.
+	if err := s.checkWALDirectory(); err != nil {
+		return err
 	}
 	if err := s.prepareReplacementWAL(snapshotRecord(snap, snapshotRoutes), state, suffix, cs, routes, removed, membershipIndex); err != nil {
+		return err
+	}
+	if err := s.checkWALDirectory(); err != nil {
 		return err
 	}
 	close(s.stopPurge)
@@ -1255,7 +1207,6 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	s.hardState = state
 	s.entries = append([]*raftpb.Entry(nil), suffix...)
 	s.compactedIndex, s.compactedTerm = snapIndex, snapTerm
-	s.snapshotter.CleanupOlderThan(snapIndex)
 	if err := cleanupReplacementWALs(s.dataDir); err != nil {
 		s.logger.WithFields(map[string]any{"error": err}).Errorf("Failed to clean inactive WAL directories")
 	}

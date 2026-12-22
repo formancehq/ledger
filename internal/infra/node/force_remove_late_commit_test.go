@@ -13,7 +13,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // TestForceRemoveNodeRefusesTargetOfUnappliedPromotion runs the real Run,
@@ -95,9 +94,7 @@ func startForceRemoveLateCommitNode(ctx context.Context, t *testing.T) (*Node, *
 	t.Helper()
 
 	var m *membership.Membership
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
-		return m.ValidateConfChange(entry)
-	})
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 	m = newTestMembershipWithRegistry(t, setup.wal)
 	n, err := NewNode(
 		NodeConfig{

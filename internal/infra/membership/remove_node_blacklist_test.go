@@ -45,7 +45,7 @@ func TestWriteConfChange_RemoveNodeWithoutIdentityFailsLoudly(t *testing.T) {
 
 	entry := &raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: data}
 
-	require.ErrorContains(t, m.ValidateConfChange(entry), "invariant: ConfChange for peer 3 has invalid identity")
+	require.ErrorContains(t, ValidateConfChange(entry, nil), "invariant: ConfChange for peer 3 has invalid identity")
 	require.Equal(t, ConfChangeContext{
 		RaftAddress: "pod-2:7777", ServiceAddress: "pod-2:8888", InstanceID: instanceID,
 	}, m.PeerAddresses()[3])
@@ -66,7 +66,7 @@ func TestWriteConfChange_AddLearnerWithoutIdentityFailsLoudly(t *testing.T) {
 	data, err := proto.Marshal(cc)
 	require.NoError(t, err)
 
-	err = m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: data})
+	err = ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: data}, nil)
 	require.ErrorContains(t, err, "has no payload")
 	require.Empty(t, m.PeerAddresses())
 }

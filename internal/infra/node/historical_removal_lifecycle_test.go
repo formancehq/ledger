@@ -11,16 +11,13 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 func newHistoricalRemovalLifecycleSetup(t *testing.T) (*Node, *testApplierSetup) {
 	t.Helper()
 
 	var m *membership.Membership
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
-		return m.ValidateConfChange(entry)
-	})
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 	var err error
 	m, err = membership.NewMembership(setup.wal, noopMemTransport{}, noopMemPool{},
 		1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)

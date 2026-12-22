@@ -664,12 +664,9 @@ no-op to apply before admitting membership changes.
 #### Recovering committed membership after restart
 
 A Raft snapshot records the configuration, peer routes and retirement history
-at its own index.
-Ledger encodes the routes and retirement history in the Raft snapshot payload and persists the typed
-`SnapshotRoutes` in field 4 of the WAL snapshot record, alongside the existing
-snapshot metadata. Recovery re-encodes the same payload from the authoritative WAL record if
-the snapshot file is missing or differs. A nonempty Raft payload with an unrecognized routing encoding is
-rejected before snapshot installation.
+at its own index. The WAL stores a typed snapshot record and reconstructs the
+Raft payload from it on restart. A nonempty payload with an unrecognized
+routing encoding is rejected before snapshot installation.
 Ordinary snapshots remain usable after later consensus membership
 changes. A recipient can apply the later changes through the retained Raft
 log. The storage's `Snapshot` method returns the published snapshot directly.
@@ -945,20 +942,21 @@ Raft logs grow indefinitely. Snapshots allow:
 
 ### Snapshot Creation
 
-Snapshots are created automatically by a periodic background maintenance timer (`--maintenance-interval`, default 30s). On each tick, if `lastPersistedIndex` has advanced since the last snapshot, a new snapshot is created. The snapshot file is written and fsynced before its matching snapshot record is appended to the consensus WAL; only after both durable writes succeed is the new snapshot published in memory and eligible for compaction. If the WAL-record write fails, the file remains an orphan and the previous snapshot authority remains active so a later tick can retry without compacting against an unrecorded snapshot. WAL compaction is bounded by the minimum of the durable FSM cursor and the Raft `Applied` cursor (minus `CompactionMargin`), so an apply response still queued in the orchestrator cannot expose an election scan to `ErrCompacted`; a later tick compacts once RawNode acknowledges the batch.
+Periodic maintenance creates a Raft snapshot when `lastPersistedIndex`
+advances. It synchronizes the business store, then appends and synchronizes
+the snapshot record in the consensus WAL. The node publishes the snapshot in
+memory and allows compaction only after the record is durable. A failed
+record write leaves the previous snapshot active so maintenance can retry.
 
-#### Missing directories
+Compaction stays below both the durable FSM cursor and Raft's acknowledged
+applied cursor, minus the compaction margin.
 
-`<wal-dir>/snap` is created at startup, so a write that finds it gone means it was removed underneath a running node. Two outcomes:
+#### Missing WAL directory
 
-- **Only `snap/` is gone**: it is recreated (an error log plus an Antithesis assertion), because the etcd WAL is intact and a follower still needs the snapshot to catch up.
-- **`<wal-dir>` itself is gone**: the node stops. That directory holds the etcd WAL segments, `WAL_CREATION_COMPLETED` and `INSTANCE_ID`, so etcd is fsyncing unlinked inodes and every acknowledgement since the removal is unrecoverable — the next restart would find no creation marker, rebuild an empty WAL and rejoin as a new member.
-
-The two are told apart by a handle on `<wal-dir>` opened at startup and held for the life of the node. Every snapshot read, write and directory creation resolves from that handle rather than from the pathname, so a `<wal-dir>` that has been unlinked — including one replaced by another directory at the same path — fails the operation instead of resolving to a tree etcd does not hold open. The classification is taken from the failing operation itself, not only from the check that precedes it, so a removal landing mid-write is terminal too.
-
-The handle follows the directory across a rename, which a restart does not: it reads the configured `--wal-dir` and finds neither the WAL nor the identity markers there. Each save therefore confirms, once the snapshot file is durable, that the configured path still resolves to the directory the handle holds, and reports a `<wal-dir>` that was moved away — or replaced after being moved — as the same terminal condition. The confirmation follows the write because reporting success is what lets the caller publish the snapshot: a move landing partway through must not be published as persisted.
-
-A snapshot whose file fails to save for any other reason is not published: the WAL keeps reporting the previous snapshot, so the next maintenance tick retries at the same or a newer index.
+Snapshot publication checks that the configured WAL path still points to the
+open segment directory before and after the write. A missing, moved or
+replaced directory is reported as terminal because an fsync on the
+old handle would not make data reachable after restart.
 
 ### Snapshot Contents
 
@@ -1082,7 +1080,7 @@ The leader tracks each follower's state:
    to the old WAL could advance commit beyond the old log before replacement.
 2. Ask the Applier to drain pending commits, interrupt conflicting maintenance,
    and enter `statusInstallingSnapshot` before changing snapshot/FSM state.
-3. `WAL.ApplySnapshot` saves the full snapshot file and prepares a new WAL with
+3. `WAL.ApplySnapshot` prepares a new WAL with
    the snapshot, this Ready's HardState and any entries after the
    snapshot. It syncs the new WAL before replacing the active `etcd/` directory.
    Startup resolves an interrupted directory replacement before WAL replay.

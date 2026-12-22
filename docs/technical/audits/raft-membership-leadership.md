@@ -172,14 +172,13 @@ admission, regardless of FSM progress. Check rotation, compaction that purges
 the original change, replacement by a snapshot with a committed suffix, and
 failure when the retained suffix ends before the durable commit.
 
-Recover the membership cursor when the standard snapshot file is absent.
+Recover the membership cursor from the WAL snapshot record.
 Verify that a local WAL removal supersedes earlier membership at the same
 index and that a newer committed record includes the forced removal. Tear
 the local WAL record and verify that the previous voter set and HardState
 survive. Check that ordinary membership publication waits for a covering snapshot and
 that snapshot installation makes routes available before checkpoint download.
-Verify that WAL recovery recreates the snapshot routes even without the file
-and excludes an uncommitted address refresh. Check that the forced snapshot send
+Verify that WAL recovery recreates the snapshot routes and excludes an uncommitted address refresh. Check that the forced snapshot send
 fence survives a later ordinary membership commit and a restart.
 Check that rotation carries the local record, that a covering snapshot
 survives purging the original segment, and that generation replacement retains
@@ -221,12 +220,10 @@ Missing tombstones/read failures must retain protection. Check the lookup cost
 partition and benchmark growing per-ordinal history separately from unrelated
 nodes; no set lock may span apply, store reads or proposal waits.
 
-For maintenance snapshots, keep the durable authorities ordered: fsync the
-snapshot file, append and persist its matching WAL snapshot record, then publish
-the new snapshot in memory and allow compaction. If the WAL-record append fails,
-the file is only an orphan and the previous snapshot remains authoritative; an
-idle retry must recreate the same snapshot and must not compact on an
-`ErrSnapOutOfDate` produced by a prematurely published in-memory snapshot.
+For maintenance snapshots, append and synchronize the WAL snapshot record
+before publishing the snapshot in memory or allowing compaction. On failure,
+the previous snapshot remains authoritative and maintenance can retry at the
+same index without compacting against an unpublished record.
 Separately, compaction must remain behind the minimum of the durable FSM cursor
 and the Raft apply-ack cursor, preserving the unapplied interval for election
 scans until `MsgStorageApplyResp` advances that frontier.
@@ -520,9 +517,8 @@ publication is a separate explicitly authorized action.
 ## Received snapshot Ready suffix evidence
 
 For a Ready containing both a snapshot and subsequent entries, skip the
-ordinary append to the old WAL. Verify that installation writes the full
-snapshot file, prepares and syncs a
-candidate WAL with the snapshot record, current HardState, and only the same
+ordinary append to the old WAL. Verify that installation prepares and syncs a
+candidate WAL with the complete snapshot record, current HardState, and only the same
 Ready suffix, and publishes that WAL before storage acknowledgement. The
 suffix must remain visible through `LastIndex`, `Term`, and `Entries` and after
 reopening the WAL. Identify the residual in-memory snapshot/cache and durable

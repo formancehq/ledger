@@ -73,7 +73,6 @@ type gatingResult struct {
 // Applier to the storage and transport details owned by Membership.
 type SnapshotMembership interface {
 	SnapshotDonorCandidates() []uint64
-	OnSnapshotInstalled()
 }
 
 // Applier owns all FSM application logic and gating/spool lifecycle.
@@ -97,7 +96,7 @@ type Applier struct {
 	// its node-local threshold to derive the cache epoch.
 	requireJoinConfig bool
 
-	// snapshotMembership resolves donor candidates and refreshes the membership
+	// snapshotMembership resolves donor candidates
 	// cache after a checkpoint has been installed.
 	snapshotMembership SnapshotMembership
 
@@ -1894,7 +1893,7 @@ func (a *Applier) startMaintenanceTask(
 		// Validate the restored capability policy and its replayed updates.
 
 		if taskResult.snapshotInstalled {
-			a.snapshotMembership.OnSnapshotInstalled()
+			a.fsm.ValidateRestoredCapabilities()
 		}
 
 		a.maintenanceReplaySpoolHistogram.Record(context.Background(), time.Since(replayStart).Seconds())

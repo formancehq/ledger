@@ -39,10 +39,7 @@ var _ = Describe("Forced removal replication", func() {
 		Expect(err).To(Succeed())
 		Expect(instance).To(HaveLen(membership.InstanceIDLen))
 
-		snapshotter, err := raftwal.NewSnapshotter(filepath.Join(survivor.WalDir, "snap"), logging.FromContext(ctx))
-		Expect(err).To(Succeed())
-		DeferCleanup(snapshotter.Close)
-		priorSnapshot, err := snapshotter.Load()
+		priorSnapshot, err := latestRaftSnapshot(survivor.WalDir)
 		Expect(err).To(Succeed())
 		priorIndex := priorSnapshot.GetMetadata().GetIndex()
 		priorTerm := priorSnapshot.GetMetadata().GetTerm()
@@ -63,7 +60,7 @@ var _ = Describe("Forced removal replication", func() {
 			g.Expect(countCommittedRemovals(g, entries, hard.GetCommit(), target.NodeID, instance)).To(Equal(1))
 		}).WithTimeout(20 * time.Second).Should(Succeed())
 
-		snap, err := snapshotter.Load()
+		snap, err := latestRaftSnapshot(survivor.WalDir)
 		Expect(err).To(Succeed())
 		Expect(snap.GetMetadata().GetIndex()).To(Equal(priorIndex))
 		Expect(snap.GetMetadata().GetTerm()).To(Equal(priorTerm))

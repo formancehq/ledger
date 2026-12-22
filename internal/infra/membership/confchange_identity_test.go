@@ -12,11 +12,6 @@ import (
 )
 
 func TestWriteConfChangeAllowsRegistrationBeforeInitialPolicy(t *testing.T) {
-	m := newTestMembership(t)
-	m.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
-		return nil, nil
-	}
-
 	data, err := MarshalConfChangeContext(ConfChangeContext{
 		RaftAddress:    "peer:7777",
 		ServiceAddress: "peer:8888",
@@ -30,29 +25,15 @@ func TestWriteConfChangeAllowsRegistrationBeforeInitialPolicy(t *testing.T) {
 	encoded, err := proto.Marshal(cc)
 	require.NoError(t, err)
 
-	require.NoError(t, m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}))
+	require.NoError(t, ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}, nil))
 }
 
-func TestWriteConfChangeFailsClosedOnPolicyReadError(t *testing.T) {
+func TestValidateTransitionEvidenceFailsClosedOnPolicyReadError(t *testing.T) {
 	m := newTestMembership(t)
 	m.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
 		return nil, errors.New("pebble unavailable")
 	}
-
-	data, err := MarshalConfChangeContext(ConfChangeContext{
-		RaftAddress:    "peer:7777",
-		ServiceAddress: "peer:8888",
-		InstanceID:     fixedInstanceID(1),
-	})
-	require.NoError(t, err)
-	cc := &raftpb.ConfChangeV2{
-		Changes: []*raftpb.ConfChangeSingle{{Type: new(raftpb.ConfChangeAddLearnerNode), NodeId: proto.Uint64(9)}},
-		Context: data,
-	}
-	encoded, err := proto.Marshal(cc)
-	require.NoError(t, err)
-
-	require.ErrorContains(t, m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}), "pebble unavailable")
+	require.ErrorContains(t, m.ValidateTransitionEvidence(&ConfChangeContext{InstanceID: fixedInstanceID(1)}), "pebble unavailable")
 }
 
 func TestValidateCapabilityEvidenceRequiresActiveCapabilities(t *testing.T) {
@@ -66,9 +47,8 @@ func TestValidateCapabilityEvidenceRequiresActiveCapabilities(t *testing.T) {
 	require.NoError(t, ValidateCapabilityEvidence(&ConfChangeContext{InstanceID: fixedInstanceID(0x42)}, nil))
 }
 
-func TestValidateTransitionEvidenceReadsCommittedPolicyBeforeCachedGate(t *testing.T) {
+func TestValidateTransitionEvidenceReadsDurablePolicy(t *testing.T) {
 	m := newTestMembership(t)
-	m.requiredCapabilities = nil // simulate the post-commit cache update window
 	m.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
 		return &commonpb.CapabilityState{
 			Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
@@ -82,12 +62,9 @@ func TestValidateTransitionEvidenceReadsCommittedPolicyBeforeCachedGate(t *testi
 	require.ErrorContains(t, err, "capability 7 is required")
 }
 
-func TestWriteConfChangeRejectsCapabilitiesMissingFromCommittedPolicy(t *testing.T) {
-	m := newTestMembership(t)
-	m.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
-		return &commonpb.CapabilityState{
-			Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
-		}, nil
+func TestValidateConfChangeRejectsCapabilitiesMissingFromEffectivePolicy(t *testing.T) {
+	policy := &commonpb.CapabilityState{
+		Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
 	}
 
 	data, err := MarshalConfChangeContext(ConfChangeContext{
@@ -103,7 +80,7 @@ func TestWriteConfChangeRejectsCapabilitiesMissingFromCommittedPolicy(t *testing
 	encoded, err := proto.Marshal(cc)
 	require.NoError(t, err)
 
-	err = m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded})
+	err = ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}, policy)
 	require.ErrorContains(t, err, "capability 7 is required")
 }
 
@@ -130,7 +107,7 @@ func TestWriteConfChangeRejectsIncompleteRegistration(t *testing.T) {
 				data, err := proto.Marshal(cc)
 				require.NoError(t, err)
 
-				err = m.ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: data})
+				err = ValidateConfChange(&raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: data}, nil)
 				switch name {
 				case "absent":
 					require.EqualError(t, err, "invariant: ConfChange registration for peer 9 has no payload")
@@ -148,56 +125,37 @@ func TestWriteConfChangeRejectsIncompleteRegistration(t *testing.T) {
 func TestActiveCapabilityFencesMembershipRegistration(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []raftpb.ConfChangeType{raftpb.ConfChangeAddLearnerNode, raftpb.ConfChangeUpdateNode} {
-		for _, source := range []string{"committed provider", "effective apply policy"} {
-			t.Run(kind.String()+"/"+source, func(t *testing.T) {
-				t.Parallel()
-				policy := &commonpb.CapabilityState{
-					Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
+		t.Run(kind.String(), func(t *testing.T) {
+			t.Parallel()
+			policy := &commonpb.CapabilityState{
+				Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
+			}
+			member := newTestMembership(t)
+			member.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
+				return policy, nil
+			}
+			for _, supported := range []bool{false, true} {
+				evidence := &ConfChangeContext{
+					RaftAddress: "peer:7777", ServiceAddress: "peer:8888", InstanceID: fixedInstanceID(1),
 				}
-				member := newTestMembership(t)
-				member.requiredCapabilities = nil
-				member.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
-					if source == "committed provider" {
-						return policy, nil
-					}
-
-					return nil, nil
+				if supported {
+					evidence.Capabilities = []uint32{7}
 				}
-				for _, supported := range []bool{false, true} {
-					evidence := &ConfChangeContext{
-						RaftAddress: "peer:7777", ServiceAddress: "peer:8888", InstanceID: fixedInstanceID(1),
-					}
-					if supported {
-						evidence.Capabilities = []uint32{7}
-					}
-					if source == "committed provider" {
-						err := member.ValidateTransitionEvidence(evidence)
-						if supported {
-							require.NoError(t, err)
-						} else {
-							require.ErrorContains(t, err, "capability 7 is required")
-						}
-					}
-					context, err := MarshalConfChangeContext(*evidence)
-					require.NoError(t, err)
-					encoded, err := proto.Marshal(&raftpb.ConfChangeV2{
-						Changes: []*raftpb.ConfChangeSingle{{Type: new(kind), NodeId: new(uint64(9))}}, Context: context,
-					})
-					require.NoError(t, err)
-
-					entry := &raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}
-					if source == "effective apply policy" {
-						err = member.ValidateConfChange(entry, policy)
-					} else {
-						err = member.ValidateConfChange(entry)
-					}
+				context, err := MarshalConfChangeContext(*evidence)
+				require.NoError(t, err)
+				encoded, err := proto.Marshal(&raftpb.ConfChangeV2{
+					Changes: []*raftpb.ConfChangeSingle{{Type: new(kind), NodeId: new(uint64(9))}}, Context: context,
+				})
+				require.NoError(t, err)
+				entry := &raftpb.Entry{Type: new(raftpb.EntryConfChangeV2), Data: encoded}
+				for _, err := range []error{member.ValidateTransitionEvidence(evidence), ValidateConfChange(entry, policy)} {
 					if supported {
 						require.NoError(t, err)
 					} else {
 						require.ErrorContains(t, err, "capability 7 is required")
 					}
 				}
-			})
-		}
+			}
+		})
 	}
 }

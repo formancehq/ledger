@@ -20,7 +20,7 @@ func TestCompleteCommittedConfChangeRequiresDurableLocalApplyWithoutHook(t *test
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.ErrorIs(t, n.completeCommittedConfChange(cancelled, 1, nil), context.Canceled,
+	require.ErrorIs(t, n.completeCommittedConfChange(cancelled, 1), context.Canceled,
 		"commit and WAL ConfState persistence alone must not produce success")
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "membership-success-boundary")
@@ -29,7 +29,7 @@ func TestCompleteCommittedConfChangeRequiresDurableLocalApplyWithoutHook(t *test
 		Term: new(uint64(1)), Commit: new(uint64(1)),
 	}, []*raftpb.Entry{entry}))
 
-	require.NoError(t, n.completeCommittedConfChange(context.Background(), 1, nil),
+	require.NoError(t, n.completeCommittedConfChange(context.Background(), 1),
 		"success is allowed once the correlated index is durable locally")
 }
 

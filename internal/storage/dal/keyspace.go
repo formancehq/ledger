@@ -123,15 +123,10 @@ const (
 	// detects the older anchor written directly under ZoneClusterRetained.
 	SubGlobPersistedConfig byte = 0x0C
 	SubGlobBloom           byte = 0x0F
-	// SubGlobPeers stores the peer directory keyed by Raft node ID.
-	SubGlobPeers byte = 0x11
-	// SubGlobRemovedMembers stores retired members keyed by Raft node and
-	// instance IDs. Membership apply commits it with deletion of the peer.
-	SubGlobRemovedMembers byte = 0x12
+	// 0x11 and 0x12 were used by the Pebble membership projection.
 	// SubGlobBloomProjectionSeal records a successful full projection scan.
 	SubGlobBloomProjectionSeal byte = 0x16
-	// SubGlobForceRemoveIntent records a leader-local membership recovery intent.
-	SubGlobForceRemoveIntent byte = 0x19
+	// 0x19 was used by the Pebble force removal intent.
 )
 
 // ClusterTransient sub-prefixes (zone 0x07).

@@ -94,7 +94,7 @@ func existingWALIdentityArtifact(dataDir string) (string, error) {
 		ClusterJoinedMarkerFile,
 		walCreationCompletedFile,
 		etcdWalDir,
-		snapDir,
+		legacySnapshotDir,
 	} {
 		_, err := os.Stat(filepath.Join(dataDir, artifact))
 		if err == nil {

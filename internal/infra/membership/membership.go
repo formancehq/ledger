@@ -12,7 +12,6 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -46,13 +45,8 @@ type Membership struct {
 	selfNodeID uint64
 	logger     logging.Logger
 
-	mu        sync.RWMutex
-	addresses map[uint64]ConfChangeContext
-	// capabilityGate is updated from committed CapabilityState.
-	// It is intentionally kept beside the membership cache so Add/Promote
-	// admission observes one lock-consistent view of active requirements and
-	// member identity evidence.
-	requiredCapabilities     []uint32
+	mu                       sync.RWMutex
+	addresses                map[uint64]ConfChangeContext
 	capabilityPolicyProvider func() (*commonpb.CapabilityState, error)
 	// started gates transport / service-pool wiring. Until Start fires
 	// (OnStart hook, after the local Raft gRPC server is listening),
@@ -211,59 +205,27 @@ func (m *Membership) SnapshotDonorCandidates() []uint64 {
 	return candidates
 }
 
-// SetCapabilityGate publishes the committed activation gate used by
-// membership transitions. The required IDs are copied and must be canonical.
-func (m *Membership) SetCapabilityGate(required []uint32) error {
-	if err := ValidateCapabilities(required); err != nil {
-		return err
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.requiredCapabilities = append([]uint32(nil), required...)
-
-	return nil
-}
-
-// CapabilityGate returns the current committed activation gate.
-func (m *Membership) CapabilityGate() (required []uint32) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	return append([]uint32(nil), m.requiredCapabilities...)
-}
-
-// ValidateTransitionEvidence checks a registration context against the latest
-// locally published gate. The FSM write path revalidates the same evidence
-// against committed capability state, closing races with activation apply.
+// ValidateTransitionEvidence checks membership admission against the durable
+// capability policy. FSM apply validates against the policy at the entry.
 func (m *Membership) ValidateTransitionEvidence(ctx *ConfChangeContext) error {
-	m.mu.RLock()
-	required := append([]uint32(nil), m.requiredCapabilities...)
-	provider := m.capabilityPolicyProvider
-	m.mu.RUnlock()
-
-	// Read the durable capability state at the admission boundary as well as the
-	// published cache.  The cache is updated immediately after the Pebble
-	// commit; consulting the provider closes the small window where a newly
-	// activated capability is durable but the in-memory gate has not caught up
-	// yet.  In that window, a proposal must be checked against the stricter,
-	// committed policy rather than admitted optimistically.
-	if provider != nil {
-		policy, err := provider()
-		if err != nil {
-			return fmt.Errorf("reading committed cluster policy: %w", err)
-		}
-		if policy != nil {
-			required = required[:0]
-			for _, activation := range policy.GetActivations() {
-				if activation != nil && activation.GetActive() {
-					required = append(required, activation.GetId())
-				}
-			}
-		}
+	policy, err := m.capabilityPolicyProvider()
+	if err != nil {
+		return fmt.Errorf("reading committed cluster policy: %w", err)
 	}
 
-	return ValidateCapabilityEvidence(ctx, required)
+	return ValidateCapabilityEvidence(ctx, activeCapabilityIDs(policy))
+}
+
+func activeCapabilityIDs(policy *commonpb.CapabilityState) []uint32 {
+	var required []uint32
+	for _, activation := range policy.GetActivations() {
+		if activation.GetActive() {
+			required = append(required, activation.GetId())
+		}
+	}
+	slices.Sort(required)
+
+	return required
 }
 
 // GetInstanceID returns the peer's 16-byte identity UUID from the in-memory
@@ -374,36 +336,9 @@ func (m *Membership) ReplaceRoutes(fresh map[uint64]ConfChangeContext) error {
 	return nil
 }
 
-// OnSnapshotInstalled checks capability policy after installing the business checkpoint.
-func (m *Membership) OnSnapshotInstalled() {
-	// The checkpoint and spool replay may have introduced a policy that this
-	// binary cannot execute. Stop before accepting any further Raft entries.
-	m.mu.RLock()
-	provider := m.capabilityPolicyProvider
-	m.mu.RUnlock()
-	policy, err := provider()
-	if err != nil {
-		panic(fmt.Errorf("reading cluster policy after snapshot install: %w", err))
-	}
-	if err := capabilities.ValidateSupportedActive(policy, capabilities.SupportedIDs()); err != nil {
-		panic(fmt.Errorf("snapshot requires unsupported capability: %w", err))
-	}
-}
-
 // ValidateConfChange verifies identity and capability evidence against the
 // policy at this entry's position in the FSM batch.
-func (m *Membership) ValidateConfChange(entry *raftpb.Entry, effectivePolicy ...*commonpb.CapabilityState) error {
-	if len(effectivePolicy) > 1 {
-		return errors.New("at most one effective policy may be supplied")
-	}
-	if len(effectivePolicy) == 1 {
-		return m.validateConfChange(entry, effectivePolicy[0], true)
-	}
-
-	return m.validateConfChange(entry, nil, false)
-}
-
-func (m *Membership) validateConfChange(entry *raftpb.Entry, effectivePolicy *commonpb.CapabilityState, hasEffectivePolicy bool) error {
+func ValidateConfChange(entry *raftpb.Entry, effectivePolicy *commonpb.CapabilityState) error {
 	cc, ok, err := UnmarshalConfChangeV2(entry)
 	if err != nil {
 		return fmt.Errorf("decoding ConfChange entry: %w", err)
@@ -416,46 +351,17 @@ func (m *Membership) validateConfChange(entry *raftpb.Entry, effectivePolicy *co
 		return err
 	}
 
-	validateRegistration := func(nodeID uint64, ctx *ConfChangeContext) error {
-		if err := ValidateCapabilities(ctx.Capabilities); err != nil {
-			return fmt.Errorf("invalid capability evidence for peer %d: %w", nodeID, err)
-		}
-		policy := effectivePolicy
-		if !hasEffectivePolicy {
-			m.mu.RLock()
-			provider := m.capabilityPolicyProvider
-			m.mu.RUnlock()
-			if provider != nil {
-				var err error
-				policy, err = provider()
-				if err != nil {
-					return fmt.Errorf("reading committed cluster policy for peer %d: %w", nodeID, err)
-				}
-			}
-		}
-		if policy != nil || hasEffectivePolicy {
-			required := make([]uint32, 0)
-			if policy != nil {
-				required = make([]uint32, 0, len(policy.GetActivations()))
-				for _, activation := range policy.GetActivations() {
-					if activation != nil && activation.GetActive() {
-						required = append(required, activation.GetId())
-					}
-				}
-			}
-			slices.Sort(required)
-			if err := ValidateCapabilityEvidence(ctx, required); err != nil {
-				return fmt.Errorf("invalid capability evidence for peer %d: %w", nodeID, err)
-			}
-		}
-
-		return nil
-	}
+	required := activeCapabilityIDs(effectivePolicy)
 
 	return WalkConfChangeContexts(cc, func(t raftpb.ConfChangeType, nodeID uint64, ctx *ConfChangeContext) error {
 		switch t {
 		case raftpb.ConfChangeAddNode, raftpb.ConfChangeAddLearnerNode, raftpb.ConfChangeUpdateNode:
-			return validateRegistration(nodeID, ctx)
+			if err := ValidateCapabilities(ctx.Capabilities); err != nil {
+				return fmt.Errorf("invalid capability evidence for peer %d: %w", nodeID, err)
+			}
+			if err := ValidateCapabilityEvidence(ctx, required); err != nil {
+				return fmt.Errorf("invalid capability evidence for peer %d: %w", nodeID, err)
+			}
 		}
 
 		return nil

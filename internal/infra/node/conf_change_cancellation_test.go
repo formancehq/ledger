@@ -25,7 +25,7 @@ func TestConfChangeCancellationBeforeDispatchDoesNotSubmit(t *testing.T) {
 					t.Error("canceled command attempted to propose")
 
 					return nil
-				}, nil)
+				})
 		}()
 
 		cmd := <-n.clusterCommandCh
@@ -56,7 +56,7 @@ func TestConfChangeCancellationWhileQueuedForReservation(t *testing.T) {
 				t.Error("queued command attempted to propose")
 
 				return nil
-			}, nil)
+			})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.Empty(t, n.clusterCommandCh)
 	})

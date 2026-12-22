@@ -111,9 +111,8 @@ func (node *Node) retryConfChange(
 	name string,
 	expectedTypes []raftpb.ConfChangeType,
 	proposeFn func() error,
-	postApplyFn func(context.Context, uint64) error,
 ) error {
-	return node.retryConfChangeThen(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn, nil)
+	return node.retryConfChangeThen(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, nil)
 }
 
 func (node *Node) retryConfChangeThen(
@@ -123,7 +122,6 @@ func (node *Node) retryConfChangeThen(
 	name string,
 	expectedTypes []raftpb.ConfChangeType,
 	proposeFn func() error,
-	postApplyFn func(context.Context, uint64) error,
 	onAbsent func(context.Context) error,
 ) error {
 	if err := ctx.Err(); err != nil {
@@ -152,7 +150,7 @@ func (node *Node) retryConfChangeThen(
 	}
 	result := make(chan error, 1)
 	go func() {
-		err := node.runOrdinaryConfChange(ctx, proposalID, name, pending, proposeFn, postApplyFn, onAbsent)
+		err := node.runOrdinaryConfChange(ctx, proposalID, name, pending, proposeFn, onAbsent)
 		node.confChangeMu.ReleaseOrdinary()
 		result <- err
 	}()
@@ -162,7 +160,7 @@ func (node *Node) retryConfChangeThen(
 	case <-ctx.Done():
 		// Future.Wait still returns a completed commit notification after
 		// cancellation. Preserve the removal RPC's committed-index detail
-		// while the worker keeps the reservation through tombstone apply.
+		// while the worker keeps the reservation through local apply and snapshot publication.
 		if slices.Contains(expectedTypes, raftpb.ConfChangeRemoveNode) {
 			if index, err := pending.future.Wait(ctx); err == nil {
 				return &RemoveNodeCommittedError{
@@ -181,7 +179,6 @@ func (node *Node) runOrdinaryConfChange(
 	name string,
 	pending *pendingConfChange,
 	proposeFn func() error,
-	postApplyFn func(context.Context, uint64) error,
 	onAbsent func(context.Context) error,
 ) error {
 	node.pendingConfChanges.Store(proposalID, pending)
@@ -251,11 +248,9 @@ func (node *Node) runOrdinaryConfChange(
 				return confChangeWaitError(ctx, err)
 			}
 
-			err = confChangeWaitError(ctx, node.completeCommittedConfChange(ctx, index, postApplyFn))
+			err = confChangeWaitError(ctx, node.completeCommittedConfChange(ctx, index))
 			if err != nil && slices.Contains(pending.expectedTypes, raftpb.ConfChangeRemoveNode) {
-				if _, alreadyWrapped := errors.AsType[*RemoveNodeCommittedError](err); !alreadyWrapped {
-					return &RemoveNodeCommittedError{NodeID: pending.nodeID, CommittedIndex: index, Cause: err}
-				}
+				return &RemoveNodeCommittedError{NodeID: pending.nodeID, CommittedIndex: index, Cause: err}
 			}
 
 			return err

@@ -12,7 +12,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
@@ -31,9 +30,7 @@ func testPromoteLearnerDuringConfStateVerification(t *testing.T, cancelDuringVer
 
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
-		return n.membership.ValidateConfChange(entry)
-	})
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 	n.fsm = setup.fsm
 	n.applier = setup.applier
 	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
@@ -152,9 +149,7 @@ func TestConfChangeRetriesAfterRaftAppendsNoOp(t *testing.T) {
 
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
-		return n.membership.ValidateConfChange(entry)
-	})
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 	n.fsm = setup.fsm
 	n.applier = setup.applier
 	n.runDone = make(chan struct{})

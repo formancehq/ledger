@@ -1599,23 +1599,18 @@ spec:
 
 #### Node Stops With "WAL directory is missing"
 
-**Symptom**: The node exits with `WAL directory is missing`, naming the WAL
-directory configured by `--wal-dir`
+**Symptom**: The node exits with `WAL directory is missing` during snapshot
+publication or forced membership persistence.
 
-**Cause**: That directory disappeared while the node was running, was moved
-elsewhere, or another directory was put back in its place. It holds the etcd WAL segments,
-`WAL_CREATION_COMPLETED` and `INSTANCE_ID`, so everything the node acknowledged
-as persisted after the removal is unrecoverable and restarting in place would
-rejoin the cluster as a new member. A directory present at the path is not
-evidence the node is healthy: what the node reports missing is the directory it
-opened at startup.
+**Cause**: The configured path no longer resolves to the active WAL segment
+directory opened by the node. Moving, deleting, or replacing the volume can
+leave the live process with open handles to data that a restart cannot find.
+Raft snapshots are stored in the WAL.
 
 **Solutions**:
-1. Check whether the volume is still mounted and what unmounted or wiped it
-2. Restore the node from a backup, or drop it with `ledgerctl cluster remove-node`
-   and re-join it as a fresh member (see [cluster-operations.md](cluster-operations.md))
-3. A missing `<wal-dir>/snap` alone is not this case — the node recreates it and
-   logs `Snapshot directory was missing, recreated it`
+1. Check that the volume is still mounted and investigate how the path changed.
+2. Recover the intact WAL volume, or remove and rejoin the member with a fresh
+   volume following [cluster operations](cluster-operations.md).
 
 #### Degraded Performance
 

@@ -66,7 +66,7 @@ func newFSMMachine(t *testing.T) (*state.Machine, *dal.Store, *attributes.Attrib
 		nil,
 		fsmAuditKey,
 		0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil },
+		func(*raftpb.Entry, *commonpb.CapabilityState) error { return nil },
 	)
 	require.NoError(t, err)
 

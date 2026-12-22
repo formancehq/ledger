@@ -1,7 +1,6 @@
 package wal
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -50,7 +49,7 @@ func TestReceivedSnapshotRestoresRoutesAndAppliesCommittedSuffix(t *testing.T) {
 			require.Len(t, w.PeerRoutes(), 1)
 			require.Equal(t, tc.want, w.PeerRoutes()[0].GetRaftAddress())
 			require.NoError(t, w.Close())
-			require.NoError(t, os.Remove(filepath.Join(dir, snapDir, snapFileName(1, 5))))
+			require.NoDirExists(t, filepath.Join(dir, legacySnapshotDir))
 
 			reopened := newTestWALAt(t, dir)
 			stored, err := reopened.Snapshot()
@@ -116,7 +115,7 @@ func TestReceivedSnapshotRejectsUnrecognizedRoutingPayload(t *testing.T) {
 	}
 	require.ErrorContains(t, w.ApplySnapshot(snapshot, nil, nil), "unrecognized Raft snapshot routing payload")
 	require.Zero(t, w.SnapshotMetadata().GetIndex())
-	require.NoFileExists(t, filepath.Join(w.dataDir, snapDir, snapFileName(1, 5)))
+	require.NoDirExists(t, filepath.Join(w.dataDir, legacySnapshotDir))
 }
 
 func TestSnapshotReplacementRetainsLocalForceRemovalAndLearnsDonorHistory(t *testing.T) {
@@ -140,7 +139,7 @@ func TestSnapshotReplacementRetainsLocalForceRemovalAndLearnsDonorHistory(t *tes
 
 	require.NoError(t, receiver.ApplySnapshot(incoming, nil, nil))
 	require.NoError(t, receiver.Close())
-	require.NoError(t, os.Remove(filepath.Join(dir, snapDir, snapFileName(1, 1))))
+	require.NoDirExists(t, filepath.Join(dir, legacySnapshotDir))
 
 	reopened := newTestWALAt(t, dir)
 	_, recovered, err := reopened.InitialState()

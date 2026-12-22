@@ -9,8 +9,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 // noopTransport / noopPool satisfy Transport / Pool with no
@@ -125,15 +123,6 @@ func TestNewMembershipRejectsInvalidSelfInstanceID(t *testing.T) {
 		NoopClusterPolicyProvider,
 	)
 	require.ErrorContains(t, err, "invalid self identity")
-}
-
-func TestMembershipOnSnapshotInstalledRejectsUnsupportedActiveCapability(t *testing.T) {
-	provider := func() (*commonpb.CapabilityState, error) {
-		return &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}}}, nil
-	}
-	m, err := NewMembership(nil, noopTransport{}, noopPool{}, testSelfNodeID, fixedInstanceID(0x42), logging.Testing(), provider)
-	require.NoError(t, err)
-	require.PanicsWithError(t, "snapshot requires unsupported capability: active capability 7 is not supported by this binary", m.OnSnapshotInstalled)
 }
 
 func TestMembership_SnapshotDonorCandidates(t *testing.T) {

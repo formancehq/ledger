@@ -2,121 +2,15 @@ package node
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.etcd.io/raft/v3/raftpb"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
-
-func TestWaitForRemovalAppliedKeepsWALFenceAfterCallerStopsWaiting(t *testing.T) {
-	t.Parallel()
-
-	setup := newTestApplierSetup(t)
-	runDone := make(chan struct{})
-	t.Cleanup(func() { close(runDone) })
-
-	n := &Node{
-		fsm:        setup.fsm,
-		membership: newTestMembershipWithRegistry(t, setup.wal),
-		logger:     logging.Testing(),
-		runDone:    runDone,
-	}
-
-	instanceID := []byte("0123456789abcdef")
-	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, &raftcmdpb.RemovedMemberEntry{
-		NodeId: 3, InstanceId: instanceID, Reason: "force",
-	}))
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	err := n.waitForRemovalApplied(ctx, 3, instanceID, 42)
-	var committedErr *RemoveNodeCommittedError
-	require.ErrorAs(t, err, &committedErr)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, uint64(3), committedErr.NodeID)
-	require.Equal(t, uint64(42), committedErr.CommittedIndex)
-	require.Equal(
-		t,
-		"node 3 removal committed at raft index 42; durable FSM application is still pending",
-		committedErr.Error(),
-	)
-
-	removed, err := n.membership.IsRemoved(3, instanceID)
-	require.NoError(t, err)
-	require.True(t, removed, "the WAL must fence the removed pod before FSM apply")
-	removed, err = n.membership.IsRemoved(3, []byte("fedcba9876543210"))
-	require.NoError(t, err)
-	require.False(t, removed, "a new incarnation can reuse the same node ID")
-
-	require.False(t, errors.Is(committedErr, ErrNodeNotInCluster))
-}
-
-func TestWaitForRemovalAppliedWithoutInstanceIDFailsLoudly(t *testing.T) {
-	t.Parallel()
-
-	setup := newTestApplierSetup(t)
-	n := &Node{
-		fsm:        setup.fsm,
-		membership: newTestMembershipWithRegistry(t, setup.wal),
-		logger:     logging.Testing(),
-	}
-
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	err := n.waitForRemovalApplied(ctx, 3, nil, 42)
-	var committedErr *RemoveNodeCommittedError
-	require.ErrorAs(t, err, &committedErr)
-	require.Equal(t, uint64(3), committedErr.NodeID)
-	require.Equal(t, uint64(42), committedErr.CommittedIndex)
-	require.ErrorContains(t, committedErr.Cause, "instance_id must be 16 bytes")
-}
-
-func TestWaitForRemovalAppliedVerifiesTombstoneAfterDurableApply(t *testing.T) {
-	t.Parallel()
-
-	setup := newTestApplierSetup(t)
-	m := newTestMembershipWithRegistry(t, setup.wal)
-	instanceID := []byte("0123456789abcdef")
-	require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, &raftcmdpb.RemovedMemberEntry{NodeId: 3, InstanceId: instanceID, Reason: "force"}))
-
-	n := &Node{
-		fsm:        setup.fsm,
-		membership: m,
-		logger:     logging.Testing(),
-	}
-
-	require.NoError(t, n.waitForRemovalApplied(context.Background(), 3, instanceID, 0))
-}
-
-func TestWaitForRemovalAppliedRejectsMissingTombstoneAfterDurableApply(t *testing.T) {
-	t.Parallel()
-
-	setup := newTestApplierSetup(t)
-	n := &Node{
-		fsm:        setup.fsm,
-		membership: newTestMembershipWithRegistry(t, setup.wal),
-		logger:     logging.Testing(),
-	}
-
-	err := n.waitForRemovalApplied(
-		context.Background(),
-		3,
-		[]byte("0123456789abcdef"),
-		0,
-	)
-	var committedErr *RemoveNodeCommittedError
-	require.ErrorAs(t, err, &committedErr)
-	require.Equal(t, uint64(0), committedErr.CommittedIndex)
-	require.ErrorContains(t, committedErr.Cause, "missing its removed-member tombstone")
-}
 
 func TestRemoveNodeKeepsCommitDetailWhenCallerCancelsBeforeApply(t *testing.T) {
 	t.Parallel()
@@ -125,9 +19,7 @@ func TestRemoveNodeKeepsCommitDetailWhenCallerCancelsBeforeApply(t *testing.T) {
 	n.config.NodeID = 1
 	n.runDone = make(chan struct{})
 	t.Cleanup(func() { close(n.runDone) })
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, _ *dal.WriteSession) error {
-		return n.membership.ValidateConfChange(entry)
-	})
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 	n.fsm = setup.fsm
 	n.applier = setup.applier
 	addresses := n.membership.PeerAddresses()

@@ -24,6 +24,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -34,7 +35,6 @@ import (
 type noopSnapshotMembership struct{}
 
 func (noopSnapshotMembership) SnapshotDonorCandidates() []uint64 { return nil }
-func (noopSnapshotMembership) OnSnapshotInstalled()              {}
 
 func newNoopNotifier(t *testing.T) *MockNotifier {
 	t.Helper()
@@ -122,16 +122,16 @@ func newTestApplierSetupWithSink(t *testing.T, sink LocalResponses) *testApplier
 func newTestApplierSetupWithNotifier(t *testing.T, sink LocalResponses, notifier state.Notifier) *testApplierSetup {
 	t.Helper()
 
-	return newTestApplierSetupWithHandlers(t, sink, notifier, func(*raftpb.Entry, *dal.WriteSession) error { return nil })
+	return newTestApplierSetupWithHandlers(t, sink, notifier, func(*raftpb.Entry, *commonpb.CapabilityState) error { return nil })
 }
 
-func newTestApplierSetupWithConfChangeHandler(t *testing.T, sink LocalResponses, handler func(*raftpb.Entry, *dal.WriteSession) error) *testApplierSetup {
+func newTestApplierSetupWithConfChangeHandler(t *testing.T, sink LocalResponses, handler func(*raftpb.Entry, *commonpb.CapabilityState) error) *testApplierSetup {
 	t.Helper()
 
 	return newTestApplierSetupWithHandlers(t, sink, newNoopNotifier(t), handler)
 }
 
-func newTestApplierSetupWithHandlers(t *testing.T, sink LocalResponses, notifier state.Notifier, handler func(*raftpb.Entry, *dal.WriteSession) error) *testApplierSetup {
+func newTestApplierSetupWithHandlers(t *testing.T, sink LocalResponses, notifier state.Notifier, handler func(*raftpb.Entry, *commonpb.CapabilityState) error) *testApplierSetup {
 	t.Helper()
 
 	logger := logging.Testing()

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.uber.org/fx"
@@ -315,7 +314,6 @@ func Module() fx.Option {
 				indexNotifications *signal.Notifications,
 				usageNotifications *signal.Notifications,
 				bloomFilters *bloom.FilterSet,
-				membership *raftmembership.Membership,
 			) (*state.Machine, error) {
 				machineStart := time.Now()
 
@@ -327,7 +325,6 @@ func Module() fx.Option {
 				registry := state.NewStateRegistry(c, attrs)
 				snapshotter := state.NewCacheSnapshotter(logger, registry, bloomFilters)
 
-				var machine *state.Machine
 				m, err := state.NewMachine(
 					logger,
 					registry,
@@ -341,26 +338,18 @@ func Module() fx.Option {
 					bloomFilters,
 					"", // Audit key is loaded from replicated state during recovery.
 					cfg.NumscriptCacheSize,
-					func(entry *raftpb.Entry, _ *dal.WriteSession) error {
-						var policy *commonpb.CapabilityState
-						if machine != nil {
-							policy = machine.CapabilityState()
-						}
-
-						return membership.ValidateConfChange(entry, policy)
-					},
+					raftmembership.ValidateConfChange,
 				)
 				if err != nil {
 					return nil, err
 				}
-				machine = m
 
 				logger.WithFields(map[string]any{
 					"duration": time.Since(machineStart).String(),
 				}).Infof("FSM Machine created")
 
 				return m, nil
-			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, `name:"events"`, `name:"mirror"`, `name:"index"`, `name:"usage"`, ``, ``)),
+			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, `name:"events"`, `name:"mirror"`, `name:"index"`, `name:"usage"`, ``)),
 			func(
 				params struct {
 					fx.In
