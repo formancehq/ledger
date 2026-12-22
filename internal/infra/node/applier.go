@@ -1829,14 +1829,9 @@ func slicesEqual(a, b []uint64) bool {
 type maintenanceTaskResult struct {
 	frozenAtIndex uint64
 	syncFailed    bool // if true, skip spool replay and mark node out-of-sync
-	// snapshotInstalled is set by startSyncSnapshot when a leader
-	// checkpoint has just replaced our Pebble. The outer wrapper fires
-	// The snapshot membership hook fires AFTER replaySpool has drained the spool onto
-	// the fresh Pebble — if the hook fired inside the sync task
-	// (i.e., BEFORE replaySpool), Rehydrate would see leader's Pebble
-	// without the post-snapshot ConfChanges still sitting in the spool
-	// and would remove those peers from the cache, leaving the node
-	// unable to dial them until the next rehydrate. (EN-1413)
+	// snapshotInstalled indicates that a donor checkpoint replaced Pebble.
+	// The wrapper validates restored capabilities after replaying the spool
+	// so it sees the policy through the latest applied entry.
 	snapshotInstalled bool
 }
 
