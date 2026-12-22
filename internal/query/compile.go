@@ -1485,7 +1485,8 @@ func pebbleAccountExists(reader dal.PebbleReader, ledgerName string, address str
 	copy(volPrefix[2:], canonicalBase)
 	volPrefix[2+len(canonicalBase)] = dal.CanonicalKeySepVolume
 
-	volUpper := readstore.IncrementBytes(volPrefix)
+	volPrefix = dal.MainKey(volPrefix...)
+	volUpper := dal.PrefixUpperBound(volPrefix)
 
 	vIter, err := dal.NewBoundedIter(reader, volPrefix, volUpper)
 	if err != nil {
@@ -1504,7 +1505,8 @@ func pebbleAccountExists(reader dal.PebbleReader, ledgerName string, address str
 	copy(metaPrefix[2:], canonicalBase)
 	metaPrefix[2+len(canonicalBase)] = dal.CanonicalKeySepMetadata
 
-	metaUpper := readstore.IncrementBytes(metaPrefix)
+	metaPrefix = dal.MainKey(metaPrefix...)
+	metaUpper := dal.PrefixUpperBound(metaPrefix)
 
 	mIter, err := dal.NewBoundedIter(reader, metaPrefix, metaUpper)
 	if err != nil {
@@ -1523,8 +1525,9 @@ func pebbleTxExists(reader dal.PebbleReader, ledgerName string, txID uint64) (bo
 	copy(prefix[2:2+dal.LedgerNameFixedSize], ledgerName)
 	prefix[2+dal.LedgerNameFixedSize] = dal.CanonicalKeySepTransaction
 	binary.BigEndian.PutUint64(prefix[2+dal.LedgerNameFixedSize+1:], txID)
+	prefix = dal.MainKey(prefix...)
 
-	upperBound := readstore.IncrementBytes(prefix)
+	upperBound := dal.PrefixUpperBound(prefix)
 
 	iter, err := dal.NewBoundedIter(reader, prefix, upperBound)
 	if err != nil {

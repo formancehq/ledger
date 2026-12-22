@@ -27,7 +27,7 @@ func (c *Checker) verifyAuditItems(ctx context.Context, reader dal.PebbleReader,
 		return err
 	}
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryAuditItem},
+		LowerBound: dal.MainKey(dal.ZoneHistory, dal.SubHistoryAuditItem),
 		UpperBound: dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryAuditItem),
 	})
 	if err != nil {
@@ -45,7 +45,7 @@ func (c *Checker) verifyAuditItems(ctx context.Context, reader dal.PebbleReader,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		key := iter.Key()
+		key := dal.MainKeyBody(iter.Key())
 		var problem string
 		if len(key) != 14 {
 			problem = "invalid physical key length"

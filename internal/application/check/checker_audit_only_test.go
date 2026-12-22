@@ -356,7 +356,7 @@ func TestCheck_EmptyHistory_ReportsMalformedIdempotencyKey(t *testing.T) {
 	t.Parallel()
 
 	store := createTestStore(t)
-	malformedKey := []byte{dal.ZoneIdempotency, dal.SubIdempKeys, 0x01}
+	malformedKey := dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys, 0x01)
 	value, err := (&commonpb.IdempotencyKeyValue{CreatedAt: 1700000001}).MarshalVT()
 	require.NoError(t, err)
 	batch := store.OpenWriteSession()

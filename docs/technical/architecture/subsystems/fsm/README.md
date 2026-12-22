@@ -15,7 +15,7 @@ before swapping FSM state; an audit history without a matching key is an
 invariant failure.
 
 Every signed audit entry binds its algorithm number into one hash preimage,
-including zero for Ed25519. Schema 4 rejects earlier stores; there is no
+including zero for Ed25519. Schema 5 rejects earlier stores; there is no
 signing-specific capability declaration or mixed-version apply path.
 
 RC.7 applies revert compensating postings from last to first, so

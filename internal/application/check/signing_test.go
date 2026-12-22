@@ -74,7 +74,7 @@ func writeSigningKey(t *testing.T, store *dal.Store, keyID string, publicKey []b
 func writeRawSigningKeyRow(t *testing.T, store *dal.Store, keyID string, value []byte) {
 	t.Helper()
 
-	key := append([]byte{dal.ZoneGlobal, dal.SubGlobSigningKey}, keyID...)
+	key := append(dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningKey), keyID...)
 
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetBytes(key, value))

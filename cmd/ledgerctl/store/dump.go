@@ -109,6 +109,7 @@ func runDump(cmd *cobra.Command, args []string) error {
 // dumpValue redacts the audit key even in raw mode. The checkpoint is the
 // supported way to export the secret for restore; diagnostics must not expose it.
 func dumpValue(key, val []byte, raw bool) string {
+	key = dal.MainKeyBody(key)
 	if len(key) == 2 && key[0] == dal.ZoneGlobal && key[1] == dal.SubGlobAuditKey {
 		return "[REDACTED]"
 	}
@@ -121,6 +122,7 @@ func dumpValue(key, val []byte, raw bool) string {
 
 // describeKey returns a human-readable label for a key based on its prefix byte.
 func describeKey(key []byte) string {
+	key = dal.MainKeyBody(key)
 	if len(key) == 0 {
 		return "(empty key)"
 	}

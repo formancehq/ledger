@@ -72,12 +72,17 @@ Every Pebble key starts with a **zone byte** that groups data by access pattern,
 | Global | `0x06` | Business/governance and operational global state |
 | Cluster Transient | `0x07` | Cluster-local job/publication/drain state |
 | Cluster Persistent | `0x08` | Applied index, identity, peers and Bloom blocks |
-| Bucket | `0x09` | Reserved for bucket-prefixed main-store keys |
+| Bucket | `0x09` | Main-store keys owned by a bucket |
 
-Bucket-prefixed keys use `[0x09][bucketID BE8][zone][sub-prefix][key fields]`.
-The initial bucket uses its existing keys starting directly with `[zone]`.
-The bucket prefix is reserved in the encoder. Production readers and writers
-currently use the initial layout, so existing stores require no key migration.
+RC.7 writes bucket-owned keys as
+`[0x09][bucketID BE8][zone][sub-prefix][key fields]`. The initial bucket uses
+ID zero. The bucket envelope covers attributes, the persisted cache mirror,
+per-ledger rows, history, idempotency, ledger information, signing, sink
+progress, maintenance mode, and query checkpoints. Raft membership, cluster
+configuration and policy, the applied horizon, the ledger ID allocator, and
+backup job state remain outside the bucket zone. The tables below describe the
+key bytes inside the envelope. Schema 5 starts on fresh volumes and has no
+migration from the unprefixed layout.
 
 #### Attributes zone (`0x01`)
 

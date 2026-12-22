@@ -120,7 +120,7 @@ unsupported algorithms remain unavailable for new admission.
 
 Committed-history replay binds the algorithm number in every signed audit
 entry's sub-payload, including zero for Ed25519. Compare source and restored
-audit evidence under that single schema-4 preimage. An older persisted store
+audit evidence under that single schema-5 preimage. An older persisted store
 must be rejected at boot without rewriting its key rows or audit history, and
 restore finalization must reject its checkpoint before preparation or publication.
 Normal startup must also reject a finalized restore with a missing

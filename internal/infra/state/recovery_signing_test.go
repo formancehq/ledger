@@ -34,7 +34,7 @@ func TestRecoverState_SurvivesMalformedSigningKeyRow(t *testing.T) {
 	// public key: a short value can only come from disk corruption or tampering,
 	// which is exactly the condition being modelled.
 	require.NoError(t, batch.SetBytes(
-		append([]byte{dal.ZoneGlobal, dal.SubGlobSigningKey}, "truncated-key"...),
+		append(dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningKey), "truncated-key"...),
 		[]byte{0x01, 0x02, 0x03}))
 	require.NoError(t, batch.Commit())
 

@@ -25,7 +25,7 @@ another algorithm will require its key provisioning and CLI representation.
 
 Admission rejects an unsupported key-registration algorithm before Raft. Request verification rejects an unsupported envelope algorithm before checking the signature. The public Apply handler rejects an unsupported response algorithm before execution. A client asking for a future algorithm must also require a signed response and verify the returned envelope's algorithm. There is no fallback from an unsupported algorithm to Ed25519.
 
-This signing format requires a stopped upgrade to a fresh schema-4 store. An
+This signing format requires a stopped upgrade to a fresh schema-5 store. An
 older server cannot be used to negotiate algorithm support, and no nonzero
 algorithm is enabled by this change. Future algorithms require their own
 verifier and deterministic apply behavior across every voter before admission.
@@ -61,8 +61,8 @@ marker. Registrations retain their public key and algorithm in the audit log
 after revocation. Verifiers must retain each algorithm's verification
 implementation for the full audit retention period of this schema.
 
-Schema 4 rejects older stores at boot without migrating or rewriting them. An
-older binary also rejects schema 4, so rollback on the same volumes is not
+Schema 5 rejects older stores at boot without migrating or rewriting them. An
+older binary also rejects schema 5, so rollback on the same volumes is not
 supported. A future nonzero algorithm still needs its verifier and signer,
 client/SDK/CLI support, key provisioning, a consensus-safe rollout boundary,
 and size, latency and retention benchmarks.

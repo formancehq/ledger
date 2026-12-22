@@ -258,6 +258,28 @@ func TestValidateOrPersistConfig_RejectsSchemaThreeSigningHistory(t *testing.T) 
 	}
 }
 
+func TestValidateOrPersistConfig_RejectsUnprefixedSchemaFour(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	cfg := Config{RaftConfig: node.NodeConfig{NodeID: 1}, ClusterID: "test"}
+	key := []byte{dal.ZoneHistory, dal.SubHistoryLog, 0, 0, 0, 0, 0, 0, 0, 1}
+	batch := store.OpenWriteSession()
+	require.NoError(t, SavePersistedConfig(batch, &commonpb.PersistedConfig{
+		NodeId: 1, ClusterId: "test", StorageSchemaVersion: 4,
+	}))
+	require.NoError(t, batch.SetBytes(key, []byte("old history")))
+	require.NoError(t, batch.Commit())
+
+	err := ValidateOrPersistConfig(store, cfg, logging.Testing(), true)
+	var schemaErr *SchemaVersionError
+	require.ErrorAs(t, err, &schemaErr)
+	require.Equal(t, uint32(4), schemaErr.Persisted)
+	require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
+	value, err := dal.GetValue(store, key)
+	require.NoError(t, err)
+	require.Equal(t, []byte("old history"), value)
+}
+
 func TestValidateOrPersistConfig_SchemaVersionTooNew(t *testing.T) {
 	t.Parallel()
 	store := newTestStore(t)

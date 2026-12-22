@@ -137,7 +137,7 @@ func SaveSigningConfig(b *dal.WriteSession, requireSignatures bool) error {
 		value[0] = 0x01
 	}
 
-	err := b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobSigningConfig}, value)
+	err := b.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningConfig), value)
 	if err != nil {
 		return fmt.Errorf("saving signing config: %w", err)
 	}
@@ -152,7 +152,7 @@ func SaveMaintenanceMode(b *dal.WriteSession, enabled bool) error {
 		value[0] = 0x01
 	}
 
-	err := b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobMaintenanceMode}, value)
+	err := b.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobMaintenanceMode), value)
 	if err != nil {
 		return fmt.Errorf("saving maintenance mode: %w", err)
 	}
@@ -177,7 +177,7 @@ func SaveCapabilityState(b *dal.WriteSession, state *commonpb.CapabilityState) e
 
 // SaveQueryCheckpointSchedule stores the query checkpoint schedule cron expression in the batch.
 func SaveQueryCheckpointSchedule(b *dal.WriteSession, cron string) error {
-	err := b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobQueryCheckpointSchedule}, []byte(cron))
+	err := b.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobQueryCheckpointSchedule), []byte(cron))
 	if err != nil {
 		return fmt.Errorf("saving query checkpoint schedule: %w", err)
 	}
@@ -187,7 +187,7 @@ func SaveQueryCheckpointSchedule(b *dal.WriteSession, cron string) error {
 
 // DeleteQueryCheckpointScheduleFromBatch removes the query checkpoint schedule from the batch.
 func DeleteQueryCheckpointScheduleFromBatch(b *dal.WriteSession) error {
-	err := b.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobQueryCheckpointSchedule})
+	err := b.DeleteKey(dal.MainKey(dal.ZoneGlobal, dal.SubGlobQueryCheckpointSchedule))
 	if err != nil {
 		return fmt.Errorf("deleting query checkpoint schedule: %w", err)
 	}
@@ -227,7 +227,7 @@ func buildLedgerScopedPrefix(zone, sub byte, ledgerName string) []byte {
 
 	copy(out[2:], ledgerName)
 
-	return out
+	return dal.MainKey(out...)
 }
 
 // buildLedgerScopedPrefixSuccessor returns the immediate successor of
@@ -301,7 +301,7 @@ func StoreNextQueryCheckpointID(b *dal.WriteSession, id uint64) error {
 	value := make([]byte, 8)
 	binary.BigEndian.PutUint64(value, id)
 
-	err := b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobNextQueryCheckpointID}, value)
+	err := b.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobNextQueryCheckpointID), value)
 	if err != nil {
 		return fmt.Errorf("storing next query checkpoint ID: %w", err)
 	}
@@ -416,7 +416,7 @@ func setLastIdempotencyEvictionCutoff(b *dal.WriteSession, cutoffMicros uint64) 
 	value := make([]byte, 8)
 	binary.BigEndian.PutUint64(value, cutoffMicros)
 
-	return b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobLastIdempotencyEvictionCutoff}, value)
+	return b.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobLastIdempotencyEvictionCutoff), value)
 }
 
 // ledgerScopedAttrTypes lists attribute types that use ledger-scoped canonical keys

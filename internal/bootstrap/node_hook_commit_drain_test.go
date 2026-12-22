@@ -169,7 +169,7 @@ func newHookCommitDrainNode(t *testing.T, notifier state.Notifier, options ...no
 	meter := meters.Meter("hook-commit-drain")
 	store := newTestStore(t)
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, batch.Commit())
 	w, err := wal.New(t.TempDir(), logger, meter)
 	require.NoError(t, err)

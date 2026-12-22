@@ -46,11 +46,11 @@ func TestKeyBuilder_PutByte(t *testing.T) {
 	require.Equal(t, []byte{0xFF}, key)
 }
 
-func TestKeyBuilder_InitialBucketPreservesHistoryKey(t *testing.T) {
+func TestKeyBuilder_InitialBucketPrefixesHistoryKey(t *testing.T) {
 	t.Parallel()
 
-	key := NewKeyBuilder().PutBucketPrefix(InitialBucketID).PutZonePrefix(ZoneHistory, SubHistoryLog).PutUint64(42).Build()
-	require.Equal(t, []byte{0x04, 0x01, 0, 0, 0, 0, 0, 0, 0, 42}, key)
+	key := NewKeyBuilder().PutZonePrefix(ZoneHistory, SubHistoryLog).PutUint64(42).Build()
+	require.Equal(t, []byte{0x09, 0, 0, 0, 0, 0, 0, 0, 0, 0x04, 0x01, 0, 0, 0, 0, 0, 0, 0, 42}, key)
 }
 
 func TestKeyBuilder_BucketKeyRangesAreDisjoint(t *testing.T) {
@@ -60,8 +60,8 @@ func TestKeyBuilder_BucketKeyRangesAreDisjoint(t *testing.T) {
 	firstPrefix := NewKeyBuilder().PutBucketPrefix(firstID).Build()
 	firstUpperBound := PrefixUpperBound(firstPrefix)
 	secondPrefix := NewKeyBuilder().PutBucketPrefix(secondID).Build()
-	firstKey := NewKeyBuilder().PutBucketPrefix(firstID).PutZonePrefix(ZoneHistory, SubHistoryLog).PutUint64(42).Build()
-	secondKey := NewKeyBuilder().PutBucketPrefix(secondID).PutZonePrefix(ZoneHistory, SubHistoryLog).PutUint64(42).Build()
+	firstKey := NewKeyBuilder().PutBucketZonePrefix(firstID, ZoneHistory, SubHistoryLog).PutUint64(42).Build()
+	secondKey := NewKeyBuilder().PutBucketZonePrefix(secondID, ZoneHistory, SubHistoryLog).PutUint64(42).Build()
 
 	require.Equal(t, []byte{0x09, 0, 0, 0, 0, 0, 0, 0, 255}, firstPrefix)
 	require.True(t, bytes.HasPrefix(firstKey, firstPrefix))

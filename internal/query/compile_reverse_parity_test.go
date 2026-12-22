@@ -352,7 +352,7 @@ func seedParityReversions(t *testing.T, batch *dal.WriteSession) {
 		v := make([]byte, 8)
 		binary.LittleEndian.PutUint64(v, value)
 
-		require.NoError(t, batch.SetBytes(key, v))
+		require.NoError(t, batch.SetBytes(dal.MainKey(key...), v))
 	}
 }
 

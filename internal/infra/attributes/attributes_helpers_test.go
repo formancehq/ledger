@@ -418,7 +418,7 @@ func makePebbleKey(canonical []byte, attrType byte) []byte {
 	key[1] = attrType
 	copy(key[2:], canonical)
 
-	return key
+	return dal.MainKey(key...)
 }
 
 func TestAccumulatorFeedPublicMethod(t *testing.T) {

@@ -471,7 +471,7 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 	currentGen := uint64(0)
 	metaAbsent := false
 
-	metaVal, closer, err := store.Get([]byte{dal.ZoneCache, dal.SubCacheMeta})
+	metaVal, closer, err := store.Get(dal.MainKey(dal.ZoneCache, dal.SubCacheMeta))
 	switch {
 	case err == nil:
 		meta := &raftcmdpb.CacheSnapshotMeta{}
@@ -575,7 +575,7 @@ func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte by
 	// Read generation metadata if present.
 	baseIndex := uint64(0)
 
-	genMetaKey := []byte{dal.ZoneCache, genByte, dal.SubCacheGenMeta}
+	genMetaKey := dal.MainKey(dal.ZoneCache, genByte, dal.SubCacheGenMeta)
 
 	genMetaVal, closer, err := reader.Get(genMetaKey)
 	switch {
@@ -612,8 +612,8 @@ func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte by
 	for _, slot := range s.slots {
 		restoreFn := slot.RestoreEntry(genIndex)
 
-		lower := []byte{dal.ZoneCache, genByte, slot.CacheType()}
-		upper := []byte{dal.ZoneCache, genByte, slot.CacheType() + 1}
+		lower := dal.MainKey(dal.ZoneCache, genByte, slot.CacheType())
+		upper := dal.MainKey(dal.ZoneCache, genByte, slot.CacheType()+1)
 
 		iter, err := reader.NewIter(&pebble.IterOptions{
 			LowerBound: lower,
@@ -624,7 +624,7 @@ func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte by
 		}
 
 		for iter.First(); iter.Valid(); iter.Next() {
-			key := iter.Key()
+			key := dal.MainKeyBody(iter.Key())
 			// Key format: [0xFF][gen][type][16-byte U128]. Require the exact
 			// shape — a short key would previously be skipped (dropping a live
 			// cache entry) and a longer key silently truncated to 16 bytes.
@@ -688,8 +688,8 @@ func (s *CacheSnapshotter) validateCacheNamespace(reader dal.PebbleReader, gen0B
 	}
 
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneCache},
-		UpperBound: []byte{dal.ZoneCache + 1},
+		LowerBound: dal.MainKey(dal.ZoneCache),
+		UpperBound: dal.PrefixUpperBound(dal.MainKey(dal.ZoneCache)),
 	})
 	if err != nil {
 		return fmt.Errorf("creating cache namespace iter: %w", err)
@@ -698,7 +698,7 @@ func (s *CacheSnapshotter) validateCacheNamespace(reader dal.PebbleReader, gen0B
 	defer func() { _ = iter.Close() }()
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
+		key := dal.MainKeyBody(iter.Key())
 
 		// [ZoneCache][SubCacheMeta]: the single global meta key. It shares the
 		// zone but never carries a generation byte, so it is validated by exact

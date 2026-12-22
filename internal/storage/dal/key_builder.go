@@ -2,8 +2,10 @@ package dal
 
 import "encoding/binary"
 
-// InitialBucketID selects the unprefixed main-store key layout.
+// InitialBucketID identifies the default bucket in the main store.
 const InitialBucketID uint64 = 0
+
+const BucketPrefixSize = 9
 
 // KeyBuilder constructs Pebble keys by appending typed components
 // into a reusable byte slice. All write methods return *KeyBuilder for chaining.
@@ -30,19 +32,28 @@ func (kb *KeyBuilder) PutByte(value byte) *KeyBuilder {
 	return kb
 }
 
-// PutBucketPrefix starts a bucket-owned main-store key. The initial bucket
-// keeps its original key bytes. Other buckets prepend [ZoneBucket][bucketID BE8]
-// to the same zone and type-specific fields.
+// PutBucketPrefix appends [ZoneBucket][bucketID BE8].
 func (kb *KeyBuilder) PutBucketPrefix(bucketID uint64) *KeyBuilder {
-	if bucketID == InitialBucketID {
-		return kb
-	}
+	kb.buf = AppendBucketPrefix(kb.buf, bucketID)
 
-	return kb.PutByte(ZoneBucket).PutUint64(bucketID)
+	return kb
 }
 
-// PutZonePrefix appends a 2-byte zone-prefixed key header [zone][sub].
+// PutBucketZonePrefix appends a bucket envelope and its zone header.
+func (kb *KeyBuilder) PutBucketZonePrefix(bucketID uint64, zone, sub byte) *KeyBuilder {
+	kb.PutBucketPrefix(bucketID)
+	kb.buf = append(kb.buf, zone, sub)
+
+	return kb
+}
+
+// PutZonePrefix appends a main-store zone header. Bucket-owned headers are
+// scoped to the default bucket until the caller can select another bucket.
 func (kb *KeyBuilder) PutZonePrefix(zone, sub byte) *KeyBuilder {
+	if bucketOwned(zone, sub) {
+		return kb.PutBucketZonePrefix(InitialBucketID, zone, sub)
+	}
+
 	kb.buf = append(kb.buf, zone, sub)
 
 	return kb

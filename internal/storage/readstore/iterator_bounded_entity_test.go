@@ -30,7 +30,7 @@ func TestBoundedEntityIterator_ProductionConstructors(t *testing.T) {
 				}
 
 				return (domain.TransactionKey{LedgerName: name, ID: id}).AppendBytes(
-					[]byte{dal.ZoneAttributes, dal.SubAttrTransaction},
+					dal.MainKey(dal.ZoneAttributes, dal.SubAttrTransaction),
 				)
 			}
 			for _, id := range []uint64{0, 3, 5, 9, math.MaxUint64 - 1, math.MaxUint64} {
@@ -45,7 +45,7 @@ func TestBoundedEntityIterator_ProductionConstructors(t *testing.T) {
 			otherKindKey := LedgerLogKey(dal.NewKeyBuilder(), ledger, 4)
 			if kind == "logs" {
 				otherKindKey = (domain.TransactionKey{LedgerName: ledger, ID: 4}).AppendBytes(
-					[]byte{dal.ZoneAttributes, dal.SubAttrTransaction},
+					dal.MainKey(dal.ZoneAttributes, dal.SubAttrTransaction),
 				)
 			}
 			require.NoError(t, s.DB().Set(otherKindKey, nil, pebble.NoSync))

@@ -258,7 +258,7 @@ func persistGeneration(s *CacheSnapshotter, batch *dal.WriteSession, genByte byt
 	}
 
 	if err := batch.SetProto(
-		[]byte{dal.ZoneCache, genByte, dal.SubCacheGenMeta},
+		dal.MainKey(dal.ZoneCache, genByte, dal.SubCacheGenMeta),
 		&raftcmdpb.CacheGenerationMeta{BaseIndex: baseIndex},
 	); err != nil {
 		return fmt.Errorf("writing gen meta: %w", err)
@@ -290,8 +290,8 @@ func persistToStore(s *CacheSnapshotter, sessions dal.WriteSessionFactory) error
 	}
 
 	if err := batch.DeleteRangeNoSync(
-		[]byte{dal.ZoneCache},
-		[]byte{dal.ZoneCache, dal.SubCacheMeta, 0x01},
+		dal.MainKey(dal.ZoneCache),
+		dal.MainKey(dal.ZoneCache, dal.SubCacheMeta, 0x01),
 	); err != nil {
 		return fmt.Errorf("clearing cache snapshot range: %w", err)
 	}
@@ -309,7 +309,7 @@ func persistToStore(s *CacheSnapshotter, sessions dal.WriteSessionFactory) error
 	}
 
 	if err := batch.SetProto(
-		[]byte{dal.ZoneCache, dal.SubCacheMeta},
+		dal.MainKey(dal.ZoneCache, dal.SubCacheMeta),
 		&raftcmdpb.CacheSnapshotMeta{
 			CurrentGeneration: s.registry.Cache.CurrentGeneration(),
 		},
@@ -734,10 +734,10 @@ func TestCacheSnapshotter_RestorePreRotation(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	// Sanity: no meta keys written.
-	_, _, err = dataStore.Get([]byte{dal.ZoneCache, dal.SubCacheMeta})
+	_, _, err = dataStore.Get(dal.MainKey(dal.ZoneCache, dal.SubCacheMeta))
 	require.Error(t, err, "CacheMetaKey must be absent pre-rotation")
 
-	_, _, err = dataStore.Get([]byte{dal.ZoneCache, genByte, dal.SubCacheGenMeta})
+	_, _, err = dataStore.Get(dal.MainKey(dal.ZoneCache, genByte, dal.SubCacheGenMeta))
 	require.Error(t, err, "CacheGenMeta must be absent pre-rotation")
 
 	// Recovery must pick up the entries despite the missing sentinels.
@@ -1042,7 +1042,7 @@ func TestCacheSnapshotter_EN1527_RestoreRejectsWrongLengthCacheKey(t *testing.T)
 	gen0Byte := byte(registry.Cache.CurrentGeneration() % 2)
 
 	// Valid prefix + 16-byte U128 + one trailing byte → 20-byte key (want 19).
-	key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrBoundary}
+	key := dal.MainKey(dal.ZoneCache, gen0Byte, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 	key = append(key, 0xFF)
 
@@ -1067,7 +1067,7 @@ func TestCacheSnapshotter_EN1377_RestoreRejectsShortValue(t *testing.T) {
 	u128 := attributes.HashU128([]byte("corrupt:short-value"))
 	gen0Byte := byte(registry.Cache.CurrentGeneration() % 2)
 
-	key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrBoundary}
+	key := dal.MainKey(dal.ZoneCache, gen0Byte, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 
 	// Write a value that is shorter than the lean header (8-byte tag + 1-byte flag).
@@ -1095,7 +1095,7 @@ func TestCacheSnapshotter_EN1377_RestoreRejectsTombstoneWithPayload(t *testing.T
 	u128 := attributes.HashU128([]byte("corrupt:tombstone-with-payload"))
 	gen0Byte := byte(registry.Cache.CurrentGeneration() % 2)
 
-	key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrBoundary}
+	key := dal.MainKey(dal.ZoneCache, gen0Byte, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 
 	// Header (9 bytes) with tombstone flag, plus stray trailing bytes.
@@ -1124,7 +1124,7 @@ func TestCacheSnapshotter_EN1377_RestoreRejectsUnknownFlagByte(t *testing.T) {
 	u128 := attributes.HashU128([]byte("corrupt:unknown-flag"))
 	gen0Byte := byte(registry.Cache.CurrentGeneration() % 2)
 
-	key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrBoundary}
+	key := dal.MainKey(dal.ZoneCache, gen0Byte, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 
 	// Header-shaped value (9 bytes) but with an out-of-range flag byte.
@@ -1156,7 +1156,7 @@ func TestCacheSnapshotter_EN1527_RestoreRejectsUnknownAttributeType(t *testing.T
 
 	// 0x7F is not a registered SubAttr* slot code; the key is otherwise a
 	// well-formed [zone][gen][type][U128] shape.
-	key := []byte{dal.ZoneCache, gen0Byte, 0x7F}
+	key := dal.MainKey(dal.ZoneCache, gen0Byte, 0x7F)
 	key = append(key, u128[:]...)
 
 	value := make([]byte, cacheValueHeaderLen)
@@ -1186,7 +1186,7 @@ func TestCacheSnapshotter_EN1527_RestoreRejectsUnknownGenerationByte(t *testing.
 	// Live gens are 0 and 1 (currentGeneration == 0); 0x05 is neither.
 	require.Equal(t, uint64(0), registry.Cache.CurrentGeneration())
 
-	key := []byte{dal.ZoneCache, 0x05, dal.SubAttrBoundary}
+	key := dal.MainKey(dal.ZoneCache, 0x05, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 
 	value := make([]byte, cacheValueHeaderLen)

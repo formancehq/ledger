@@ -84,7 +84,7 @@ func createTestStore(t *testing.T) *dal.Store {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	batch := s.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(checkerTestAuditKey)))
+	require.NoError(t, batch.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey), []byte(checkerTestAuditKey)))
 	require.NoError(t, batch.Commit())
 
 	return s
@@ -1111,9 +1111,9 @@ func TestCheckerAuditKeyMissingCorruptOrMismatched(t *testing.T) {
 			engine.processAndCommit(createLedgerOrder("ledger"))
 			batch := engine.store.OpenWriteSession()
 			if tc.key == nil {
-				require.NoError(t, batch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+				require.NoError(t, batch.DeleteKey(dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey)))
 			} else {
-				require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, tc.key))
+				require.NoError(t, batch.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey), tc.key))
 			}
 			require.NoError(t, batch.Commit())
 			checker := NewChecker(engine.store, engine.attrs, logging.Testing())

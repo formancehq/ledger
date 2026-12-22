@@ -2,7 +2,7 @@
 
 ## RC.7 storage boundary
 
-Schema 4 starts a fresh storage epoch. Bootstrap refuses earlier schema anchors
+Schema 5 starts a fresh storage epoch. Bootstrap refuses earlier schema anchors
 before it opens Raft state or starts workers. The operator also refuses an image
 upgrade that would reuse an older StatefulSet's claims. Neither path removes
 volumes or remote backup objects. RC.7 backup manifests use version 2; restore
@@ -15,8 +15,8 @@ the desired policy with technical configuration present. A failed batch or WAL
 sync stops startup; the next start must resolve the durable anchor before
 serving. No old-schema migration or data backfill runs.
 
-Schema 4 also uses length-framed signing-key rows and an algorithm-bound
-signed audit preimage. Versions 0–3 fail closed before configuration changes
+Schema 5 also uses length-framed signing-key rows and an algorithm-bound
+signed audit preimage. Versions 0–4 fail closed before configuration changes
 or recovery; their signing rows and audit history cannot be replayed under the
 RC.7 contract.
 
@@ -38,7 +38,7 @@ Configuration proposals cannot change activations: the FSM stages only the
 policy row; a capability transition stages only the capability row. The next
 configuration revision therefore preserves an activation committed after its
 proposal was prepared. Recovery reads both rows and rejects a missing or
-invalid capability row in an initialized schema-4 store. Both rows ride in
+invalid capability row in an initialized schema-5 store. Both rows ride in
 checkpoints and backups. The remaining generic capability fields are not an
 RC.5 rolling-upgrade mechanism.
 

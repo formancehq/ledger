@@ -21,7 +21,7 @@ func sequenceKey(zone, sub byte, sequence uint64) []byte {
 	out[0], out[1] = zone, sub
 	binary.BigEndian.PutUint64(out[2:], sequence)
 
-	return out
+	return dal.MainKey(out...)
 }
 
 // TestReadersIncludeMaxUint64Sequence covers every sequence-keyed reader that
@@ -135,7 +135,7 @@ func TestReadAuditItemsAtMaxUint64Sequence(t *testing.T) {
 	binary.BigEndian.PutUint32(key[10:], 0)
 
 	batch := s.OpenWriteSession()
-	require.NoError(t, batch.SetBytes(key, itemValue))
+	require.NoError(t, batch.SetBytes(dal.MainKey(key...), itemValue))
 	require.NoError(t, batch.Commit())
 
 	handle, err := s.NewDirectReadHandle()

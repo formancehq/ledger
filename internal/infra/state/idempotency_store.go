@@ -118,8 +118,8 @@ func (s *IdempotencyStore) Reset() {
 // deterministic cutoff embedded in the proposal.
 func (s *IdempotencyStore) RestoreFromStore(reader dal.PebbleReader) error {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys},
-		UpperBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys + 1},
+		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys),
+		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys+1),
 	})
 	if err != nil {
 		return fmt.Errorf("creating idempotency main-key iterator: %w", err)
@@ -131,7 +131,7 @@ func (s *IdempotencyStore) RestoreFromStore(reader dal.PebbleReader) error {
 	const mainKeyLen = 2 + 16
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		k := iter.Key()
+		k := dal.MainKeyBody(iter.Key())
 		if len(k) != mainKeyLen {
 			continue
 		}
@@ -155,7 +155,7 @@ func (s *IdempotencyStore) RestoreFromStore(reader dal.PebbleReader) error {
 // 16-byte key hashes of entries with expires_at <= cutoffMicros, plus the
 // full Pebble time-index key of the last scanned entry.
 //
-// The full key is used as an exact upper bound by the FSM's DeleteRange (via
+// The FSM encodes the key body as an exact upper bound by the FSM's DeleteRange (via
 // lex-next, append 0x00) — bounding only by timestamp is unsafe because
 // multiple entries can share the same expires_at: if the scan stops mid-
 // timestamp, a timestamp-only upper bound deletes time-index entries whose
@@ -165,8 +165,8 @@ func (s *IdempotencyStore) RestoreFromStore(reader dal.PebbleReader) error {
 // hashes are embedded in the Raft proposal so the FSM apply is write-only.
 func (s *IdempotencyStore) ScanExpiredKeyHashes(reader dal.PebbleReader, cutoffMicros uint64, maxKeys int) ([][]byte, []byte, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneIdempotency, dal.SubIdempTimeIdx},
-		UpperBound: []byte{dal.ZoneIdempotency, dal.SubIdempTimeIdx + 1},
+		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx),
+		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx+1),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating idempotency time index iterator: %w", err)
@@ -181,7 +181,7 @@ func (s *IdempotencyStore) ScanExpiredKeyHashes(reader dal.PebbleReader, cutoffM
 
 	// Time index key format: [0x05][0x02][expires_at BE 8 bytes][key_hash 16 bytes]
 	for iter.First(); iter.Valid(); iter.Next() {
-		k := iter.Key()
+		k := dal.MainKeyBody(iter.Key())
 		// Minimum key length: 2 (zone+sub) + 8 (expires_at) + 16 (key hash)
 		if len(k) < 26 {
 			continue
@@ -196,7 +196,7 @@ func (s *IdempotencyStore) ScanExpiredKeyHashes(reader dal.PebbleReader, cutoffM
 		copy(hash, k[10:26])
 		hashes = append(hashes, hash)
 
-		// Copy the full 26-byte time-index key — iter.Key() points into
+		// Copy the 26-byte time-index key body — iter.Key() points into
 		// Pebble-owned memory that may be reused on Next().
 		lastScannedKey = append(lastScannedKey[:0], k...)
 
@@ -215,7 +215,7 @@ func (s *IdempotencyStore) ScanExpiredKeyHashes(reader dal.PebbleReader, cutoffM
 // Evict removes expired entries from the in-memory map and issues write-only
 // Pebble deletes for the key hashes pre-scanned by the leader.
 //
-// lastScannedTimeIndexKey is the full 26-byte Pebble key of the last entry
+// lastScannedTimeIndexKey is the 26-byte key body of the last entry
 // the leader scanned. It bounds the DeleteRange at the key level rather than
 // the timestamp level: bounding by timestamp + 1 alone is unsafe because if
 // the scan stops mid-timestamp, the unscanned siblings sharing that
@@ -296,7 +296,7 @@ func (s *IdempotencyStore) Evict(batch *dal.WriteSession, cutoffMicros uint64, l
 		mainKey[1] = dal.SubIdempKeys
 		copy(mainKey[2:], keyHash)
 
-		if err := batch.DeleteKey(mainKey); err != nil {
+		if err := batch.DeleteKey(dal.MainKey(mainKey...)); err != nil {
 			return evicted, fmt.Errorf("deleting idempotency key: %w", err)
 		}
 	}
@@ -319,8 +319,8 @@ func (s *IdempotencyStore) Evict(batch *dal.WriteSession, cutoffMicros uint64, l
 		// rangeEnd[len(lastScannedTimeIndexKey)] is already 0x00 from make.
 
 		if err := batch.DeleteRangeNoSync(
-			[]byte{dal.ZoneIdempotency, dal.SubIdempTimeIdx},
-			rangeEnd,
+			dal.MainKey(dal.ZoneIdempotency, dal.SubIdempTimeIdx),
+			dal.MainKey(rangeEnd...),
 		); err != nil {
 			return evicted, fmt.Errorf("deleting idempotency time index range: %w", err)
 		}
@@ -351,7 +351,7 @@ func SaveIdempotencyKey(batch *dal.WriteSession, key string, value *commonpb.Ide
 		return fmt.Errorf("marshaling idempotency value: %w", err)
 	}
 
-	if err := batch.SetBytes(mainKey, data); err != nil {
+	if err := batch.SetBytes(dal.MainKey(mainKey...), data); err != nil {
 		return fmt.Errorf("writing idempotency key: %w", err)
 	}
 
@@ -366,7 +366,7 @@ func SaveIdempotencyKey(batch *dal.WriteSession, key string, value *commonpb.Ide
 		binary.BigEndian.PutUint64(timeKey[2:10], value.GetExpiresAt())
 		copy(timeKey[10:], keyHash[:])
 
-		if err := batch.SetBytes(timeKey, nil); err != nil {
+		if err := batch.SetBytes(dal.MainKey(timeKey...), nil); err != nil {
 			return fmt.Errorf("writing idempotency time index: %w", err)
 		}
 	}
@@ -384,7 +384,7 @@ func LoadIdempotencyKey(reader dal.PebbleReader, key string) (*commonpb.Idempote
 	pebbleKey[1] = dal.SubIdempKeys
 	copy(pebbleKey[2:], keyHash[:])
 
-	val, closer, err := reader.Get(pebbleKey)
+	val, closer, err := reader.Get(dal.MainKey(pebbleKey...))
 	if err != nil {
 		if errors.Is(err, pebble.ErrNotFound) {
 			return nil, nil

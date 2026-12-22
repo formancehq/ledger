@@ -7,7 +7,7 @@ Pebble's `IterOptions.UpperBound` and `Batch.DeleteRange` end key are **exclusiv
 Keys under `[zone][sub]` carry an eight-byte big-endian sequence:
 
 ```
-[ZoneHistory(1)][SubHistoryLog(1)][sequence BE(8)]
+[bucket envelope(9)][ZoneHistory(1)][SubHistoryLog(1)][sequence BE(8)]
 ```
 
 The store used to bound those scans with `dal.MaxUint64Bytes`, an eight-byte `0xFF` run appended to the prefix. That value is byte-identical to the key of the row whose sequence is `math.MaxUint64`, so an exclusive bound built from it excluded **exactly that row** — silently, with no error and no short read.
@@ -30,7 +30,7 @@ upperBound := dal.PrefixUpperBound(prefix)
 
 `PrefixUpperBound` increments the last byte that is not `0xFF`, carrying through a trailing `0xFF` run and truncating there. It returns `nil` — which Pebble reads as "no upper bound", the correct answer — when the prefix is empty or all `0xFF`. The returned slice is freshly allocated and never aliases the input, because callers keep the prefix as their lower bound.
 
-A two-byte successor sorts strictly below every key in the next sub-prefix, all of which carry a suffix, so the bound admits the whole prefix and nothing beyond it.
+The encoded prefix successor sorts strictly below every key in the next sub-prefix, all of which carry a suffix, so the bound admits the whole prefix and nothing beyond it.
 
 **Never** append a `0xFF` run to a prefix to bound a scan. `dal.MaxUint64Bytes` was deleted so the pattern cannot be reintroduced by reaching for a named constant; a literal `0xFF` run in a bound is a review finding.
 

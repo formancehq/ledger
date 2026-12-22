@@ -38,7 +38,7 @@ func TestBloomRestartAfterAccountWritePreservesColdCreditAndMetadata(t *testing.
 		BloomMetadata:     &commonpb.BloomTypeConfig{ExpectedKeys: 1000, FpRate: 0.000001},
 	}
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, &commonpb.PersistedClusterState{Config: cfg, CacheEpoch: 1}))
 	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{
 		Revision: 1, MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,

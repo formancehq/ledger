@@ -54,12 +54,13 @@ func (a *Attribute[V]) NewStreamingIter(reader dal.PebbleReader, canonicalPrefix
 		upperBound[0] = dal.ZoneAttributes
 		upperBound[1] = a.prefix
 		copy(upperBound[2:], incPrefix)
+		upperBound = dal.MainKey(upperBound...)
 	} else {
-		upperBound = []byte{dal.ZoneAttributes, a.prefix + 1}
+		upperBound = dal.MainKey(dal.ZoneAttributes, a.prefix+1)
 	}
 
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: lowerBound,
+		LowerBound: dal.MainKey(lowerBound...),
 		UpperBound: upperBound,
 	})
 	if err != nil {
@@ -109,7 +110,7 @@ func (si *StreamingIter[V]) Next() bool {
 			return false
 		}
 
-		key := si.iter.Key()
+		key := dal.MainKeyBody(si.iter.Key())
 		if len(key) <= si.minKeyLen {
 			continue
 		}

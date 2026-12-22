@@ -28,11 +28,11 @@ RC.4 to RC.5 still requires a coordinated stopped restart to install the
 capability-aware baseline. Later capabilities require validated mixed-version
 behavior before a follower-first rolling deployment.
 
-Account incarnations are part of storage schema 4 and require no capability
+Account incarnations are part of storage schema 5 and require no capability
 activation. Proposals that modify accounts declare each affected incarnation,
 including metadata supplied by an `ExecuteNumscript` caller. Apply rejects
 incomplete coverage before commit, including a plan with zero incarnation
-entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 4
+entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 5
 stores. Incarnation coverage reuses the existing proposal and audit encodings.
 
 The account current-state purge extends the incarnation, plan and log payloads
@@ -454,7 +454,7 @@ verifies the VM trace during execution and permits changed values while the
 order's coverage still authorizes each access. Audit stores the business
 intent independently of this marker.
 The [preparation journal contract](../fsm/preload.md#ordered-preparation-reads)
-defines the verdicts and byte limits. The RC.7 schema 4
+defines the verdicts and byte limits. The RC.7 schema 5
 cutover starts a fresh cluster after stopping every RC.6 voter. RC.7 removes
 the aggregate hash and compacts the internal `OrderTechnical` field numbers
 under that boundary. The release format also requires fresh volumes when coming from a development
@@ -503,7 +503,7 @@ accepted order identically. No capability ID or persisted migration is needed.
 Signature algorithm fields added to `RegisterSigningKeyOrder` and its audit log
 default to zero for Ed25519. All signing keys use one length-framed row and all
 signed audit entries bind the algorithm number, including zero. This change
-requires a stopped upgrade and a fresh schema-4 store; mixed-version voters
+requires a stopped upgrade and a fresh schema-5 store; mixed-version voters
 cannot apply signed entries identically. No signing-specific capability ID is
 registered. Current admission rejects nonzero algorithms. A later algorithm
 requires its own consensus-safe activation or stopped boundary before its
@@ -590,7 +590,7 @@ For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 
 The leader activates it only after every current member advertises support;
 marked reverts wait for that activation. Follow the
 [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
-The schema 4 changes to account incarnations, signing, and backup require the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
+The schema 5 changes to account incarnations, signing, and backup require the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old leader cannot be made safe by upgrading only the other nodes
 when a stopped boundary is required. Restart, snapshot

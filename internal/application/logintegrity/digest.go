@@ -44,7 +44,7 @@ func (e *MissingLogError) Error() string {
 // is authoritative here: a corrupt value must not make the node appear behind.
 func LastLogSequence(reader dal.PebbleReader) (uint64, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryLog},
+		LowerBound: dal.MainKey(dal.ZoneHistory, dal.SubHistoryLog),
 		UpperBound: dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog),
 	})
 	if err != nil {
@@ -58,7 +58,7 @@ func LastLogSequence(reader dal.PebbleReader) (uint64, error) {
 	if !iter.Last() {
 		return 0, iter.Error()
 	}
-	key := iter.Key()
+	key := dal.MainKeyBody(iter.Key())
 	if len(key) != 10 {
 		return 0, fmt.Errorf("malformed last log key of %d bytes", len(key))
 	}

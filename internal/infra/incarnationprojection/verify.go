@@ -110,7 +110,7 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 			return err
 		}
 	}
-	prefix := []byte{dal.ZoneAttributes, dal.SubAttrAccountIncarnation}
+	prefix := dal.MainKey(dal.ZoneAttributes, dal.SubAttrAccountIncarnation)
 	options := &pebble.IterOptions{LowerBound: prefix, UpperBound: dal.PrefixUpperBound(prefix)}
 	expectedReader, err := expected.NewReadHandle()
 	if err != nil {
@@ -358,6 +358,7 @@ func (f *folder) commit(store *dal.Store) error {
 		prefix := make([]byte, 2+dal.LedgerNameFixedSize)
 		prefix[0], prefix[1] = dal.ZoneAttributes, dal.SubAttrAccountIncarnation
 		copy(prefix[2:], ledger)
+		prefix = dal.MainKey(prefix...)
 		if err := batch.DeleteRange(prefix, dal.PrefixUpperBound(prefix), nil); err != nil {
 			return err
 		}

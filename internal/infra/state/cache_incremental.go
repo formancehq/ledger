@@ -37,12 +37,11 @@ const (
 
 // fillCacheKey builds a 0xFF cache key on the stack and returns it.
 // Format: [0xFF][genByte][cacheType][16-byte U128] = 19 bytes.
-func fillCacheKey(genByte, cacheType byte, id attributes.U128) [3 + 16]byte {
-	var buf [3 + 16]byte
-	buf[0] = dal.ZoneCache
-	buf[1] = genByte
-	buf[2] = cacheType
-	copy(buf[3:], id[:])
+func fillCacheKey(genByte, cacheType byte, id attributes.U128) [dal.BucketPrefixSize + 3 + 16]byte {
+	var buf [dal.BucketPrefixSize + 3 + 16]byte
+	key := dal.AppendBucketPrefix(buf[:0], dal.InitialBucketID)
+	key = append(key, dal.ZoneCache, genByte, cacheType)
+	copy(buf[len(key):], id[:])
 
 	return buf
 }
@@ -155,8 +154,8 @@ func writeCacheRotation(batch *dal.WriteSession, currentGeneration uint64, baseI
 	gen1Byte := byte((currentGeneration + 1) % 2)
 
 	// 1. Purge old gen1 data (same byte position as new gen0).
-	clearStart := []byte{dal.ZoneCache, newGenByte}
-	clearEnd := []byte{dal.ZoneCache, newGenByte + 1}
+	clearStart := dal.MainKey(dal.ZoneCache, newGenByte)
+	clearEnd := dal.MainKey(dal.ZoneCache, newGenByte+1)
 
 	if err := batch.DeleteRangeNoSync(clearStart, clearEnd); err != nil {
 		return fmt.Errorf("clearing old gen1 cache data: %w", err)
@@ -164,7 +163,7 @@ func writeCacheRotation(batch *dal.WriteSession, currentGeneration uint64, baseI
 
 	// 2. Global cache snapshot meta.
 	if err := batch.SetProto(
-		[]byte{dal.ZoneCache, dal.SubCacheMeta},
+		dal.MainKey(dal.ZoneCache, dal.SubCacheMeta),
 		&raftcmdpb.CacheSnapshotMeta{CurrentGeneration: currentGeneration},
 	); err != nil {
 		return fmt.Errorf("updating cache snapshot meta: %w", err)
@@ -172,7 +171,7 @@ func writeCacheRotation(batch *dal.WriteSession, currentGeneration uint64, baseI
 
 	// 3. New gen0 metadata (empty generation).
 	if err := batch.SetProto(
-		[]byte{dal.ZoneCache, newGenByte, dal.SubCacheGenMeta},
+		dal.MainKey(dal.ZoneCache, newGenByte, dal.SubCacheGenMeta),
 		&raftcmdpb.CacheGenerationMeta{BaseIndex: baseIndexGen0},
 	); err != nil {
 		return fmt.Errorf("updating gen0 meta: %w", err)
@@ -180,7 +179,7 @@ func writeCacheRotation(batch *dal.WriteSession, currentGeneration uint64, baseI
 
 	// 4. Gen1 metadata (old gen0 entries, now at gen1Byte).
 	if err := batch.SetProto(
-		[]byte{dal.ZoneCache, gen1Byte, dal.SubCacheGenMeta},
+		dal.MainKey(dal.ZoneCache, gen1Byte, dal.SubCacheGenMeta),
 		&raftcmdpb.CacheGenerationMeta{BaseIndex: baseIndexGen1},
 	); err != nil {
 		return fmt.Errorf("updating gen1 meta: %w", err)

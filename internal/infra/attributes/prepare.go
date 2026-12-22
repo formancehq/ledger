@@ -158,8 +158,8 @@ func PrepareForBackup(s *dal.Store) error {
 	// generation. RestoreFromStore could load them as CacheHits; clearing them
 	// makes the destination seed from the checkpoint's attribute zone.
 	if err := batch.DeleteRange(
-		[]byte{dal.ZoneCache},
-		[]byte{dal.ZoneCache + 1},
+		dal.MainKey(dal.ZoneCache),
+		dal.PrefixUpperBound(dal.MainKey(dal.ZoneCache)),
 		pebble.NoSync,
 	); err != nil {
 		_ = batch.Cancel()

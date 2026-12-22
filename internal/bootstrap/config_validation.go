@@ -18,7 +18,7 @@ import (
 )
 
 // CurrentStorageSchemaVersion is the storage schema version that this binary
-// expects. Schema 4 requires account incarnations, a length-framed signing-key
+// expects. Schema 5 requires account incarnations, a length-framed signing-key
 // row, and audit records whose preimage binds the signing algorithm and
 // committed effects. It also removes the incremental
 // backup Raft order. Earlier schemas are rejected because their signing and
@@ -187,7 +187,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		return err
 	}
 	if policy == nil {
-		return errors.New("schema 4 is missing its cluster policy")
+		return errors.New("schema 5 is missing its cluster policy")
 	}
 
 	return nil

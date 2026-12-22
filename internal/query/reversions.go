@@ -25,8 +25,8 @@ type MalformedReversionRow struct {
 // Key format: [0x03][0x01][ledgerName padded 64B][wordIndex BE 8 bytes] → [uint64 LE 8 bytes].
 // Rows that do not decode are skipped and returned in the malformed slice.
 func ReadReversions(reader dal.PebbleReader) (map[string]*bitset.Bitset, []MalformedReversionRow, error) {
-	lowerBound := []byte{dal.ZonePerLedger, dal.SubPLReversions}
-	upperBound := []byte{dal.ZonePerLedger, dal.SubPLReversions + 1}
+	lowerBound := dal.MainKey(dal.ZonePerLedger, dal.SubPLReversions)
+	upperBound := dal.MainKey(dal.ZonePerLedger, dal.SubPLReversions+1)
 
 	iter, err := reader.NewIter(&pebble.IterOptions{
 		LowerBound: lowerBound,
@@ -43,7 +43,7 @@ func ReadReversions(reader dal.PebbleReader) (map[string]*bitset.Bitset, []Malfo
 	var malformed []MalformedReversionRow
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
+		key := dal.MainKeyBody(iter.Key())
 		// Key format: [0x03][0x01][ledgerName padded 64B][wordIndex BE 8 bytes].
 		if len(key) != 2+dal.LedgerNameFixedSize+8 {
 			malformed = append(malformed, MalformedReversionRow{
@@ -117,6 +117,7 @@ func ReadReversionBitset(reader dal.PebbleReader, ledgerName string) (*bitset.Bi
 	prefix[0] = dal.ZonePerLedger
 	prefix[1] = dal.SubPLReversions
 	copy(prefix[2:], ledgerName)
+	prefix = dal.MainKey(prefix...)
 
 	iter, err := reader.NewIter(&pebble.IterOptions{
 		LowerBound: prefix,
@@ -131,7 +132,7 @@ func ReadReversionBitset(reader dal.PebbleReader, ledgerName string) (*bitset.Bi
 	bs := &bitset.Bitset{}
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
+		key := dal.MainKeyBody(iter.Key())
 		if len(key) < 2+dal.LedgerNameFixedSize+8 {
 			continue
 		}

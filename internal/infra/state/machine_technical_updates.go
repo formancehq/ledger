@@ -53,7 +53,7 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 				if fsm.State.NextAuditSequenceID != 1 {
 					return fmt.Errorf("technical_updates[%d]: audit key initialized after audit history", i)
 				}
-				if err := batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, kind.AuditKey); err != nil {
+				if err := batch.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey), kind.AuditKey); err != nil {
 					return fmt.Errorf("persisting audit key: %w", err)
 				}
 				fsm.State.InstallAuditKey(kind.AuditKey)
@@ -154,8 +154,8 @@ func (fsm *Machine) applyClusterConfig(batch *dal.WriteSession, raftIndex uint64
 		// separately using the same pattern as writeCacheRotation.
 		for _, genByte := range []byte{0, 1} {
 			if err := batch.DeleteRangeNoSync(
-				[]byte{dal.ZoneCache, genByte},
-				[]byte{dal.ZoneCache, genByte + 1},
+				dal.MainKey(dal.ZoneCache, genByte),
+				dal.MainKey(dal.ZoneCache, genByte+1),
 			); err != nil {
 				return fmt.Errorf("purging cache gen %d: %w", genByte, err)
 			}
@@ -175,21 +175,21 @@ func (fsm *Machine) applyClusterConfig(batch *dal.WriteSession, raftIndex uint64
 		gen1Byte := byte((postResetGen + 1) % 2)
 
 		if err := batch.SetProto(
-			[]byte{dal.ZoneCache, dal.SubCacheMeta},
+			dal.MainKey(dal.ZoneCache, dal.SubCacheMeta),
 			&raftcmdpb.CacheSnapshotMeta{CurrentGeneration: postResetGen},
 		); err != nil {
 			return fmt.Errorf("persisting cache snapshot meta: %w", err)
 		}
 
 		if err := batch.SetProto(
-			[]byte{dal.ZoneCache, gen0Byte, dal.SubCacheGenMeta},
+			dal.MainKey(dal.ZoneCache, gen0Byte, dal.SubCacheGenMeta),
 			&raftcmdpb.CacheGenerationMeta{BaseIndex: fsm.Registry.Cache.BaseIndex.Gen0},
 		); err != nil {
 			return fmt.Errorf("persisting gen0 meta: %w", err)
 		}
 
 		if err := batch.SetProto(
-			[]byte{dal.ZoneCache, gen1Byte, dal.SubCacheGenMeta},
+			dal.MainKey(dal.ZoneCache, gen1Byte, dal.SubCacheGenMeta),
 			&raftcmdpb.CacheGenerationMeta{BaseIndex: fsm.Registry.Cache.BaseIndex.Gen1},
 		); err != nil {
 			return fmt.Errorf("persisting gen1 meta: %w", err)

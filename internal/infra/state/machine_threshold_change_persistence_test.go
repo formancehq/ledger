@@ -89,7 +89,7 @@ func TestApplyClusterConfig_ThresholdChangePersistsGeneration(t *testing.T) {
 func readCacheSnapshotMeta(t *testing.T, store *dal.Store) *raftcmdpb.CacheSnapshotMeta {
 	t.Helper()
 
-	val, closer, err := store.Get([]byte{dal.ZoneCache, dal.SubCacheMeta})
+	val, closer, err := store.Get(dal.MainKey(dal.ZoneCache, dal.SubCacheMeta))
 	require.NoError(t, err)
 	defer func() { _ = closer.Close() }()
 
@@ -102,7 +102,7 @@ func readCacheSnapshotMeta(t *testing.T, store *dal.Store) *raftcmdpb.CacheSnaps
 func readCacheGenMeta(t *testing.T, store *dal.Store, genByte byte) *raftcmdpb.CacheGenerationMeta {
 	t.Helper()
 
-	val, closer, err := store.Get([]byte{dal.ZoneCache, genByte, dal.SubCacheGenMeta})
+	val, closer, err := store.Get(dal.MainKey(dal.ZoneCache, genByte, dal.SubCacheGenMeta))
 	require.NoError(t, err)
 	defer func() { _ = closer.Close() }()
 

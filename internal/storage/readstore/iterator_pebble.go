@@ -43,6 +43,7 @@ func newSingleTypeAccountIterator(reader dal.PebbleReader, attrType byte, ledger
 	prefix[0] = dal.ZoneAttributes
 	prefix[1] = attrType
 	copy(prefix[2:], ledgerName)
+	prefix = dal.MainKey(prefix...)
 
 	// Lower bound: [prefix][addrPrefix]
 	lowerBound := make([]byte, len(prefix)+len(addrPrefix))
@@ -242,6 +243,7 @@ func newSingleTypeReverseAccountIterator(reader dal.PebbleReader, attrType byte,
 	prefix[0] = dal.ZoneAttributes
 	prefix[1] = attrType
 	copy(prefix[2:], ledgerName)
+	prefix = dal.MainKey(prefix...)
 
 	// Bounds mirror newSingleTypeAccountIterator: an empty addrPrefix scans
 	// the whole ledger, a non-empty one scans that address range.
@@ -894,7 +896,7 @@ func txAttributeCode(ledgerName string) []byte {
 	copy(prefix[2:2+dal.LedgerNameFixedSize], ledgerName)
 	prefix[2+dal.LedgerNameFixedSize] = dal.CanonicalKeySepTransaction
 
-	return prefix
+	return dal.MainKey(prefix...)
 }
 
 // --- account address extraction ---

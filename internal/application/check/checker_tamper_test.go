@@ -538,7 +538,7 @@ func writeIdempotencyEntry(t *testing.T, store *dal.Store, key string, value *co
 	require.NoError(t, err)
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes(pebbleKey, data))
+	require.NoError(t, batch.SetBytes(dal.MainKey(pebbleKey...), data))
 	require.NoError(t, batch.Commit())
 }
 

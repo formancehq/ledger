@@ -204,8 +204,8 @@ func countPebbleFFVolumesMissingFromMemory(
 ) int {
 	t.Helper()
 
-	lower := []byte{dal.ZoneCache, genByte, dal.SubAttrVolume}
-	upper := []byte{dal.ZoneCache, genByte, dal.SubAttrVolume + 1}
+	lower := dal.MainKey(dal.ZoneCache, genByte, dal.SubAttrVolume)
+	upper := dal.MainKey(dal.ZoneCache, genByte, dal.SubAttrVolume+1)
 
 	iter, err := dal.NewBoundedIter(reader, lower, upper)
 	require.NoError(t, err)
@@ -244,7 +244,7 @@ func hasCacheZoneEntry(t *testing.T, store dal.PebbleGetter, genByte, cacheType 
 	key[2] = cacheType
 	copy(key[3:], id[:])
 
-	_, closer, err := store.Get(key[:])
+	_, closer, err := store.Get(dal.MainKey(key[:]...))
 	if err != nil {
 		return false
 	}

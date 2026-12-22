@@ -744,8 +744,8 @@ func verifyVolumeConsistency(t *testing.T, leader *Machine, leaderStore *dal.Sto
 func readAllVolumes(t *testing.T, store *dal.Store) map[string]string {
 	t.Helper()
 
-	lower := []byte{dal.ZoneAttributes, dal.SubAttrVolume}
-	upper := []byte{dal.ZoneAttributes, dal.SubAttrVolume + 1}
+	lower := dal.MainKey(dal.ZoneAttributes, dal.SubAttrVolume)
+	upper := dal.MainKey(dal.ZoneAttributes, dal.SubAttrVolume+1)
 
 	handle, err := store.NewDirectReadHandle()
 	require.NoError(t, err)

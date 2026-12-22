@@ -125,7 +125,7 @@ func accountProbeKey() []byte {
 	copy(key[2+dal.LedgerNameFixedSize:], "account")
 	key[len(key)-2] = dal.CanonicalKeySepVolume
 
-	return key
+	return dal.MainKey(key...)
 }
 
 func txProbeKey() []byte {
@@ -135,5 +135,5 @@ func txProbeKey() []byte {
 	key[2+dal.LedgerNameFixedSize] = dal.CanonicalKeySepTransaction
 	binary.BigEndian.PutUint64(key[len(key)-8:], 1)
 
-	return key
+	return dal.MainKey(key...)
 }

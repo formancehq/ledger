@@ -352,7 +352,7 @@ storage, and purged from Pebble.
   query checkpoints are capped (EN-1501), but there is no retention
   mechanism.
 - **Operational consequences.** Disk sizing must assume permanent history;
-  the storage schema bump (3 → 4) makes pre-removal stores refuse to boot.
+  the storage schema bump (3 → 5) makes pre-removal stores refuse to boot.
 - **Revisit criteria.** Reintroduce a retention mechanism when a deployment's
   main store approaches its disk budget on realistic volume, or when a
   compliance requirement demands provable off-store archival. Any successor

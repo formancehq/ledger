@@ -25,7 +25,7 @@ func TestReadSigningKeysPropagatesIteratorPositioningError(t *testing.T) {
 		toggle.Off()
 		require.NoError(t, db.Close())
 	}()
-	require.NoError(t, db.Set([]byte{dal.ZoneGlobal, dal.SubGlobSigningKey, 'k'}, bytes.Repeat([]byte{0x11}, 32), pebble.Sync))
+	require.NoError(t, db.Set(dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningKey, 'k'), bytes.Repeat([]byte{0x11}, 32), pebble.Sync))
 	require.NoError(t, db.Flush())
 	toggle.On()
 	keys, malformed, err := query.ReadSigningKeys(db)
@@ -56,8 +56,8 @@ func TestReadVersionedSigningKeyPreservesAlgorithmAndLargeKey(t *testing.T) {
 
 func deleteAllSigningKeys(b *dal.WriteSession) error {
 	return b.DeleteRangeNoSync(
-		[]byte{dal.ZoneGlobal, dal.SubGlobSigningKey},
-		[]byte{dal.ZoneGlobal, dal.SubGlobSigningKey + 1},
+		dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningKey),
+		dal.PrefixUpperBound(dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningKey)),
 	)
 }
 
@@ -184,7 +184,7 @@ func TestReadSigningKeysMalformedRows(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = handle.Close() })
 
-			key := append([]byte{dal.ZoneGlobal, dal.SubGlobSigningKey}, []byte("short-key")...)
+			key := append(dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningKey), []byte("short-key")...)
 			value := make([]byte, tc.valueLength)
 
 			batch := s.OpenWriteSession()

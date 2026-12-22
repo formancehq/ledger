@@ -1,6 +1,7 @@
 package dal
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -226,7 +227,7 @@ func (s *Store) IsWriteStalled() bool {
 //	0x09  Bucket             — reserved for bucket-prefixed keys.
 //	0x0A..0xFF               — reserved for future zones.
 
-// Zone bytes — first byte of every Pebble key.
+// Zone bytes start a cluster key or follow a bucket envelope.
 const (
 	ZoneAttributes  byte = 0x01
 	ZoneCache       byte = 0x02
@@ -301,8 +302,8 @@ const (
 // Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
 // retained; the zone byte determines their restore lifetime.
 // CurrentStorageSchemaVersion fences account incarnations, the signing-key row,
-// the audit hash, and the removed incremental backup Raft order.
-const CurrentStorageSchemaVersion uint32 = 4
+// the audit hash, the removed incremental backup Raft order, and bucket keys.
+const CurrentStorageSchemaVersion uint32 = 5
 
 const (
 	SubGlobLastAppliedIndex     byte = 0x01
@@ -446,15 +447,14 @@ func PrefixUpperBound(prefix []byte) []byte {
 }
 
 // ZonePrefixUpperBound returns the exclusive upper bound covering every key
-// under the two-byte [zone][sub] prefix — the two-byte convenience form of
-// PrefixUpperBound, and the bound every sequence-keyed zone scan wants.
+// under the zone/subzone header in the physical main-store layout.
 //
 // A two-byte successor sorts strictly below every key in the next sub-prefix,
 // all of which carry a suffix, so the bound admits the whole prefix and nothing
 // beyond it. Carries into zone when sub is 0xFF, and returns nil ("no upper
 // bound") when both are.
 func ZonePrefixUpperBound(zone, sub byte) []byte {
-	return PrefixUpperBound([]byte{zone, sub})
+	return PrefixUpperBound(MainKey(zone, sub))
 }
 
 // NewStore creates a new Store instance.
@@ -753,29 +753,27 @@ func (s *Store) SyncWAL() error {
 	return db.LogData(nil, &pebble.WriteOptions{Sync: true})
 }
 
-// WarmSystemKeys preloads the system/config key zones into Pebble's block
-// cache. This covers [0xE0, 0xF1) and [0xF2, 0xFF) — everything except the
-// bulky attributes zone (0xF1) which contains volumes and metadata. This is
-// fast (few keys) and should run synchronously before NewMachine so that FSM
-// startup reads hit warm cache.
+// WarmSystemKeys preloads system and configuration keys into Pebble's block
+// cache before FSM startup.
 func (s *Store) WarmSystemKeys() {
 	s.logger.Infof("Starting system key warmup...")
 
 	start := time.Now()
 	db := s.getDB()
 
-	ranges := [][2]byte{
-		{ZonePerLedger, ZonePerLedger + 1},                 // zone 0x03 (per-ledger system keys)
-		{ZoneGlobal, ZoneGlobal + 1},                       // zone 0x06 (global system keys)
-		{ZoneClusterPersistent, ZoneClusterPersistent + 1}, // zone 0x08 (local durable keys)
+	prefixes := [][]byte{
+		MainKey(ZonePerLedger),
+		MainKey(ZoneGlobal),
+		append(AppendBucketPrefix(nil, InitialBucketID), ZoneGlobal),
+		MainKey(ZoneClusterPersistent),
 	}
 
 	var totalKeys int64
 
-	for _, r := range ranges {
+	for _, prefix := range prefixes {
 		rangeStart := time.Now()
 
-		keys, err := s.warmRange(db, r[0], r[1])
+		keys, err := s.warmRange(db, prefix, PrefixUpperBound(prefix))
 		if err != nil {
 			s.logger.WithFields(map[string]any{"error": err}).
 				Errorf("System key warmup failed")
@@ -785,7 +783,7 @@ func (s *Store) WarmSystemKeys() {
 
 		totalKeys += keys
 		s.logger.WithFields(map[string]any{
-			"range":    fmt.Sprintf("[0x%02X, 0x%02X)", r[0], r[1]),
+			"range":    hex.EncodeToString(prefix),
 			"keys":     keys,
 			"duration": time.Since(rangeStart).String(),
 		}).Infof("System key warmup range done")
@@ -797,16 +795,15 @@ func (s *Store) WarmSystemKeys() {
 	}).Infof("System key warmup complete")
 }
 
-// WarmBlockCache iterates the attributes zone [ZoneAttributes, ZoneAttributes+1) to preload
-// Pebble's block cache. This is the heavyweight warmup (volumes, metadata,
-// etc.) and should run in the background after servers are listening.
+// WarmBlockCache preloads the bucket's attributes into Pebble's block cache.
+// It should run in the background after servers are listening.
 func (s *Store) WarmBlockCache() {
 	start := time.Now()
 
 	s.dbMu.RLock()
 	db := s.getDB()
 
-	keys, err := s.warmRange(db, ZoneAttributes, ZoneAttributes+1)
+	keys, err := s.warmRange(db, MainKey(ZoneAttributes), PrefixUpperBound(MainKey(ZoneAttributes)))
 	s.dbMu.RUnlock()
 	if err != nil {
 		s.logger.WithFields(map[string]any{"error": err}).
@@ -825,10 +822,10 @@ func (s *Store) WarmBlockCache() {
 }
 
 // warmRange iterates [lower, upper) reading every value to populate the block cache.
-func (s *Store) warmRange(db *pebble.DB, lower, upper byte) (int64, error) {
+func (s *Store) warmRange(db *pebble.DB, lower, upper []byte) (int64, error) {
 	iter, err := db.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{lower},
-		UpperBound: []byte{upper},
+		LowerBound: lower,
+		UpperBound: upper,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("creating warmup iterator [0x%02X, 0x%02X): %w", lower, upper, err)
@@ -1932,7 +1929,7 @@ func ReadProto[T proto.Message](reader PebbleGetter, key []byte) (T, error) {
 
 // ScanZone returns a ProtoCursor over all entries in a [zone][sub] prefix range.
 func ScanZone[T proto.Message](reader PebbleReader, zone, sub byte, opts ...ProtoCursorOption) (*ProtoCursor[T], error) {
-	lowerBound := []byte{zone, sub}
+	lowerBound := MainKey(zone, sub)
 	upperBound := ZonePrefixUpperBound(zone, sub)
 
 	iter, err := NewBoundedIter(reader, lowerBound, upperBound)
@@ -1958,7 +1955,7 @@ func CollectZone[T proto.Message](reader PebbleReader, zone, sub byte) ([]T, err
 func ReadLastEntry[T proto.Message](reader PebbleReader, zone, sub byte) (T, error) {
 	var zero T
 
-	lowerBound := NewKeyBuilder().PutBucketPrefix(InitialBucketID).PutZonePrefix(zone, sub).Build()
+	lowerBound := MainKey(zone, sub)
 
 	// Bound by the next sub-prefix, not by a synthetic MaxUint64 key. Pebble's
 	// upper bound is exclusive, so [zone][sub][MaxUint64] must remain visible:

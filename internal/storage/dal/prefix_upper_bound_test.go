@@ -59,9 +59,9 @@ func TestZonePrefixUpperBound(t *testing.T) {
 		sub  byte
 		want []byte
 	}{
-		{"history log", ZoneHistory, SubHistoryLog, []byte{ZoneHistory, SubHistoryAudit}},
-		{"history audit", ZoneHistory, SubHistoryAudit, []byte{ZoneHistory, SubHistoryAuditItem}},
-		{"sub 0xFF carries into the zone", 0x04, 0xFF, []byte{0x05}},
+		{"history log", ZoneHistory, SubHistoryLog, MainKey(ZoneHistory, SubHistoryAudit)},
+		{"history audit", ZoneHistory, SubHistoryAudit, MainKey(ZoneHistory, SubHistoryAuditItem)},
+		{"sub 0xFF carries into the zone", 0x04, 0xFF, MainKey(ZoneIdempotency)},
 		{"both 0xFF has no successor", 0xFF, 0xFF, nil},
 	}
 
@@ -90,7 +90,7 @@ func TestZonePrefixUpperBound_IncludesMaxUint64Suffix(t *testing.T) {
 		out[0], out[1] = ZoneHistory, SubHistoryLog
 		binary.BigEndian.PutUint64(out[2:], sequence)
 
-		return out
+		return MainKey(out...)
 	}
 
 	batch := s.OpenWriteSession()
@@ -107,16 +107,16 @@ func TestZonePrefixUpperBound_IncludesMaxUint64Suffix(t *testing.T) {
 	defer func() { _ = handle.Close() }()
 
 	t.Run("the old 0xFF-run bound drops the row", func(t *testing.T) {
-		legacy := append(append([]byte{}, ZoneHistory, SubHistoryLog),
+		legacy := append(MainKey(ZoneHistory, SubHistoryLog),
 			0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF)
 
-		iter, err := NewBoundedIter(handle, []byte{ZoneHistory, SubHistoryLog}, legacy)
+		iter, err := NewBoundedIter(handle, MainKey(ZoneHistory, SubHistoryLog), legacy)
 		require.NoError(t, err)
 
 		defer func() { _ = iter.Close() }()
 
 		require.True(t, iter.Last())
-		require.EqualValues(t, 1, binary.BigEndian.Uint64(iter.Key()[2:10]),
+		require.EqualValues(t, 1, binary.BigEndian.Uint64(MainKeyBody(iter.Key())[2:10]),
 			"this is the bug: the highest row reads as 1, not MaxUint64")
 	})
 

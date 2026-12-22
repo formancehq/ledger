@@ -38,8 +38,8 @@ type MalformedSigningKeyRow struct {
 // Rows identify their algorithm and lengths explicitly. Undecodable rows are
 // skipped and reported in malformed.
 func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []MalformedSigningKeyRow, error) {
-	lowerBound := []byte{dal.ZoneGlobal, dal.SubGlobSigningKey}
-	upperBound := []byte{dal.ZoneGlobal, dal.SubGlobSigningKey + 1}
+	lowerBound := dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningKey)
+	upperBound := dal.PrefixUpperBound(dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningKey))
 
 	iter, err := dal.NewBoundedIter(reader, lowerBound, upperBound)
 	if err != nil {
@@ -54,7 +54,7 @@ func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []Mal
 
 	for iter.First(); iter.Valid(); iter.Next() {
 		// Key format: [ZoneGlobal(1)][SubGlobSigningKey(1)][keyID(variable)]
-		key := iter.Key()
+		key := dal.MainKeyBody(iter.Key())
 		keyID := string(key[2:]) // skip the zone + sub prefix bytes
 
 		value, err := iter.ValueAndErr()
@@ -117,7 +117,7 @@ func ReadSigningKeysCursor(ctx context.Context, reader dal.PebbleReader) (cursor
 // ReadSigningConfig loads the require-signatures flag from the given reader.
 // Returns false if the config key does not exist.
 func ReadSigningConfig(reader dal.PebbleGetter) (bool, error) {
-	v, err := dal.ReadBool(reader, []byte{dal.ZoneGlobal, dal.SubGlobSigningConfig})
+	v, err := dal.ReadBool(reader, dal.MainKey(dal.ZoneGlobal, dal.SubGlobSigningConfig))
 	if err != nil {
 		return false, fmt.Errorf("loading signing config: %w", err)
 	}

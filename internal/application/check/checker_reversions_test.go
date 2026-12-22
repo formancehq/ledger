@@ -43,7 +43,7 @@ func TestCheckerRejectsNoncanonicalReversionWord(t *testing.T) {
 
 	canonical := reversionWordKey("ledger-a", 0)
 	alias := bytes.Clone(canonical)
-	alias[2+len("ledger-a")+1] = 'x'
+	dal.MainKeyBody(alias)[2+len("ledger-a")+1] = 'x'
 
 	handle, err := engine.store.NewReadHandle()
 	require.NoError(t, err)
@@ -83,7 +83,7 @@ func reversionWordKey(ledger string, index uint64) []byte {
 	copy(key[2:], ledger)
 	binary.BigEndian.PutUint64(key[2+dal.LedgerNameFixedSize:], index)
 
-	return key
+	return dal.MainKey(key...)
 }
 
 func TestReadReversionsCanonicalWordSurvivesAlias(t *testing.T) {
@@ -91,7 +91,7 @@ func TestReadReversionsCanonicalWordSurvivesAlias(t *testing.T) {
 	store := createTestStore(t)
 	writeReversionWord(t, store, "ledger-a", 0, 1<<1)
 	alias := reversionWordKey("ledger-a", 0)
-	alias[2+len("ledger-a")+1] = 'x'
+	dal.MainKeyBody(alias)[2+len("ledger-a")+1] = 'x'
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetBytes(alias, bitset.MarshalWord(1<<2)))
 	require.NoError(t, batch.Commit())
@@ -201,7 +201,7 @@ func TestCompareReversions_MalformedRowFlagged(t *testing.T) {
 	store := createTestStore(t)
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{0x03, 0x01, 'x'}, []byte{0x01}))
+	require.NoError(t, batch.SetBytes(dal.MainKey(dal.ZonePerLedger, dal.SubPLReversions, 'x'), []byte{0x01}))
 	require.NoError(t, batch.Commit())
 
 	got := collectReversionEvents(t, store, nil, map[string]struct{}{})

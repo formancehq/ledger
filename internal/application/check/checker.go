@@ -75,7 +75,7 @@ func logPrefixUpperBound() []byte {
 // field — see the head comment in pinCheckSnapshot.
 func readHighestLogKey(reader dal.PebbleReader) (uint64, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryLog},
+		LowerBound: dal.MainKey(dal.ZoneHistory, dal.SubHistoryLog),
 		UpperBound: logPrefixUpperBound(),
 	})
 	if err != nil {
@@ -88,7 +88,7 @@ func readHighestLogKey(reader dal.PebbleReader) (uint64, error) {
 		return 0, iter.Error()
 	}
 
-	key := iter.Key()
+	key := dal.MainKeyBody(iter.Key())
 	if len(key) != 10 {
 		return 0, fmt.Errorf("malformed log key of %d bytes", len(key))
 	}
@@ -4072,8 +4072,8 @@ func (c *Checker) compareIdempotencyOutcomes(
 	callback func(*servicepb.CheckStoreEvent),
 ) error {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys},
-		UpperBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys + 1},
+		LowerBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys),
+		UpperBound: dal.MainKey(dal.ZoneIdempotency, dal.SubIdempKeys+1),
 	})
 	if err != nil {
 		return fmt.Errorf("scanning idempotency keys: %w", err)
@@ -4082,7 +4082,7 @@ func (c *Checker) compareIdempotencyOutcomes(
 	defer func() { _ = iter.Close() }()
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
+		key := dal.MainKeyBody(iter.Key())
 		if len(key) != 2+16 {
 			callback(errorEvent(
 				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH,

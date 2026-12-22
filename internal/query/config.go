@@ -25,13 +25,13 @@ func ReadLastAppliedTimestamp(reader dal.PebbleGetter) (uint64, error) {
 // microseconds — the leader's eviction cutoff, not an HLC timestamp) of every
 // applied idempotency eviction. Returns 0 (no eviction applied yet) if not found.
 func ReadLastIdempotencyEvictionCutoff(reader dal.PebbleGetter) (uint64, error) {
-	return dal.ReadUint64(reader, []byte{dal.ZoneGlobal, dal.SubGlobLastIdempotencyEvictionCutoff}, 0)
+	return dal.ReadUint64(reader, dal.MainKey(dal.ZoneGlobal, dal.SubGlobLastIdempotencyEvictionCutoff), 0)
 }
 
 // ReadMaintenanceMode loads the maintenance mode flag from the given reader.
 // Returns false if the config key does not exist.
 func ReadMaintenanceMode(reader dal.PebbleGetter) (bool, error) {
-	v, err := dal.ReadBool(reader, []byte{dal.ZoneGlobal, dal.SubGlobMaintenanceMode})
+	v, err := dal.ReadBool(reader, dal.MainKey(dal.ZoneGlobal, dal.SubGlobMaintenanceMode))
 	if err != nil {
 		return false, fmt.Errorf("loading maintenance mode: %w", err)
 	}
@@ -67,7 +67,7 @@ func ReadClusterState(reader dal.PebbleGetter) (*commonpb.PersistedClusterState,
 // ReadAuditKey returns the replicated audit secret. Absence is valid only
 // before the first audit entry; malformed rows always fail closed.
 func ReadAuditKey(reader dal.PebbleGetter) ([]byte, error) {
-	key, err := dal.GetValue(reader, []byte{dal.ZoneGlobal, dal.SubGlobAuditKey})
+	key, err := dal.GetValue(reader, dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey))
 	if err != nil {
 		return nil, fmt.Errorf("loading audit key: %w", err)
 	}

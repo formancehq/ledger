@@ -52,6 +52,8 @@ func (a *Attribute[V]) ensureKeyBuf(n int) {
 // putPrefix writes [KeyPrefixAttributes][a.prefix][canonicalKey] into buf.
 // buf must have at least 2+len(canonicalKey) bytes.
 func (a *Attribute[V]) putPrefix(buf []byte, canonicalKey []byte) {
+	prefix := dal.AppendBucketPrefix(buf[:0], dal.InitialBucketID)
+	buf = buf[len(prefix):]
 	buf[0] = dal.ZoneAttributes
 	buf[1] = a.prefix
 	copy(buf[2:], canonicalKey)
@@ -59,7 +61,7 @@ func (a *Attribute[V]) putPrefix(buf []byte, canonicalKey []byte) {
 
 // prefixLen returns the number of bytes for [KeyPrefixAttributes][attrType][canonicalKey].
 func prefixLen(canonicalKey []byte) int {
-	return 2 + len(canonicalKey) // 1 for KeyPrefixAttributes + 1 for attrType + N for canonicalKey
+	return dal.BucketPrefixSize + 2 + len(canonicalKey) // 1 for KeyPrefixAttributes + 1 for attrType + N for canonicalKey
 }
 
 // vtSizedMarshaler is implemented by vtprotobuf-generated messages.
@@ -229,6 +231,7 @@ func (a *Attribute[V]) ComputeAllForPrefix(reader dal.PebbleReader, canonicalPre
 // Key layout: [0xF1][AttrType][CanonicalKey...] — AttrType is at fixed position 1.
 // Returns (attrType, true) on success, or (0, false) if the key is too short.
 func AttrTypeFromKey(pebbleKey []byte) (byte, bool) {
+	pebbleKey = dal.MainKeyBody(pebbleKey)
 	if len(pebbleKey) <= 1+AttrTypeLen {
 		return 0, false
 	}
@@ -240,6 +243,7 @@ func AttrTypeFromKey(pebbleKey []byte) (byte, bool) {
 // Key layout: [0xF1][AttrType][CanonicalKey...] — canonical starts at offset 2.
 // Returns nil if the key is too short.
 func CanonicalKeyFromPebbleKey(pebbleKey []byte) []byte {
+	pebbleKey = dal.MainKeyBody(pebbleKey)
 	if len(pebbleKey) <= 1+AttrTypeLen {
 		return nil
 	}

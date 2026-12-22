@@ -108,8 +108,8 @@ func snapshotAttributeZone(t *testing.T, s *dal.Store) map[string][]byte {
 	defer func() { _ = handle.Close() }()
 
 	iter, err := handle.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneAttributes},
-		UpperBound: []byte{dal.ZoneAttributes + 1},
+		LowerBound: dal.MainKey(dal.ZoneAttributes),
+		UpperBound: dal.PrefixUpperBound(dal.MainKey(dal.ZoneAttributes)),
 	})
 	require.NoError(t, err)
 
@@ -144,7 +144,7 @@ func TestPrepareForBackupPreservesAttributesByteForByte(t *testing.T) {
 	// Write one entry per registered attribute prefix so every type is covered.
 	batch := s.OpenWriteSession()
 	for _, a := range New().All() {
-		require.NoError(t, batch.SetBytes([]byte{dal.ZoneAttributes, a.Prefix(), 'k'}, []byte("v")))
+		require.NoError(t, batch.SetBytes(dal.MainKey(dal.ZoneAttributes, a.Prefix(), 'k'), []byte("v")))
 	}
 	require.NoError(t, batch.Commit())
 	require.NoError(t, s.Flush())
@@ -316,10 +316,10 @@ func TestPrepareForBackupClearsCacheZone(t *testing.T) {
 
 	u128 := make([]byte, 16)
 	cacheKeys := [][]byte{
-		append([]byte{dal.ZoneCache, 0x00, dal.SubAttrVolume}, u128...),
-		append([]byte{dal.ZoneCache, 0x01, dal.SubAttrLedger}, u128...),
-		{dal.ZoneCache, 0x00, dal.SubCacheGenMeta},
-		{dal.ZoneCache, dal.SubCacheMeta},
+		append(dal.MainKey(dal.ZoneCache, 0x00, dal.SubAttrVolume), u128...),
+		append(dal.MainKey(dal.ZoneCache, 0x01, dal.SubAttrLedger), u128...),
+		dal.MainKey(dal.ZoneCache, 0x00, dal.SubCacheGenMeta),
+		dal.MainKey(dal.ZoneCache, dal.SubCacheMeta),
 	}
 
 	batch := s.OpenWriteSession()

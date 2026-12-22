@@ -22,7 +22,7 @@ type auditItemsReader struct {
 }
 
 func newAuditItemsReader(reader dal.PebbleReader) (*auditItemsReader, error) {
-	lower := []byte{dal.ZoneHistory, dal.SubHistoryAuditItem}
+	lower := dal.MainKey(dal.ZoneHistory, dal.SubHistoryAuditItem)
 	iter, err := reader.NewIter(&pebble.IterOptions{
 		LowerBound: lower,
 		UpperBound: dal.PrefixUpperBound(lower),
@@ -50,7 +50,7 @@ func (r *auditItemsReader) read(ctx context.Context, sequence uint64) ([]*auditp
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		key := r.iter.Key()
+		key := dal.MainKeyBody(r.iter.Key())
 		// A shorter malformed key sorts before all audit sequences. The normal
 		// per-sequence range read excludes it too; the store checker reports it.
 		if len(key) < 10 {

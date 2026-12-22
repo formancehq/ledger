@@ -50,7 +50,7 @@ func (v *ledgerPolicyVerifier) compare(reader dal.PebbleReader, attrs *attribute
 	}
 	v.compareMissing("canonical", seen, callback)
 
-	iter, err := dal.NewBoundedIter(reader, []byte{dal.ZoneGlobal, dal.SubGlobLedgerInfo}, dal.ZonePrefixUpperBound(dal.ZoneGlobal, dal.SubGlobLedgerInfo))
+	iter, err := dal.NewBoundedIter(reader, dal.MainKey(dal.ZoneGlobal, dal.SubGlobLedgerInfo), dal.ZonePrefixUpperBound(dal.ZoneGlobal, dal.SubGlobLedgerInfo))
 	if err != nil {
 		return fmt.Errorf("reading global ledger policies: %w", err)
 	}
@@ -58,7 +58,7 @@ func (v *ledgerPolicyVerifier) compare(reader dal.PebbleReader, attrs *attribute
 	clear(seen)
 	for valid := iter.First(); valid; valid = iter.Next() {
 		key := iter.Key()
-		name := string(bytes.TrimSuffix(key[2:], []byte{0}))
+		name := string(bytes.TrimSuffix(dal.MainKeyBody(key)[2:], []byte{0}))
 		expectedKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneGlobal, dal.SubGlobLedgerInfo).PutLedgerName(name).Build()
 		if !bytes.Equal(key, expectedKey) || strings.ContainsRune(name, 0) {
 			v.report("global", name, "key encoding", servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH, callback)

@@ -11,7 +11,7 @@ import (
 func TestDumpValueRedactsAuditKey(t *testing.T) {
 	t.Parallel()
 
-	key := []byte{dal.ZoneGlobal, dal.SubGlobAuditKey}
+	key := dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey)
 	secret := []byte("audit-key-canary-0123456789abcdef")
 	for _, raw := range []bool{false, true} {
 		output := dumpValue(key, secret, raw)

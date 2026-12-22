@@ -579,14 +579,14 @@ Calls `RestoreService.FinalizeRestore` (unary). This commits the staged backup a
 
 `FinalizeRestore` does not run Checker. A completed download verifies checkpoint
 format, confined paths, file sizes, and SHA-256, and finalization requires the
-source persisted config to be present at storage schema 4. A staged checkpoint
+source persisted config to be present at storage schema 5. A staged checkpoint
 from an earlier schema is rejected before preparation or publication; its
 staging bytes remain available for diagnosis. These checks do not prove audit-chain or
 business consistency. The `ValidateRestore` RPC, its messages, and the CLI
 command have been removed under the RC.6 wire exception. An older restore-mode
 server can still require validation; complete its restore or replace it before
 using this flow. The RC.5-to-RC.6 upgrade requires a full stop. RC.6 to RC.7 requires a new cluster with empty storage; see the
-[storage break](upgrades.md#signing-schema-4-boundary-next-rc).
+[storage break](upgrades.md#signing-schema-5-boundary-next-rc).
 Protocol revision 40 remains unchanged by the RPC removal.
 
 Finalization performs these steps:

@@ -91,7 +91,7 @@ func createTestStoreWithoutPolicy(t *testing.T) *dal.Store {
 		CreatedAt: commonpb.NewTimestamp(time.Now()),
 	}
 	batch := s.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, state.SaveLedger(batch, info.GetName(), info))
 	_, err = testAttrs.Ledger.Set(batch, domain.LedgerKey{Name: testLedgerName}.Bytes(), info)
 	require.NoError(t, err)
@@ -1773,7 +1773,7 @@ func TestPolicyAdmissionDoesNotWaitForBusinessAuditKey(t *testing.T) {
 	t.Parallel()
 	store := createTestStoreWithoutPolicy(t)
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+	require.NoError(t, batch.DeleteKey(dal.MainKey(dal.ZoneGlobal, dal.SubGlobAuditKey)))
 	require.NoError(t, batch.Commit())
 	admission, _ := createTestAdmission(t, store)
 	ctx, cancel := context.WithCancel(t.Context())

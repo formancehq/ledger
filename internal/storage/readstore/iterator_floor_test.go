@@ -233,7 +233,7 @@ func TestPebbleAccountIterator_SeekFloorKeepsRepositioning(t *testing.T) {
 
 	for _, addr := range []string{"a:1", "a:2", "a:3"} {
 		key := append(append(append([]byte{}, prefix...), addr...), dal.CanonicalKeySepVolume)
-		require.NoError(t, s.DB().Set(key, nil, pebble.NoSync))
+		require.NoError(t, s.DB().Set(dal.MainKey(key...), nil, pebble.NoSync))
 	}
 
 	it, err := newSingleTypeAccountIterator(s.DB(), dal.SubAttrVolume, "l", "")
@@ -270,7 +270,7 @@ func TestPebbleReverseAccountIterator_SeekRepositioning(t *testing.T) {
 
 	for _, addr := range []string{"a:2", "a:3"} {
 		key := append(append(append([]byte{}, prefix...), addr...), dal.CanonicalKeySepVolume)
-		require.NoError(t, s.DB().Set(key, nil, pebble.NoSync))
+		require.NoError(t, s.DB().Set(dal.MainKey(key...), nil, pebble.NoSync))
 	}
 
 	it, err := newSingleTypeReverseAccountIterator(s.DB(), dal.SubAttrVolume, "l", "")
