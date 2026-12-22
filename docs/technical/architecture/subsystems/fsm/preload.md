@@ -211,10 +211,13 @@ retry replays the outcome without a second audit entry.
 
 A successful ledger check leaves the journal available for the handler.
 A transaction reference conflict or an already-reverted target can also
-decide the order independently of its later preparation. When the handler
-needs a journaled observation, it verifies it under the applicable read
-contract. An unhandled journal rejects the proposal and discards its staged
-effects without audit or a retained outcome.
+decide the order independently of preparation, including when a deferred
+Numscript marker is present. If an explicit posting order continues past
+its reference check, it rejects unused preparation evidence before
+staging postings. If a revert reaches target verification, it requires
+an observation of the original postings and rejects deferred Numscript
+markers at that point. An unhandled journal rejects the proposal and
+discards its staged effects without audit or a retained outcome.
 
 The shared preparation attribute reader takes a local loader and a
 projection of the observed value and its presence. Admission supplies its

@@ -268,6 +268,93 @@ func TestFSMApplyLedgerPrerequisiteTakesPrecedenceOverPreparationReads(t *testin
 	}
 }
 
+func TestFSMApplyRevertChecksPreparationWhenItNeedsTheTarget(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "revert-preparation-precedence"
+	machine, store, _ := newTestMachine(t)
+	funding := createTransactionOrder(ledger, true, newPosting("world", "alice", "USD/2", 5))
+	setup, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger), funding)))
+	require.NoError(t, err)
+	require.NoError(t, setup.Results[0].Error)
+	tx := setup.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+
+	revert := revertObservedTransactionOrder(ledger, tx.GetId(), tx.GetPostings())
+	marked := revert.CloneVT()
+	marked.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED}
+	marked.Technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
+		Outcome:       raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED,
+		LimitExceeded: &raftcmdpb.ExecutionPlanLimit{Size: 2, Limit: 1},
+	}
+
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, makeProposal(2, marked.CloneVT())))
+	require.NoError(t, err)
+	require.ErrorAs(t, result.Results[0].Error, new(*domain.ErrInvalidExecutionPlan))
+	require.ErrorContains(t, result.Results[0].Error, "unhandled preparation read limit")
+	require.False(t, result.Results[0].AuditEntryWritten)
+
+	prepared := makeProposal(3, revert)
+	prepared.ExecutionPlan.Attributes = append(prepared.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{funding})...)
+	result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, prepared))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+
+	result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 4, makeProposal(4, marked.CloneVT())))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.True(t, result.Results[0].AuditEntryWritten)
+	require.Len(t, result.Results[0].Logs, 1)
+	skipped := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED, skipped.GetReason())
+}
+
+func TestFSMApplyExplicitPostingsCheckPreparationAfterReference(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "postings-preparation-precedence"
+	const reference = "ref"
+	machine, store, _ := newTestMachine(t)
+	setup, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
+	require.NoError(t, err)
+	require.NoError(t, setup.Results[0].Error)
+
+	postings := createTransactionOrder(ledger, true, newPosting("world", "alice", "USD/2", 5))
+	postings.GetLedgerScoped().GetApply().GetCreateTransaction().Reference = reference
+	marked := postings.CloneVT()
+	marked.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT}
+	marked.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+		Outcome:       raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED,
+		LimitExceeded: &raftcmdpb.ExecutionPlanLimit{Size: 2, Limit: 1},
+	}}
+
+	refKey := domain.TransactionReferenceKey{LedgerName: ledger, Reference: reference}
+	refID, _ := attributes.MakeKey(refKey.Bytes())
+	proposal := func(index uint64, order *raftcmdpb.Order) *raftcmdpb.Proposal {
+		p := makeProposal(index, order)
+		p.ExecutionPlan.Attributes = append(p.ExecutionPlan.Attributes, declareTestPlan(refID, dal.SubAttrReference))
+
+		return p
+	}
+
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal(2, marked.CloneVT())))
+	require.NoError(t, err)
+	require.ErrorAs(t, result.Results[0].Error, new(*domain.ErrInvalidExecutionPlan))
+	require.ErrorContains(t, result.Results[0].Error, "unhandled preparation read limit")
+	require.False(t, result.Results[0].AuditEntryWritten)
+
+	result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, proposal(3, postings)))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+
+	result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 4, proposal(4, marked.CloneVT())))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.True(t, result.Results[0].AuditEntryWritten)
+	require.Len(t, result.Results[0].Logs, 1)
+	skipped := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT, skipped.GetReason())
+}
+
 func TestFSMApplyAuditsRevertTargetCreatedInBatch(t *testing.T) {
 	t.Parallel()
 

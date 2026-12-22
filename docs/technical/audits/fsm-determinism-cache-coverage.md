@@ -393,8 +393,12 @@ direct order with a failing business check and a would-be skip. Run
 `TestFSMApplyLedgerPrerequisiteTakesPrecedenceOverPreparationReads` for
 a missing ledger on a direct order and a deleted ledger on a prepared
 revert. Both must audit the ledger refusal and replay it under the same
-key without another audit entry. Check that transaction reference and
-revert target prerequisites still take precedence over later observations.
+key without another audit entry. Run
+`TestFSMApplyRevertChecksPreparationWhenItNeedsTheTarget` and
+`TestFSMApplyExplicitPostingsCheckPreparationAfterReference`. A deferred
+Numscript marker must reject an order that reaches target verification or
+posting application. The same order must produce the normal audited skip
+once an already-reverted target or a conflicting reference decides it.
 Exercise `TestFSMApplyAuditsRevertTargetCreatedInBatch` and
 `TestRevertOfSameBatchTargetAgainstServer`: a verified mismatch on a
 target created in the proposal keeps its permanent audited verdict when

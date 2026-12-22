@@ -12,10 +12,6 @@ import (
 )
 
 func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	if failure := ctx.preparation.checkUnhandledPreparationFailure(); failure != nil {
-		return nil, failure
-	}
-
 	boundaries := ctx.Boundaries
 	s := ctx.Scope
 	info := ctx.LedgerInfo
@@ -236,6 +232,9 @@ func checkRevertTargetObservation(
 ) domain.Describable {
 	if ctx.auditReplay {
 		return nil
+	}
+	if failure := ctx.preparation.checkUnhandledPreparationFailure(); failure != nil {
+		return failure
 	}
 	journal := ctx.preparation.reads
 	if journal == nil {

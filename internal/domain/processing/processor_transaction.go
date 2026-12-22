@@ -45,11 +45,6 @@ type stagedLedgerExecution struct {
 func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Context) (*stagedLedgerExecution, domain.Describable) {
 	source := intent.Source()
 	scripted := source != domain.ExecutionPostings
-	if !scripted {
-		if failure := ctx.preparation.complete(); failure != nil {
-			return nil, failure
-		}
-	}
 
 	if err := intent.ValidateReference(); err != nil {
 		return nil, ctx.preparation.handledFailure(err)
@@ -77,6 +72,13 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 				Reference:             intent.Reference,
 				ExistingTransactionID: existingRef.GetTransactionId(),
 			})
+		}
+	}
+
+	// Only check unused preparation evidence when explicit postings will proceed.
+	if !scripted {
+		if failure := ctx.preparation.complete(); failure != nil {
+			return nil, failure
 		}
 	}
 
