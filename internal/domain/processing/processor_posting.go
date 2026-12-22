@@ -147,12 +147,12 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 	// unchanged — money silently created or destroyed (#321). The FSM
 	// apply path discards the WriteSet atomically on error, so erroring
 	// is safe.
-	var scratch, sum uint256.Int
+	var scratch, sourceOutput, destInput uint256.Int
 
 	// Increase Output for source (money going out).
 	sourceVol.GetOutput().IntoUint256(&scratch)
 
-	if _, overflow := sum.AddOverflow(&scratch, &amount); overflow {
+	if _, overflow := sourceOutput.AddOverflow(&scratch, &amount); overflow {
 		return &domain.ErrVolumeOverflow{
 			Account: posting.GetSource(),
 			Asset:   posting.GetAsset(),
@@ -163,28 +163,29 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 		}
 	}
 
-	sourceVol.GetOutput().SetFromUint256(&sum)
-	s.Volumes().Put(sourceKey, sourceVol)
-
-	// Destination receives credit - increase Input
+	// Validate both sides before staging either write. A self-transfer updates
+	// both counters on the same volume and must publish them together.
 	destKey := cachedVolumeKey(ledgerName, posting.GetDestination(), posting.GetAsset(), color, assetCache)
+	sameKey := destKey == sourceKey
+	destVol := sourceVol
+	if !sameKey {
+		destReader, err := readVolumeOrZero(s, destKey)
+		if err != nil {
+			return domain.StoreFailure("loading destination volume", err)
+		}
+		if destReader == nil {
+			return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
+		}
 
-	destReader, err := readVolumeOrZero(s, destKey)
-	if err != nil {
-		return domain.StoreFailure("loading destination volume", err)
-	}
-	if destReader == nil {
-		return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
-	}
-
-	destVol := destReader.Mutate()
-	if destVol.GetInput() == nil || destVol.GetOutput() == nil {
-		return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
+		destVol = destReader.Mutate()
+		if destVol.GetInput() == nil || destVol.GetOutput() == nil {
+			return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
+		}
 	}
 
 	destVol.GetInput().IntoUint256(&scratch)
 
-	if _, overflow := sum.AddOverflow(&scratch, &amount); overflow {
+	if _, overflow := destInput.AddOverflow(&scratch, &amount); overflow {
 		return &domain.ErrVolumeOverflow{
 			Account: posting.GetDestination(),
 			Asset:   posting.GetAsset(),
@@ -195,8 +196,12 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 		}
 	}
 
-	destVol.GetInput().SetFromUint256(&sum)
-	s.Volumes().Put(destKey, destVol)
+	sourceVol.GetOutput().SetFromUint256(&sourceOutput)
+	destVol.GetInput().SetFromUint256(&destInput)
+	s.Volumes().Put(sourceKey, sourceVol)
+	if !sameKey {
+		s.Volumes().Put(destKey, destVol)
+	}
 
 	return nil
 }

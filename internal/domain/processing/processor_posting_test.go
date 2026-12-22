@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -230,6 +231,10 @@ func TestApplyPosting_PartialVolumeNotPreloaded(t *testing.T) {
 				Output: tt.output,
 			}
 
+			volumes.onPut(func(k domain.VolumeKey, _ *raftcmdpb.VolumePair) {
+				t.Errorf("unexpected volume write for %v", k)
+			})
+
 			if tt.partialSource {
 				volumes.expectGet(sourceKey, partialVolume.AsReader(), nil)
 			} else {
@@ -336,6 +341,128 @@ func uint256Max() *uint256.Int {
 	return &m
 }
 
+func TestApplyPosting_DestinationFailureDoesNotStageDebit(t *testing.T) {
+	t.Parallel()
+
+	readErr := errors.New("destination read failed")
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "read failure", err: readErr},
+		{name: "input overflow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			scope := NewMockScope(gomock.NewController(t))
+			volumes := setupVolumesStub(scope)
+			source := &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(100), Output: commonpb.NewUint256FromUint64(0)}
+			dest := &raftcmdpb.VolumePair{Input: commonpb.NewUint256(uint256Max()), Output: commonpb.NewUint256FromUint64(0)}
+			volumes.expectGet(domain.NewVolumeKey("test", "alice", "USD", ""), source.AsReader(), nil)
+			volumes.expectGet(domain.NewVolumeKey("test", "bob", "USD", ""), dest.AsReader(), tc.err)
+			volumes.onPut(func(k domain.VolumeKey, _ *raftcmdpb.VolumePair) {
+				t.Errorf("unexpected volume write for %v", k)
+			})
+
+			err := applyPosting(scope, "test", &commonpb.Posting{
+				Source: "alice", Destination: "bob", Asset: "USD",
+				Amount: commonpb.NewUint256FromUint64(1),
+			}, false, nil)
+			if tc.err != nil {
+				var failure *domain.ErrStorageOperation
+				require.ErrorAs(t, err, &failure)
+				require.ErrorIs(t, failure.Cause, readErr)
+
+				return
+			}
+			var overflow *domain.ErrVolumeOverflow
+			require.ErrorAs(t, err, &overflow)
+			require.Equal(t, "bob", overflow.Account)
+			require.Equal(t, "input", overflow.Side)
+		})
+	}
+}
+
+func TestApplyPosting_SelfTransfer(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		amount uint64
+		force  bool
+	}{
+		{name: "exact balance", amount: 60},
+		{name: "forced above balance", amount: 61, force: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			scope := NewMockScope(gomock.NewController(t))
+			volumes := setupVolumesStub(scope)
+			key := domain.NewVolumeKey("test", "alice", "USD", "")
+			initial := &raftcmdpb.VolumePair{
+				Input:  commonpb.NewUint256FromUint64(100),
+				Output: commonpb.NewUint256FromUint64(40),
+			}
+			volumes.expectGet(key, initial.AsReader(), nil)
+			writes := 0
+			volumes.onPut(func(k domain.VolumeKey, v *raftcmdpb.VolumePair) {
+				writes++
+				require.Equal(t, key, k)
+				require.True(t, commonpb.NewUint256FromUint64(100+tc.amount).EqualVT(v.GetInput()))
+				require.True(t, commonpb.NewUint256FromUint64(40+tc.amount).EqualVT(v.GetOutput()))
+			})
+
+			err := applyPosting(scope, "test", &commonpb.Posting{
+				Source: "alice", Destination: "alice", Asset: "USD",
+				Amount: commonpb.NewUint256FromUint64(tc.amount),
+			}, tc.force, nil)
+			require.Nil(t, err)
+			require.Equal(t, 1, writes)
+		})
+	}
+}
+
+func TestApplyPosting_SelfTransferRejection(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		input    *commonpb.Uint256
+		overflow bool
+	}{
+		{name: "insufficient funds", input: commonpb.NewUint256FromUint64(0)},
+		{name: "input overflow", input: commonpb.NewUint256(uint256Max()), overflow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			scope := NewMockScope(gomock.NewController(t))
+			volumes := setupVolumesStub(scope)
+			key := domain.NewVolumeKey("test", "alice", "USD", "")
+			initial := &raftcmdpb.VolumePair{Input: tc.input, Output: commonpb.NewUint256FromUint64(0)}
+			volumes.expectGet(key, initial.AsReader(), nil)
+			volumes.onPut(func(k domain.VolumeKey, _ *raftcmdpb.VolumePair) {
+				t.Errorf("unexpected volume write for %v", k)
+			})
+
+			err := applyPosting(scope, "test", &commonpb.Posting{
+				Source: "alice", Destination: "alice", Asset: "USD",
+				Amount: commonpb.NewUint256FromUint64(1),
+			}, false, nil)
+			if !tc.overflow {
+				var insufficient *domain.ErrInsufficientFunds
+				require.ErrorAs(t, err, &insufficient)
+			} else {
+				var overflow *domain.ErrVolumeOverflow
+				require.ErrorAs(t, err, &overflow)
+				require.Equal(t, "input", overflow.Side)
+			}
+		})
+	}
+}
+
 // TestApplyPosting_DestinationInputOverflow_Rejects pins the fix for
 // #321. Before this PR the destination Input was incremented with plain
 // uint256.Add, which wraps silently on overflow: two API calls
@@ -369,9 +496,9 @@ func TestApplyPosting_DestinationInputOverflow_Rejects(t *testing.T) {
 	volumes := setupVolumesStub(mockStore)
 	volumes.expectGet(sourceKey, worldVol.AsReader(), nil)
 	volumes.expectGet(destKey, destVol.AsReader(), nil)
-	// destination PutVolume must NOT be called once the overflow is
-	// detected — left unchecked here; the assertion below is on the
-	// returned error type.
+	volumes.onPut(func(k domain.VolumeKey, _ *raftcmdpb.VolumePair) {
+		t.Errorf("unexpected volume write for %v", k)
+	})
 
 	posting := &commonpb.Posting{
 		Source:      "world",
