@@ -1,4 +1,10 @@
 {
+  "putKv": {
+    "putKv": {}
+  },
+  "deleteKv": {
+    "deleteKv": {}
+  },
   "createLedger": {
     "createLedger": {
       "name": "test-ledger",

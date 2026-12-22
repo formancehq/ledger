@@ -145,6 +145,10 @@ func (x *LogPayload) jsonValue() (any, error) {
 		return map[string]any{"createBucketIndex": p.CreateBucketIndex}, nil
 	case *LogPayload_DropBucketIndex:
 		return map[string]any{"dropBucketIndex": p.DropBucketIndex}, nil
+	case *LogPayload_PutKv:
+		return map[string]any{"putKv": p.PutKv}, nil
+	case *LogPayload_DeleteKv:
+		return map[string]any{"deleteKv": p.DeleteKv}, nil
 	default:
 		return nil, errors.New("missing log payload")
 	}

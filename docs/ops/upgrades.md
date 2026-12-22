@@ -288,6 +288,21 @@ accesses. Live scripts now require `EXECUTION_READY`. The current `READY`
 outcome covers unresolved library selectors and revert targets. See the
 [ordered preparation reads contract](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
 
+### Ledger KV rollout
+
+Ledger KV adds HTTP and gRPC operations, a per-ledger Pebble keyspace, and
+new Raft and audit variants. The gRPC revision remains 40.
+
+Follow the [RC.7 fresh-storage cutover](#one-time-compatibility-break-in-rc7).
+RC.6 voters cannot apply PutKV or DeleteKV orders. Stop every RC.6 voter
+before starting RC.7, and retain the RC.6 binaries and volumes for rollback
+to the source cluster. Once a KV order commits, recover volumes containing
+that order with an RC.7-compatible binary.
+
+For an existing RC.7 development cluster with a policy committed before KV
+was added, Put uses default limits of 256 key bytes and 4 KiB per value until a
+higher policy revision with configured KV limits is committed.
+
 ### Account-by-asset index in RC.7
 
 **Maintainer-approved backup artifact exception (PR #2600):** the

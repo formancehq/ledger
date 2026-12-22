@@ -955,7 +955,8 @@ Send `Content-Type: application/json` and an object with a nonempty `requests`
 array. Each element has exactly one canonical camelCase `Request` variant from
 `misc/proto/bucket.proto`; `apply` contains `ledger`, `action` (one
 `LedgerAction` variant), and optional `skippableReasons`. `openapi.yml` describes
-the supported request and ledger-action variants.
+the supported request and ledger-action variants. The HTTP adapter tests check
+that inventory against the protobuf descriptors.
 A nested `script` accepts `plain` and `vars`. RC.7 rejects the removed
 `contentHash` field with HTTP 400 `INVALID_REQUEST`. For example:
 
