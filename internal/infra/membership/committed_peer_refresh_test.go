@@ -16,11 +16,9 @@ import (
 	transportpkg "github.com/formancehq/ledger/v3/internal/infra/transport"
 )
 
-// TestCommittedPeerRefreshUpdatesRaftTransport covers the two-stage committed
-// ConfChange contract: finishReady publishes the registration through
-// Membership.Set before asynchronous FSM apply persists it. The operational
-// Raft transport must replace its dial address without adding a second peer or
-// disturbing the membership row's identity, then Pebble must converge.
+// TestCommittedPeerRefreshUpdatesRaftTransport verifies that a committed
+// ConfChange refresh updates the live Raft and service routes for one peer ID.
+// The directory records the new incarnation and the FSM validates the change.
 func TestCommittedPeerRefreshUpdatesRaftTransport(t *testing.T) {
 	t.Parallel()
 

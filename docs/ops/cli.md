@@ -2921,8 +2921,8 @@ ledgerctl cluster remove-node <node-id> [flags]
 **Behavior:**
 - The request is forwarded to the current leader if sent to a follower
 - The leader proposes a ConfChange to remove the node from the cluster
-- Once committed, all nodes remove the peer from their transport and service pool
-- The leader waits for the committed Raft index to be durable in the FSM, including the peer-row deletion and its mandatory removed-member tombstone; this uses the caller's `--timeout` rather than a separate fixed five-second wait
+- As each node persists the commit, its Raft WAL records the reduced configuration, remaining peer routes, and the tombstone for the removed incarnation together. The node then unwires the peer from its transport and service pool
+- Before returning success, the leader waits for the FSM to apply the committed index and for publication of a covering Raft snapshot. Both waits use the caller's `--timeout`
 - If the caller timeout expires after the Raft removal committed, the server returns `Unavailable` with reason `RAFT_NODE_REMOVAL_COMMITTED`; confirm the node is absent with `cluster status`
 - Removing an already-absent node succeeds without any change once the leader finds no unapplied configuration change that would add it; otherwise it returns `FailedPrecondition`. Retry after that change applies. Without `--force`, the leader first confirms its leadership with a quorum read, and the call waits for an ordinary membership reservation and for quorum, subject to `--timeout`. Use `--force` for permanently unreachable nodes when quorum is lost. Servers before `v3.0.0-rc.7` returned `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`
 - Cannot remove the leader node; use `cluster transfer-leader` first
