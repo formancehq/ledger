@@ -71,8 +71,8 @@ type bulkOverlay struct {
 	// order-build time from the transaction attribute and reused by the preload
 	// and intra-bulk effect passes. The postings stay off the wire order: the
 	// FSM re-derives them from the coverage-gated TransactionState, and only
-	// caller intent is bound into the audit chain. The observation itself is
-	// bound, as a digest, so apply can tell a stale admission view from an
+	// caller intent is bound into the audit chain. The target presence is
+	// journaled so apply can tell a stale admission view from an
 	// under-declaration.
 	revertTargets map[domain.TransactionKey]revertTargetObservation
 }
@@ -83,7 +83,7 @@ type bulkOverlay struct {
 //
 //   - revertTargetUnobserved — no revert order referenced this target, so there
 //     is nothing to bind. bindRevertTargetRead refuses such an order rather
-//     than stamping a digest for a lookup that never happened.
+//     than recording an observation for a lookup that never happened.
 //   - revertTargetAbsent — admission looked and the transaction was not in the
 //     local store (missing, or committed but not yet applied here). That is an
 //     observation in its own right: it is bound into preparation_read_journal so
@@ -202,7 +202,7 @@ func (o *bulkOverlay) recordRevertTarget(
 //
 // This is the only accessor, and it is keyed off the order rather than a
 // caller-built key, so the three passes that consult the observation — coverage
-// extraction, intra-bulk effect folding, and digest binding — cannot drift from
+// extraction, intra-bulk effect folding, and journal binding — cannot drift from
 // the key convertApplyRequest recorded under.
 func (o *bulkOverlay) revertTarget(
 	ledgerName string,

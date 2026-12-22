@@ -423,7 +423,7 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 		require.Equal(t, "world", sidecar.postings[0].GetSource())
 		require.Equal(t, "user:alice", sidecar.postings[0].GetDestination())
 		key := domain.TransactionKey{LedgerName: testLedgerName, ID: 1}
-		require.Equal(t, domaintest.RevertPreparationReads(key, expectedPostings, true), sidecar.reads)
+		require.Equal(t, domaintest.RevertPreparationReads(key, true), sidecar.reads)
 	})
 
 	t.Run("passes revert of non-existent transaction through to FSM (audited)", func(t *testing.T) {
@@ -926,13 +926,13 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, order.GetLedgerScoped().GetApply().GetRevertTransaction())
 
-		require.Equal(t, domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, nil, false), order.GetTechnical().GetPreparationReadJournal().GetReads(),
+		require.Equal(t, domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, false), order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an absent target must be bound as absent, not left empty")
 		require.NotEmpty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an empty digest disables the apply-time check entirely")
 	})
 
-	t.Run("leaves the digest empty for a non-revert order", func(t *testing.T) {
+	t.Run("omits the target observation for a non-revert order", func(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
 		admission, _ := createTestAdmission(t, store)

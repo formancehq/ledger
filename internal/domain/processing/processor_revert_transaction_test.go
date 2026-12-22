@@ -36,7 +36,7 @@ func TestProcessRevertTransactionRejectsExhaustedIDBeforeWrites(t *testing.T) {
 			Scope:       mockStore,
 			Boundaries:  boundaries,
 			LedgerInfo:  (&commonpb.LedgerInfo{}).AsReader(),
-			preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domaintest.RevertPreparationReads(txKey, targetPostings, true))},
+			preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domaintest.RevertPreparationReads(txKey, true))},
 		},
 	)
 	require.Nil(t, payload)
@@ -206,7 +206,7 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 			payload, err := processRevertTransaction("L", decoded, &Context{
 				Scope: store, Boundaries: &raftcmdpb.LedgerBoundaries{NextTransactionId: 2},
 				LedgerInfo:  (&commonpb.LedgerInfo{}).AsReader(),
-				preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domaintest.RevertPreparationReads(key, postings, true))},
+				preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domaintest.RevertPreparationReads(key, true))},
 			})
 			if tc.wantFailure {
 				var insufficient *domain.ErrInsufficientFunds
@@ -573,10 +573,7 @@ func TestProcessRevertTransaction_EmptyPostingsIsInconsistent(t *testing.T) {
 	require.Equal(t, uint64(5), boundaries.GetNextTransactionId())
 }
 
-// revertTestTargetPostings is the target state these fixtures serve. Admission
-// binds a digest of what it observed on every revert order, and apply rejects an
-// order that carries none, so the fixtures stamp the matching digest rather than
-// rely on a tolerated empty field.
+// revertTestTargetPostings is the target state these fixtures serve.
 func revertTestTargetPostings() []*commonpb.Posting {
 	return []*commonpb.Posting{{
 		Source:      "bank",
@@ -588,6 +585,6 @@ func revertTestTargetPostings() []*commonpb.Posting {
 
 func revertOrderTechnical() *raftcmdpb.OrderTechnical {
 	return &raftcmdpb.OrderTechnical{
-		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: "test-ledger", ID: 3}, revertTestTargetPostings(), true)},
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: "test-ledger", ID: 3}, true)},
 	}
 }

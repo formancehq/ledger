@@ -89,7 +89,7 @@ observes the resulting balance. `TestProduce_NumscriptPostingAppliesBeforeConver
 checks that overflow applying an earlier posting wins over an invalid amount
 in the following posting.
 Use `TestRevertPostingEffectsFeedLaterNumscript` to check a chained,
-multi-color revert. Compare the journal's original postings, the
+multi-color revert. Compare the target state's original postings, the
 compensating posting order and the actual balance observed by the next order. Admission
 uses the original volume keys and swaps debit and credit for predicted deltas.
 Use `TestMergedAccountMetadataFeedsLaterNumscript` to compare the

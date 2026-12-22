@@ -90,9 +90,9 @@ declared. Left alone that surfaces as `COVERAGE_MISS`, which the
 legitimate revert would be reported as a server defect and, being
 `codes.Internal`, would not be retried by the client.
 
-Admission therefore binds what it observed into
-`OrderTechnical.preparation_read_journal` (`domain.RevertTargetDigest`), and
-`processRevertTransaction` re-derives the same digest from the `TransactionState`
+Admission records the target key and presence in
+`OrderTechnical.preparation_read_journal`. Original postings are immutable,
+so `processRevertTransaction` verifies presence using the `TransactionState`
 it already reads through the gate. The check runs **before** the reversed
 postings are built, so this cause can never reach the gate. It sits after the
 handler's existing checks on the target, which keep precedence:

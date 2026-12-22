@@ -4,17 +4,12 @@ package domaintest
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 // RevertPreparationReads builds a journal for a test's observed revert target.
-func RevertPreparationReads(key domain.TransactionKey, postings []*commonpb.Posting, found bool) [][]byte {
+func RevertPreparationReads(key domain.TransactionKey, found bool) [][]byte {
 	var journal domain.PreparationReadJournal
-	var value string
-	if found {
-		value = string(domain.RevertTargetDigest(postings))
-	}
-	if err := ObservePreparationAttribute(&journal, attrcode.Transaction, key, value, found); err != nil {
+	if err := ObservePreparationAttribute(&journal, attrcode.Transaction, key, "", found); err != nil {
 		panic(err)
 	}
 

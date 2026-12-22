@@ -165,6 +165,8 @@
   any VM reads. The [cutover guide](upgrades.md#rc7-operator-cutover-procedure)
   explains why WAL from earlier development builds must stay with their source
   cluster.
+- Revert journals record target presence. WAL from RC.7 development builds
+  that recorded a revert posting fingerprint requires its source binary.
 
 - An unkeyed inline script that fails to parse, compile, or bind its
   arguments is rejected even when admission predicts a reference skip.

@@ -1661,9 +1661,8 @@ func aggregateOrderCoverage(perOrder []*plan.Coverage) *plan.Coverage {
 // orderTechnical returns the order's OrderTechnical sub-message, creating it on
 // first use.
 //
-// Every admission-derived technical field goes through it — coverage bits, the
-// input checkpoints and the revert-target digest — so the passes can run in any order and a new field cannot forget the
-// nil guard. Writing here does not touch the order's logical identity:
+// Every admission-derived technical field goes through it, including coverage
+// bits and the preparation journal, so the passes can run in any order. Writing here does not touch the order's logical identity:
 // OrderTechnical is excluded wholesale from the idempotency and business-intent
 // hashes, which is what makes it the one mutation invariant #10 permits on an
 // accepted order before audit capture.
@@ -2142,11 +2141,9 @@ func (a *Admission) applyRequestToOrder(ctx context.Context, order *raftcmdpb.Or
 
 	applyOrder.SkippableReasons = skippable
 
-	// Bind what the revert-target lookup above observed. The FSM re-derives
-	// this digest from the transaction state it already reads through the
-	// coverage gate; a mismatch means admission declared coverage against a
-	// view apply does not share, and the order is rejected before it can
-	// read an undeclared volume.
+	// Record whether the revert-target lookup found the transaction. Apply
+	// checks presence before reading volumes that admission could not declare
+	// when its view lacked the target.
 	if err := bindRevertTargetRead(order, apply.GetLedger(), applyOrder, overlay); err != nil {
 		return err
 	}
@@ -2573,8 +2570,8 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 		// Observe the target so admission can declare volume coverage for each
 		// posting account (invariant #9 — the FSM's applyPosting call reads
 		// Volumes().Get through the coverage gate). The observation is recorded
-		// in the overlay sidecar for the preload, intra-bulk effect and
-		// digest-binding passes, NOT attached to the order: the FSM re-derives
+		// in the overlay sidecar for coverage, intra-bulk effects and journal
+		// binding. The FSM re-derives
 		// the postings from the coverage-gated TransactionState, so the
 		// audit-bound order carries caller intent but no state-derived target
 		// postings. RC.7 always reverses the target posting sequence.
@@ -2687,7 +2684,7 @@ func (a *Admission) resolveRevertTarget(_ context.Context, _ string, payload *se
 // `txID >= boundaries.GetNextTransactionId()` check audits
 // ErrTransactionNotFound.
 //
-// The journal binds the original postings and their presence. The sidecar
+// The journal records whether the target transaction exists. The sidecar
 // carries the original postings for coverage and the batch balance view.
 func (a *Admission) observeRevertTarget(ledgerName string, transactionID uint64) (revertTargetObservation, error) {
 	key := domain.TransactionKey{LedgerName: ledgerName, ID: transactionID}
@@ -2697,11 +2694,7 @@ func (a *Admission) observeRevertTarget(ledgerName string, transactionID uint64)
 			return a.attrs.Transaction.Get(a.store, key.Bytes())
 		},
 		func(state *commonpb.TransactionState) (string, bool) {
-			if state == nil {
-				return "", false
-			}
-
-			return string(domain.RevertTargetDigest(state.GetPostings())), true
+			return "", state != nil
 		})
 	if readErr != nil {
 		return revertTargetObservation{}, fmt.Errorf("reading transaction state: %w", readErr)

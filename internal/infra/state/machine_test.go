@@ -569,23 +569,20 @@ func createTransactionOrder(ledger string, force bool, postings ...*commonpb.Pos
 }
 
 // revertTransactionOrder builds a revert whose target admission observed as
-// absent, the digest admission binds for an id with no stored transaction.
-// Use revertObservedTransactionOrder for a target that exists: apply compares
-// the bound digest with the postings it reads and rejects a mismatch.
+// absent. Use revertObservedTransactionOrder for a target observed as present.
 func revertTransactionOrder(ledger string, txID uint64) *raftcmdpb.Order {
-	return revertOrderWithObservation(ledger, txID, nil, false)
+	return revertOrderWithObservation(ledger, txID, false)
 }
 
 // revertObservedTransactionOrder builds a revert whose target admission
-// observed with these postings. Pass the postings the FSM stored for the
-// target, so the bound digest matches what apply re-derives.
-func revertObservedTransactionOrder(ledger string, txID uint64, postings []*commonpb.Posting) *raftcmdpb.Order {
-	return revertOrderWithObservation(ledger, txID, postings, true)
+// observed as present.
+func revertObservedTransactionOrder(ledger string, txID uint64) *raftcmdpb.Order {
+	return revertOrderWithObservation(ledger, txID, true)
 }
 
-func revertOrderWithObservation(ledger string, txID uint64, postings []*commonpb.Posting, found bool) *raftcmdpb.Order {
+func revertOrderWithObservation(ledger string, txID uint64, found bool) *raftcmdpb.Order {
 	return &raftcmdpb.Order{
-		Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, postings, found)}},
+		Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, found)}},
 		Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger: ledger,

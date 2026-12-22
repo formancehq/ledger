@@ -195,7 +195,7 @@ func TestProcessRevertTransactionRejectsAccountOutsideConfiguredTypes(t *testing
 		// Admission binds what it observed of the target on every revert order;
 		// apply rejects one that carries none.
 		Technical: &raftcmdpb.OrderTechnical{
-			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(txKey, targetPostings, true)},
+			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(txKey, true)},
 		},
 		Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{

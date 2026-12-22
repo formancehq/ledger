@@ -228,7 +228,7 @@ func TestFSMApplyLedgerPrerequisiteTakesPrecedenceOverPreparationReads(t *testin
 				require.NoError(t, err)
 				require.NoError(t, result.Results[0].Error)
 				tx := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
-				order = revertObservedTransactionOrder(ledger, tx.GetId(), tx.GetPostings())
+				order = revertObservedTransactionOrder(ledger, tx.GetId())
 				require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 
 				index++
@@ -279,7 +279,7 @@ func TestFSMApplyRevertChecksPreparationWhenItNeedsTheTarget(t *testing.T) {
 	require.NoError(t, setup.Results[0].Error)
 	tx := setup.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
 
-	revert := revertObservedTransactionOrder(ledger, tx.GetId(), tx.GetPostings())
+	revert := revertObservedTransactionOrder(ledger, tx.GetId())
 	marked := revert.CloneVT()
 	marked.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED}
 	marked.Technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{

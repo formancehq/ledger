@@ -25,8 +25,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-var updatedAtPosting = &commonpb.Posting{Source: "world", Destination: "alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(10)}
-
 // applyUpdatedAtProposal applies one proposal through the real FSM, declaring
 // the ledger, the alice/world USD volumes and every transaction it names.
 func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Store, attrs *attributes.Attributes, index uint64, marked bool, txIDs []uint64, orders ...*raftcmdpb.Order) state.ApplyResult {
@@ -192,7 +190,7 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 					order := fsmApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
 						RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: txID},
 					}})
-					order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: order.GetLedgerScoped().GetLedger(), ID: txID}, []*commonpb.Posting{updatedAtPosting}, true)}}
+					order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: order.GetLedgerScoped().GetLedger(), ID: txID}, true)}}
 
 					return order
 				}()},

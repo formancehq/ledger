@@ -103,10 +103,10 @@ prepare later orders. Apply processes the postings in order, updating
 cumulative output on the debit and cumulative input on the credit through
 the covered scope. Both updates still occur when the keys are equal.
 
-A revert observes the original postings of its stored target and binds
-them in the preparation journal. Admission projects the compensating
-postings from that observation to declare coverage and predict balance
-changes. After checking the original observation, apply uses the same
+Admission reads the stored target of a revert and records its key and
+presence in the preparation journal. It projects the compensating postings
+from the immutable original postings to declare coverage and predict balance
+changes. After checking target presence, apply uses the same
 compensation: swap the debit and credit of each posting and execute the
 postings from last to first. This order returns funds to intermediate
 accounts before debiting them along the earlier hop.
@@ -119,7 +119,7 @@ The [preparation journal](#ordered-preparation-reads) lets Numscript apply
 use current values while its accesses stay covered. A change that leads to
 a new uncovered key triggers a retry before lookup. Library selectors and
 deferred planning verify observations strictly. Revert verification binds
-the target ID and ordered postings before any volume read. Audit replay
+the target ID and presence before any volume read. Audit replay
 derives the postings from replayed business state. If the bound target
 observation differs because an earlier order in the same proposal created
 the target, apply audits `REVERT_TARGET_CREATED_IN_BATCH`. If the target

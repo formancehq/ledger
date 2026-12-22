@@ -271,10 +271,10 @@ Numscript's posting projection uses those same key rules. Use
 `TestNumscriptPostingEffectsFeedLaterColoredRead` for the late read of an
 earlier colored write, and retain the covered and uncovered fallback checks
 when the VM takes a different path.
-For reverts, trace the original postings from the journal to the volume keys
+For reverts, trace the immutable original postings from the target state to the volume keys
 and predicted balance deltas. Admission uses the original keys for coverage
 and swaps debit and credit for the deltas. Apply executes the reversed
-sequence. The journal identifies the target in its stored order.
+sequence. The journal identifies the target and records whether admission found it.
 Use `TestPreparationExecutionJournal_UncoveredPostingUsesInputChange`
 and `TestPreparationExecutionJournal_UncoveredMetadataUsesInputChange`
 to compare missing coverage with matching and changed VM inputs. An output

@@ -688,7 +688,7 @@ send $available (source = @bob destination = @merchant)`)
 	require.Len(t, batch, 2)
 	targetReads := domain.VerifyPreparationReadsStrictly(batch[0].GetTechnical().GetPreparationReadJournal().GetReads())
 	targetKey := domain.TransactionKey{LedgerName: ledger, ID: target.GetId()}
-	require.NoError(t, domaintest.ObservePreparationAttribute(targetReads, dal.SubAttrTransaction, targetKey, string(domain.RevertTargetDigest(original)), true))
+	require.NoError(t, domaintest.ObservePreparationAttribute(targetReads, dal.SubAttrTransaction, targetKey, "", true))
 	require.NoError(t, targetReads.Complete())
 
 	reverted := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction()

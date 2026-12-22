@@ -85,9 +85,9 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	}
 
 	// Admission declared this order's volume coverage from its own read of the
-	// target, taken from the local store with no read barrier. If what it saw
-	// differs from what apply just read through the gate, the declared coverage
-	// does not describe the volumes below and the order must not proceed —
+	// target, taken from the local store with no read barrier. The original
+	// postings are immutable. If admission saw an absent target, it could not
+	// declare its volume keys —
 	// reaching applyPosting would trip the coverage gate, whose contract is that
 	// a miss means an admission bug rather than a stale view.
 	//
@@ -95,7 +95,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// transaction with no state, or with no postings, is a broken projection and
 	// must keep surfacing as such rather than being softened into a retryable
 	// mismatch.
-	if err := checkRevertTargetObservation(txKey, originalPostings, ctx); err != nil {
+	if err := checkRevertTargetObservation(txKey, ctx); err != nil {
 		return nil, err
 	}
 
@@ -227,7 +227,6 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 //     same observation forever. Reject permanently instead.
 func checkRevertTargetObservation(
 	key domain.TransactionKey,
-	originalPostings []*commonpb.Posting,
 	ctx *Context,
 ) domain.Describable {
 	if ctx.auditReplay {
@@ -253,7 +252,7 @@ func checkRevertTargetObservation(
 	if len(journal.Reads()) != 1 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "revert preparation journal must contain exactly one target observation"}
 	}
-	observed := read.Observe(string(domain.RevertTargetDigest(originalPostings)), true)
+	observed := read.Observe("", true)
 	if observed == nil {
 		return journal.Complete()
 	}

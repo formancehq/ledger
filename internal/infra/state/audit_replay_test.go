@@ -84,7 +84,7 @@ func TestAuditReplayRevertUsesReversePostingOrder(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, result.Results[0].Error)
 			created := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
-			revert := revertObservedTransactionOrder(ledger, created.GetId(), created.GetPostings())
+			revert := revertObservedTransactionOrder(ledger, created.GetId())
 			revert.GetLedgerScoped().GetApply().GetRevertTransaction().Force = true
 			proposal := makeProposal(2, revert)
 			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{initial.GetBatch().GetOrders()[1]})...)
