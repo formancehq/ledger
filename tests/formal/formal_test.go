@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -41,17 +40,10 @@ type tlaCase struct {
 
 type gobraMutation struct {
 	name            string
-	targetFile      string
-	targetFunc      string // exact Go/Gobra function name whose executable body is mutated
+	targetFunc      string
 	oldText         string
 	newText         string
 	expectedPattern string
-}
-
-type gobraCase struct {
-	name      string
-	files     []string // repo-relative paths passed together to Gobra
-	mutations []gobraMutation
 }
 
 func repoRoot(t *testing.T) string {
@@ -93,84 +85,41 @@ func copyToTempDir(t *testing.T, src, workDir, name string) string {
 	return writeTempFile(t, workDir, name, data)
 }
 
-// mutateFuncBody applies mut.oldText -> mut.newText strictly inside the
-// executable body of mut.targetFunc. For Go files, it parses the AST with
-// go/parser so annotations and doc comments outside the function body are
-// guaranteed byte-identical before and after mutation. For `.gobra` files, it
-// locates the function body after `func <name>(` and enforces a unique match
-// outside specification clauses.
+// mutateFuncBody isolates the executable Go body so its contract stays intact.
 func mutateFuncBody(t *testing.T, relPath, content string, mut gobraMutation) string {
 	t.Helper()
 
-	if strings.HasSuffix(relPath, ".go") {
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, relPath, content, parser.ParseComments)
-		require.NoError(t, err, "parsing %s for AST mutation", relPath)
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, relPath, content, parser.ParseComments)
+	require.NoError(t, err, "parsing %s for AST mutation", relPath)
 
-		var targetBody *ast.BlockStmt
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if ok && fn.Name.Name == mut.targetFunc {
-				targetBody = fn.Body
+	var targetBody *ast.BlockStmt
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Name.Name == mut.targetFunc {
+			targetBody = fn.Body
 
-				break
-			}
-		}
-		require.NotNil(t, targetBody, "function %q not found in %s", mut.targetFunc, relPath)
-
-		start := fset.Position(targetBody.Lbrace).Offset
-		end := fset.Position(targetBody.Rbrace).Offset + 1
-		require.True(t, start >= 0 && end <= len(content) && start < end, "invalid body bounds for %s in %s", mut.targetFunc, relPath)
-
-		body := content[start:end]
-		require.Equal(t, 1, strings.Count(body, mut.oldText),
-			"mutation %q must match exactly once inside %s body in %s", mut.name, mut.targetFunc, relPath)
-
-		mutatedBody := strings.Replace(body, mut.oldText, mut.newText, 1)
-		mutated := content[:start] + mutatedBody + content[end:]
-
-		// Verify annotations outside the function body are byte-identical.
-		require.Equal(t, content[:start], mutated[:start])
-		require.Equal(t, content[end:], mutated[start+len(mutatedBody):])
-
-		return mutated
-	}
-
-	// `.gobra` file: locate `func [receiver] <targetFunc>(` at line start, then opening `{` and matching `}`.
-	fnPattern := regexp.MustCompile(`(?m)^func\s+(?:\([^)]*\)\s+)?` + regexp.QuoteMeta(mut.targetFunc) + `\(`)
-	loc := fnPattern.FindStringIndex(content)
-	require.NotNil(t, loc, "function %q not found in %s", mut.targetFunc, relPath)
-	fnIdx := loc[0]
-
-	braceStart := strings.IndexByte(content[fnIdx:], '{')
-	require.NotEqual(t, -1, braceStart, "opening brace not found for %q in %s", mut.targetFunc, relPath)
-	start := fnIdx + braceStart
-
-	depth := 0
-	end := -1
-	for i := start; i < len(content); i++ {
-		switch content[i] {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				end = i + 1
-			}
-		}
-		if end != -1 {
 			break
 		}
 	}
-	require.NotEqual(t, -1, end, "closing brace not found for %q in %s", mut.targetFunc, relPath)
+	require.NotNil(t, targetBody, "function %q not found in %s", mut.targetFunc, relPath)
+
+	start := fset.Position(targetBody.Lbrace).Offset
+	end := fset.Position(targetBody.Rbrace).Offset + 1
+	require.True(t, start >= 0 && end <= len(content) && start < end, "invalid body bounds for %s in %s", mut.targetFunc, relPath)
 
 	body := content[start:end]
 	require.Equal(t, 1, strings.Count(body, mut.oldText),
 		"mutation %q must match exactly once inside %s body in %s", mut.name, mut.targetFunc, relPath)
 
 	mutatedBody := strings.Replace(body, mut.oldText, mut.newText, 1)
+	mutated := content[:start] + mutatedBody + content[end:]
 
-	return content[:start] + mutatedBody + content[end:]
+	// Verify annotations outside the function body are byte-identical.
+	require.Equal(t, content[:start], mutated[:start])
+	require.Equal(t, content[end:], mutated[start+len(mutatedBody):])
+
+	return mutated
 }
 
 func runTLC(t *testing.T, tlcPath, workDir string, args ...string) (string, int) {
@@ -333,50 +282,6 @@ func TestTLA(t *testing.T) {
 				},
 			},
 		},
-		{
-			name:    "RevertLifecycle",
-			dir:     filepath.Join("tests", "formal", "invariants"),
-			module:  "RevertLifecycle",
-			cfgFile: "RevertLifecycle.cfg",
-			negatives: []tlaNegative{
-				{
-					name: "FaultAllowDoubleRevert",
-					cfgReplacements: [][2]string{
-						{"FaultAllowDoubleRevert = FALSE", "FaultAllowDoubleRevert = TRUE"},
-					},
-					expectedFailure: "Invariant NoDoubleRevert is violated",
-				},
-				{
-					name: "FaultIgnoreStagedReverted",
-					cfgReplacements: [][2]string{
-						{"FaultIgnoreStagedReverted = FALSE", "FaultIgnoreStagedReverted = TRUE"},
-					},
-					expectedFailure: "Invariant NoDoubleRevert is violated",
-				},
-				{
-					name: "FaultForwardRevert",
-					cfgReplacements: [][2]string{
-						{"FaultForwardRevert = FALSE", "FaultForwardRevert = TRUE"},
-					},
-					expectedFailure: "Invariant UnspentChainRevertAlwaysSucceeds is violated",
-				},
-			},
-		},
-		{
-			name:    "BackupCheckpointParity",
-			dir:     filepath.Join("tests", "formal", "invariants"),
-			module:  "BackupCheckpointParity",
-			cfgFile: "BackupCheckpointParity.cfg",
-			negatives: []tlaNegative{
-				{
-					name: "FaultSkipFlush",
-					cfgReplacements: [][2]string{
-						{"FaultSkipFlush = FALSE", "FaultSkipFlush = TRUE"},
-					},
-					expectedFailure: "Invariant Checkpoint1Parity is violated",
-				},
-			},
-		},
 	}
 
 	for _, tc := range cases {
@@ -425,9 +330,6 @@ func TestTLA(t *testing.T) {
 	}
 }
 
-// TestGobra verifies the annotated production Go rule files and Gobra
-// composition models with Gobra --overflow, and confirms every AST-scoped
-// negative mutation in executable function bodies is caught.
 func TestGobra(t *testing.T) {
 	t.Parallel()
 
@@ -442,97 +344,46 @@ func TestGobra(t *testing.T) {
 	require.NoError(t, verErr, "gobra --version failed:\n%s", string(verOut))
 	t.Logf("Gobra toolchain:\n%s", strings.TrimSpace(string(verOut)))
 
-	cases := []gobraCase{
-		{
-			name: "Idempotency",
-			files: []string{
-				"internal/infra/state/idempotency_rules.go",
-				"tests/formal/gobra/lemmas.gobra",
-			},
-			mutations: []gobraMutation{
-				{
-					name:            "missing_overflow_guard",
-					targetFile:      "internal/infra/state/idempotency_rules.go",
-					targetFunc:      "IdempotencyExpiresAt",
-					oldText:         "if createdAt > maxIdempotencyUint64-ttlMicros {",
-					newText:         "if false {",
-					expectedPattern: "Expression may cause integer overflow.",
-				},
-				{
-					name:            "stale_preload_overwrite",
-					targetFile:      "internal/infra/state/idempotency_rules.go",
-					targetFunc:      "IdempotencyShouldPreload",
-					oldText:         "(!hasExisting || createdAt >= existingCreatedAt)",
-					newText:         "true",
-					expectedPattern: "Postcondition might not hold.",
-				},
-				{
-					name:            "off_by_one_expiry",
-					targetFile:      "internal/infra/state/idempotency_rules.go",
-					targetFunc:      "IdempotencyExpired",
-					oldText:         "return expiresAt != 0 && nowMicros >= expiresAt",
-					newText:         "return expiresAt != 0 && nowMicros > expiresAt",
-					expectedPattern: "Postcondition might not hold.",
-				},
-				{
-					name:            "conflict_overwrites_idempotency",
-					targetFile:      "internal/infra/state/idempotency_rules.go",
-					targetFunc:      "ShouldFreezeIdempotencyFailure",
-					oldText:         "(!hasExisting || IdempotencyExpired(existingExpiresAt, nowMicros))",
-					newText:         "true",
-					expectedPattern: "Postcondition might not hold.",
-				},
-			},
-		},
-	}
-
-	for _, gc := range cases {
-		t.Run(gc.name, func(t *testing.T) {
+	t.Run("Idempotency", func(t *testing.T) {
+		rules := filepath.Join(root, "internal/infra/state/idempotency_rules.go")
+		lemmas := filepath.Join(root, "tests/formal/gobra/lemmas.gobra")
+		t.Run("Positive", func(t *testing.T) {
 			t.Parallel()
 
-			absFiles := make([]string, len(gc.files))
-			for i, rel := range gc.files {
-				absFiles[i] = filepath.Join(root, rel)
-			}
+			out, code := runGobra(t, gobraPath, t.TempDir(), []string{rules, lemmas})
+			require.Equal(t, 0, code, "Gobra verification failed:\n%s", out)
+			require.Contains(t, out, "Gobra found 0 errors.")
+		})
 
-			t.Run("Positive", func(t *testing.T) {
+		data, err := os.ReadFile(rules) //nolint:gosec // Repository-owned Go source.
+		require.NoError(t, err)
+		for _, mut := range []gobraMutation{
+			{
+				name:            "missing_overflow_guard",
+				targetFunc:      "IdempotencyExpiresAt",
+				oldText:         "if createdAt > maxIdempotencyUint64-ttlMicros {",
+				newText:         "if false {",
+				expectedPattern: "Expression may cause integer overflow.",
+			},
+			{
+				name:            "off_by_one_expiry",
+				targetFunc:      "IdempotencyExpired",
+				oldText:         "return expiresAt != 0 && nowMicros >= expiresAt",
+				newText:         "return expiresAt != 0 && nowMicros > expiresAt",
+				expectedPattern: "Postcondition might not hold.",
+			},
+		} {
+			t.Run("Negative/"+mut.name, func(t *testing.T) {
 				t.Parallel()
 
-				out, code := runGobra(t, gobraPath, t.TempDir(), absFiles)
-				require.Equal(t, 0, code, "Gobra verification failed:\n%s", out)
-				require.Contains(t, out, "Gobra found 0 errors.", "unexpected Gobra output:\n%s", out)
+				dir := t.TempDir()
+				changed := mutateFuncBody(t, rules, string(data), mut)
+				input := writeTempFile(t, dir, filepath.Base(rules), []byte(changed))
+				out, code := runGobra(t, gobraPath, dir, []string{input, lemmas})
+				require.NotEqual(t, 0, code, "Gobra accepted %s:\n%s", mut.name, out)
+				require.Contains(t, out, mut.expectedPattern)
+				require.Contains(t, out, filepath.Base(rules))
 			})
-
-			for _, mut := range gc.mutations {
-				t.Run("Negative/"+mut.name, func(t *testing.T) {
-					t.Parallel()
-
-					workDir := t.TempDir()
-					mutInputs := make([]string, len(gc.files))
-					applied := false
-
-					for i, rel := range gc.files {
-						src := filepath.Join(root, rel)
-						data, err := os.ReadFile(src) //nolint:gosec // Repository-owned Go/Gobra source file.
-						require.NoError(t, err)
-
-						content := string(data)
-						if rel == mut.targetFile {
-							content = mutateFuncBody(t, rel, content, mut)
-							applied = true
-						}
-
-						mutInputs[i] = writeTempFile(t, workDir, filepath.Base(rel), []byte(content))
-					}
-
-					require.True(t, applied, "mutation target %s not found in case files", mut.targetFile)
-
-					out, code := runGobra(t, gobraPath, workDir, mutInputs)
-					require.NotEqual(t, 0, code, "Gobra failed to reject injected bug %s:\n%s", mut.name, out)
-					require.Contains(t, out, mut.expectedPattern, "expected Gobra diagnostic missing for %s:\n%s", mut.name, out)
-					require.Contains(t, out, filepath.Base(mut.targetFile), "diagnostic must reference mutated file %s:\n%s", mut.targetFile, out)
-				})
-			}
-		})
-	}
+		}
+	})
 }

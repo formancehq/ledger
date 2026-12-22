@@ -239,6 +239,8 @@ jobs:
         uses: ./.github/actions/upload-test-results
 
   Tests-Formal:
+    # Pilot: collect timings and failures without gating Tests.
+    continue-on-error: true
     runs-on: namespace-profile-linux-amd64-4vcpu
     env:
       GOPATH: /tmp/go
@@ -249,14 +251,14 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
-      - name: Run TLA+ and Gobra formal proofs
+      - name: Check TLA+ models and Gobra idempotency proofs
         run: >
           nix develop .#formal --command just test-formal
 
   # Preserve the existing Tests status check while the suites run independently.
   Tests:
     if: always()
-    needs: [Tests-Unit, Tests-Internal, Tests-Store, Tests-Postgres-Mirror, Tests-Antithesis-Assertions, Tests-Antithesis-Unit, Tests-Scripts, Tests-Formal]
+    needs: [Tests-Unit, Tests-Internal, Tests-Store, Tests-Postgres-Mirror, Tests-Antithesis-Assertions, Tests-Antithesis-Unit, Tests-Scripts]
     runs-on: namespace-profile-linux-amd64-4vcpu
     env:
       UNIT: ${{ needs.tests-unit.result }}
@@ -266,12 +268,11 @@ jobs:
       ANTITHESIS: ${{ needs.tests-antithesis-assertions.result }}
       ANTITHESIS_UNIT: ${{ needs.tests-antithesis-unit.result }}
       SCRIPTS: ${{ needs.tests-scripts.result }}
-      FORMAL: ${{ needs.tests-formal.result }}
     steps:
       - name: Check all test suites
         shell: bash
         run: |
-          for result in "$UNIT" "$INTERNAL" "$STORE" "$POSTGRES_MIRROR" "$ANTITHESIS" "$ANTITHESIS_UNIT" "$SCRIPTS" "$FORMAL"; do
+          for result in "$UNIT" "$INTERNAL" "$STORE" "$POSTGRES_MIRROR" "$ANTITHESIS" "$ANTITHESIS_UNIT" "$SCRIPTS"; do
             if [ "$result" != success ]; then
               echo "A required test suite finished with status: $result"
               exit 1

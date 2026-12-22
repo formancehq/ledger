@@ -1,4 +1,4 @@
-# Gobra Go proofs & composition models
+# Gobra proofs for idempotency expiry and eviction
 
 Run from the repository root with `just`:
 
@@ -33,4 +33,4 @@ body (asserting annotations remain byte-identical and matches are unique).
 
 Gobra verifies only the files passed via `-i`; call-site preconditions outside
 those files, protobuf aliasing (Invariant #10), Pebble persistence, and Raft
-replication remain covered by Go tests, TLA+ models, and Antithesis.
+replication are outside the proof. Go tests and Antithesis exercise these paths.
