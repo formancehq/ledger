@@ -694,6 +694,12 @@ greater index is durable. While the fence is active, Raft cannot obtain the
 old snapshot from storage. Creating a replacement requires an actual later
 entry to commit and apply under the reduced quorum.
 
+After quorum recovery, the leader confirms an absent target with a regular
+logged removal. The confirmation status is part of the same WAL retirement
+history as the exact-incarnation fence. It survives rotation, snapshots and
+restart. See [the registry contract](removed-member-registry.md#force-removal)
+for admission and propagation.
+
 A received snapshot seeds the configuration and routes of a replacement WAL.
 The replacement retains already durable local retirement fences and imports
 those carried by the donor snapshot.

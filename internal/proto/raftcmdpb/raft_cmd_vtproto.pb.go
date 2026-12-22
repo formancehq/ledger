@@ -2383,6 +2383,7 @@ func (m *RemovedMemberEntry) CloneVT() *RemovedMemberEntry {
 	r.NodeId = m.NodeId
 	r.RemovedAt = m.RemovedAt
 	r.Reason = m.Reason
+	r.Replicated = m.Replicated
 	if rhs := m.InstanceId; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -6492,6 +6493,9 @@ func (this *RemovedMemberEntry) EqualVT(that *RemovedMemberEntry) bool {
 		return false
 	}
 	if this.Reason != that.Reason {
+		return false
+	}
+	if this.Replicated != that.Replicated {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -12448,6 +12452,16 @@ func (m *RemovedMemberEntry) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.Replicated {
+		i--
+		if m.Replicated {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x28
+	}
 	if len(m.Reason) > 0 {
 		i -= len(m.Reason)
 		copy(dAtA[i:], m.Reason)
@@ -15312,6 +15326,9 @@ func (m *RemovedMemberEntry) SizeVT() (n int) {
 	l = len(m.Reason)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.Replicated {
+		n += 2
 	}
 	n += len(m.unknownFields)
 	return n
@@ -29850,6 +29867,26 @@ func (m *RemovedMemberEntry) UnmarshalVT(dAtA []byte) error {
 			}
 			m.Reason = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Replicated", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Replicated = bool(v != 0)
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

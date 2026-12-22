@@ -122,6 +122,20 @@ func newClusterPolicyReconciler(admission ctrl.Admission, store *dal.Store, buil
 	}, clusterPolicyReconcileInterval)
 }
 
+type forceRemovalReconciler struct {
+	*reconciler.Reconciler
+}
+
+func newForceRemovalReconciler(raftNode *node.Node, logger logging.Logger) *forceRemovalReconciler {
+	return &forceRemovalReconciler{reconciler.New(func(ctx context.Context) {
+		attempt, cancel := context.WithTimeout(ctx, clusterPolicyReconcileInterval)
+		defer cancel()
+		if err := raftNode.ReplicateForcedRemovals(attempt); err != nil && attempt.Err() == nil && !errors.Is(err, node.ErrNotLeader) && !errors.Is(err, node.ErrNodeSyncing) {
+			logger.WithFields(map[string]any{"error": err}).Errorf("Forced membership removal replication will retry")
+		}
+	}, clusterPolicyReconcileInterval)}
+}
+
 func Module() fx.Option {
 	return fx.Options(
 		transport.Module(),
@@ -701,6 +715,7 @@ func Module() fx.Option {
 			},
 			func(service *admission.Admission) ctrl.Admission { return service },
 			newClusterPolicyReconciler,
+			newForceRemovalReconciler,
 		),
 		fx.Decorate(func(
 			params struct {
@@ -1099,6 +1114,9 @@ func Module() fx.Option {
 			},
 			func(lc fx.Lifecycle, reconciler *reconciler.Reconciler) {
 				lc.Append(worker.FxHook(reconciler))
+			},
+			func(lc fx.Lifecycle, forcedRemovals *forceRemovalReconciler) {
+				lc.Append(worker.FxHook(forcedRemovals))
 			},
 			func(lc fx.Lifecycle, cfg Config, logger logging.Logger, raftNode *node.Node, store *dal.Store, machine *state.Machine, builder *plan.Builder) {
 				if cfg.IdempotencyEvictionInterval > 0 {

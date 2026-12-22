@@ -190,6 +190,55 @@ func TestForcedMembershipSupersedesOrdinaryCommitAtSameIndex(t *testing.T) {
 	require.Equal(t, []uint64{1}, cs.GetVoters())
 }
 
+func TestForcedRemovalConfirmationSurvivesWALRecovery(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	w := newTestWALAt(t, dir)
+	before := &raftpb.ConfState{Voters: []uint64{1, 2}}
+	after := &raftpb.ConfState{Voters: []uint64{1}}
+	identity := []byte("0000000000000002")
+	require.NoError(t, w.CreateSnapshot(0, before, nil))
+	require.NoError(t, w.PersistForcedConfState(after, &raftcmdpb.RemovedMemberEntry{
+		NodeId: 2, InstanceId: identity, Reason: "force", RemovedAt: 123,
+	}))
+	require.NoError(t, w.Close())
+	w = newTestWALAt(t, dir)
+	require.Len(t, w.PendingForcedRemovals(), 1)
+	require.Equal(t, identity, w.PendingForcedRemovals()[0].GetInstanceId())
+
+	confirmation := removedIncarnationEntry(t, 1, 2, identity)
+	require.NoError(t, w.Append(hs(1, 1, 0), []*raftpb.Entry{confirmation}))
+	require.Len(t, w.PendingForcedRemovals(), 1, "an uncommitted confirmation still fences reuse")
+	require.NoError(t, w.Append(hs(1, 1, 1), nil))
+	require.Empty(t, w.PendingForcedRemovals())
+	require.NoError(t, w.Close())
+	w = newTestWALAt(t, dir)
+	require.Empty(t, w.PendingForcedRemovals())
+	require.Len(t, w.removedMembers.records, 1)
+	require.EqualValues(t, 123, w.removedMembers.records[0].GetRemovedAt(), "the original force metadata survives confirmation")
+	retired, err := w.IsRemoved(2, identity)
+	require.NoError(t, err)
+	require.True(t, retired)
+
+	// A donor may have captured the force operation before it was confirmed.
+	// Installing that snapshot cannot make the receiver retry the removal.
+	data, err := etcdwal.EncodeSnapshotRoutes(&walmembershippb.SnapshotRoutes{
+		RemovedMembers: []*raftcmdpb.RemovedMemberEntry{{NodeId: 2, InstanceId: identity, Reason: "force"}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, w.ApplySnapshot(&raftpb.Snapshot{
+		Metadata: snapshotMeta(2, 1, after),
+		Data:     data,
+	}, nil, nil))
+	require.Empty(t, w.PendingForcedRemovals())
+	require.NoError(t, w.Close())
+	w = newTestWALAt(t, dir)
+	require.Empty(t, w.PendingForcedRemovals())
+	retired, err = w.IsRemoved(2, identity)
+	require.NoError(t, err)
+	require.True(t, retired)
+}
+
 func TestTornForcedMembershipLeavesCommitAndConfigurationIntact(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -22,6 +24,7 @@ type removedIdentity struct {
 type removalHistory struct {
 	byIdentity map[removedIdentity]*raftcmdpb.RemovedMemberEntry
 	records    []*raftcmdpb.RemovedMemberEntry
+	pending    []*raftcmdpb.RemovedMemberEntry
 }
 
 func (h removalHistory) with(entries []*raftcmdpb.RemovedMemberEntry) (removalHistory, error) {
@@ -35,8 +38,14 @@ func (h removalHistory) with(entries []*raftcmdpb.RemovedMemberEntry) (removalHi
 			return removalHistory{}, fmt.Errorf("invalid removed member %d: %w", entry.GetNodeId(), err)
 		}
 		key := removedIdentity{entry.GetNodeId(), [membership.InstanceIDLen]byte(entry.GetInstanceId())}
-		if _, exists := out.byIdentity[key]; exists {
-			continue
+		if current, exists := out.byIdentity[key]; exists {
+			if current.GetReplicated() || !entry.GetReplicated() {
+				continue
+			}
+			// A confirmation can arrive in the log or a snapshot. Preserve
+			// the original local removal metadata and never reopen it.
+			entry = proto.CloneOf(current)
+			entry.Replicated = true
 		}
 		if !changed {
 			out.byIdentity = make(map[removedIdentity]*raftcmdpb.RemovedMemberEntry, len(h.byIdentity)+len(entries))
@@ -55,6 +64,12 @@ func (h removalHistory) with(entries []*raftcmdpb.RemovedMemberEntry) (removalHi
 
 			return bytes.Compare(a.GetInstanceId(), b.GetInstanceId())
 		})
+		out.pending = nil
+		for _, entry := range out.records {
+			if entry.GetReason() == "force" && !entry.GetReplicated() {
+				out.pending = append(out.pending, entry)
+			}
+		}
 	}
 
 	return out, nil

@@ -278,7 +278,17 @@ documented preconditions and the exact sequence:
 2. synchronized local WAL membership record for the reduced `ConfState`, routes,
    and exact-incarnation retirement, with no HardState or new Raft index;
 3. unwire the local peer;
-4. follower convergence through a later Raft snapshot.
+4. once a quorum read completes, recheck the term and target absence under
+   membership admission, then propose a confirming `ConfChangeRemoveNode`;
+5. persist the confirming commit with the retirement fence on each replica.
+   A later covering snapshot also carries the retirement history.
+
+Verify that the pending confirmation survives restart, stale snapshot metadata
+cannot reopen a confirmed retirement, and admission waits before reusing an
+absent ID. A configured replacement must never be targeted by the
+reconciler. Observe a survivor receiving the confirming entry with its
+snapshot index unchanged, then verify its configuration and retirement fence
+from the WAL after restart.
 
 At each injectable failure, compare the live tracker, WAL configuration, routes,
 retirement history, queued command results, terminal state and restart result.

@@ -539,6 +539,44 @@ func (c *MockWALPeerRoutesCall) DoAndReturn(f func() []*raftcmdpb.PeerAddress) *
 	return c
 }
 
+// PendingForcedRemovals mocks base method.
+func (m *MockWAL) PendingForcedRemovals() []*raftcmdpb.RemovedMemberEntry {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PendingForcedRemovals")
+	ret0, _ := ret[0].([]*raftcmdpb.RemovedMemberEntry)
+	return ret0
+}
+
+// PendingForcedRemovals indicates an expected call of PendingForcedRemovals.
+func (mr *MockWALMockRecorder) PendingForcedRemovals() *MockWALPendingForcedRemovalsCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PendingForcedRemovals", reflect.TypeOf((*MockWAL)(nil).PendingForcedRemovals))
+	return &MockWALPendingForcedRemovalsCall{Call: call}
+}
+
+// MockWALPendingForcedRemovalsCall wrap *gomock.Call
+type MockWALPendingForcedRemovalsCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALPendingForcedRemovalsCall) Return(arg0 []*raftcmdpb.RemovedMemberEntry) *MockWALPendingForcedRemovalsCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALPendingForcedRemovalsCall) Do(f func() []*raftcmdpb.RemovedMemberEntry) *MockWALPendingForcedRemovalsCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALPendingForcedRemovalsCall) DoAndReturn(f func() []*raftcmdpb.RemovedMemberEntry) *MockWALPendingForcedRemovalsCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // PersistForcedConfState mocks base method.
 func (m *MockWAL) PersistForcedConfState(cs *raftpb.ConfState, retired *raftcmdpb.RemovedMemberEntry) error {
 	m.ctrl.T.Helper()

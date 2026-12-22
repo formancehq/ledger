@@ -7675,6 +7675,7 @@ type RemovedMemberEntryReader interface {
 	GetInstanceId() []byte
 	GetRemovedAt() uint64
 	GetReason() string
+	GetReplicated() bool
 	Mutate() *RemovedMemberEntry
 }
 
@@ -7694,6 +7695,10 @@ func (r *removedMemberEntryReadonly) GetRemovedAt() uint64 {
 
 func (r *removedMemberEntryReadonly) GetReason() string {
 	return (*RemovedMemberEntry)(r).GetReason()
+}
+
+func (r *removedMemberEntryReadonly) GetReplicated() bool {
+	return (*RemovedMemberEntry)(r).GetReplicated()
 }
 
 func (r *removedMemberEntryReadonly) Mutate() *RemovedMemberEntry {

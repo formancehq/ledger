@@ -6337,6 +6337,7 @@ type RemovedMemberEntry struct {
 	InstanceId    []byte                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"` // 16 bytes
 	RemovedAt     uint64                 `protobuf:"varint,3,opt,name=removed_at,json=removedAt,proto3" json:"removed_at,omitempty"`   // wall-clock microseconds since epoch, stamped on the force path only; consensus path leaves it 0 to preserve FSM determinism (invariant #2). Audit only, not part of the identity check.
 	Reason        string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`                           // "consensus" | "force"
+	Replicated    bool                   `protobuf:"varint,5,opt,name=replicated,proto3" json:"replicated,omitempty"`                  // A committed Raft removal confirmed this incarnation.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6397,6 +6398,13 @@ func (x *RemovedMemberEntry) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *RemovedMemberEntry) GetReplicated() bool {
+	if x != nil {
+		return x.Replicated
+	}
+	return false
 }
 
 type AttributeID struct {
@@ -6925,14 +6933,17 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x0fservice_address\x18\x03 \x01(\tR\x0eserviceAddress\x12\x1f\n" +
 	"\vinstance_id\x18\x04 \x01(\fR\n" +
 	"instanceId\x12\"\n" +
-	"\fcapabilities\x18\x05 \x03(\aR\fcapabilities\"\x85\x01\n" +
+	"\fcapabilities\x18\x05 \x03(\aR\fcapabilities\"\xa5\x01\n" +
 	"\x12RemovedMemberEntry\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\fR\n" +
 	"instanceId\x12\x1d\n" +
 	"\n" +
 	"removed_at\x18\x03 \x01(\x04R\tremovedAt\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"/\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x1e\n" +
+	"\n" +
+	"replicated\x18\x05 \x01(\bR\n" +
+	"replicated\"/\n" +
 	"\vAttributeID\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x10\n" +
 	"\x03tag\x18\x02 \x01(\x06R\x03tag*\x91\x01\n" +

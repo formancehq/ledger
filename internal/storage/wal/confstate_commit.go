@@ -79,7 +79,7 @@ func applyCommittedConfChanges(cs *raftpb.ConfState, routes []*raftcmdpb.PeerAdd
 			case raftpb.ConfChangeRemoveNode:
 				if ctx != nil {
 					retirements = append(retirements, &raftcmdpb.RemovedMemberEntry{
-						NodeId: id, InstanceId: ctx.InstanceID, Reason: "consensus",
+						NodeId: id, InstanceId: ctx.InstanceID, Reason: "consensus", Replicated: true,
 					})
 				}
 			case raftpb.ConfChangeAddNode, raftpb.ConfChangeAddLearnerNode, raftpb.ConfChangeUpdateNode:

@@ -624,29 +624,23 @@ unreachable voters first; the promotion then applies, and the retry succeeds.
 The Kubernetes operator does this itself: during scale-down it defers a refused
 node and retries it after removing the other crashed nodes.
 
-The force path then:
+The force path validates the target's identity, applies the change to the live
+leader, and synchronizes the reduced configuration, filtered routes, and
+retirement fence together in one local WAL record. After the write succeeds,
+the leader unwires the peer. The force RPC can return at this point, even when
+more emergency removals are needed to restore quorum.
 
-1. `ForceRemoveNode` validates the required member identity and durably records it and the removal timestamp in a dedicated, synced Pebble intent key, then directly calls `rawNode.ApplyConfChange()` on the leader, bypassing the Raft log. This immediately recalculates the live quorum and can advance the live commit index before persistence.
-2. The updated `ConfState` is persisted to the WAL snapshot immediately (before the peer row is deleted, so a crash between the two heals to "voter absent, orphan address" rather than "voter present, unreachable")
-3. `Membership.CompleteForceRemove` uses one synchronized Pebble batch to delete the peer row and intent and write the removed-member tombstone. After that batch succeeds, it drops the peer from the in-memory cache, transport, and service pool. Raft processing resumes with the reduced quorum.
+Once quorum is available, the leader checks that the target ID is still absent
+and proposes a regular Raft removal for the same incarnation. That commit
+propagates the configuration and tombstone to surviving peers even when they
+catch up without a snapshot. A replacement using the same node ID can receive
+a retryable `Unavailable` until the confirmation commits. A survivor elected
+before the confirmation may still have the previous configuration.
 
-The live etcd/raft tracker mutation in step 1 cannot be rolled back safely. If
-the WAL persistence in step 2 or the Pebble batch write or sync in step 3
-fails, the command returns an error and the node
-immediately enters a terminal state: it rejects new Raft commands and proposals,
-stops its Raft tasks, and terminates. A WAL failure skips peer cleanup; a
-Pebble batch failure can leave the peer row and intent for startup repair.
-Restart uses the membership in the latest durable snapshot. A failure before
-the atomic snapshot-file replacement restores the previous voter set; a later
-WAL-record failure can restart with the new voter set because the replacement
-file matches the snapshot's existing term/index. Both outcomes are safe because
-the failed process stops before executing more work. After restart, inspect the
-cluster state and retry only if the target is still present and the storage
-fault has been resolved. When durable ConfState excludes the peer, startup
-uses the same synchronized batch to delete the marked peer row and intent
-and write the removed-member tombstone before serving joins. If this repair
-fails, startup fails. A retry is not needed when the member is already absent;
-it succeeds without any change.
+A WAL error after the live tracker changes makes the process terminal. On
+restart, the WAL selects either the complete previous state or the complete
+new state. Inspect cluster status after resolving the storage fault. Retrying
+an already absent target does not mutate membership.
 
 **When to use:**
 

@@ -18,6 +18,7 @@ type WAL interface {
 	CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error
 	SnapshotMetadata() *raftpb.SnapshotMetadata
 	PeerRoutes() []*raftcmdpb.PeerAddress
+	PendingForcedRemovals() []*raftcmdpb.RemovedMemberEntry
 	IsRemoved(nodeID uint64, instanceID []byte) (bool, error)
 	// PersistForcedConfState persists an emergency configuration and the retired
 	// incarnation without adding a Raft log entry.

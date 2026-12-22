@@ -913,6 +913,7 @@ message RemovedMemberEntry {
   bytes instance_id  = 2;   // 16 bytes
   uint64 removed_at  = 3;   // wall-clock microseconds since epoch, stamped on the force path only; consensus path leaves it 0 to preserve FSM determinism (invariant #2). Audit only, not part of the identity check.
   string reason      = 4;   // "consensus" | "force"
+  bool replicated    = 5;   // A committed Raft removal confirmed this incarnation.
 }
 
 message AttributeID {

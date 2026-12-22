@@ -725,6 +725,15 @@ func (s *DefaultWAL) PeerRoutes() []*raftcmdpb.PeerAddress {
 	return s.peerRoutes
 }
 
+// PendingForcedRemovals returns the immutable view of local removals awaiting
+// confirmation in the replicated Raft log.
+func (s *DefaultWAL) PendingForcedRemovals() []*raftcmdpb.RemovedMemberEntry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.removedMembers.pending
+}
+
 // IsRemoved reports whether the given incarnation was durably retired.
 func (s *DefaultWAL) IsRemoved(nodeID uint64, instanceID []byte) (bool, error) {
 	if err := membership.ValidateInstanceID(instanceID); err != nil {

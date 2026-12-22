@@ -63,14 +63,20 @@ durable record may or may not have reached disk, and restart resolves the
 outcome from the WAL. The live tracker has no safe rollback.
 
 The retirement is initially local to the node that executed the forced
-removal. After a later entry commits and applies under the reduced quorum, a
-covering Raft snapshot advertises both the new configuration and the
-retirement history. A member catching up solely through retained entries
-does not learn a forced retirement from those entries. A received snapshot
-supplies the receiver's Raft
-configuration, and the receiver preserves its own previously durable
-retirement fences when installing it. A leader that never observed the force
-removal can still use its previous configuration. Operators must follow the
+removal. After obtaining a quorum read and observing local apply, the leader
+rechecks its term and the target's absence within membership admission. It
+proposes a regular `ConfChangeRemoveNode` naming the retired incarnation.
+Committing that entry publishes the tombstone and configuration on survivors
+that catch up through the Raft log. The WAL clears the pending confirmation
+at the same durable boundary and preserves the original retirement fence. A
+covering snapshot carries the same history, and installing a snapshot cannot
+reopen a confirmation that this member already persisted.
+
+An absent ID with a pending confirmation temporarily rejects a fresh
+incarnation with `Unavailable`. If a different leader already admitted a
+replacement, the reconciler skips the ID while it is configured. A leader
+elected before learning of the forced removal may still use the previous
+configuration. Operators must follow the
 [force-removal preconditions](raft-consensus.md#force-removal-during-consensus-based-membership-changes)
 and keep the retired process stopped.
 

@@ -101,6 +101,10 @@ var (
 	// about to join.
 	ErrForceRemovePendingConfChange = errors.New("an unapplied configuration change targets this node")
 
+	// ErrForceRemovalReplicationPending lets a fresh incarnation retry admission
+	// once the former incarnation's forced removal has committed.
+	ErrForceRemovalReplicationPending = errors.New("the previous incarnation's forced removal is still pending replication")
+
 	// ErrNodeRemoved is returned by AddLearner / JoinAsLearner when the
 	// (nodeID, instance_id) tuple is present in the removed-member
 	// registry (EN-1045).
@@ -3368,6 +3372,12 @@ func (node *Node) addLearnerWithCapabilities(ctx context.Context, nodeID uint64,
 				})
 			}
 		}
+		if slices.ContainsFunc(node.wal.PendingForcedRemovals(), func(removal *raftcmdpb.RemovedMemberEntry) bool {
+			return removal.GetNodeId() == nodeID
+		}) {
+			return ErrForceRemovalReplicationPending
+		}
+
 		if node.drainActiveOrPending() {
 			return domain.ErrMaintenanceMode
 		}
@@ -3584,7 +3594,8 @@ func (node *Node) verifyRemovalTombstone(nodeID uint64, instanceID []byte) error
 // EN-1045: the removed peer's required instance_id is written to a
 // RemovedMemberEntry atomically with the WAL configuration and routes — a still-alive pod
 // at that (nodeID, instance_id) cannot silently rejoin even by racing back
-// before the StatefulSet shrinks. Followers converge via the next snapshot.
+// before the StatefulSet shrinks. Followers converge through the confirming
+// commit or a covering snapshot.
 //
 // Must be called on the leader.
 //
@@ -3642,6 +3653,69 @@ func scanLogTail(ctx context.Context, pass func() error) error {
 		case <-time.After(forceRemoveSettlePollInterval):
 		}
 	}
+}
+
+// ReplicateForcedRemovals submits at most one logged removal per pass. The
+// emergency operation decides recovery locally. Its durable marker keeps
+// retries independent of the force RPC and of this worker's lifetime.
+func (node *Node) ReplicateForcedRemovals(ctx context.Context) error {
+	if !node.IsLeader() {
+		return nil
+	}
+	cs := node.confState.Load()
+	if !slices.ContainsFunc(node.wal.PendingForcedRemovals(), func(removal *raftcmdpb.RemovedMemberEntry) bool {
+		return !confStateHasMember(cs, removal.GetNodeId())
+	}) {
+		return nil
+	}
+	term := node.lastObservedTerm.Load()
+	if _, err := node.ReadIndexAndWait(ctx); err != nil {
+		return err
+	}
+
+	return node.execClusterCommand(ctx, false, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Emergency scans and other membership calls dispatch to this same
+		// loop. Acquire both membership fences without blocking it.
+		if !node.confChangeMu.TryLockOrdinary() {
+			return nil
+		}
+		defer node.confChangeMu.UnlockOrdinary()
+
+		status := node.rawNode.Status()
+		if status.RaftState != raft.StateLeader || status.GetTerm() != term || !node.isMembershipLeaderReady(status.GetTerm()) {
+			return ErrNotLeader
+		}
+		if node.drainActiveOrPending() || node.confChangeAwaitingReady || node.readyCommitInFlight {
+			return nil
+		}
+
+		// Commit observation can advance while ReadIndex waits. Read the
+		// current durable pending set under the admission fence.
+		for _, removal := range node.wal.PendingForcedRemovals() {
+			// A previous leader may have admitted a replacement before it
+			// learned about the forced removal. Never remove an active ID.
+			if _, present := status.Progress[removal.GetNodeId()]; present {
+				continue
+			}
+
+			payload, err := membership.MarshalConfChangeContext(membership.ConfChangeContext{InstanceID: removal.GetInstanceId()})
+			if err != nil {
+				return err
+			}
+
+			return node.proposeConfChange(&raftpb.ConfChangeV2{
+				Changes: []*raftpb.ConfChangeSingle{{
+					Type: new(raftpb.ConfChangeRemoveNode), NodeId: new(removal.GetNodeId()),
+				}},
+				Context: payload,
+			})
+		}
+
+		return nil
+	})
 }
 
 // confirmRemovedLocked verifies that nodeID is absent from the Raft
@@ -3827,7 +3901,7 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 // ConfChange entry would add or promote it. Such an entry could commit once
 // force removal shrinks the voter set and put the node back into the Raft
 // configuration. The check cannot be made at apply time instead: the
-// force-removal tombstone is local to the leader until a snapshot carries it,
+// force-removal tombstone is initially local to the leader,
 // so followers would apply the same entry differently.
 //
 // Other changes targeting nodeID stay allowed. A late RemoveNode is ignored by
