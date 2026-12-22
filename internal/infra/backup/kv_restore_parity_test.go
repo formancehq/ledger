@@ -76,8 +76,7 @@ func TestBackup_LedgerKVRestoreParity(t *testing.T) {
 	require.Greater(t, second.LastLogSequence, full.LastLogSequence)
 	manifest, err := ReadManifest(t.Context(), storage, ManifestKey(bucket))
 	require.NoError(t, err)
-	require.NotNil(t, manifest.Checkpoint)
-	require.Empty(t, manifest.Exports)
+	require.NoError(t, ValidateCheckpointOnlyManifest(manifest))
 
 	dst := restoreAuditKeyCheckpoint(t, storage, manifest)
 	require.NoError(t, attributes.PrepareForBackup(dst))

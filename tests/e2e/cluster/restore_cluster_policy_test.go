@@ -3,8 +3,10 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -14,6 +16,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
@@ -26,23 +29,35 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Native policy is operational state: the second checkpoint must include
 // a later revision independently of the business audit chain.
 var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 	const (
-		s3Bucket    = "restore-cluster-policy"
-		clusterID   = "clusterpolicy-cluster"
-		seedLedger  = "policy-seed-ledger"
-		deltaLedger = "policy-delta-ledger"
+		s3Bucket        = "restore-cluster-policy"
+		clusterID       = "clusterpolicy-cluster"
+		seedLedger      = "policy-seed-ledger"
+		deltaLedger     = "policy-delta-ledger"
+		deletedKVLedger = "policy-deleted-kv-ledger"
+		kvKey           = "checkpoint-value"
 
 		// postCheckpointRevision is committed after the first backup and
 		// must be copied from the second checkpoint files.
 		postCheckpointRevision  = uint64(2)
 		postCheckpointLimit     = uint64(5)
 		postCheckpointBloomKeys = uint64(20_000)
+		postCheckpointKVLimit   = 8
 	)
+
+	postCheckpointValue := []byte{0, 0xff, 1}
+	putKV := func(ledger string, value []byte) *servicepb.Request {
+		return &servicepb.Request{Type: &servicepb.Request_PutKv{PutKv: &servicepb.PutKVRequest{
+			Ledger: ledger, Key: kvKey, Value: value,
+		}}}
+	}
 
 	// One logical node returns across phases, so every phase reuses the same
 	// allocated ports (see restore_metadata_type_test.go).
@@ -133,7 +148,7 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 			grpcConn      *grpc.ClientConn
 		)
 
-		startSource := func(revision, limit, bloomKeys uint64) {
+		startSource := func(revision, limit, bloomKeys uint64, kvLimit int) {
 			instruments := testserver.DefaultTestInstruments(testserver.TestNodeConfig{
 				NodeID:    1,
 				ClusterID: clusterID,
@@ -148,6 +163,10 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 				testserver.WithClusterPolicyRevision(revision),
 				testserver.WithQueryCheckpointLimit(limit),
 				withBloomVolumesExpectedKeys(bloomKeys),
+				testservice.InstrumentationFunc(func(_ context.Context, cfg *testservice.RunConfiguration) error {
+					cfg.AppendArgs("--kv-max-value-bytes", strconv.Itoa(kvLimit))
+					return nil
+				}),
 			)
 
 			sourceServer = lease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(instruments...))
@@ -155,7 +174,7 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 		}
 
 		BeforeAll(func() {
-			startSource(1, 10, 0)
+			startSource(1, 10, 0, domain.DefaultKVValueBytes)
 
 			var err error
 			client, clusterClient, grpcConn, err = testutil.NewGRPCClient(ports.GRPC())
@@ -168,6 +187,12 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 			}).Within(10 * time.Second).ProbeEvery(100 * time.Millisecond).Should(BeTrue())
 
 			waitForClusterPolicy(client, 1, 10, 0)
+
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateLedgerAction(deletedKVLedger, nil),
+				putKV(deletedKVLedger, []byte("first checkpoint")),
+			))
+			Expect(err).To(Succeed())
 
 			// Take the first checkpoint before the later policy revision exists.
 			var backupResp *clusterpb.BackupResponse
@@ -195,7 +220,7 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 			stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			Expect(sourceServer.Stop(stopCtx)).To(Succeed())
 			cancel()
-			startSource(postCheckpointRevision, postCheckpointLimit, postCheckpointBloomKeys)
+			startSource(postCheckpointRevision, postCheckpointLimit, postCheckpointBloomKeys, postCheckpointKVLimit)
 			Eventually(func(g Gomega) bool {
 				state, err := clusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
 				g.Expect(err).To(Succeed())
@@ -207,7 +232,11 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 			// A business write proves the gate is open (policy committed) and puts
 			// a post-checkpoint ledger in the later backup, so a missing checkpoint
 			// update surfaces as a missing ledger rather than passing silently.
-			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction(deltaLedger, nil)))
+			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateLedgerAction(deltaLedger, nil),
+				putKV(deltaLedger, postCheckpointValue),
+				actions.DeleteLedgerAction(deletedKVLedger),
+			))
 			Expect(err).To(Succeed())
 		})
 
@@ -323,6 +352,31 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 
 		It("restored the post-checkpoint operational policy", func() {
 			waitForClusterPolicy(client, postCheckpointRevision, postCheckpointLimit, postCheckpointBloomKeys)
+		})
+
+		It("restores KV and enforces the post-checkpoint value limit", func() {
+			got, err := client.GetKV(ctx, &servicepb.GetKVRequest{Ledger: deltaLedger, Key: kvKey})
+			Expect(err).To(Succeed())
+			Expect(got.GetValue()).To(Equal(postCheckpointValue))
+			_, err = client.GetKV(ctx, &servicepb.GetKVRequest{Ledger: deletedKVLedger, Key: kvKey})
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+			discovery, err := client.Discovery(ctx, &servicepb.DiscoveryRequest{})
+			Expect(err).To(Succeed())
+			Expect(discovery.GetClusterPolicy().GetKvMaxValueBytes()).To(Equal(uint64(postCheckpointKVLimit)))
+
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				putKV(deltaLedger, bytes.Repeat([]byte{1}, postCheckpointKVLimit+1)),
+			))
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			info := actions.ExtractGRPCErrorInfo(err)
+			Expect(info).NotTo(BeNil())
+			Expect(info.GetReason()).To(Equal(domain.ErrReasonValidation))
+			Expect(status.Convert(err).Message()).To(Equal("kv limit exceeded"))
+
+			got, err = client.GetKV(ctx, &servicepb.GetKVRequest{Ledger: deltaLedger, Key: kvKey})
+			Expect(err).To(Succeed())
+			Expect(got.GetValue()).To(Equal(postCheckpointValue))
 		})
 
 		It("preserves business integrity independently of policy", func() {

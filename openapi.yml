@@ -1473,7 +1473,12 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       summary: Put a ledger KV value
-      description: Replaces the value for a key. The mutation is Raft replicated and audited. Requires `ledger:WriteKV` (included in the default `ledger:write` mapping).
+      description: |
+          Replaces the value for a key. The mutation is Raft replicated and audited.
+          The committed cluster policy limits Put to 256 key bytes and 4 KiB
+          per value by default. A request over either policy limit returns HTTP 400.
+          The absolute body limit is 1 MiB. Requires `ledger:WriteKV`
+          (included in the default `ledger:write` mapping).
       operationId: v3PutKV
       x-speakeasy-name-override: PutKV
       tags: [Ledgers]
