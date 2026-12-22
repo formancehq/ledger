@@ -754,6 +754,15 @@ func (m *IndexID_Metadata) CloneVT() isIndexID_Kind {
 	return r
 }
 
+func (m *IndexID_Audit) CloneVT() isIndexID_Kind {
+	if m == nil {
+		return (*IndexID_Audit)(nil)
+	}
+	r := new(IndexID_Audit)
+	r.Audit = m.Audit
+	return r
+}
+
 func (m *Index) CloneVT() *Index {
 	if m == nil {
 		return (*Index)(nil)
@@ -763,6 +772,7 @@ func (m *Index) CloneVT() *Index {
 	r.CreatedAt = m.CreatedAt.CloneVT()
 	r.Ledger = m.Ledger
 	r.ForwardEncodingVersion = m.ForwardEncodingVersion
+	r.ControllerId = m.ControllerId
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -1007,6 +1017,24 @@ func (m *LogPayload_DeletedLedgerMetadata) CloneVT() isLogPayload_Type {
 	}
 	r := new(LogPayload_DeletedLedgerMetadata)
 	r.DeletedLedgerMetadata = m.DeletedLedgerMetadata.CloneVT()
+	return r
+}
+
+func (m *LogPayload_CreateBucketIndex) CloneVT() isLogPayload_Type {
+	if m == nil {
+		return (*LogPayload_CreateBucketIndex)(nil)
+	}
+	r := new(LogPayload_CreateBucketIndex)
+	r.CreateBucketIndex = m.CreateBucketIndex.CloneVT()
+	return r
+}
+
+func (m *LogPayload_DropBucketIndex) CloneVT() isLogPayload_Type {
+	if m == nil {
+		return (*LogPayload_DropBucketIndex)(nil)
+	}
+	r := new(LogPayload_DropBucketIndex)
+	r.DropBucketIndex = m.DropBucketIndex.CloneVT()
 	return r
 }
 
@@ -1680,6 +1708,7 @@ func (m *KafkaSinkConfig) CloneVT() *KafkaSinkConfig {
 	r.SaslMechanism = m.SaslMechanism
 	r.SaslUsername = m.SaslUsername
 	r.SaslPassword = m.SaslPassword
+	r.MaxMessageBytes = m.MaxMessageBytes
 	if rhs := m.Brokers; rhs != nil {
 		tmpContainer := make([]string, len(rhs))
 		copy(tmpContainer, rhs)
@@ -6505,6 +6534,7 @@ func (m *CreatedIndexLog) CloneVT() *CreatedIndexLog {
 	r.Id = m.Id.CloneVT()
 	r.BoundType = m.BoundType
 	r.BoundTypeDeclared = m.BoundTypeDeclared
+	r.ControllerId = m.ControllerId
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -10250,6 +10280,23 @@ func (this *IndexID_Metadata) EqualVT(thatIface isIndexID_Kind) bool {
 	return true
 }
 
+func (this *IndexID_Audit) EqualVT(thatIface isIndexID_Kind) bool {
+	that, ok := thatIface.(*IndexID_Audit)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if this.Audit != that.Audit {
+		return false
+	}
+	return true
+}
+
 func (this *Index) EqualVT(that *Index) bool {
 	if this == that {
 		return true
@@ -10266,6 +10313,9 @@ func (this *Index) EqualVT(that *Index) bool {
 		return false
 	}
 	if this.ForwardEncodingVersion != that.ForwardEncodingVersion {
+		return false
+	}
+	if this.ControllerId != that.ControllerId {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -10843,6 +10893,56 @@ func (this *LogPayload_DeletedLedgerMetadata) EqualVT(thatIface isLogPayload_Typ
 		}
 		if q == nil {
 			q = &DeletedLedgerMetadataLog{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (this *LogPayload_CreateBucketIndex) EqualVT(thatIface isLogPayload_Type) bool {
+	that, ok := thatIface.(*LogPayload_CreateBucketIndex)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.CreateBucketIndex, that.CreateBucketIndex; p != q {
+		if p == nil {
+			p = &CreatedIndexLog{}
+		}
+		if q == nil {
+			q = &CreatedIndexLog{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (this *LogPayload_DropBucketIndex) EqualVT(thatIface isLogPayload_Type) bool {
+	that, ok := thatIface.(*LogPayload_DropBucketIndex)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.DropBucketIndex, that.DropBucketIndex; p != q {
+		if p == nil {
+			p = &DroppedIndexLog{}
+		}
+		if q == nil {
+			q = &DroppedIndexLog{}
 		}
 		if !p.EqualVT(q) {
 			return false
@@ -11835,6 +11935,9 @@ func (this *KafkaSinkConfig) EqualVT(that *KafkaSinkConfig) bool {
 		return false
 	}
 	if this.SaslPassword != that.SaslPassword {
+		return false
+	}
+	if this.MaxMessageBytes != that.MaxMessageBytes {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -19303,6 +19406,9 @@ func (this *CreatedIndexLog) EqualVT(that *CreatedIndexLog) bool {
 	if this.BoundTypeDeclared != that.BoundTypeDeclared {
 		return false
 	}
+	if this.ControllerId != that.ControllerId {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -25378,6 +25484,18 @@ func (m *IndexID_Metadata) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	return len(dAtA) - i, nil
 }
+func (m *IndexID_Audit) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *IndexID_Audit) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Audit))
+	i--
+	dAtA[i] = 0x28
+	return len(dAtA) - i, nil
+}
 func (m *Index) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -25407,6 +25525,13 @@ func (m *Index) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if len(m.ControllerId) > 0 {
+		i -= len(m.ControllerId)
+		copy(dAtA[i:], m.ControllerId)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ControllerId)))
+		i--
+		dAtA[i] = 0x2a
 	}
 	if m.ForwardEncodingVersion != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ForwardEncodingVersion))
@@ -25977,6 +26102,48 @@ func (m *LogPayload_DeletedLedgerMetadata) MarshalToSizedBufferVT(dAtA []byte) (
 		dAtA[i] = 0x1
 		i--
 		dAtA[i] = 0xa2
+	}
+	return len(dAtA) - i, nil
+}
+func (m *LogPayload_CreateBucketIndex) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *LogPayload_CreateBucketIndex) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.CreateBucketIndex != nil {
+		size, err := m.CreateBucketIndex.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xb2
+	}
+	return len(dAtA) - i, nil
+}
+func (m *LogPayload_DropBucketIndex) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *LogPayload_DropBucketIndex) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.DropBucketIndex != nil {
+		size, err := m.DropBucketIndex.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xba
 	}
 	return len(dAtA) - i, nil
 }
@@ -27958,6 +28125,11 @@ func (m *KafkaSinkConfig) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.MaxMessageBytes != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.MaxMessageBytes))
+		i--
+		dAtA[i] = 0x38
 	}
 	if len(m.SaslPassword) > 0 {
 		i -= len(m.SaslPassword)
@@ -38206,6 +38378,13 @@ func (m *CreatedIndexLog) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if len(m.ControllerId) > 0 {
+		i -= len(m.ControllerId)
+		copy(dAtA[i:], m.ControllerId)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ControllerId)))
+		i--
+		dAtA[i] = 0x22
+	}
 	if m.BoundTypeDeclared {
 		i--
 		if m.BoundTypeDeclared {
@@ -45060,6 +45239,15 @@ func (m *IndexID_Metadata) SizeVT() (n int) {
 	}
 	return n
 }
+func (m *IndexID_Audit) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	n += 1 + protohelpers.SizeOfVarint(uint64(m.Audit))
+	return n
+}
 func (m *Index) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -45080,6 +45268,10 @@ func (m *Index) SizeVT() (n int) {
 	}
 	if m.ForwardEncodingVersion != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.ForwardEncodingVersion))
+	}
+	l = len(m.ControllerId)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -45372,6 +45564,30 @@ func (m *LogPayload_DeletedLedgerMetadata) SizeVT() (n int) {
 	_ = l
 	if m.DeletedLedgerMetadata != nil {
 		l = m.DeletedLedgerMetadata.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
+func (m *LogPayload_CreateBucketIndex) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.CreateBucketIndex != nil {
+		l = m.CreateBucketIndex.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
+func (m *LogPayload_DropBucketIndex) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.DropBucketIndex != nil {
+		l = m.DropBucketIndex.SizeVT()
 		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	return n
@@ -46168,6 +46384,9 @@ func (m *KafkaSinkConfig) SizeVT() (n int) {
 	l = len(m.SaslPassword)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.MaxMessageBytes != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.MaxMessageBytes))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -50574,6 +50793,10 @@ func (m *CreatedIndexLog) SizeVT() (n int) {
 	}
 	if m.BoundTypeDeclared {
 		n += 2
+	}
+	l = len(m.ControllerId)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -57400,6 +57623,26 @@ func (m *IndexID) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &IndexID_Metadata{Metadata: v}
 			}
 			iNdEx = postIndex
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Audit", wireType)
+			}
+			var v AuditField
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= AuditField(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Kind = &IndexID_Audit{Audit: v}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -57574,6 +57817,38 @@ func (m *Index) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
+		case 5:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ControllerId", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ControllerId = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -58669,6 +58944,88 @@ func (m *LogPayload) UnmarshalVT(dAtA []byte) error {
 					return err
 				}
 				m.Type = &LogPayload_DeletedLedgerMetadata{DeletedLedgerMetadata: v}
+			}
+			iNdEx = postIndex
+		case 22:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CreateBucketIndex", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Type.(*LogPayload_CreateBucketIndex); ok {
+				if err := oneof.CreateBucketIndex.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &CreatedIndexLog{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Type = &LogPayload_CreateBucketIndex{CreateBucketIndex: v}
+			}
+			iNdEx = postIndex
+		case 23:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DropBucketIndex", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Type.(*LogPayload_DropBucketIndex); ok {
+				if err := oneof.DropBucketIndex.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &DroppedIndexLog{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Type = &LogPayload_DropBucketIndex{DropBucketIndex: v}
 			}
 			iNdEx = postIndex
 		default:
@@ -63697,6 +64054,25 @@ func (m *KafkaSinkConfig) UnmarshalVT(dAtA []byte) error {
 			}
 			m.SaslPassword = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 7:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MaxMessageBytes", wireType)
+			}
+			m.MaxMessageBytes = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.MaxMessageBytes |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -84927,6 +85303,38 @@ func (m *CreatedIndexLog) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.BoundTypeDeclared = bool(v != 0)
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ControllerId", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ControllerId = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

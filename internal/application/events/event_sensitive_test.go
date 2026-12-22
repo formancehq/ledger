@@ -9,6 +9,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/application/mirror"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/eventspb"
 )
@@ -37,10 +38,10 @@ func TestOutboundEventRedactsCredentialBearingLogs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			original := proto.Clone(tc.log)
-			event := LogToEvent(tc.log, redactor)
-			require.Equal(t, commonpb.EventType_CREATED_LEDGER, event.GetType())
-			require.Equal(t, tc.log.GetPayload().GetCreateLedger().GetName(), event.GetLog().GetPayload().GetCreateLedger().GetName())
-			mirror := event.GetLog().GetPayload().GetCreateLedger().GetMirrorSource()
+			event := projectAuditEvent(redactor, &auditpb.AuditEntry{Sequence: 1}, nil, []*commonpb.Log{tc.log})
+			require.Equal(t, commonpb.EventType_CREATED_LEDGER, logEventType(event.GetLogs()[0]))
+			require.Equal(t, tc.log.GetPayload().GetCreateLedger().GetName(), event.GetLogs()[0].GetPayload().GetCreateLedger().GetName())
+			mirror := event.GetLogs()[0].GetPayload().GetCreateLedger().GetMirrorSource()
 			require.NotNil(t, mirror)
 			require.Equal(t, "source", mirror.GetLedgerName())
 			require.False(t, proto.Equal(tc.log.GetPayload().GetCreateLedger().GetMirrorSource(), mirror))
@@ -53,17 +54,17 @@ func TestOutboundEventRedactsCredentialBearingLogs(t *testing.T) {
 				require.Equal(t, "client", mirror.GetHttp().GetOauth2ClientCredentials().GetClientId())
 			}
 			for _, format := range []Format{FormatJSON, FormatProto} {
-				data, err := SerializeEvent(event, format)
+				data, err := serializeAuditEvent(event, format)
 				require.NoError(t, err)
 				require.NotContains(t, string(data), tc.secret)
 				for _, canary := range []string{"pg-canary", "url-canary", "oauth-canary", "token-canary"} {
 					require.False(t, bytes.Contains(data, []byte(canary)), "%s leaked in %s", canary, format)
 				}
-				var decoded eventspb.Event
+				var decoded eventspb.AuditEvent
 				if format == FormatProto {
 					require.NoError(t, decoded.UnmarshalVT(data))
-					require.Equal(t, tc.log.GetSequence(), decoded.GetLogSequence())
-					require.Equal(t, LogToEvent(tc.log, redactor).GetType(), decoded.GetType())
+					require.Equal(t, tc.log.GetSequence(), decoded.GetLogs()[0].GetSequence())
+					require.True(t, proto.Equal(event.GetLogs()[0], decoded.GetLogs()[0]))
 				}
 			}
 			require.True(t, proto.Equal(original, tc.log))

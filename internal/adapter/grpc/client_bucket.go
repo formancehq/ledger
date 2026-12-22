@@ -196,7 +196,7 @@ func (g *BucketGrpcClient) GetLedgerByName(ctx context.Context, name string) (*c
 	})
 }
 
-func (g *BucketGrpcClient) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntry], error) {
+func (g *BucketGrpcClient) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
 	stream, err := g.client.ListAuditEntries(ctx, &servicepb.ListAuditEntriesRequest{
 		Options: &commonpb.ListOptions{
 			PageSize: pageSize,
@@ -218,7 +218,7 @@ func (g *BucketGrpcClient) GetLog(ctx context.Context, sequence uint64) (*common
 	})
 }
 
-func (g *BucketGrpcClient) GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntry, error) {
+func (g *BucketGrpcClient) GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntryView, error) {
 	return g.client.GetAuditEntry(ctx, &servicepb.GetAuditEntryRequest{
 		Sequence: sequence,
 	})

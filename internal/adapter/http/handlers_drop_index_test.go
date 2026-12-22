@@ -30,9 +30,9 @@ func TestHandleDropIndex_Success(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodDelete, "/ledger1/indexes/metadata:TARGET_TYPE_ACCOUNT:color", nil, map[string]string{
+	r := newRequest(t, http.MethodDelete, "/ledger1/indexes/account:metadata:color", nil, map[string]string{
 		"ledgerName":  "ledger1",
-		"canonicalId": "metadata:TARGET_TYPE_ACCOUNT:color",
+		"canonicalId": "account:metadata:color",
 	})
 
 	srv.handleDropIndex(w, r)
@@ -53,9 +53,9 @@ func TestHandleDropIndex_MissingLedgerName(t *testing.T) {
 	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodDelete, "/indexes/tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP", nil, map[string]string{
+	r := newRequest(t, http.MethodDelete, "/indexes/transaction:timestamp", nil, map[string]string{
 		"ledgerName":  "",
-		"canonicalId": "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP",
+		"canonicalId": "transaction:timestamp",
 	})
 
 	srv.handleDropIndex(w, r)
@@ -110,9 +110,9 @@ func TestHandleDropIndex_IdempotencyKeyPropagated(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodDelete, "/ledger1/indexes/tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP", nil, map[string]string{
+	r := newRequest(t, http.MethodDelete, "/ledger1/indexes/transaction:timestamp", nil, map[string]string{
 		"ledgerName":  "ledger1",
-		"canonicalId": "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP",
+		"canonicalId": "transaction:timestamp",
 	})
 	r.Header.Set("Idempotency-Key", "drop-index-ik-1")
 
@@ -134,9 +134,9 @@ func TestHandleDropIndex_BackendError(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodDelete, "/ledger1/indexes/tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP", nil, map[string]string{
+	r := newRequest(t, http.MethodDelete, "/ledger1/indexes/transaction:timestamp", nil, map[string]string{
 		"ledgerName":  "ledger1",
-		"canonicalId": "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP",
+		"canonicalId": "transaction:timestamp",
 	})
 
 	srv.handleDropIndex(w, r)

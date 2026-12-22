@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
@@ -31,4 +32,18 @@ func TestFormatMetadataValue_Datetime(t *testing.T) {
 		"2024-01-15T10:00:00Z",
 		formatMetadataValue(commonpb.NewDatetimeValue(1705312800000000), commonpb.MetadataType_METADATA_TYPE_STRING),
 		"a datetime_value always renders as RFC3339")
+}
+
+func TestResolveInspectIndexAcceptsScopedMetadataName(t *testing.T) {
+	t.Parallel()
+	named := NewInspectCommand()
+	require.NoError(t, named.Flags().Set("type", "transaction:metadata:external:id"))
+	got, err := resolveInspectIndex(named, "ledger")
+	require.NoError(t, err)
+	require.Equal(t, "external:id", got.GetMetadata().GetKey())
+	require.Equal(t, commonpb.TargetType_TARGET_TYPE_TRANSACTION, got.GetMetadata().GetTarget())
+
+	require.NoError(t, named.Flags().Set("type", "transaction:reference"))
+	_, err = resolveInspectIndex(named, "ledger")
+	require.ErrorContains(t, err, "only supported on metadata indexes")
 }

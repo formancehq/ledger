@@ -38,7 +38,7 @@ func TestOpenAPI_WriteResourceExhaustion(t *testing.T) {
 		{http.MethodPost, "/v3/{ledgerName}/promote", ""},
 		{http.MethodPut, "/v3/{ledgerName}/numscripts/{name}", `{"content":"send [USD 1] ( source = @world destination = @alice )","version":"1.0.0"}`},
 		{http.MethodPost, "/v3/{ledgerName}/numscripts/execute", `{"script":{"plain":"set_account_meta(@alice, \"tier\", \"gold\")"}}`},
-		{http.MethodPost, "/v3/{ledgerName}/indexes", `{"id":"metadata:TARGET_TYPE_ACCOUNT:color"}`},
+		{http.MethodPost, "/v3/{ledgerName}/indexes", `{"id":"account:metadata:color"}`},
 		{http.MethodDelete, "/v3/{ledgerName}/indexes/{canonicalId}", ""},
 		{http.MethodPost, "/v3/{ledgerName}/transactions", `{"postings":[{"source":"world","destination":"alice","asset":"USD","amount":1}]}`},
 		{http.MethodPost, "/v3/{ledgerName}/transactions/{transactionId}/revert", ""},
@@ -87,7 +87,7 @@ func TestOpenAPI_WriteResourceExhaustion(t *testing.T) {
 						backend.EXPECT().Apply(gomock.Any(), gomock.Any()).Return(nil, backendError)
 						handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
 						path := strings.NewReplacer(
-							"{ledgerName}", "ledger1", "{name}", "script", "{canonicalId}", "metadata:TARGET_TYPE_ACCOUNT:color",
+							"{ledgerName}", "ledger1", "{name}", "script", "{canonicalId}", "account:metadata:color",
 							"{transactionId}", "1", "{address}", "alice", "{key}", "approved", "{targetType}", "account",
 							"{typeName}", "customers", "{queryName}", "query", "{sinkName}", "sink",
 						).Replace(operation.path)

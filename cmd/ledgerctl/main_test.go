@@ -94,8 +94,8 @@ func TestLedgerFlagCompletionRegistered(t *testing.T) {
 	require.NotZero(t, withLedgerFlag, "expected at least one command with a --ledger flag")
 }
 
-// TestLedgerFlagRequired asserts that every command exposing --ledger marks it
-// mandatory: ledger-scoped commands never infer the ledger they operate on.
+// TestLedgerFlagRequired guards the ledger scope on commands that operate on
+// one ledger. Index listing and mutations also support bucket scope.
 func TestLedgerFlagRequired(t *testing.T) {
 	t.Parallel()
 
@@ -108,8 +108,13 @@ func TestLedgerFlagRequired(t *testing.T) {
 		if flag := cmd.Flag(cmdutil.LedgerFlagName); flag != nil {
 			withLedgerFlag++
 
-			require.Equalf(t, []string{"true"}, flag.Annotations[cobra.BashCompOneRequiredFlag],
-				"command %q exposes --ledger without marking it required", cmd.CommandPath())
+			switch cmd.CommandPath() {
+			case "ledgerctl indexes create", "ledgerctl indexes drop", "ledgerctl indexes list":
+				require.Empty(t, flag.Annotations[cobra.BashCompOneRequiredFlag])
+			default:
+				require.Equalf(t, []string{"true"}, flag.Annotations[cobra.BashCompOneRequiredFlag],
+					"command %q exposes --ledger without marking it required", cmd.CommandPath())
+			}
 		}
 
 		for _, sub := range cmd.Commands() {

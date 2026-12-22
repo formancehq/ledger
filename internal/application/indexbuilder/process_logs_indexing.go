@@ -90,7 +90,7 @@ func (b *Builder) backfillLogDateRow(cfg *ledgerIndexConfig, log *commonpb.Log) 
 // It does NOT call WriteProgress — the caller batches that.
 // cfg is the index configuration to use for this log entry (may differ from
 // b.indexConfig during backfill, where a temporary config is used).
-func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log) error {
+func (b *Builder) indexBackfillLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log) error {
 	if log.GetPayload() == nil {
 		return nil
 	}

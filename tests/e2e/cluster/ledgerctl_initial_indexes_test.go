@@ -6,13 +6,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 )
 
 // EN-2070: exercise the real CLI, Raft admission, mirror worker and each local
@@ -29,8 +28,8 @@ var _ = Describe("LedgerctlInitialIndexes", Ordered, func() {
 		source.addLog(newV2TransactionLogWithMetadata(1, 0, "world", "alice", "100", "USD", map[string]string{"external:id": "source-0"}))
 		const ledger = "atomic-mirror"
 		args := []string{"ledgers", "create", ledger, "--mode", "mirror", "--mirror-base-url", source.URL(),
-			"--schema", "transaction:external:id:string", "--index", "reference", "--index", "account-asset",
-			"--index", "metadata:transaction:external:id", "--idempotency-key", "atomic-mirror-create"}
+			"--schema", "transaction:external:id:string", "--index", "transaction:reference", "--index", "account:asset",
+			"--index", "transaction:metadata:external:id", "--idempotency-key", "atomic-mirror-create"}
 		_, err := runCLI(servers[0].GRPCPort, args...)
 		Expect(err).To(Succeed())
 
@@ -61,20 +60,26 @@ var _ = Describe("LedgerctlInitialIndexes", Ordered, func() {
 			detail, err := actions.GetAuditEntry(ctx, servers[0].Client, entry.GetSequence())
 			Expect(err).To(Succeed())
 			for _, item := range detail.GetItems() {
-				order := new(raftcmdpb.Order)
-				Expect(proto.Unmarshal(item.GetSerializedOrder(), order)).To(Succeed())
-				scoped := order.GetLedgerScoped()
-				if scoped.GetCreateLedger() != nil {
+				if item.GetLogSequence() == 0 {
+					continue
+				}
+				log, err := actions.GetLog(ctx, servers[0].Client, item.GetLogSequence())
+				Expect(err).To(Succeed())
+				if log.GetPayload().GetCreateLedger().GetName() == ledger {
 					Expect(detail.GetItems()).To(HaveLen(4), "creation and all three indexes must share one audited proposal")
 					Expect(item.GetOrderIndex()).To(BeZero())
 					for _, indexItem := range detail.GetItems()[1:] {
-						indexOrder := new(raftcmdpb.Order)
-						Expect(proto.Unmarshal(indexItem.GetSerializedOrder(), indexOrder)).To(Succeed())
-						Expect(indexOrder.GetLedgerScoped().GetApply().GetCreateIndex()).NotTo(BeNil())
+						indexLog, err := actions.GetLog(ctx, servers[0].Client, indexItem.GetLogSequence())
+						Expect(err).To(Succeed())
+						apply := indexLog.GetPayload().GetApply()
+						Expect(apply.GetLedgerName()).To(Equal(ledger))
+						Expect(apply.GetLog().GetData().GetCreateIndex()).NotTo(BeNil())
 					}
 					creationEnd = entry.GetSuccess().GetMaxLogSequence()
 				}
-				if scoped.GetMirrorIngest() != nil && (ingestionStart == 0 || item.GetLogSequence() < ingestionStart) {
+				apply := log.GetPayload().GetApply()
+				if apply.GetLedgerName() == ledger && apply.GetLog().GetData().GetCreatedTransaction() != nil &&
+					(ingestionStart == 0 || item.GetLogSequence() < ingestionStart) {
 					ingestionStart = item.GetLogSequence()
 				}
 			}
@@ -91,14 +96,14 @@ var _ = Describe("LedgerctlInitialIndexes", Ordered, func() {
 	It("rolls back ledger creation when an initial index fails server validation", func() {
 		const ledger = "invalid-initial-index"
 		_, err := runCLI(servers[0].GRPCPort, "ledgers", "create", ledger,
-			"--index", "reference", "--index", "metadata:transaction:undeclared")
+			"--index", "transaction:reference", "--index", "transaction:metadata:undeclared")
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("schema"))
 		_, err = servers[0].Client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: ledger})
 		Expect(err).To(HaveOccurred())
 		// Success with the same name proves that the preceding valid index and
 		// CreateLedger were discarded with the invalid declaration.
-		_, err = runCLI(servers[0].GRPCPort, "ledgers", "create", ledger, "--index", "reference")
+		_, err = runCLI(servers[0].GRPCPort, "ledgers", "create", ledger, "--index", "transaction:reference")
 		Expect(err).To(Succeed())
 	})
 })

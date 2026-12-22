@@ -1,8 +1,10 @@
 package usagebuilder
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"testing"
@@ -27,7 +29,7 @@ import (
 // processAuditEntries reads, per audit sequence, from the PRIMARY pebble store:
 //   - the auditpb.AuditEntry             ([ZoneHistory][SubHistoryAudit][seq BE8])
 //   - its auditpb.AuditItem(s)           ([ZoneHistory][SubHistoryAuditItem][seq BE8][idx BE4])
-//   - the commonpb.LedgerLog per item    ([ZoneHistory][SubHistoryLog][logSeq BE8]) via readLog
+//   - each referenced commonpb.Log      ([ZoneHistory][SubHistoryLog][logSeq BE8])
 //
 // The FSM write helpers that produce these rows (state.batch.go) are
 // unexported, so we mirror their key layouts here with the DAL key builder —
@@ -36,7 +38,7 @@ import (
 // does not verify the hash chain (only the checker does), so a minimal but
 // valid (Sequence / Success / items referencing valid log sequences) fixture
 // drives every path.
-//
+
 // ---------------------------------------------------------------------------
 
 func newUsageTestStores(t *testing.T) (*dal.Store, *usagestore.Store) {
@@ -260,7 +262,7 @@ func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 	batch := store.OpenWriteSession()
 
 	for _, e := range entries {
-		auditEntry := &auditpb.AuditEntry{Sequence: e.seq}
+		auditEntry := &auditpb.AuditEntry{Sequence: e.seq, OrderCount: uint32(len(e.items))}
 		counts := map[string]map[testTouchedVolume]struct{}{}
 		for _, item := range e.items {
 			if fixture, ok := item.log.(*usageLogFixture); ok && item.logSeq != 0 {
@@ -309,7 +311,9 @@ func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 				default:
 					t.Fatalf("unexpected fixture %T", value)
 				}
-				require.NoError(t, batch.SetProto(usageColdLogKey(item.logSeq), log))
+				if log != nil {
+					require.NoError(t, batch.SetProto(usageColdLogKey(item.logSeq), log.WithoutSequence()))
+				}
 			}
 		}
 	}
@@ -1236,6 +1240,170 @@ func TestProcessAuditEntries_BatchBoundaryAndCursorAdvance(t *testing.T) {
 	assert.Equal(t, uint64(3), got, "no-op pass must not double-count")
 }
 
+func TestProcessAuditEntriesRetriesBatchAfterMissingLog(t *testing.T) {
+	t.Parallel()
+	const ledger = "ledger"
+	primary, usage := newUsageTestStores(t)
+	postings := []*commonpb.Posting{usagePosting("world", "account", "USD", 1)}
+	order := createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{Postings: postings})
+
+	seedAuditData(t, primary, []seedAuditEntry{{
+		seq: 1, success: true,
+		items: []seedAuditItem{
+			{order: order, logSeq: 1, log: createdTxLog(1, ledger, nil, postings, nil)},
+			{order: order, logSeq: 2},
+		},
+	}})
+	builder := newTestBuilder(primary, usage, 2)
+	cursor, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
+	require.ErrorContains(t, err, "missing log referenced by audit item at seq 2")
+	require.Zero(t, cursor)
+	progress, err := usage.ReadProgress()
+	require.NoError(t, err)
+	require.Zero(t, progress)
+	count, err := usage.GetCounter(ledger, usagestore.CounterPosting)
+	require.NoError(t, err)
+	require.Zero(t, count)
+
+	batch := primary.OpenWriteSession()
+	log := createdTxLog(2, ledger, nil, postings, nil)
+	require.NoError(t, batch.SetProto(usageColdLogKey(2), log.log.WithoutSequence()))
+	require.NoError(t, batch.Commit())
+
+	cursor, err = builder.processAuditEntries(t.Context(), cursor, time.Time{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, cursor)
+	progress, err = usage.ReadProgress()
+	require.NoError(t, err)
+	require.Equal(t, cursor, progress)
+	count, err = usage.GetCounter(ledger, usagestore.CounterPosting)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
+}
+
+func TestProcessAuditEntriesRetriesLedgerDeletionAfterInvalidLog(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "ledger"
+	deletion := func(name string) *commonpb.Log {
+		return &commonpb.Log{Payload: &commonpb.LogPayload{
+			Type: &commonpb.LogPayload_DeleteLedger{DeleteLedger: &commonpb.DeletedLedgerLog{Name: name}},
+		}}
+	}
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
+		LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: ledger,
+			Payload: &raftcmdpb.LedgerScopedOrder_DeleteLedger{
+				DeleteLedger: &raftcmdpb.DeleteLedgerOrder{},
+			},
+		},
+	}}
+	for _, tt := range []struct {
+		name string
+		log  *commonpb.Log
+		err  string
+	}{
+		{name: "missing", err: "missing log referenced by audit item at seq 2"},
+		{name: "wrong type", log: &commonpb.Log{}, err: "expected deletion of ledger"},
+		{name: "wrong ledger", log: deletion("other"), err: "expected deletion of ledger"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			primary, usage := newUsageTestStores(t)
+			postings := []*commonpb.Posting{usagePosting("world", "account", "USD", 1)}
+			seedAuditData(t, primary, []seedAuditEntry{{
+				seq: 1, success: true,
+				items: []seedAuditItem{{
+					order:  createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{Postings: postings}),
+					logSeq: 1,
+					log:    createdTxLog(1, ledger, nil, postings, nil),
+				}},
+			}})
+			builder := newTestBuilder(primary, usage, 2)
+			ctx := t.Context()
+			cursor, err := builder.processAuditEntries(ctx, 0, time.Time{})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, cursor)
+
+			seedAuditData(t, primary, []seedAuditEntry{{
+				seq: 2, success: true,
+				items: []seedAuditItem{{order: order, logSeq: 2, log: tt.log}},
+			}})
+			cursor, err = builder.processAuditEntries(ctx, cursor, time.Time{})
+			require.ErrorContains(t, err, tt.err)
+			require.EqualValues(t, 1, cursor)
+			progress, err := usage.ReadProgress()
+			require.NoError(t, err)
+			require.Equal(t, cursor, progress)
+			count, err := usage.GetCounter(ledger, usagestore.CounterPosting)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, count)
+
+			batch := primary.OpenWriteSession()
+			require.NoError(t, batch.SetProto(usageColdLogKey(2), deletion(ledger)))
+			require.NoError(t, batch.Commit())
+			cursor, err = builder.processAuditEntries(ctx, cursor, time.Time{})
+			require.NoError(t, err)
+			require.EqualValues(t, 2, cursor)
+			progress, err = usage.ReadProgress()
+			require.NoError(t, err)
+			require.Equal(t, cursor, progress)
+			count, err = usage.GetCounter(ledger, usagestore.CounterPosting)
+			require.NoError(t, err)
+			require.Zero(t, count)
+		})
+	}
+}
+
+func TestProcessAuditEntriesRetriesBatchAfterMissingAuditItem(t *testing.T) {
+	t.Parallel()
+	const ledger = "ledger"
+	primary, usage := newUsageTestStores(t)
+	postings := []*commonpb.Posting{usagePosting("world", "account", "USD", 1)}
+	order := createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{Postings: postings})
+	seedAuditData(t, primary, []seedAuditEntry{{
+		seq: 1, success: true,
+		items: []seedAuditItem{
+			{order: order, logSeq: 1, log: createdTxLog(1, ledger, nil, postings, nil)},
+			{order: order, logSeq: 2, log: createdTxLog(2, ledger, nil, postings, nil)},
+		},
+	}})
+	key := usageColdAuditItemKey(1, 1)
+	handle, err := primary.NewReadHandle()
+	require.NoError(t, err)
+	item, err := dal.GetValue(handle, key)
+	require.NoError(t, handle.Close())
+	require.NoError(t, err)
+	require.NotEmpty(t, item)
+	batch := primary.OpenWriteSession()
+	require.NoError(t, batch.DeleteKey(key))
+	require.NoError(t, batch.Commit())
+
+	builder := newTestBuilder(primary, usage, 2)
+	cursor, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
+	require.ErrorContains(t, err, "expected 2, got 1")
+	require.Zero(t, cursor)
+	assertUsageProgress := func(wantCursor, wantPostings uint64) {
+		t.Helper()
+		progress, err := usage.ReadProgress()
+		require.NoError(t, err)
+		require.Equal(t, wantCursor, progress)
+		postings, err := usage.GetCounter(ledger, usagestore.CounterPosting)
+		require.NoError(t, err)
+		require.EqualValues(t, wantPostings, postings)
+	}
+	assertUsageProgress(0, 0)
+
+	batch = primary.OpenWriteSession()
+	require.NoError(t, batch.SetBytes(key, item))
+	require.NoError(t, batch.Commit())
+	cursor, err = builder.processAuditEntries(t.Context(), cursor, time.Time{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, cursor)
+	assertUsageProgress(1, 2)
+}
+
 // TestProcessAuditEntries_ResumeFromCursorSkipsProcessed verifies the cursor
 // filter: starting from a non-zero cursor skips already-consumed entries and
 // only folds the tail.
@@ -1291,4 +1459,61 @@ func TestProcessAuditEntriesAcceptsUnsignedVolumeCount(t *testing.T) {
 	count, err := usage.GetCounter("test", usagestore.CounterVolume)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1<<63), count)
+}
+
+type usageAuditReadCounter struct {
+	dal.PebbleReader
+
+	auditKey []byte
+	reads    int
+}
+
+func (c *usageAuditReadCounter) Get(key []byte) ([]byte, io.Closer, error) {
+	if bytes.Equal(key, c.auditKey) {
+		c.reads++
+	}
+
+	return c.PebbleReader.Get(key)
+}
+
+func TestProcessAuditEntriesReadsAuditOnceThroughItsCursor(t *testing.T) {
+	t.Parallel()
+	primary, usage := newUsageTestStores(t)
+	const auditSeq, logCount = 1, 64
+	const ledger = "ledger"
+	auditKey := usageColdAuditKey(auditSeq)
+	effects := &auditpb.AuditEffectsPreimage{}
+	order, err := createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}).MarshalVT()
+	require.NoError(t, err)
+	batch := primary.OpenWriteSession()
+	for index := range uint32(logCount) {
+		seq := uint64(index) + 1
+		log := createdTxLog(seq, ledger, nil,
+			[]*commonpb.Posting{usagePosting("world", "alice", "USD", 1)}, nil)
+		stored := log.log.WithoutSequence()
+		require.NoError(t, batch.SetProtoDeterministic(usageColdLogKey(seq), stored))
+		effects.Logs = append(effects.Logs, stored)
+		require.NoError(t, batch.SetProto(usageColdAuditItemKey(auditSeq, index), &auditpb.AuditItem{
+			OrderIndex: index, SerializedOrder: order, LogSequence: seq,
+		}))
+	}
+	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditEntry{Sequence: auditSeq, OrderCount: logCount, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
+		Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
+	},
+		EffectsHash: effects.Digest(),
+	}))
+	require.NoError(t, batch.Commit())
+
+	handle, err := primary.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
+	reader := &usageAuditReadCounter{PebbleReader: handle, auditKey: auditKey}
+	got, err := newTestBuilder(primary, usage, 1).processAuditEntriesFrom(t.Context(), reader, 0, time.Time{})
+	require.NoError(t, err)
+	require.EqualValues(t, auditSeq, got)
+	count, err := usage.GetCounter(ledger, usagestore.CounterPosting)
+	require.NoError(t, err)
+	require.EqualValues(t, logCount, count)
+	// The audit cursor supplies the header and transient volumes without point reads.
+	require.Zero(t, reader.reads)
 }

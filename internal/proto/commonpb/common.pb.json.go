@@ -141,6 +141,10 @@ func (x *LogPayload) jsonValue() (any, error) {
 		return map[string]any{"savedLedgerMetadata": p.SavedLedgerMetadata}, nil
 	case *LogPayload_DeletedLedgerMetadata:
 		return map[string]any{"deletedLedgerMetadata": p.DeletedLedgerMetadata}, nil
+	case *LogPayload_CreateBucketIndex:
+		return map[string]any{"createBucketIndex": p.CreateBucketIndex}, nil
+	case *LogPayload_DropBucketIndex:
+		return map[string]any{"dropBucketIndex": p.DropBucketIndex}, nil
 	default:
 		return nil, errors.New("missing log payload")
 	}

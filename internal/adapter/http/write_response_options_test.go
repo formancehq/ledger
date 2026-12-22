@@ -78,7 +78,7 @@ func TestWriteResponse_OtherMutations(t *testing.T) {
 			&commonpb.LogPayload{Type: &commonpb.LogPayload_SavedNumscript{SavedNumscript: &commonpb.SavedNumscriptLog{Info: &commonpb.NumscriptInfo{Name: "script", Version: "v1"}}}}},
 		{http.MethodPost, "/v3/_/events-sinks", "/v3/_/events-sinks", `{"name":"sink","http":{"endpoint":"https://example.com"}}`, `"name":"sink"`,
 			&commonpb.LogPayload{Type: &commonpb.LogPayload_AddedEventsSink{AddedEventsSink: &commonpb.AddedEventsSinkLog{Config: &commonpb.SinkConfig{Name: "sink"}}}}},
-		{http.MethodPost, "/v3/l1/indexes", "/v3/{ledgerName}/indexes", `{"id":"metadata:TARGET_TYPE_ACCOUNT:color"}`, `"id":"metadata:TARGET_TYPE_ACCOUNT:color"`,
+		{http.MethodPost, "/v3/l1/indexes", "/v3/{ledgerName}/indexes", `{"id":"account:metadata:color"}`, `"id":"account:metadata:color"`,
 			&commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{Log: &commonpb.LedgerLog{Data: &commonpb.LedgerLogPayload{
 				Payload: &commonpb.LedgerLogPayload_CreateIndex{CreateIndex: &commonpb.CreatedIndexLog{}},
 			}}}}}},
@@ -194,7 +194,7 @@ func TestWriteResponse_RejectsImpossibleAcknowledgements(t *testing.T) {
 						body = `[{"action":"CREATE_TRANSACTION","data":{}}]`
 						separator = "&"
 					} else if strings.Contains(path, "indexes") {
-						body = `{"id":"metadata:TARGET_TYPE_ACCOUNT:color"}`
+						body = `{"id":"account:metadata:color"}`
 					}
 					w := httptest.NewRecorder()
 					handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, fmt.Sprintf("%s%sskipResponse=%t", path, separator, compact), strings.NewReader(body)))

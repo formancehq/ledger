@@ -53,7 +53,7 @@ func TestListLogsPagesInBothOrders(t *testing.T) {
 
 	batch := b.pebbleStore.OpenWriteSession()
 	require.NoError(t, state.SaveLedger(batch, ledger, &commonpb.LedgerInfo{Name: ledger}))
-	require.NoError(t, state.AppendLogs(batch, logs))
+	require.NoError(t, appendAuditedTestLogs(batch, logs))
 	require.NoError(t, state.SetAppliedIndex(batch, 5))
 	require.NoError(t, batch.Commit())
 

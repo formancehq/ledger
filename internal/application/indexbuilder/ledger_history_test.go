@@ -15,6 +15,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -216,7 +217,7 @@ func TestSeveralIndexesOnFreshLedgersSkipLargeForeignHistory(t *testing.T) {
 			current, pending := b.versionFor(ledger, indexes.Canonical(id))
 			assert.NotZero(t, current)
 			assert.Zero(t, pending)
-			_, cursorExists := b.readStore.ReadBackfillProgress(backfillBBKey(ledger, id))
+			_, _, cursorExists := b.readStore.ReadBackfillProgress(backfillBBKey(ledger, id))
 			assert.False(t, cursorExists)
 		}
 	}
@@ -356,7 +357,7 @@ func TestHandleCreatedIndexLogHistoryStateMatrix(t *testing.T) {
 					assert.NotZero(t, current)
 					assert.Zero(t, pending)
 					assert.Empty(t, b.backfillTasks)
-					_, cursorExists := b.readStore.ReadBackfillProgress(backfillBBKey("ledger", indexType.id))
+					_, _, cursorExists := b.readStore.ReadBackfillProgress(backfillBBKey("ledger", indexType.id))
 					assert.False(t, cursorExists)
 				} else {
 					assert.Zero(t, current)
@@ -940,16 +941,16 @@ func TestCreateIndexTrackerAndVersionRollbackTogether(t *testing.T) {
 	}, 20))
 
 	corruptKey := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
-		PutUint64(3).
+		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+		PutUint64(2).
+		PutUint32(0).
 		Build()
 	corrupt := b.pebbleStore.OpenWriteSession()
 	require.NoError(t, corrupt.SetBytes(corruptKey, []byte{0x80}))
 	require.NoError(t, corrupt.Commit())
-	writeLogToFSM(t, b, &commonpb.Log{Sequence: 4, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SetMaintenanceMode{SetMaintenanceMode: &commonpb.SetMaintenanceModeLog{}}}})
 
 	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
-	require.ErrorContains(t, err, "unexpected EOF")
+	require.ErrorContains(t, err, "reading audit items for entry 2")
 	assert.Zero(t, cursor)
 	_, exists := b.historyStateFor(ledger)
 	assert.False(t, exists)
@@ -962,11 +963,11 @@ func TestCreateIndexTrackerAndVersionRollbackTogether(t *testing.T) {
 	assert.NotContains(t, b.indexConfig, ledger)
 
 	repair := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, repair.SetProto(corruptKey, &commonpb.Log{Sequence: 3, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SetMaintenanceMode{SetMaintenanceMode: &commonpb.SetMaintenanceModeLog{}}}}))
+	require.NoError(t, repair.SetProto(corruptKey, &auditpb.AuditItem{LogSequence: 2}))
 	require.NoError(t, repair.Commit())
 	cursor, err = b.processLogs(context.Background(), 0, time.Time{})
 	require.NoError(t, err)
-	assert.Equal(t, uint64(4), cursor)
+	assert.Equal(t, uint64(2), cursor)
 	state, exists := b.historyStateFor(ledger)
 	require.True(t, exists)
 	assert.Equal(t, ledgerHistoryEmpty, state)
@@ -1452,6 +1453,7 @@ func TestInitialIndexesBeforeHistoryInSameFoldSkipBackfill(t *testing.T) {
 	writeLogToFSM(t, b, ledgerPayloadLog(5, ledger, 4, &commonpb.LedgerLogPayload_OrderSkipped{
 		OrderSkipped: &commonpb.OrderSkippedLog{},
 	}, 50))
+
 	cursor, err := b.processLogs(t.Context(), 0, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), cursor)
@@ -1463,7 +1465,7 @@ func TestInitialIndexesBeforeHistoryInSameFoldSkipBackfill(t *testing.T) {
 		current, pending := b.versionFor(ledger, indexes.Canonical(id))
 		require.Equal(t, uint32(1), current)
 		require.Zero(t, pending)
-		_, hasCursor := b.readStore.ReadBackfillProgress(backfillBBKey(ledger, id))
+		_, _, hasCursor := b.readStore.ReadBackfillProgress(backfillBBKey(ledger, id))
 		require.False(t, hasCursor)
 	}
 }

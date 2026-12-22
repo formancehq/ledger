@@ -1,11 +1,16 @@
 package check
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"math"
 	"testing"
 
+	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -15,6 +20,49 @@ import (
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+type auditLogIteratorFault struct {
+	dal.PebbleReader
+
+	err error
+}
+
+func (r auditLogIteratorFault) NewIter(opts *pebble.IterOptions) (*pebble.Iterator, error) {
+	if opts != nil && bytes.Equal(opts.LowerBound, []byte{dal.ZoneHistory, dal.SubHistoryLog}) {
+		return nil, r.err
+	}
+
+	return r.PebbleReader.NewIter(opts)
+}
+
+func TestVerifyCheckAuditPropagatesLogIteratorFailure(t *testing.T) {
+	t.Parallel()
+
+	machine, store, attrs := newFSMMachine(t)
+	applyFSMProposal(t, machine, store, attrs, 1, createMirrorLedgerOrder("mirror"))
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, handle.Close()) })
+
+	checker := NewChecker(store, attrs, logging.Testing())
+	var findings []*servicepb.CheckStoreError
+	record := func(event *servicepb.CheckStoreEvent) {
+		if finding := event.GetError(); finding != nil {
+			findings = append(findings, finding)
+		}
+	}
+	injected := errors.New("opening Pebble log iterator failed")
+	_, _, verified, err := checker.verifyCheckAudit(t.Context(), auditLogIteratorFault{handle, injected}, record)
+	require.ErrorIs(t, err, injected)
+	require.ErrorContains(t, err, "verifying committed effects for audit entry 1")
+	require.Nil(t, verified)
+	require.Empty(t, findings)
+
+	_, _, verified, err = checker.verifyCheckAudit(t.Context(), handle, record)
+	require.NoError(t, err)
+	require.NotNil(t, verified)
+	require.Empty(t, findings)
+}
 
 func auditBoundaryFillGap(ledger string, sourceID uint64, skipped ...uint64) *raftcmdpb.Order {
 	return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{

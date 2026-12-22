@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	libtime "github.com/formancehq/go-libs/v5/pkg/types/time"
 
 	"github.com/formancehq/ledger/v3/internal/application/events"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/eventspb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -31,12 +33,10 @@ type webhookReceiver struct {
 }
 
 type receivedWebhook struct {
-	Body        []byte
-	ContentType string
-	EventType   string
-	Ledger      string
-	LogSequence string
-	Signature   string
+	Body          []byte
+	ContentType   string
+	AuditSequence string
+	Signature     string
 }
 
 func (r *webhookReceiver) handler() http.HandlerFunc {
@@ -45,12 +45,10 @@ func (r *webhookReceiver) handler() http.HandlerFunc {
 
 		r.mu.Lock()
 		r.requests = append(r.requests, receivedWebhook{
-			Body:        body,
-			ContentType: req.Header.Get("Content-Type"),
-			EventType:   req.Header.Get("X-Event-Type"),
-			Ledger:      req.Header.Get("X-Ledger"),
-			LogSequence: req.Header.Get("X-Log-Sequence"),
-			Signature:   req.Header.Get("X-Webhook-Signature"),
+			Body:          body,
+			ContentType:   req.Header.Get("Content-Type"),
+			AuditSequence: req.Header.Get("X-Audit-Sequence"),
+			Signature:     req.Header.Get("X-Webhook-Signature"),
 		})
 		r.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
@@ -139,25 +137,22 @@ func TestHTTPSinkIntegration_PublishAndReceive(t *testing.T) {
 	reqs := receiver.getRequests()
 	require.Len(t, reqs, 2)
 
-	// Verify CREATED_LEDGER event
-	var evt1 map[string]any
-	require.NoError(t, json.Unmarshal(reqs[0].Body, &evt1))
-	require.Equal(t, "CREATED_LEDGER", evt1["type"])
-	require.Equal(t, "orders", evt1["ledger"])
-	require.Equal(t, float64(1), evt1["logSequence"])
-	require.Equal(t, "application/json", reqs[0].ContentType)
-	require.Equal(t, "created_ledger", reqs[0].EventType)
-	require.Equal(t, "orders", reqs[0].Ledger)
-	require.Equal(t, "1", reqs[0].LogSequence)
-
-	// Verify COMMITTED_TRANSACTION event
-	var evt2 map[string]any
-	require.NoError(t, json.Unmarshal(reqs[1].Body, &evt2))
-	require.Equal(t, "COMMITTED_TRANSACTION", evt2["type"])
-	require.Equal(t, "orders", evt2["ledger"])
-	require.Equal(t, float64(2), evt2["logSequence"])
-	require.Equal(t, "committed_transaction", reqs[1].EventType)
-	require.Equal(t, "2", reqs[1].LogSequence)
+	for i, req := range reqs {
+		var envelope struct {
+			Version string `json:"version"`
+			Audit   struct {
+				Sequence uint64 `json:"sequence"`
+			} `json:"audit"`
+			Logs []json.RawMessage `json:"logs"`
+		}
+		require.NoError(t, json.Unmarshal(req.Body, &envelope))
+		require.Equal(t, events.AuditEventVersion, envelope.Version)
+		require.EqualValues(t, i+1, envelope.Audit.Sequence)
+		require.Len(t, envelope.Logs, 1)
+		require.Contains(t, string(envelope.Logs[0]), "orders")
+		require.Equal(t, "application/json", req.ContentType)
+		require.Equal(t, strconv.Itoa(i+1), req.AuditSequence)
+	}
 }
 
 func TestHTTPSinkIntegration_HMACSignature(t *testing.T) {
@@ -295,12 +290,12 @@ func TestHTTPSinkIntegration_ProtobufFormat(t *testing.T) {
 	require.Equal(t, "application/protobuf", reqs[0].ContentType)
 
 	// Deserialize protobuf
-	var evt eventspb.Event
+	var evt eventspb.AuditEvent
 	require.NoError(t, evt.UnmarshalVT(reqs[0].Body))
-	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, evt.GetType())
-	require.Equal(t, "payments", evt.GetLedger())
-	require.Equal(t, uint64(1), evt.GetLogSequence())
-	require.NotNil(t, evt.GetLog(), "event should carry the full Log")
+	require.Equal(t, events.AuditEventVersion, evt.GetVersion())
+	require.Equal(t, uint64(1), evt.GetAudit().GetSequence())
+	require.Len(t, evt.GetLogs(), 1)
+	require.Equal(t, "payments", evt.GetLogs()[0].GetPayload().GetApply().GetLedgerName())
 }
 
 func TestHTTPSinkIntegration_ServerError(t *testing.T) {
@@ -326,7 +321,7 @@ func TestHTTPSinkIntegration_ServerError(t *testing.T) {
 		Ledger:      "test",
 		LogSequence: 1,
 	}
-	err = sink.Publish(t.Context(), []*eventspb.Event{evt})
+	err = sink.Publish(t.Context(), testAuditEvents(evt))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "500")
 }
@@ -346,4 +341,34 @@ func verifyHMAC(body []byte, secret, signature string) bool {
 	mac.Write(body)
 
 	return hmac.Equal(mac.Sum(nil), expectedSig)
+}
+
+func testAuditEvents(logEvents ...*eventspb.Event) []*eventspb.AuditEvent {
+	entries := make([]*eventspb.AuditEvent, 0, len(logEvents))
+	for _, event := range logEvents {
+		entries = append(entries, &eventspb.AuditEvent{
+			App:     events.EventApp,
+			Version: events.AuditEventVersion,
+			Audit:   &auditpb.AuditEntryView{Sequence: event.GetLogSequence(), Timestamp: event.GetDate()},
+			Logs:    []*commonpb.Log{event.GetLog()},
+		})
+	}
+
+	return entries
+}
+
+func requireAuditJSON(t *testing.T, data []byte, sequence uint64, ledger string) {
+	t.Helper()
+	var envelope struct {
+		Version string `json:"version"`
+		Audit   struct {
+			Sequence uint64 `json:"sequence"`
+		} `json:"audit"`
+		Logs []json.RawMessage `json:"logs"`
+	}
+	require.NoError(t, json.Unmarshal(data, &envelope))
+	require.Equal(t, events.AuditEventVersion, envelope.Version)
+	require.Equal(t, sequence, envelope.Audit.Sequence)
+	require.Len(t, envelope.Logs, 1)
+	require.Contains(t, string(envelope.Logs[0]), ledger)
 }

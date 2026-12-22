@@ -18,6 +18,7 @@ stale. A response body without these coordinates is insufficient evidence.
 | Raft barrier `R` | The commit index returned by `ReadIndex` and awaited by the FSM. It is an admission floor, not a projection cursor. |
 | Main horizon `H` | `internal/query/aligned_snapshot.go` reads `LastAppliedIndex` from the `dal.ReadHandle` used for main-store leaves and enrichment. It must satisfy `H >= R` when `R` exists and remain fixed while projections catch up. |
 | Native sequence | The main handle's log/audit sequence used for target-specific trimming and history leases. It differs from the Raft index because an entry may emit no native item. |
+| Native history pin | Read the last log or audit sequence from its validated key in the pinned snapshot. Use a large final proposal to verify that taking the pin performs no audit record lookup. |
 | Projection position | The readstore Raft certificate, audit-index progress, or usage progress read from the immutable peer-store snapshot supplying values. Record source cursor separately from Raft certification. |
 | Served index state | Index identity, target/field, `CurrentVersion`, pending version, and readiness from the pinned read-store view. A registry version does not select the local query keyspace. |
 | Checkpoint identity | Checkpoint id, declared boundary, main/read directories, frozen certificates, ready marker, and acquisition lifetime. Live and checkpoint stores are not interchangeable evidence. |
@@ -115,6 +116,18 @@ or dynamic fault campaign is launched by this maintenance change.
 
 ### Audit and usage projections
 
+Audit indexes are optional bucket declarations. A fresh bucket has none.
+Compare the registry at the pinned primary view with the field incarnation
+and certificate in the peer snapshot. Require `INDEX_NOT_FOUND` for absent
+declarations and `INDEX_BUILDING` for fields still building, including in
+empty ranges and AND/OR branches. Build two fields over existing history,
+interrupt one backfill, and check that the other keeps serving. Append audit
+entries between bounded backfill batches and verify that the field certifies
+its original target while the business cursor continues to advance. Exercise
+drop and recreation across query checkpoint publication and second-backup restore.
+Unfiltered and sequence-only reads stay on the primary audit. See
+[audit indexes](../architecture/subsystems/indexer/audit-indexes.md).
+
 Audit-index and usagebuilder paths enter scope when their values are served.
 Establish their documented freshness promise before judging lag. Usage is
 asynchronous, provides snapshots for coherent multi-counter reads, and rebuilds
@@ -137,9 +150,40 @@ state and must be rebuilt or removed. Opening re-validates that the frozen read
 projection certifies the main horizon. A frozen mismatch is an error because it
 cannot catch up.
 
-Observe the local outcome when audit certification exceeds the checkpoint
-wait budget. The builder advances the normal cursor without publishing
-`.ready`. A fresh Apply reports a committed but unavailable checkpoint.
+Observe the same read-store snapshot for the business audit cursor, log
+watermark, pending action, and projection rows. Force an error after staging
+the first log in a multi-log entry, then retry. An audited refusal must move
+the business audit cursor without moving the log watermark. Interrupt after
+committing a whole entry ending in checkpoint creation. Boot must find the
+pending action and retry without folding the entry again. While it is
+pending, a missing marker must not cause an early terminal Apply result.
+
+Test cancellation and a storage read error while obtaining audited logs.
+The joint fold and pending checkpoint actions must remain eligible for retry.
+A missing log or invalid committed payload must fail the joint projection.
+For usage, remove one referenced log from a multi-log entry and verify that
+the counters and cursor stay at the prior batch. Restore the log and retry
+the whole pending batch.
+For ledger deletion, also verify that a missing log or a log with the wrong
+type or ledger leaves the existing counters and cursor intact. A retry with
+the matching deletion log clears the counters and advances the cursor.
+For audit item reads, inject an iterator error after one valid item. Verify
+that neither the cursor nor the counters advance, then retry with a complete
+scan. Indexes based on items and audit detail also require the ordered item
+list to match the entry's declared order count.
+
+Audit-search writes for serving fields share the business projection batch
+and resume cursor. An error in that batch leaves both at their earlier
+committed position. Use `TestAuditCheckpointCertificationPinsPrimaryFiles`
+to request deletion after the builder opens the frozen primary store. The
+files must stay available through certification and disappear after the lease
+is released. Check that Raft-only progress past capture preserves
+complete frozen field rows and certifies the copy at the checkpoint horizon
+when the field incarnation and audit sequence match. Use an audit history
+larger than the checkpoint's backfill batch. A frozen field that exceeds the
+synchronous backfill budget leaves the checkpoint without `.ready` and releases the business
+cursor. Verify that the temporary copy is removed, later business entries
+fold and a fresh Apply reports a committed but unavailable checkpoint.
 A keyed replay exposes the historical outcome, and historical reads still
 require both certified snapshots.
 
@@ -160,8 +204,11 @@ the initial registry check and marker cleanup supersedes the failure.
 Deletion may block new acquisitions but must preserve both components until an
 existing reader releases them. Evidence must name the filesystem phase, marker,
 registry state, lease, and both horizons. Run
-`TestQueryCheckpointDeletionCleanup` with the read index idle. Compare two
-deletions in one proposal with two entries sharing one Pebble commit. In the
+`TestQueryCheckpointDeletionCleanup` with the read index idle. Use
+`TestProcessLogsRetriesFailedCheckpointDeletionAfterRestart` to verify that an
+immediate filesystem error retains the pending deletion and that replay
+removes the files before later entries fold. Compare two deletions in one
+proposal with two entries sharing one Pebble commit. In the
 pipelined case, prepare another deletion before committing the first batch and
 require each commit to clean up exactly its own directories. A rejected
 proposal must preserve both the registry and the directories. Durable
@@ -260,6 +307,11 @@ Existing frozen query-checkpoint read stores remain unchanged by live repair;
 query-semantic-equivalence owns exact-versus-prefix predicate selection once
 index population and the query horizon are established. See the operational
 repair procedure in `docs/ops/upgrades.md`.
+
+The nonempty second checkpoint fixture in
+`internal/infra/backup/historical_address_restore_test.go` also checks fresh
+read-store reconstruction against independently expected historical role IDs.
+Persistence-restore-replay owns the primary restore and retained-history evidence.
 
 ## Retained volume count evidence
 

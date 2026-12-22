@@ -10,9 +10,105 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
+
+func TestAuditCheckpointRebuildsAFieldAlreadyDroppedFromLiveProjection(t *testing.T) {
+	t.Parallel()
+	b := newCheckpointTestBuilder(t)
+	b.attrs = attributes.New()
+	id := indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY)
+	key := indexes.KeyFor("", id).Bytes()
+	batch := b.pebbleStore.OpenWriteSession()
+	_, err := b.attrs.Index.Set(batch, key, &commonpb.Index{
+		Id: id, CreatedAt: &commonpb.Timestamp{Data: 42}, ForwardEncodingVersion: 1,
+	})
+	require.NoError(t, err)
+	require.NoError(t, batch.SetProto(dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build(), &auditpb.AuditEntry{
+		Sequence: 1, Idempotency: &commonpb.Idempotency{Key: "history"},
+	}))
+	require.NoError(t, state.SetAppliedIndex(batch, 12))
+	require.NoError(t, batch.Commit())
+	require.NoError(t, CatchUpAuditSearch(t.Context(), b.pebbleStore, b.readStore, b.attrs.Index, 0))
+	_, err = b.pebbleStore.CreateQueryCheckpoint(7)
+	require.NoError(t, err)
+
+	batch = b.pebbleStore.OpenWriteSession()
+	require.NoError(t, b.attrs.Index.Delete(batch, key))
+	require.NoError(t, state.SetAppliedIndex(batch, 13))
+	require.NoError(t, batch.Commit())
+	require.NoError(t, CatchUpAuditSearch(t.Context(), b.pebbleStore, b.readStore, b.attrs.Index, 0))
+	keys, err := b.readStore.AuditSeqsByString(readstore.AuditFieldIdempotencyKey, "history")
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	_, generation := b.readStore.AuditProjectionStateWithGeneration()
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), 7, generation))
+
+	path := b.pebbleStore.QueryCheckpointReadIndexDir(7)
+	require.True(t, dal.CheckpointDirReady(path))
+	frozen, err := readstore.OpenReadOnly(path, b.logger)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, frozen.Close()) })
+	keys, err = frozen.AuditSeqsByString(readstore.AuditFieldIdempotencyKey, "history")
+	require.NoError(t, err)
+	require.Equal(t, []uint64{1}, keys)
+	projection, err := readstore.ReadAuditFieldState(frozen.DB(), readstore.AuditFieldIdempotencyKey)
+	require.NoError(t, err)
+	require.Equal(t, readstore.AuditFieldState{CreatedAt: 42, Sequence: 1, AppliedIndex: 12}, projection)
+}
+
+func TestAuditCheckpointCertificationPinsPrimaryFiles(t *testing.T) {
+	t.Parallel()
+
+	b := newCheckpointTestBuilder(t)
+	b.attrs = attributes.New()
+	b.readStore.UseRegisteredAuditIndexes()
+	const checkpointID = 29
+	batch := b.pebbleStore.OpenWriteSession()
+	require.NoError(t, state.SetAppliedIndex(batch, 12))
+	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
+	require.NoError(t, batch.SetProto(key, &auditpb.AuditEntry{Sequence: 1}))
+	require.NoError(t, batch.Commit())
+	_, err := b.pebbleStore.CreateQueryCheckpoint(checkpointID)
+	require.NoError(t, err)
+
+	mainDir := b.pebbleStore.QueryCheckpointMainDir(checkpointID)
+	readDir := b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)
+	deletions := 0
+	b.logger = checkpointCertificationLogger{onOpen: func() {
+		deletions++
+		// Certification has opened the main DB. Its audit scan may still
+		// need to open SSTs lazily after deletion has been requested.
+		require.NoError(t, b.pebbleStore.DeleteQueryCheckpointFiles(checkpointID))
+		require.True(t, dal.CheckpointDirReady(mainDir), "certification must pin the frozen primary files")
+		require.DirExists(t, readDir+".tmp")
+	}}
+
+	_, generation := b.readStore.AuditProjectionStateWithGeneration()
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), checkpointID, generation))
+	require.Equal(t, 1, deletions)
+	require.NoDirExists(t, filepath.Dir(readDir))
+}
+
+type checkpointCertificationLogger struct {
+	noopLogger
+
+	onOpen func()
+}
+
+func (l checkpointCertificationLogger) WithFields(map[string]any) logging.Logger { return l }
+
+func (l checkpointCertificationLogger) Infof(message string, _ ...any) {
+	if message == "Opening Pebble read index" {
+		l.onOpen()
+	}
+}
 
 // newCheckpointTestBuilder builds a minimal Builder wired with a real dal.Store
 // (for checkpoint directory paths) and readstore.Store (source of the read-index
@@ -47,7 +143,7 @@ func TestCreateReadIndexCheckpointWritesReadyMarker(t *testing.T) {
 	b := newCheckpointTestBuilder(t)
 
 	const cpID = uint64(7)
-	require.NoError(t, b.createReadIndexCheckpoint(cpID, 0))
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), cpID, 0))
 
 	dir := b.pebbleStore.QueryCheckpointReadIndexDir(cpID)
 	require.True(t, dal.CheckpointDirReady(dir), "readiness marker must exist after creation")
@@ -75,7 +171,7 @@ func TestCreateReadIndexCheckpointRebuildsUnmarkedDir(t *testing.T) {
 	require.False(t, dal.CheckpointDirReady(dir))
 
 	// Recreation must succeed and produce a ready, openable checkpoint.
-	require.NoError(t, b.createReadIndexCheckpoint(cpID, 0))
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), cpID, 0))
 	require.True(t, dal.CheckpointDirReady(dir))
 
 	// The stale file must be gone (directory was rebuilt from scratch).
@@ -96,7 +192,7 @@ func TestCreateReadIndexCheckpointLeavesNoTempDir(t *testing.T) {
 	b := newCheckpointTestBuilder(t)
 
 	const cpID = uint64(13)
-	require.NoError(t, b.createReadIndexCheckpoint(cpID, 0))
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), cpID, 0))
 
 	finalDir := b.pebbleStore.QueryCheckpointReadIndexDir(cpID)
 	require.True(t, dal.CheckpointDirReady(finalDir))
@@ -113,13 +209,13 @@ func TestCreateReadIndexCheckpointNoopWhenReady(t *testing.T) {
 	b := newCheckpointTestBuilder(t)
 
 	const cpID = uint64(17)
-	require.NoError(t, b.createReadIndexCheckpoint(cpID, 0))
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), cpID, 0))
 
 	dir := b.pebbleStore.QueryCheckpointReadIndexDir(cpID)
 	// Drop a sentinel; a no-op second call must leave it untouched.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "sentinel"), nil, 0o640))
 
-	require.NoError(t, b.createReadIndexCheckpoint(cpID, 0))
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), cpID, 0))
 
 	_, err := os.Stat(filepath.Join(dir, "sentinel"))
 	require.NoError(t, err, "ready checkpoint must not be rebuilt on a redundant call")
@@ -142,7 +238,7 @@ func TestCreateReadIndexCheckpointClearsStaleTempDir(t *testing.T) {
 	require.NoError(t, os.MkdirAll(tmpDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "partial.sst"), []byte("x"), 0o640))
 
-	require.NoError(t, b.createReadIndexCheckpoint(cpID, 0))
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), cpID, 0))
 	require.True(t, dal.CheckpointDirReady(finalDir))
 
 	_, err := os.Stat(tmpDir)
@@ -157,18 +253,18 @@ func TestDeleteReadIndexCheckpoint(t *testing.T) {
 	b := newCheckpointTestBuilder(t)
 
 	const cpID = uint64(23)
-	require.NoError(t, b.createReadIndexCheckpoint(cpID, 0))
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), cpID, 0))
 
 	dir := b.pebbleStore.QueryCheckpointReadIndexDir(cpID)
 	require.True(t, dal.CheckpointDirReady(dir))
 
-	b.deleteReadIndexCheckpoint(cpID)
+	require.NoError(t, b.deleteReadIndexCheckpoint(cpID))
 
 	_, err := os.Stat(dir)
 	require.True(t, os.IsNotExist(err), "checkpoint dir must be gone after delete")
 
 	// Deleting an already-absent checkpoint is a tolerated no-op.
-	b.deleteReadIndexCheckpoint(cpID)
+	require.NoError(t, b.deleteReadIndexCheckpoint(cpID))
 }
 
 func TestDeleteReadIndexCheckpointDefersRemovalForAcquiredReader(t *testing.T) {
@@ -177,11 +273,11 @@ func TestDeleteReadIndexCheckpointDefersRemovalForAcquiredReader(t *testing.T) {
 	b := newCheckpointTestBuilder(t)
 
 	const cpID = uint64(29)
-	require.NoError(t, b.createReadIndexCheckpoint(cpID, 0))
+	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), cpID, 0))
 	release, acquired := b.pebbleStore.AcquireQueryCheckpoint(cpID)
 	require.True(t, acquired)
 
-	b.deleteReadIndexCheckpoint(cpID)
+	require.NoError(t, b.deleteReadIndexCheckpoint(cpID))
 	require.True(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(cpID)))
 
 	release()

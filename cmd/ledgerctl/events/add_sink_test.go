@@ -35,6 +35,11 @@ func TestAddSinkValidation(t *testing.T) {
 			errContains: "must specify a sink type",
 		},
 		{
+			name:        "Kafka message limit requires a Kafka destination",
+			args:        []string{"--name", "x", "--kafka-max-message-bytes", "4194304"},
+			errContains: "--kafka-brokers and --kafka-topic are both required",
+		},
+		{
 			name: "multiple sink types",
 			args: []string{
 				"--name", "x",
@@ -120,7 +125,7 @@ func TestAddSinkValidation(t *testing.T) {
 				"--name", "x",
 				"--nats-url", "nats://localhost:4222", "--nats-topic", "evt",
 			},
-			// 'ledger_events' is the default value for --databricks-table. The
+			// 'ledger_audit_events' is the default value for --databricks-table. The
 			// presence of that default must NOT make hasDatabricks true and
 			// trip the "multiple sink types" error against the NATS config.
 			errContains: "",
@@ -154,5 +159,17 @@ func TestAddSinkValidation(t *testing.T) {
 				"error %q does not contain expected substring %q", err.Error(), tt.errContains,
 			)
 		})
+	}
+}
+
+func TestAddSinkDefaultsToAuditTables(t *testing.T) {
+	t.Parallel()
+
+	flags := NewAddSinkCommand().Flags()
+	for _, name := range []string{"clickhouse-table", "databricks-table"} {
+		table, err := flags.GetString(name)
+		require.NoError(t, err)
+		require.Equal(t, "ledger_audit_events", table, name)
+		require.False(t, flags.Changed(name), name)
 	}
 }

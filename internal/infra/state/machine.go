@@ -3,6 +3,7 @@ package state
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -1658,8 +1659,10 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	// Capture each order before Merge. The hash and stored AuditItem share
 	// these exact bytes, independent of how a verifier marshals the order.
 	serializedOrders := marshalOrdersForAudit(orders)
-	writeAuditEntry := func(entry *auditpb.AuditEntry, logs []*raftcmdpb.CreatedLogOrReference, label string) error {
-		return fsm.writeProposalAuditEntry(batch, proposal, effectiveDate, idempotencyExpiresAt, serializedOrders, entry, logs, label)
+
+	// Hash and persist the same serialized order bytes for both outcomes.
+	writeAuditEntry := func(record *auditpb.AuditEntry, logs []*raftcmdpb.CreatedLogOrReference, label string) error {
+		return fsm.writeProposalAuditEntry(batch, proposal, effectiveDate, idempotencyExpiresAt, serializedOrders, record, logs, label)
 	}
 
 	if err != nil {
@@ -1696,18 +1699,18 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	logs := ordersResult.Logs
 	// Commit the successful overlay to the cache and Pebble batch, then
-	// append the audit records in key order.
+	// append the audit record and its items in key order.
 	sinkConfigChanged := buffer.SinkConfigChanged()
 	mirrorConfigChanged := buffer.MirrorConfigChanged()
 
-	if err := buffer.Merge(batch, logs); err != nil {
+	// Merge finalizes each log before writing it and hashing the same bytes
+	// into the effects preimage. Response logs retain their coordinates.
+	digest := sha256.New()
+	if err := buffer.merge(batch, logs, digest); err != nil {
 		return nil, err
 	}
 
-	// CreatedLogs is accumulated during ProcessOrders' single pass — no
-	// second walk over `logs` is needed.
 	createdLogs := ordersResult.CreatedLogs
-
 	// Freeze the proposal's success outcome under its idempotency key so a
 	// duplicate replays the same committed logs instead of re-executing.
 	// Sequences are contiguous, so (first, count) reconstructs every reference.
@@ -1755,9 +1758,11 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		NewVolumeCounts: buffer.NewVolumeCounts(),
 	}
 
-	// Persist the authoritative success bounds in the audit entry.
 	auditEntry := auditpb.AuditEntryFromVTPool()
 	auditEntry.Outcome = &auditpb.AuditEntry_Success{Success: auditSuccess}
+	if len(createdLogs) != 0 {
+		auditEntry.EffectsHash = digest.Sum(nil)
+	}
 	appendErr := writeAuditEntry(auditEntry, logs, "success")
 	auditEntry.ReturnToVTPool()
 	if appendErr != nil {
@@ -1835,6 +1840,7 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	// AuditItem fields via the same builders — never marshalling
 	// anything, and never relying on a separately-persisted blob
 	// (so a tampered typed field is structurally detectable).
+
 	headerPayload, headerErr := BuildHashedHeaderPayload(entry)
 	if headerErr != nil {
 		return fmt.Errorf("building hashed header for %s: %w", label, headerErr)
@@ -1874,7 +1880,7 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	// defence-in-depth backstop.
 	entry.Items = nil
 
-	if appendErr := appendAuditEntries(batch, entry); appendErr != nil {
+	if appendErr := persistAuditEntry(batch, entry); appendErr != nil {
 		return fmt.Errorf("appending audit entry for %s: %w", label, appendErr)
 	}
 

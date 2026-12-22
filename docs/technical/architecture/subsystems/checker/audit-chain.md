@@ -104,7 +104,13 @@ types; the canonical hash encoding above is distinct from protobuf encoding.
 
 Persistence layout:
 
-- The entry itself lives under zone `History`, sub `Audit` (the `AuditEntry` row), with `items` **intentionally set to nil on disk** (`writeAuditEntry` in `internal/infra/state/machine.go`). Items live under their own keys (zone `History`, sub `AuditItem`), keyed by `(audit_sequence, order_index)`. This split prevents a `ListAuditEntries` reader from receiving items that have never been hash-checked against the chain.
+- The record lives under zone `History`, sub `Audit`. The `AuditEntry`
+  value holds the header and the committed-effects
+  digest in a single message. This RC.7 storage layout preserves the canonical
+  hash encoding. Public audit reads return an `AuditEntryView`. The stored entry’s
+  `items` field is nil. Items live under `History` / `AuditItem` keys by
+  `(audit_sequence, order_index)`, and their per-item payloads enter the chain
+  separately.
 - Reads that need item bodies join through the per-item keys; the checker uses `BuildPerItemPayload` to recompute the same byte sequence the writer used.
 
 ## When the hash is computed
@@ -122,8 +128,8 @@ sequenceDiagram
     FSM->>HG: Compute(LastAuditHash, slices...)
     HG-->>FSM: new hash
     FSM->>FSM: entry.Hash ← new hash
-    FSM->>Batch: appendAuditEntries(entry, items)
     FSM->>FSM: State.LastAuditHash ← new hash (prepared private state)
+    FSM->>Batch: persistAuditEntry(entry), items
     Batch->>Batch: Commit() — atomic with all other writes
 ```
 
@@ -135,7 +141,26 @@ Reference: `internal/infra/state/machine.go:1370-1384`. The hash is bound to the
 
 An `UncommittedFailure` is a technical interruption before a business verdict: preload unavailability, a coverage or execution-plan fault, and an invalid or conflicting cluster-policy update take this path. The FSM discards staged writes and restores the prior HLC; it writes no `AuditEntry`, `AuditItem`, log, or frozen idempotency result. A corrected request or repaired environment may be retried. Absence from the audit chain therefore does not prove that no Raft proposal was attempted; the chain attests committed business outcomes, not every technical attempt. A keyed retry can still replay an earlier frozen outcome before reaching this path.
 
-Each successful order produces a `Log` (`misc/proto/common.proto`, `message Log { LogPayload payload = …; }`). The audit chain binds the orders via `AuditItem.SerializedOrder` (the order's canonical vtprotobuf bytes); the resulting `Log` rows are addressable separately by `LogSequence` and bound transitively through the items.
+Each fresh successful order produces a `Log`. The FSM stores one value under
+`History/Log` per global sequence. The key supplies the sequence, and the
+value keeps the effective date for ledger-scoped logs. Point reads fetch the
+exact key. Paged ledger reads resolve the selected log IDs to global
+sequences and read those keys.
+
+The private audit preimage binds the SHA-256 digest of the deterministic
+`AuditEffectsPreimage` encoding. During apply, the FSM hashes the bytes of each log
+row in sequence order with its protobuf field framing. The audit entry stores the digest. The audit header supplies the
+inclusive range. The logs, audit record, and audit items commit in the same
+Pebble batch. A failed batch leaves none of those staged writes durable, and
+Raft replay applies the entry again.
+
+The indexer and sinks walk audit entries by audit sequence and validate the
+complete log range against the digest before processing each entry. The checker
+authenticates the header through the chain, compares the digest with the stored
+log rows, and checks for missing rows against
+the authenticated range. It also compares business logs with independent replay.
+`AuditItem.SerializedOrder` continues to bind the order's canonical bytes
+independently of its committed effects.
 
 `TypedFailureOf` reads each error's required `FailureDetails()` projection.
 The error owns its reason and typed details; the selected oneof arm must declare
@@ -249,7 +274,7 @@ Gaps live on the **companion streams**, not on `audit_sequence` itself:
 
 ### Implication for downstream code
 
-**The `Log` count does not follow from the audit count.** A range consisting of only definitive business failures has one `AuditEntry` per such outcome (audit_seq advances), zero `Log` rows. An `UncommittedFailure` adds none of these rows or sequence advances. Anything that assumes the streams rise together — a consumer that assumes a log per audit — must guard on each companion stream's own count.
+**The log and audit counts advance independently.** A definitive business failure adds an audit entry and contributes no logs. An uncommitted failure advances neither sequence. A successful entry can contain several logs or none.
 
 For each audited outcome, the `AuditItem` count equals its order count regardless of success or failure. Every persisted `AuditEntry` has at least one order, so every non-empty audit range has `auditItem.count > 0`. The writer (`writeAuditEntry` in `internal/infra/state/machine.go`) builds one item per serialized order. Missing items are a **corruption signal**: the per-item payloads are part of the hash pre-image and `OrderCount` is bound into the hashed header, so the chain reports `HASH_MISMATCH`. `LogSequence` does not identify the outcome: an item reads `0` on a failure, but also on a success whose order neither created a log nor resolved to a positive in-batch reference sequence. Only `AuditEntry.outcome` distinguishes the two.
 

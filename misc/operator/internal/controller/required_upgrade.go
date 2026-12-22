@@ -34,8 +34,9 @@ import (
 // rc.6 removes the published ValidateRestore RPC at the unchanged service
 // protocol revision, so old and new restore-mode servers must not overlap.
 // RC.7 replaces the Numscript aggregate input hash with a preparation read
-// journal. Stop all RC.6 voters before proposing journaled orders. RC.7 requires fresh
-// volumes instead of the stopped upgrade path and changes signing persistence,
+// journal. Stop all RC.6 voters before proposing journaled orders. Older voters
+// also discard index controller identity and produce a different registry row
+// and creation log. RC.7 requires fresh volumes and changes signing persistence,
 // Discovery, and backup RPCs. validateRCUpgrade rejects old-to-RC.7 updates.
 // Keep the boundary listed so scripts/checkprotocolversion
 // parses this literal.
