@@ -109,8 +109,9 @@ business proposal in this order:
    1. Decode the preparation journal and open the covered scope.
    2. Order processing. For a ledger-scoped apply, `processApply` checks ledger
       deletion (`LEDGER_DELETED`) and existence (`LEDGER_NOT_FOUND`), mirror
-      mode and log-id exhaustion, then dispatches to the handler. For
-      `CreateTransaction` the handler checks the reference length, the
+      mode and log-id exhaustion, then dispatches to the handler. See the
+      [precedence of covered ledger checks over handler observations](../fsm/preload.md#ordered-preparation-reads).
+      For `CreateTransaction` the handler checks the reference length, the
       reference conflict, the Numscript reference, and then compiles and
       executes the script, or re-plans it when the order carries
       a `VERIFY_PREPARATION_FAILURE` journal.

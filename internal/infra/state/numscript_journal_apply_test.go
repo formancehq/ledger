@@ -165,11 +165,6 @@ func TestFSMApplyRejectsUnconsumedPreparationEvidenceBeforeAudit(t *testing.T) {
 			name:  "skip",
 			order: func() *raftcmdpb.Order { return deleteMetadata(ledger) },
 		},
-		{
-			name:      "ledger prerequisite failure",
-			order:     func() *raftcmdpb.Order { return deleteMetadata("missing-ledger") },
-			wantError: &domain.ErrLedgerNotFound{Name: "missing-ledger"},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -209,6 +204,71 @@ func TestFSMApplyRejectsUnconsumedPreparationEvidenceBeforeAudit(t *testing.T) {
 				require.Len(t, result.Results[0].Logs, 1)
 				require.NotNil(t, result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
 			}
+		})
+	}
+}
+
+func TestFSMApplyLedgerPrerequisiteTakesPrecedenceOverPreparationReads(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "journal-ledger-prerequisite"
+	for _, tc := range []struct {
+		name      string
+		deleted   bool
+		wantError domain.Describable
+	}{
+		{name: "missing ledger for direct order", wantError: &domain.ErrLedgerNotFound{Name: ledger}},
+		{name: "deleted ledger for revert", deleted: true, wantError: &domain.ErrLedgerDeleted{Name: ledger}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			machine, store, _ := newTestMachine(t)
+			var order *raftcmdpb.Order
+			var index uint64 = 1
+			if tc.deleted {
+				setup := makeProposal(index, createLedgerOrder(ledger),
+					createTransactionOrder(ledger, true, newPosting("world", "alice", "USD/2", 5)))
+				result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, setup))
+				require.NoError(t, err)
+				require.NoError(t, result.Results[0].Error)
+				tx := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+				order = revertObservedTransactionOrder(ledger, tx.GetId(), tx.GetPostings())
+				require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+
+				index++
+				result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, index, makeProposal(index, deleteLedgerOrder(ledger))))
+				require.NoError(t, err)
+				require.NoError(t, result.Results[0].Error)
+				index++
+			} else {
+				order = createTransactionOrder(ledger, true, newPosting("world", "alice", "USD/2", 5))
+				order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+					Reads: [][]byte{make([]byte, 32)},
+				}}
+			}
+
+			const key = "prerequisite-journal-key"
+			proposal := makeProposal(index, order)
+			proposal.Idempotency = &commonpb.Idempotency{Key: key}
+			before := machine.State.NextAuditSequenceID
+			result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, proposal))
+			require.NoError(t, err)
+			require.ErrorContains(t, result.Results[0].Error, tc.wantError.Error())
+			require.True(t, result.Results[0].AuditEntryWritten)
+			require.Empty(t, result.Results[0].Logs)
+			require.Equal(t, before+1, machine.State.NextAuditSequenceID)
+
+			retry := makeProposal(index+1, order.CloneVT())
+			retry.Idempotency = proposal.GetIdempotency()
+			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, index+1, retry))
+			require.NoError(t, err)
+			var replayed *domain.ReplayedFailure
+			require.ErrorAs(t, result.Results[0].Error, &replayed)
+			require.Equal(t, tc.wantError.Reason(), replayed.Reason())
+			require.True(t, result.Results[0].Replayed)
+			require.False(t, result.Results[0].AuditEntryWritten)
+			require.Equal(t, before+1, machine.State.NextAuditSequenceID)
 		})
 	}
 }

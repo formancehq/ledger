@@ -200,18 +200,31 @@ verification rule. Before accepting a success or an auditable failure,
 including a failure that produces a skip, the FSM checks that the trace
 was consumed under its verification rules, any predicted outputs accompany
 covered execution reads, and any preparation failure marker was handled.
-An applicable independent check can decide a prepared order before its
-observations are needed, such as a ledger prerequisite, a transaction
-reference conflict or an already-reverted target. An unhandled journal
-rejects the proposal and discards its staged effects without writing
-audit or retaining an idempotency outcome.
+An independent business check can decide an order before its observations
+are needed. After idempotency lookup and journal envelope validation, shared
+ledger prerequisites read current covered state. A missing, deleted or
+mirror-mode ledger can reject a ledger apply before its handler runs,
+regardless of order type. The FSM returns the ledger verdict and does not
+require the handler's later observations to be consumed. A definitive
+failure is audited and retained under a fresh idempotency key. A matching
+retry replays the outcome without a second audit entry.
+
+A successful ledger check leaves the journal available for the handler.
+A transaction reference conflict or an already-reverted target can also
+decide the order independently of its later preparation. When the handler
+needs a journaled observation, it verifies it under the applicable read
+contract. An unhandled journal rejects the proposal and discards its staged
+effects without audit or a retained outcome.
 
 The shared preparation attribute reader takes a local loader and a
 projection of the observed value and its presence. Admission supplies its
 preparation view. The FSM supplies a coverage-gated loader. A failed
-lookup does not produce an observation. Revert verifies the projection
-of its already loaded transaction after its target and metadata checks,
-so those checks keep their verdict precedence.
+lookup does not produce an observation. A revert observes the existence
+and original postings of its target transaction. Admission uses those
+postings to declare coverage for the compensating postings. Apply verifies
+that projection of `TransactionState` after the target and metadata checks
+and before reading balances for the compensation. Ledger prerequisites use
+current covered state directly and do not add a preparation observation.
 
 Admission also predicts reference conflicts, repeat reverts and account
 metadata misses to build the view used to prepare later orders. Admission

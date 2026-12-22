@@ -18,7 +18,8 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 
 	// Check deletion status before boundaries: MarkLedgerForCleanup removes
 	// boundaries on delete, so loadBoundaries would surface ErrLedgerNotFound
-	// even though the ledger is just deleted.
+	// even though the ledger is just deleted. These prerequisites read current
+	// covered state and can decide the order before its handler needs the journal.
 	ledgerInfoReader, infoErr := s.Ledgers().Get(domain.LedgerKey{Name: ledger})
 	if infoErr != nil && !errors.Is(infoErr, domain.ErrNotFound) {
 		return nil, domain.StoreFailure("loading ledger", infoErr)
@@ -26,19 +27,19 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 
 	infoOk := infoErr == nil
 	if infoOk && ledgerInfoReader.GetDeletedAt() != nil {
-		return nil, ledgerApplyPrerequisiteFailure(apply, &ctx.preparation, &domain.ErrLedgerDeleted{Name: ledger})
+		return nil, ctx.preparation.handledFailure(&domain.ErrLedgerDeleted{Name: ledger})
 	}
 
 	boundariesReader, loadErr := loadBoundaries(s, ledger)
 	if loadErr != nil {
-		return nil, ledgerApplyPrerequisiteFailure(apply, &ctx.preparation, loadErr)
+		return nil, ctx.preparation.handledFailure(loadErr)
 	}
 
 	boundaries := boundariesReader.Mutate()
 
 	// Block writes on mirror-mode ledgers.
 	if infoOk && ledgerInfoReader.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR && !isMirrorSafeApply(apply) {
-		return nil, ledgerApplyPrerequisiteFailure(apply, &ctx.preparation, &domain.ErrLedgerInMirrorMode{Name: ledger})
+		return nil, ctx.preparation.handledFailure(&domain.ErrLedgerInMirrorMode{Name: ledger})
 	}
 
 	// Stage the ledger reader on the per-apply context unconditionally: a
@@ -126,20 +127,6 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 			},
 		},
 	}, nil
-}
-
-// A ledger prerequisite can fail before the handler that owns the preparation
-// journal is reached. Only those orders may leave observations unread here.
-func ledgerApplyPrerequisiteFailure(apply *raftcmdpb.LedgerApplyOrder, preparation *orderPreparation, failure domain.Describable) domain.Describable {
-	if intent, ok := domain.ExecutionIntentFor(apply); ok && intent.Source() != domain.ExecutionPostings {
-		return preparation.handledFailure(failure)
-	}
-	if _, ok := apply.GetData().(*raftcmdpb.LedgerApplyOrder_RevertTransaction); ok &&
-		preparation.checkUnconsumedExecutionEvidence() == nil {
-		return preparation.handledFailure(failure)
-	}
-
-	return failure
 }
 
 func isMirrorSafeApply(apply *raftcmdpb.LedgerApplyOrder) bool {

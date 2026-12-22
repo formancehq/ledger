@@ -381,11 +381,14 @@ decoding depends on its envelope, and observation consumers select their
 verification rules. The reader trips a journal key mismatch before calling
 its loader and preserves the distinction between an absent value and a
 failed read. Check that unconsumed evidence refuses a successful or
-auditable outcome, including a skip, before staged effects or a retained
-outcome can be committed. Exercise an unrelated journal on a direct
-order with a failing business check, a would-be skip, and a missing
-ledger. Check that ledger prerequisites, transaction references and
-revert target checks still take precedence over their own preparation.
+auditable handler outcome, including a skip, before staged effects or a
+retained outcome can be committed. Exercise an unrelated journal on a
+direct order with a failing business check and a would-be skip. Run
+`TestFSMApplyLedgerPrerequisiteTakesPrecedenceOverPreparationReads` for
+a missing ledger on a direct order and a deleted ledger on a prepared
+revert. Both must audit the ledger refusal and replay it under the same
+key without another audit entry. Check that transaction reference and
+revert target prerequisites still take precedence over later observations.
 Exercise `TestFSMApplyAuditsRevertTargetCreatedInBatch` and
 `TestRevertOfSameBatchTargetAgainstServer`: a verified mismatch on a
 target created in the proposal keeps its permanent audited verdict when
