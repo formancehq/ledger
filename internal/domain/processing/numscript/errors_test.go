@@ -16,6 +16,7 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -112,7 +113,7 @@ func TestCompilerCapacityFailureShowsTheExceededBound(t *testing.T) {
 			_, err := CompileFromText(NewNumscriptCache(1), tc.script, nil)
 			require.NotNil(t, err)
 			require.Equal(t, domain.ErrReasonNumscriptCompileError, err.Reason())
-			require.Equal(t, domain.KindValidation, err.Kind())
+			require.Equal(t, ledgerproto.KindValidation, err.Kind())
 			_, uncommitted := err.(domain.UncommittedFailure)
 			require.True(t, uncommitted)
 			_, auditable := err.(domain.SerializableError)
@@ -358,7 +359,7 @@ send $m ( source = @world destination = @x )`,
 			var execErr *domain.ErrNumscriptExecution
 			require.ErrorAs(t, err, &execErr)
 			require.Contains(t, execErr.Detail, tc.detail)
-			require.Equal(t, domain.KindPrecondition, err.Kind())
+			require.Equal(t, ledgerproto.KindPrecondition, err.Kind())
 		})
 	}
 }

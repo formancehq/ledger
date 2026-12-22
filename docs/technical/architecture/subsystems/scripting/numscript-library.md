@@ -18,6 +18,15 @@ Because there is no soft-delete state, a stored version has no derived status: i
 
 `ListNumscriptVersions` returns the current latest pointer plus every stored version, ordered highest semver first. `ListNumscripts` returns the greatest version of each named script in the ledger.
 
+The gRPC read requests `GetNumscript`, `ListNumscripts`,
+`ListNumscriptVersions`, and `GetTemplateUsage` require a nonempty ledger name.
+The three requests targeting a single script also require a nonempty script
+name. Generated protobuf validation rejects missing values before opening a
+read handle. Previously, these values reached the read controller and could
+return a not-found result. Clients must supply the ledger and script name;
+`GetNumscript.version` may still be empty to select the latest version. This
+changes input errors only, with no wire or stored-data change.
+
 ### Version Resolution
 
 The read-only APIs (`GetNumscript`) resolve the `version` selector as follows:
@@ -34,7 +43,7 @@ Every component of a full or partial selector must be canonical decimal, with no
 
 Empty and partial (`"1"`, `"1.0"`) selectors are a **read-only** convenience, the partial ones parsed by `semver.ParsePartial()` (`internal/pkg/semver/`). They resolve outside the FSM, where a Pebble scan is allowed, and always return a concrete version. Save rejects them: only a full semver is storable.
 
-An **executable** `ScriptReference` in a transaction is stricter — `version` is required and accepts only the literal `"latest"` or an exact full semver; empty and partial selectors are rejected at admission with `NUMSCRIPT_INVALID_VERSION`. The selector is state-independent, so this is a structural gate (`validateOrderContent`) that runs on every accepted order — including one the FSM goes on to skip for a reference conflict, whose script is never resolved. The two forms are rejected for different reasons:
+An **executable** `ScriptReference` in a transaction is stricter — `version` is required and accepts only the literal `"latest"` or an exact full semver; empty and partial selectors are rejected at admission with `NUMSCRIPT_INVALID_VERSION`. The selector is state-independent, so the registered `LedgerApplyOrder` validator checks it on every accepted order — including one the FSM goes on to skip for a reference conflict, whose script is never resolved. The two forms are rejected for different reasons:
 
 - An **empty** selector is resolvable (it would follow the same latest pointer as `"latest"`), but the selector a caller submits is what the audit chain records, so an executable reference must state the version it intends explicitly rather than leave it implicit.
 - A **partial** selector resolves through a Pebble range scan, which the FSM apply path cannot make (invariant #3). `"latest"` stays legal because the FSM resolves it through the covered latest-pointer attribute instead — see [Resolution Flow](#resolution-flow--admission-plans-the-fsm-resolves).

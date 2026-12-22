@@ -12,6 +12,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -157,7 +158,7 @@ func TestReadLedgerLogsCompiled_IndexGetErrorPublicDetails(t *testing.T) {
 	require.Equal(t, "index is inconsistent", message)
 	require.Empty(t, metadata)
 	require.Equal(t, domain.ErrReasonIndexInconsistent, inc.Reason())
-	require.Equal(t, domain.KindInternal, inc.Kind())
+	require.Equal(t, ledgerproto.KindInternal, inc.Kind())
 }
 
 // TestReadLedgerLogsCompiled_MalformedIndexValue asserts that an index entry

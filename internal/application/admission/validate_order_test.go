@@ -7,14 +7,263 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
+	gproto "google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
+
+// Keep direct order fixtures on the same admission gate as requestToOrder.
+func validateOrder(order *raftcmdpb.Order) error {
+	return (&Admission{}).validateOrder(order)
+}
+
+// Match generated validation errors by their stable code without recreating
+// admission-owned sentinels for the same protobuf rule.
+func validationCode(code string) error {
+	return &proto.FieldError{Code: code}
+}
+
+func TestGeneratedInitialAccountTypeMapValidation(t *testing.T) {
+	t.Parallel()
+	create := &raftcmdpb.CreateLedgerOrder{AccountTypes: map[string]*commonpb.AccountType{
+		"wallet":  {Pattern: "users:{id}"},
+		"missing": nil,
+	}}
+	require.NoError(t, create.ValidateInput())
+	create.AccountTypes["wallet"] = &commonpb.AccountType{Pattern: string(make([]byte, 4097))}
+	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypePatternTooLong)
+	create.AccountTypes = map[string]*commonpb.AccountType{"a": {}, string(make([]byte, 257)): {}}
+	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypeNameTooLong)
+}
+
+func TestValidateOrder_LedgerScopedPayloadRequired(t *testing.T) {
+	t.Parallel()
+
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger"}}}
+	err := validateOrder(order)
+	var payloadRequired *proto.OrderPayloadRequired
+	require.ErrorAs(t, err, &payloadRequired)
+	require.Equal(t, "payload", payloadRequired.Path)
+	require.Equal(t, "required_oneof", payloadRequired.Rule)
+	require.Equal(t, "ORDER_PAYLOAD_REQUIRED", payloadRequired.Code)
+
+	// The rule checks oneof selection, not the contents of a selected arm.
+	order.GetLedgerScoped().Payload = &raftcmdpb.LedgerScopedOrder_DeleteLedger{}
+	require.NoError(t, validateOrder(order))
+}
+
+func TestGeneratedOrderRecursiveValidation(t *testing.T) {
+	t.Parallel()
+	ledger := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}},
+	}}}
+	var actionRequired *proto.ApplyOrderDataRequired
+	require.ErrorAs(t, ledger.ValidateInput(), &actionRequired)
+	require.NoError(t, ledger.ValidateInputLocal())
+
+	system := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+		Payload: &raftcmdpb.SystemScopedOrder_AddEventsSink{AddEventsSink: &raftcmdpb.AddEventsSinkOrder{
+			Config: &commonpb.SinkConfig{Name: "sink", Type: &commonpb.SinkConfig_Nats{Nats: &commonpb.NatsSinkConfig{Url: "missing-scheme"}}},
+		}},
+	}}}
+	var invalidURL *proto.SinkNatsUrlInvalid
+	require.ErrorAs(t, system.ValidateInput(), &invalidURL)
+	require.ErrorAs(t, validateOrder(system), &invalidURL)
+}
+
+func TestGeneratedMirrorSourceRecursiveValidation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		src  *commonpb.MirrorSourceConfig
+		code string
+	}{
+		{
+			name: "HTTP URL",
+			src: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Http{
+				Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "missing-scheme"},
+			}},
+			code: "MIRROR_HTTP_URL_INVALID",
+		},
+		{
+			name: "PostgreSQL URL",
+			src: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Postgres{
+				Postgres: &commonpb.PostgresMirrorSourceConfig{Dsn: "host=db"},
+			}},
+			code: "MIRROR_POSTGRES_URL_INVALID",
+		},
+		{
+			name: "IAM region",
+			src: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Postgres{
+				Postgres: &commonpb.PostgresMirrorSourceConfig{
+					Dsn:        "postgres://db/ledger",
+					AwsIamAuth: &commonpb.PostgresAwsIamAuth{},
+				},
+			}},
+			code: "MIRROR_IAM_REGION_REQUIRED",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: "mirror",
+				Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{
+					Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: tc.src,
+				}},
+			}}}
+			for _, err := range []error{order.ValidateInput(), validateOrder(order)} {
+				var field *proto.FieldError
+				require.ErrorAs(t, err, &field)
+				require.Equal(t, tc.code, field.Code)
+			}
+		})
+	}
+}
+
+func TestGeneratedLedgerNameReservation(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"_", "_system"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			order := &raftcmdpb.LedgerScopedOrder{Ledger: name, Payload: &raftcmdpb.LedgerScopedOrder_DeleteLedger{}}
+			var reserved *proto.LedgerNameReservedPrefix
+			require.ErrorAs(t, order.ValidateInputLocal(), &reserved)
+			require.Equal(t, "ledger", reserved.Path)
+			require.Equal(t, "forbidden_strings", reserved.Rule)
+			require.ErrorIs(t, reserved, validationCode("LEDGER_NAME_RESERVED_PREFIX"))
+		})
+	}
+	valid := &raftcmdpb.LedgerScopedOrder{Ledger: "_internal", Payload: &raftcmdpb.LedgerScopedOrder_DeleteLedger{}}
+	require.NoError(t, valid.ValidateInputLocal())
+}
+
+func TestGeneratedPostingAssetMatchesDomainInvariant(t *testing.T) {
+	t.Parallel()
+	for _, asset := range []string{
+		"USD", "USD/1", "USD/9", "USD/10", "USD/99", "USD/100", "USD/199", "USD/200", "USD/249", "USD/255",
+		"", "usd", "USD/0", "USD/01", "USD/256", "USD/999", "USD/", "USD/1/2", "CUSTOM_TOKEN", strings.Repeat("A", 18),
+	} {
+		t.Run(asset, func(t *testing.T) {
+			t.Parallel()
+			posting := &commonpb.Posting{Source: "users:alice", Destination: "world", Amount: &commonpb.Uint256{}, Asset: asset}
+			err := posting.ValidateInput()
+			if domain.ValidateAsset(asset) == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, domain.ErrAssetInvalid)
+			}
+		})
+	}
+}
+
+func TestGeneratedPostingAddressesMatchDomainInvariant(t *testing.T) {
+	t.Parallel()
+	for _, address := range []string{
+		"users:alice", "_world", strings.Repeat("a", 256),
+		"", "users:", ":alice", "users::alice", "users:alice/", ":bad!", strings.Repeat("a", 257),
+	} {
+		t.Run(address, func(t *testing.T) {
+			t.Parallel()
+			for _, destination := range []bool{false, true} {
+				posting := &commonpb.Posting{Source: "users:alice", Destination: "world", Amount: &commonpb.Uint256{}, Asset: "USD"}
+				if destination {
+					posting.Destination = address
+				} else {
+					posting.Source = address
+				}
+				err := posting.ValidateInput()
+				want := domain.ValidateAccountAddress(address)
+				if want == nil {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateOrder_ApplyDataRequired(t *testing.T) {
+	t.Parallel()
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}},
+	}}}
+	var required *proto.ApplyOrderDataRequired
+	require.ErrorAs(t, validateOrder(order), &required)
+	require.Equal(t, "data", required.Path)
+	require.Equal(t, "required_oneof", required.Rule)
+}
+
+func TestGeneratedLedgerApplyOrderRecursiveValidation(t *testing.T) {
+	t.Parallel()
+	posting := &commonpb.Posting{Source: "world", Destination: "alice", Amount: &commonpb.Uint256{}, Asset: "USD"}
+	apply := &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+		Postings: []*commonpb.Posting{posting, {Source: "world", Destination: "alice", Asset: "USD"}},
+	}}}
+	require.NoError(t, apply.ValidateInputLocal())
+	var missingAmount *proto.PostingAmountRequired
+	require.ErrorAs(t, apply.ValidateInput(), &missingAmount)
+
+	apply.GetCreateTransaction().Reference = strings.Repeat("r", domain.MaxTransactionReferenceLength+1)
+	var longReference *proto.TransactionReferenceTooLong
+	require.ErrorAs(t, apply.ValidateInput(), &longReference)
+
+	apply.GetCreateTransaction().Reference = ""
+	apply.GetCreateTransaction().Postings[1].Amount = &commonpb.Uint256{}
+	require.NoError(t, apply.ValidateInput())
+	apply.GetCreateTransaction().Postings[1] = nil
+	var emptyAddress *proto.AccountAddressEmpty
+	require.ErrorAs(t, apply.ValidateInput(), &emptyAddress)
+
+	// A nil selected payload satisfies oneof presence but the custom content
+	// validator rejects it before recursion.
+	apply.Data = &raftcmdpb.LedgerApplyOrder_CreateTransaction{}
+	require.ErrorIs(t, apply.ValidateInput(), domain.ErrEmptyTransaction)
+}
+
+func TestGeneratedInputByteLimitBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		valid    func() error
+		invalid  func() error
+		wantRule string
+	}{
+		{"transaction reference", func() error {
+			return (&raftcmdpb.CreateTransactionOrder{Reference: strings.Repeat("r", domain.MaxTransactionReferenceLength)}).ValidateInput()
+		}, func() error {
+			return (&raftcmdpb.CreateTransactionOrder{Reference: strings.Repeat("r", domain.MaxTransactionReferenceLength+1)}).ValidateInput()
+		}, "max_bytes"},
+		{"script reference", func() error {
+			return (&raftcmdpb.ExecuteNumscriptOrder{Reference: strings.Repeat("r", domain.MaxTransactionReferenceLength)}).ValidateInput()
+		}, func() error {
+			return (&raftcmdpb.ExecuteNumscriptOrder{Reference: strings.Repeat("r", domain.MaxTransactionReferenceLength+1)}).ValidateInput()
+		}, "max_bytes"},
+		{"account type name", func() error {
+			return (&raftcmdpb.RemoveAccountTypeOrder{Name: strings.Repeat("a", domain.MaxAccountTypeNameLength)}).ValidateInput()
+		}, func() error {
+			return (&raftcmdpb.RemoveAccountTypeOrder{Name: strings.Repeat("a", domain.MaxAccountTypeNameLength+1)}).ValidateInput()
+		}, "max_bytes"},
+		{"signing key", func() error {
+			return (&raftcmdpb.RegisterSigningKeyOrder{PublicKey: bytes.Repeat([]byte{1}, 32)}).ValidateInput()
+		}, func() error {
+			return (&raftcmdpb.RegisterSigningKeyOrder{PublicKey: bytes.Repeat([]byte{1}, 31)}).ValidateInput()
+		}, "exact_bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, tc.valid())
+			var fieldErr *proto.FieldError
+			require.ErrorAs(t, tc.invalid(), &fieldErr)
+			require.Equal(t, tc.wantRule, fieldErr.Rule)
+		})
+	}
+}
 
 func TestValidateOrder_AccountTypeFactBounds(t *testing.T) {
 	t.Parallel()
@@ -25,13 +274,18 @@ func TestValidateOrder_AccountTypeFactBounds(t *testing.T) {
 	}
 	add := order()
 	add.GetLedgerScoped().GetApply().Data = &raftcmdpb.LedgerApplyOrder_AddAccountType{AddAccountType: &raftcmdpb.AddAccountTypeOrder{
-		AccountType: &commonpb.AccountType{Name: strings.Repeat("a", 257), Pattern: "wallet:{id}"},
+		AccountType: &commonpb.AccountType{Name: strings.Repeat("a", 257), Pattern: strings.Repeat("a", 4097)},
 	}}
-	require.ErrorIs(t, validateOrder(add), domain.ErrAccountTypeNameTooLong)
+	err := validateOrder(add)
+	require.ErrorIs(t, err, domain.ErrAccountTypeNameTooLong)
+	var nameErr *proto.AccountTypeNameTooLong
+	require.ErrorAs(t, err, &nameErr)
 
 	add.GetLedgerScoped().GetApply().GetAddAccountType().AccountType.Name = "wallet"
-	add.GetLedgerScoped().GetApply().GetAddAccountType().AccountType.Pattern = strings.Repeat("a", 4097)
-	require.ErrorIs(t, validateOrder(add), domain.ErrAccountTypePatternTooLong)
+	err = validateOrder(add)
+	require.ErrorIs(t, err, domain.ErrAccountTypePatternTooLong)
+	var patternErr *proto.AccountTypePatternTooLong
+	require.ErrorAs(t, err, &patternErr)
 
 	remove := order()
 	remove.GetLedgerScoped().GetApply().Data = &raftcmdpb.LedgerApplyOrder_RemoveAccountType{RemoveAccountType: &raftcmdpb.RemoveAccountTypeOrder{Name: strings.Repeat("a", 257)}}
@@ -43,6 +297,15 @@ func TestValidateOrder_AccountTypeFactBounds(t *testing.T) {
 		}},
 	}}}
 	require.ErrorIs(t, validateOrder(create), domain.ErrAccountTypeNameTooLong)
+
+	create.GetLedgerScoped().GetCreateLedger().AccountTypes = map[string]*commonpb.AccountType{
+		"": {Pattern: "wallet:{id}"},
+	}
+	err = validateOrder(create)
+	var invalidPattern *proto.InvalidPattern
+	require.ErrorAs(t, err, &invalidPattern)
+	require.Equal(t, domain.ErrReasonInvalidPattern, invalidPattern.Reason())
+	require.Equal(t, "invalid pattern \"\": account type name is required", err.Error())
 
 	create.GetLedgerScoped().GetCreateLedger().AccountTypes = map[string]*commonpb.AccountType{
 		"wallet": {Pattern: strings.Repeat("a", 4097)},
@@ -70,6 +333,9 @@ func TestValidateOrderRejectsInvalidUTF8BeforeProposal(t *testing.T) {
 	require.True(t, overridden)
 	require.Equal(t, "request contains invalid UTF-8", message)
 	require.Empty(t, facts)
+	var utf8Error *proto.OrderInvalidUtf8
+	require.ErrorAs(t, err, &utf8Error)
+	require.Equal(t, "ORDER_INVALID_UTF8", utf8Error.ValidationCode())
 
 	order.GetLedgerScoped().GetApply().Data = nil
 	order.GetLedgerScoped().Payload = &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{
@@ -95,7 +361,7 @@ func TestValidateOrderUTF8HandlesDeeplyNestedMessages(t *testing.T) {
 			}},
 		},
 	}}}
-	require.True(t, validOrderUTF8(order.ProtoReflect()))
+	require.True(t, proto.ValidInputUTF8(order.ProtoReflect()))
 	require.ErrorIs(t, validateOrder(order), domain.ErrFilterTooDeep)
 }
 
@@ -125,6 +391,7 @@ func TestValidateOrder_TransactionReferenceFactBound(t *testing.T) {
 		Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
 			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
 				Reference: strings.Repeat("r", domain.MaxTransactionReferenceLength+1),
+				Script:    &commonpb.Script{Plain: "send [USD/2 1] (source = @world destination = @users:alice)"},
 			}},
 		}},
 	}}}
@@ -194,6 +461,13 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 			wantErr: domain.ErrLedgerNameRequired,
 		},
 		{
+			name: "overlong CreateLedger name",
+			order: &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: strings.Repeat("a", 65), Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
+			}}},
+			wantErr: domain.ErrLedgerNameTooLong,
+		},
+		{
 			name: "reserved '_' ledger name rejected",
 			order: &raftcmdpb.Order{
 				Type: &raftcmdpb.Order_LedgerScoped{
@@ -205,7 +479,7 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 					},
 				},
 			},
-			wantErr: ErrLedgerNameReservedPrefix,
+			wantErr: validationCode("LEDGER_NAME_RESERVED_PREFIX"),
 		},
 		{
 			// The guard covers every ledger-scoped order, not just CreateLedger.
@@ -220,7 +494,7 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 					},
 				},
 			},
-			wantErr: ErrLedgerNameReservedPrefix,
+			wantErr: validationCode("LEDGER_NAME_RESERVED_PREFIX"),
 		},
 		{
 			name: "reserved '_system' ledger name rejected",
@@ -234,7 +508,7 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 					},
 				},
 			},
-			wantErr: ErrLedgerNameReservedPrefix,
+			wantErr: validationCode("LEDGER_NAME_RESERVED_PREFIX"),
 		},
 		{
 			// The guard covers every ledger-scoped order, not just CreateLedger.
@@ -249,7 +523,7 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 					},
 				},
 			},
-			wantErr: ErrLedgerNameReservedPrefix,
+			wantErr: validationCode("LEDGER_NAME_RESERVED_PREFIX"),
 		},
 		{
 			// The exact names "_" and "_system" are reserved; other names
@@ -323,12 +597,9 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 	}
 }
 
-// TestValidateOrder_CreateIndexTarget pins EN-1472: a CreateIndex order must
-// target an IndexID the builder can backfill. ParseCanonical decodes any
-// well-formed IndexID (e.g. "metadata:TARGET_TYPE_LEDGER:<key>",
-// "account_builtin:ACCT_BUILTIN_INDEX_UNSPECIFIED"), so admission is the gate
-// that stops a permanently-unbuilt index from being persisted (from gRPC or
-// HTTP alike). Covers metadata targets and builtin enum values.
+// TestValidateOrder_CreateIndexTarget covers the generated admission gate for
+// IndexIDs the builder can backfill. ParseCanonical decodes unsupported IDs,
+// so admission must reject them before they are persisted.
 func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 	t.Parallel()
 
@@ -354,6 +625,10 @@ func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 		id      *commonpb.IndexID
 		wantErr error
 	}{
+		{name: "missing index ID is rejected", wantErr: validationCode("INDEX_TARGET_UNSUPPORTED")},
+		{name: "missing index kind is rejected", id: &commonpb.IndexID{}, wantErr: validationCode("INDEX_TARGET_UNSUPPORTED")},
+		{name: "nil metadata index is rejected", id: &commonpb.IndexID{Kind: &commonpb.IndexID_Metadata{}}, wantErr: validationCode("INDEX_TARGET_UNSUPPORTED")},
+		{name: "unknown transaction builtin is rejected", id: indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex(999)), wantErr: validationCode("INDEX_TARGET_UNSUPPORTED")},
 		{
 			name: "metadata index on ACCOUNT is valid",
 			id:   indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "color"),
@@ -365,7 +640,7 @@ func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 		{
 			name:    "metadata index on LEDGER is rejected",
 			id:      indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_LEDGER, "color"),
-			wantErr: ErrIndexTargetUnsupported,
+			wantErr: validationCode("INDEX_TARGET_UNSUPPORTED"),
 		},
 		{
 			name: "tx builtin index is valid",
@@ -378,7 +653,7 @@ func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 		{
 			name:    "account builtin UNSPECIFIED is rejected",
 			id:      indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_UNSPECIFIED),
-			wantErr: ErrIndexTargetUnsupported,
+			wantErr: validationCode("INDEX_TARGET_UNSUPPORTED"),
 		},
 		{
 			name: "log builtin DATE is valid",
@@ -387,7 +662,7 @@ func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 		{
 			name:    "log builtin UNSPECIFIED is rejected",
 			id:      indexes.LogBuiltinID(commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_UNSPECIFIED),
-			wantErr: ErrIndexTargetUnsupported,
+			wantErr: validationCode("INDEX_TARGET_UNSUPPORTED"),
 		},
 	}
 
@@ -504,6 +779,13 @@ func TestValidateOrder_PreparedQueryPayload(t *testing.T) {
 			wantErr: domain.ErrPreparedQueryNameInvalidChar,
 		},
 		{
+			name: "delete rejects overlong name",
+			order: &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_DeletePreparedQuery{DeletePreparedQuery: &raftcmdpb.DeletePreparedQueryOrder{Name: strings.Repeat("q", 257)}},
+			}}},
+			wantErr: domain.ErrPreparedQueryNameTooLong,
+		},
+		{
 			name: "create accepts a well-formed name",
 			order: &raftcmdpb.Order{
 				Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
@@ -549,8 +831,8 @@ func TestValidateOrder_MetadataKeys(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-									// Content source required so the structural gate
-									// (validateOrderContent) doesn't reject the order
+									// Content source required so the LedgerApplyOrder
+									// input hook does not reject the order
 									// before metadata is even looked at.
 									Postings: []*commonpb.Posting{{
 										Source:      "world",
@@ -578,6 +860,7 @@ func TestValidateOrder_MetadataKeys(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+									Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
 									Metadata: map[string]*commonpb.MetadataValue{
 										"bad\x00key": {Type: &commonpb.MetadataValue_StringValue{StringValue: "v"}},
 									},
@@ -633,6 +916,7 @@ func TestValidateOrder_MetadataKeys(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+									Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
 									AccountMetadata: map[string]*commonpb.MetadataMap{
 										"users:001": {
 											Values: map[string]*commonpb.MetadataValue{
@@ -751,6 +1035,7 @@ func TestValidateOrder_MetadataValues(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+									Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
 									Metadata: map[string]*commonpb.MetadataValue{
 										"category": commonpb.NewStringValue("safe\x00poison"),
 									},
@@ -772,6 +1057,7 @@ func TestValidateOrder_MetadataValues(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+									Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
 									AccountMetadata: map[string]*commonpb.MetadataMap{
 										"users:001": {
 											Values: map[string]*commonpb.MetadataValue{
@@ -1028,6 +1314,22 @@ func TestValidateOrderContent(t *testing.T) {
 			wantErr: domain.ErrPostingsAndScriptConflict,
 		},
 		{
+			name: "content conflict precedes invalid posting",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{}},
+				Script:   &commonpb.Script{Plain: "send [USD 1] (source = @world destination = @a)"},
+			},
+			wantErr: domain.ErrPostingsAndScriptConflict,
+		},
+		{
+			name: "reference length precedes invalid posting",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings:  []*commonpb.Posting{{}},
+				Reference: strings.Repeat("r", domain.MaxTransactionReferenceLength+1),
+			},
+			wantErr: domain.ErrTransactionReferenceTooLong,
+		},
+		{
 			name: "postings + scriptReference",
 			ct: &raftcmdpb.CreateTransactionOrder{
 				Postings:           []*commonpb.Posting{posting},
@@ -1046,14 +1348,59 @@ func TestValidateOrderContent(t *testing.T) {
 			ct: &raftcmdpb.CreateTransactionOrder{
 				Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD"}},
 			},
-			wantErr: ErrPostingAmountRequired,
+			wantErr: validationCode("POSTING_AMOUNT_REQUIRED"),
+		},
+		{
+			name: "posting without source",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
+			},
+			wantErr: domain.ErrAccountAddressEmpty,
+		},
+		{
+			name: "posting without destination",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{Source: "world", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
+			},
+			wantErr: domain.ErrAccountAddressEmpty,
+		},
+		{
+			name: "posting without asset",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Amount: commonpb.NewUint256FromUint64(1)}},
+			},
+			wantErr: domain.ErrAssetInvalid,
+		},
+		{
+			name: "posting with malformed source",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{Source: "bad source", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
+			},
+			wantErr: domain.ErrAccountAddressInvalidChar,
+		},
+		{
+			name: "posting with malformed asset",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "usd", Amount: commonpb.NewUint256FromUint64(1)}},
+			},
+			wantErr: domain.ErrAssetInvalid,
 		},
 		{
 			name: "second posting without amount",
 			ct: &raftcmdpb.CreateTransactionOrder{
 				Postings: []*commonpb.Posting{posting, {Source: "world", Destination: "users:alice", Asset: "USD"}},
 			},
-			wantErr: ErrPostingAmountRequired,
+			wantErr: validationCode("POSTING_AMOUNT_REQUIRED"),
+		},
+		{
+			name: "first posting shape precedes second posting presence",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{
+					{Source: "bad source", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)},
+					{Source: "world", Destination: "users:alice", Asset: "USD"},
+				},
+			},
+			wantErr: domain.ErrAccountAddressInvalidChar,
 		},
 		{
 			name: "posting with explicit zero amount",
@@ -1177,7 +1524,7 @@ func TestValidateOrder_MirrorIAMRegion(t *testing.T) {
 					AwsIamAuth: &commonpb.PostgresAwsIamAuth{Region: ""},
 				},
 			}},
-			wantErr: ErrMirrorIAMRegionRequired,
+			wantErr: validationCode("MIRROR_IAM_REGION_REQUIRED"),
 		},
 		{
 			name: "postgres mirror IAM TLS policy belongs to source construction",
@@ -1205,7 +1552,7 @@ func TestValidateOrder_MirrorIAMRegion(t *testing.T) {
 					AwsIamAuth: &commonpb.PostgresAwsIamAuth{Region: "eu-west-1"},
 				},
 			}},
-			wantErr: ErrMirrorPostgresURLInvalid,
+			wantErr: validationCode("MIRROR_POSTGRES_URL_INVALID"),
 		},
 		{
 			name: "http mirror source unaffected",
@@ -1381,15 +1728,17 @@ func TestValidateOrder_RejectsInvalidPostingColor(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		color   string
-		wantErr bool
+		name  string
+		color string
+		want  error
 	}{
-		{name: "empty color (uncolored bucket)", color: "", wantErr: false},
-		{name: "valid uppercase color", color: "GRANTS", wantErr: false},
-		{name: "lowercase rejected", color: "grants", wantErr: true},
-		{name: "embedded NUL rejected", color: "A\x00B", wantErr: true},
-		{name: "mixed-case rejected", color: "Grants", wantErr: true},
+		{name: "empty color (uncolored bucket)", color: ""},
+		{name: "valid uppercase color", color: "GRANTS"},
+		{name: "lowercase rejected", color: "grants", want: domain.ErrColorInvalid},
+		{name: "embedded NUL rejected", color: "A\x00B", want: domain.ErrColorInvalid},
+		{name: "mixed-case rejected", color: "Grants", want: domain.ErrColorInvalid},
+		{name: "trailing newline rejected", color: "A\n", want: domain.ErrColorInvalid},
+		{name: "oversize wins over invalid characters", color: strings.Repeat("a", 33), want: domain.ErrColorTooLong},
 	}
 
 	for _, tt := range tests {
@@ -1416,11 +1765,57 @@ func TestValidateOrder_RejectsInvalidPostingColor(t *testing.T) {
 			}
 
 			err := validateOrder(order)
-			if tt.wantErr {
-				require.Error(t, err)
+			if tt.want != nil {
+				require.ErrorIs(t, err, tt.want)
+				var fieldErr *proto.FieldError
+				require.ErrorAs(t, err, &fieldErr)
+				require.Equal(t, "color", fieldErr.Path)
 			} else {
 				require.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestValidateOrder_PostingPublicMessagesMatchDomainErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		change  func(*commonpb.Posting)
+		want    error
+		message string
+	}{
+		{"empty source", func(p *commonpb.Posting) { p.Source = "" }, domain.ErrAccountAddressEmpty, "account address empty"},
+		{"long destination", func(p *commonpb.Posting) { p.Destination = strings.Repeat("a", 257) }, domain.ErrAccountAddressTooLong, "account address too long"},
+		{"invalid character", func(p *commonpb.Posting) { p.Source = "users:alice/" }, domain.ErrAccountAddressInvalidChar, "account address invalid char"},
+		{"empty segment", func(p *commonpb.Posting) { p.Source = "users::alice" }, domain.ErrAccountAddressEmptySegment, "account address empty segment"},
+		{"invalid asset", func(p *commonpb.Posting) { p.Asset = "usd" }, domain.ErrAssetInvalid, "asset invalid"},
+		{"invalid color", func(p *commonpb.Posting) { p.Color = "red" }, domain.ErrColorInvalid, "color invalid"},
+		{"long color", func(p *commonpb.Posting) { p.Color = strings.Repeat("A", 33) }, domain.ErrColorTooLong, "color too long"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			posting := commonpb.NewColoredPosting("world", "users:alice", "USD/2", "", big.NewInt(100))
+			tt.change(posting)
+			order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: "default",
+				Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+					Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+						Postings: []*commonpb.Posting{posting},
+					}},
+				}},
+			}}}
+
+			err := validateOrder(order)
+			require.ErrorIs(t, err, tt.want)
+			var describable domain.Describable
+			require.ErrorAs(t, err, &describable)
+			message, _, overridden := domain.PublicErrorDetails(describable)
+			require.True(t, overridden)
+			require.Equal(t, tt.message, message)
 		})
 	}
 }
@@ -1482,17 +1877,17 @@ func TestValidateOrderSigningKey(t *testing.T) {
 		{
 			name:    "nil public key rejected",
 			order:   registerOrder(nil),
-			wantErr: ErrSigningKeyInvalidLength,
+			wantErr: validationCode("SIGNING_KEY_INVALID_LENGTH"),
 		},
 		{
 			name:    "31-byte public key rejected",
 			order:   registerOrder(bytes.Repeat([]byte{0x11}, 31)),
-			wantErr: ErrSigningKeyInvalidLength,
+			wantErr: validationCode("SIGNING_KEY_INVALID_LENGTH"),
 		},
 		{
 			name:    "33-byte public key rejected",
 			order:   registerOrder(bytes.Repeat([]byte{0x11}, 33)),
-			wantErr: ErrSigningKeyInvalidLength,
+			wantErr: validationCode("SIGNING_KEY_INVALID_LENGTH"),
 		},
 		{
 			name:  "unrelated order is ignored",
@@ -1537,6 +1932,7 @@ func TestValidateOrder_PreparedQueryRejectsLogIdWithoutCondition(t *testing.T) {
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(create), "logId condition has no value", "create %s", name)
+		require.ErrorContains(t, create.ValidateInput(), "logId condition has no value", "generated create %s", name)
 
 		update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
@@ -1544,6 +1940,7 @@ func TestValidateOrder_PreparedQueryRejectsLogIdWithoutCondition(t *testing.T) {
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(update), "logId condition has no value", "update %s", name)
+		require.ErrorContains(t, update.ValidateInput(), "logId condition has no value", "generated update %s", name)
 	}
 }
 
@@ -1619,10 +2016,10 @@ func TestValidateOrder_PreparedQueryAcceptsKeywordParamName(t *testing.T) {
 			}},
 		},
 	}}}
-	wire, err := proto.Marshal(create)
+	wire, err := gproto.Marshal(create)
 	require.NoError(t, err)
 	var decoded raftcmdpb.Order
-	require.NoError(t, proto.Unmarshal(wire, &decoded))
+	require.NoError(t, gproto.Unmarshal(wire, &decoded))
 	require.NoError(t, validateOrder(&decoded))
 	require.Equal(t, "address", decoded.GetLedgerScoped().GetCreatePreparedQuery().GetQuery().GetFilter().GetAddress().GetParamExact())
 

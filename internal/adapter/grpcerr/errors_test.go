@@ -12,6 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/adapter/apierr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -176,8 +177,8 @@ func TestKindForCode_ResourceExhausted(t *testing.T) {
 	// Round-trip symmetry with CodeForKind: a disk-full / clock-skew write
 	// rejection (KindResourceExhausted) is sent as codes.ResourceExhausted and
 	// must decode back to the same Kind.
-	require.Equal(t, codes.ResourceExhausted, CodeForKind(domain.KindResourceExhausted))
-	require.Equal(t, domain.KindResourceExhausted, kindForCode(codes.ResourceExhausted))
+	require.Equal(t, codes.ResourceExhausted, CodeForKind(ledgerproto.KindResourceExhausted))
+	require.Equal(t, ledgerproto.KindResourceExhausted, kindForCode(codes.ResourceExhausted))
 }
 
 func TestBusinessErrorRoundTrip(t *testing.T) {
@@ -318,19 +319,19 @@ func TestDecode_ReasonFirst(t *testing.T) {
 		name     string
 		reason   string
 		code     codes.Code
-		wantKind domain.ErrorKind
+		wantKind ledgerproto.ErrorKind
 	}{
-		{"validation", domain.ErrReasonValidation, codes.InvalidArgument, domain.KindValidation},
-		{"not found", domain.ErrReasonLedgerNotFound, codes.NotFound, domain.KindNotFound},
-		{"already exists", domain.ErrReasonLedgerAlreadyExists, codes.AlreadyExists, domain.KindAlreadyExists},
+		{"validation", domain.ErrReasonValidation, codes.InvalidArgument, ledgerproto.KindValidation},
+		{"not found", domain.ErrReasonLedgerNotFound, codes.NotFound, ledgerproto.KindNotFound},
+		{"already exists", domain.ErrReasonLedgerAlreadyExists, codes.AlreadyExists, ledgerproto.KindAlreadyExists},
 		{
 			"conflict survives the FailedPrecondition collapse",
-			domain.ErrReasonLedgerDeleted, codes.FailedPrecondition, domain.KindConflict,
+			domain.ErrReasonLedgerDeleted, codes.FailedPrecondition, ledgerproto.KindConflict,
 		},
-		{"precondition", domain.ErrReasonInsufficientFunds, codes.FailedPrecondition, domain.KindPrecondition},
-		{"unavailable", domain.ErrReasonIndexBuilding, codes.Unavailable, domain.KindUnavailable},
-		{"resource exhausted", domain.ErrReasonWritesBlockedDiskFull, codes.ResourceExhausted, domain.KindResourceExhausted},
-		{"internal", domain.ErrReasonCoverageMiss, codes.Internal, domain.KindInternal},
+		{"precondition", domain.ErrReasonInsufficientFunds, codes.FailedPrecondition, ledgerproto.KindPrecondition},
+		{"unavailable", domain.ErrReasonIndexBuilding, codes.Unavailable, ledgerproto.KindUnavailable},
+		{"resource exhausted", domain.ErrReasonWritesBlockedDiskFull, codes.ResourceExhausted, ledgerproto.KindResourceExhausted},
+		{"internal", domain.ErrReasonCoverageMiss, codes.Internal, ledgerproto.KindInternal},
 	}
 
 	for _, tt := range tests {
@@ -362,14 +363,14 @@ func TestDecode_UnknownReasonFallsBackToCode(t *testing.T) {
 
 	tests := []struct {
 		code     codes.Code
-		wantKind domain.ErrorKind
+		wantKind ledgerproto.ErrorKind
 	}{
-		{codes.NotFound, domain.KindNotFound},
-		{codes.AlreadyExists, domain.KindAlreadyExists},
-		{codes.InvalidArgument, domain.KindValidation},
-		{codes.FailedPrecondition, domain.KindPrecondition},
-		{codes.ResourceExhausted, domain.KindResourceExhausted},
-		{codes.Unavailable, domain.KindUnavailable},
+		{codes.NotFound, ledgerproto.KindNotFound},
+		{codes.AlreadyExists, ledgerproto.KindAlreadyExists},
+		{codes.InvalidArgument, ledgerproto.KindValidation},
+		{codes.FailedPrecondition, ledgerproto.KindPrecondition},
+		{codes.ResourceExhausted, ledgerproto.KindResourceExhausted},
+		{codes.Unavailable, ledgerproto.KindUnavailable},
 	}
 
 	for _, tt := range tests {
@@ -411,7 +412,7 @@ func TestFromStatusError_BusinessErrorBecomesDescribable(t *testing.T) {
 	d, ok := errors.AsType[domain.Describable](converted)
 	require.True(t, ok, "the reconstructed error must satisfy the contract handleError dispatches on")
 	require.Equal(t, domain.ErrReasonMetadataFieldNotInSchema, d.Reason())
-	require.Equal(t, domain.KindPrecondition, d.Kind())
+	require.Equal(t, ledgerproto.KindPrecondition, d.Kind())
 	require.Equal(t, "type", d.(*apierr.Remote).Meta["field"])
 
 	// The message must be the leader's, with no transport wrapper in front of
@@ -450,7 +451,7 @@ func TestFromStatusError_ConflictReachesKindConflict(t *testing.T) {
 
 	d, ok := apierr.Describe(FromStatusError(grpcErr))
 	require.True(t, ok)
-	require.Equal(t, domain.KindConflict, d.Kind)
+	require.Equal(t, ledgerproto.KindConflict, d.Kind)
 }
 
 // TestFromStatusError_ReconstructedErrorIsNotItselfDescribable pins the shape
@@ -696,14 +697,14 @@ func TestDecode_EveryEnumReasonRoundTrips(t *testing.T) {
 func TestDecode_ConflictAndPreconditionShareOneWireCode(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, codes.FailedPrecondition, CodeForKind(domain.KindConflict))
-	require.Equal(t, codes.FailedPrecondition, CodeForKind(domain.KindPrecondition))
+	require.Equal(t, codes.FailedPrecondition, CodeForKind(ledgerproto.KindConflict))
+	require.Equal(t, codes.FailedPrecondition, CodeForKind(ledgerproto.KindPrecondition))
 
-	counts := map[domain.ErrorKind]int{}
+	counts := map[ledgerproto.ErrorKind]int{}
 
 	for rc, reason := range enumReasons(t) {
 		kind := domain.KindForReason(rc)
-		if kind != domain.KindConflict && kind != domain.KindPrecondition {
+		if kind != ledgerproto.KindConflict && kind != ledgerproto.KindPrecondition {
 			continue
 		}
 
@@ -715,9 +716,9 @@ func TestDecode_ConflictAndPreconditionShareOneWireCode(t *testing.T) {
 			"reason %s collapsed onto the wrong side of the FailedPrecondition collapse", reason)
 	}
 
-	require.Greater(t, counts[domain.KindConflict], 1,
+	require.Greater(t, counts[ledgerproto.KindConflict], 1,
 		"at least two KindConflict reasons must exist for this test to prove anything")
-	require.Greater(t, counts[domain.KindPrecondition], 1,
+	require.Greater(t, counts[ledgerproto.KindPrecondition], 1,
 		"at least two KindPrecondition reasons must exist for this test to prove anything")
 }
 
@@ -862,7 +863,7 @@ func TestFromStatusError_InvalidPairReachesTheSanitizer(t *testing.T) {
 func TestFromStatusError_UnknownReasonPreservesExactCode(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, domain.KindInternal, kindForCode(codes.Aborted),
+	require.Equal(t, ledgerproto.KindInternal, kindForCode(codes.Aborted),
 		"precondition: codes.Aborted has no ErrorKind of its own")
 
 	grpcErr := buildGRPCError(t, codes.Aborted, "aborted upstream", unknownReason,
@@ -875,7 +876,7 @@ func TestFromStatusError_UnknownReasonPreservesExactCode(t *testing.T) {
 
 	d, ok := apierr.Describe(converted)
 	require.True(t, ok)
-	require.Equal(t, domain.KindInternal, d.Kind)
+	require.Equal(t, ledgerproto.KindInternal, d.Kind)
 	require.Equal(t, unknownReason, d.Reason, "the sender's reason is preserved verbatim")
 	require.Equal(t, "aborted upstream", d.Message)
 	require.Equal(t, map[string]string{"k": "v"}, d.Facts)

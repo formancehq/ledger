@@ -10,6 +10,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -17,8 +18,9 @@ func TestAdmitQueryCheckpointSchedule(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		cron           string
-		invalidDetails string
+		cron            string
+		invalidDetails  string
+		invalidTimeZone bool
 	}{
 		{cron: "0 0 31 2 *", invalidDetails: "schedule never fires"},
 		{cron: "0 0 0 31 2 *", invalidDetails: "schedule never fires"},
@@ -26,8 +28,8 @@ func TestAdmitQueryCheckpointSchedule(t *testing.T) {
 		{cron: "@every -1h", invalidDetails: "schedule interval must be positive"},
 		{cron: "TZ=UTC @every 0s", invalidDetails: "schedule interval must be positive"},
 		{cron: "CRON_TZ=UTC @every -1h", invalidDetails: "schedule interval must be positive"},
-		{cron: "TZ=Invalid/Zone @every 0s", invalidDetails: "the only supported time zone prefix is TZ=UTC or CRON_TZ=UTC followed by a space"},
-		{cron: "TZ=UTC", invalidDetails: "the only supported time zone prefix is TZ=UTC or CRON_TZ=UTC followed by a space"},
+		{cron: "TZ=Invalid/Zone @every 0s", invalidTimeZone: true, invalidDetails: "the only supported time zone prefix is TZ=UTC or CRON_TZ=UTC followed by a space"},
+		{cron: "TZ=UTC", invalidTimeZone: true, invalidDetails: "the only supported time zone prefix is TZ=UTC or CRON_TZ=UTC followed by a space"},
 		{cron: "0 0 * * *"},
 		{cron: "0 0 29 2 *"},
 		{cron: "0 0 31 2 MON"},
@@ -53,10 +55,22 @@ func TestAdmitQueryCheckpointSchedule(t *testing.T) {
 				Type: &servicepb.Request_SetQueryCheckpointSchedule{SetQueryCheckpointSchedule: &servicepb.SetQueryCheckpointScheduleRequest{Cron: test.cron}},
 			}))
 			if test.invalidDetails != "" {
-				var invalid *domain.ErrInvalidCronExpression
-				require.ErrorAs(t, err, &invalid)
-				require.Equal(t, test.cron, invalid.Expression)
-				require.Equal(t, test.invalidDetails, invalid.Details)
+				var invalid domain.Describable
+				if test.invalidTimeZone {
+					var timeZoneError *domain.ErrInvalidCronExpression
+					require.ErrorAs(t, err, &timeZoneError)
+					invalid = timeZoneError
+				} else {
+					var viabilityError *proto.InvalidCronExpression
+					require.ErrorAs(t, err, &viabilityError)
+					invalid = viabilityError
+				}
+				require.Equal(t, "INVALID_CRON_EXPRESSION", invalid.Reason())
+				require.Equal(t, "invalid cron expression \""+test.cron+"\": "+test.invalidDetails, invalid.Error())
+				message, facts, overridden := domain.PublicErrorDetails(invalid)
+				require.True(t, overridden)
+				require.Equal(t, "invalid cron expression: expression=\""+test.cron+"\"", message)
+				require.Equal(t, map[string]string{"expression": test.cron}, facts)
 				var business *domain.BusinessError
 				require.ErrorAs(t, err, &business)
 			} else {
