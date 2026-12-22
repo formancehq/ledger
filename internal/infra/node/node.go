@@ -470,12 +470,6 @@ type Node struct {
 	// the loss event, so an old generation cannot emit readiness afterward.
 	leaderReady atomic.Pointer[leaderReadyGeneration]
 
-	// lastCheckpointPersistedIndex tracks the persisted index at the time of the
-	// last background Pebble checkpoint. doMaintenance skips checkpoint creation
-	// when no new entries have been persisted since the previous checkpoint,
-	// avoiding unnecessary I/O on the data volume.
-	lastCheckpointPersistedIndex uint64
-
 	// syncDonorAttempts counts the checkpoint-sync attempts of the current
 	// out-of-sync episode and selects the donor of the next one (see
 	// syncDonor). lastSyncAttempt spaces the attempts out. Both are touched
@@ -1013,9 +1007,7 @@ func (node *Node) maybeCompactAtStartup(ctx context.Context) error {
 	return nil
 }
 
-// runBackgroundMaintenance periodically creates WAL snapshots, compacts the WAL,
-// and creates Pebble checkpoints. This replaces both the old triggerSnapshot
-// mechanism (which used gating in the applier) and Store.RunBackgroundCheckpoints.
+// runBackgroundMaintenance periodically advances the durable Raft snapshot and compacts its WAL.
 func (node *Node) runBackgroundMaintenance(ctx context.Context, stop chan struct{}) error {
 	interval := node.config.MaintenanceInterval
 
@@ -1071,7 +1063,7 @@ func (node *Node) doMaintenance() error {
 	// from a concurrent apply whose WAL record was written after our fsync.
 	if capturedIndex > lastSnap.GetMetadata().GetIndex() {
 		if err := store.SyncWAL(); err != nil {
-			node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to sync Pebble WAL, skipping snapshot and checkpoint")
+			node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to sync Pebble WAL, skipping Raft snapshot")
 
 			return nil
 		}
@@ -1081,7 +1073,6 @@ func (node *Node) doMaintenance() error {
 	// Compaction below additionally waits for
 	// the Raft-layer acknowledgement of the same entries.
 
-	// 1. WAL snapshot + compact.
 	snapshotUsable := capturedIndex <= lastSnap.GetMetadata().GetIndex()
 	// Force removal publishes ConfState outside the Raft log. Keep its
 	// ConfState update and this snapshot publication in the same critical
@@ -1121,21 +1112,6 @@ func (node *Node) doMaintenance() error {
 			node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to compact WAL")
 		}
 	}
-
-	// 2. Pebble checkpoint (for cold-restart DR — operator k8s bootstrap detection).
-	// Independent of step 1: failures in the WAL snapshot/compact path must not
-	// prevent the Pebble checkpoint from being attempted, and vice versa.
-	if capturedIndex <= node.lastCheckpointPersistedIndex {
-		return nil
-	}
-
-	if _, err := store.CreateSnapshot(); err != nil {
-		node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to create Pebble checkpoint")
-
-		return nil
-	}
-
-	node.lastCheckpointPersistedIndex = capturedIndex
 
 	return nil
 }
@@ -1252,12 +1228,6 @@ func (node *Node) run(ctx context.Context, ready func()) error {
 
 		applied = hardState.GetCommit()
 	}
-
-	// Initialize lastCheckpointPersistedIndex from the durable applied index.
-	// Treating Applied as "at least as recent as the checkpoint we would
-	// create now" prevents a redundant Pebble checkpoint on the very first
-	// maintenance tick after restart.
-	node.lastCheckpointPersistedIndex = applied
 
 	raftConfig := &raft.Config{
 		ID:                        node.config.NodeID,

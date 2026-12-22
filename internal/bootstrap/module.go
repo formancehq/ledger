@@ -248,7 +248,7 @@ func Module() fx.Option {
 
 				return recovery, nil
 			},
-			// Synchronizer owns the IncomingRestoreFactory (prepare/activate/restore
+			// Synchronizer owns the IncomingRestoreFactory (prepare/install/cleanup
 			// sequence) and coordinates follower-sync from a leader checkpoint.
 			func(machine *state.Machine, recovery *state.Recovery, store *dal.Store) *state.Synchronizer {
 				return state.NewSynchronizer(machine, recovery, dal.NewIncomingRestoreFactory(store))

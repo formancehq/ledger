@@ -2466,11 +2466,6 @@
               "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
               "x-kubernetes-int-or-string": true
             },
-            "maxCheckpoints": {
-              "description": "MaxCheckpoints is the maximum number of Pebble checkpoints to keep.\nDefault: 10.",
-              "format": "int32",
-              "type": "integer"
-            },
             "maxConcurrentCompactions": {
               "description": "MaxConcurrentCompactions is the maximum concurrent compactions.",
               "format": "int32",
@@ -3068,7 +3063,7 @@
               "type": "integer"
             },
             "maintenanceInterval": {
-              "description": "MaintenanceInterval is the interval for background WAL snapshot + Pebble checkpoint.\nDefault: 30s.",
+              "description": "MaintenanceInterval is the interval for Raft WAL snapshots and compaction.\nDefault: 30s.",
               "type": "string"
             },
             "maxInflightMsgs": {
@@ -3216,11 +3211,6 @@
                   "description": "LBaseMaxBytes is the maximum size of L1 (e.g. \"64Mi\", \"256Mi\").\nAccepts Kubernetes quantity format.",
                   "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
                   "x-kubernetes-int-or-string": true
-                },
-                "maxCheckpoints": {
-                  "description": "MaxCheckpoints is the maximum number of Pebble checkpoints to keep.\nDefault: 10.",
-                  "format": "int32",
-                  "type": "integer"
                 },
                 "maxConcurrentCompactions": {
                   "description": "MaxConcurrentCompactions is the maximum concurrent compactions.",

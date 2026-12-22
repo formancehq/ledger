@@ -251,33 +251,6 @@ func TestBuildEnvVars_PebbleCompression(t *testing.T) {
 // Pebble max checkpoints
 // ---------------------------------------------------------------------------
 
-func TestBuildEnvVars_PebbleMaxCheckpoints(t *testing.T) {
-	t.Parallel()
-
-	t.Run("set", func(t *testing.T) {
-		t.Parallel()
-		ls := newMinimalCluster()
-		v := int32(5)
-		ls.Spec.Pebble = &ledgerv1alpha1.PebbleConfig{
-			MaxCheckpoints: &v,
-		}
-		envs := buildEnvVars(ls, "disabled", nil)
-		assertEnv(t, envs, "PEBBLE_MAX_CHECKPOINTS", "5")
-	})
-
-	t.Run("omitted when nil", func(t *testing.T) {
-		t.Parallel()
-		ls := newMinimalCluster()
-		ls.Spec.Pebble = &ledgerv1alpha1.PebbleConfig{}
-		envs := buildEnvVars(ls, "disabled", nil)
-		assertNoEnv(t, envs, "PEBBLE_MAX_CHECKPOINTS")
-	})
-}
-
-// ---------------------------------------------------------------------------
-// Pebble value separation
-// ---------------------------------------------------------------------------
-
 func TestBuildEnvVars_PebbleValueSeparation(t *testing.T) {
 	t.Parallel()
 

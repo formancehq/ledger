@@ -26,7 +26,6 @@ func TestDefaultConfig(t *testing.T) {
 	require.Equal(t, 1<<20, cfg.WALBytesPerSync)
 	require.Equal(t, 2, cfg.MaxConcurrentCompactions)
 	require.Equal(t, time.Duration(0), cfg.WALMinSyncInterval)
-	require.Equal(t, 10, cfg.MaxCheckpoints)
 }
 
 func TestNewStoreAlwaysEnablesWAL(t *testing.T) {

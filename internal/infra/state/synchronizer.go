@@ -86,13 +86,12 @@ func (s *Synchronizer) SynchronizeWithLeader(ctx context.Context, snapshotFetche
 }
 
 // restoreCheckpoint fetches a fresh checkpoint from the leader and restores
-// it via the IncomingRestoreFactory.Run callback. The 3-step
-// prepare → fn(staging) → activate → restore sequence is encapsulated; the
-// Synchronizer does not see the primitives individually.
+// it via the IncomingRestoreFactory.Run callback, which also removes the
+// transfer directory.
 func (s *Synchronizer) restoreCheckpoint(ctx context.Context, snapshotFetcher SnapshotFetcher, progress *SyncProgress, minAppliedIndex uint64) error {
 	s.apply.logger.Infof("Fetching fresh checkpoint from leader")
 
-	checkpointID, err := s.incomingRestore.Run(func(stagingDir string) error {
+	err := s.incomingRestore.Run(func(stagingDir string) error {
 		size, fetchErr := snapshotFetcher.FetchSnapshot(ctx, stagingDir, progress, minAppliedIndex)
 		if fetchErr != nil {
 			return fmt.Errorf("fetching snapshot from leader: %w", fetchErr)
@@ -108,9 +107,7 @@ func (s *Synchronizer) restoreCheckpoint(ctx context.Context, snapshotFetcher Sn
 		return err
 	}
 
-	s.apply.logger.WithFields(map[string]any{
-		"checkpointId": checkpointID,
-	}).Infof("Checkpoint restored successfully")
+	s.apply.logger.Infof("Checkpoint restored successfully")
 
 	return nil
 }

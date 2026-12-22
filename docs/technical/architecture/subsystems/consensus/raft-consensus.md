@@ -502,7 +502,7 @@ type NodeConfig struct {
     MaxSizePerMsg        uint64        // Maximum size per message in bytes (default: 1MB)
     MaxInflightMsgs      int           // Maximum number of in-flight messages (default: 256)
     TickInterval         time.Duration // Interval between ticks
-    MaintenanceInterval  time.Duration // Periodic maintenance interval for snapshots, compaction, and checkpoints (default: 30s)
+    MaintenanceInterval  time.Duration // Periodic maintenance interval for Raft WAL snapshots and compaction (default: 30s)
     CompactionMargin     uint64        // Minimum WAL entries retained after compaction for follower catch-up (default: 1000)
     ProposeQueueCapacity int           // Capacity of the propose queue
 }
@@ -923,7 +923,7 @@ Raft logs grow indefinitely. Snapshots allow:
 
 ### Snapshot Creation
 
-Snapshots are created automatically by a periodic background maintenance timer (`--maintenance-interval`, default 30s). On each tick, if `lastPersistedIndex` has advanced since the last snapshot, a new snapshot is created. The snapshot file is written and fsynced before its matching snapshot record is appended to the consensus WAL; only after both durable writes succeed is the new snapshot published in memory and eligible for compaction. If the WAL-record write fails, the file remains an orphan and the previous snapshot authority remains active so a later tick can retry without compacting against an unrecorded snapshot. WAL compaction is bounded by the minimum of the durable FSM cursor and the Raft `Applied` cursor (minus `CompactionMargin`), so an apply response still queued in the orchestrator cannot expose an election scan to `ErrCompacted`; a later tick compacts once RawNode acknowledges the batch. Pebble checkpoint creation is an independent maintenance step and may already have completed on the earlier tick.
+Snapshots are created automatically by a periodic background maintenance timer (`--maintenance-interval`, default 30s). On each tick, if `lastPersistedIndex` has advanced since the last snapshot, a new snapshot is created. The snapshot file is written and fsynced before its matching snapshot record is appended to the consensus WAL; only after both durable writes succeed is the new snapshot published in memory and eligible for compaction. If the WAL-record write fails, the file remains an orphan and the previous snapshot authority remains active so a later tick can retry without compacting against an unrecorded snapshot. WAL compaction is bounded by the minimum of the durable FSM cursor and the Raft `Applied` cursor (minus `CompactionMargin`), so an apply response still queued in the orchestrator cannot expose an election scan to `ErrCompacted`; a later tick compacts once RawNode acknowledges the batch.
 
 #### Missing directories
 

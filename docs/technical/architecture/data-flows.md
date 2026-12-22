@@ -411,47 +411,11 @@ individual per-ledger logs. See [follower synchronization](subsystems/storage/fo
 
 ## Snapshot Creation
 
-### Overview
-
-Snapshots are created periodically to compact logs and accelerate recovery.
-
-### Creation Flow
-
-```mermaid
-sequenceDiagram
-    participant Node as Node
-    participant FSM as FSM
-    participant SnapshotStore as WAL Storage
-    
-    Node->>Node: Periodic Maintenance Timer Fires
-    Note over Node: Maintenance interval elapsed
-    
-    Node->>FSM: Create Snapshot
-    FSM->>FSM: Serialize State (all ledgers)
-    FSM-->>Node: Snapshot Data
-    
-    Node->>SnapshotStore: Save Snapshot
-    SnapshotStore->>SnapshotStore: Write to Disk
-    SnapshotStore-->>Node: Snapshot Saved
-    
-    Node->>SnapshotStore: Compact logs (remove old entries)
-    SnapshotStore->>SnapshotStore: Remove entries before snapshot index
-    SnapshotStore-->>Node: Compaction Complete
-```
-
-### Creation Conditions
-
-1. **Periodic Maintenance Timer**
-   - A background goroutine runs on a configurable interval (`--maintenance-interval`, default 30s)
-   - On each tick, if `lastPersistedIndex` has advanced since the last snapshot, a new snapshot is created
-   - The timer also evaluates WAL compaction against the acknowledged Raft
-     apply frontier and creates the Pebble checkpoint independently
-
-### Snapshot Contents
-
-- **Metadata**: index, term, timestamp
-- **FSM State**: Complete state for all ledgers
-- **Index**: Index of the last included entry
+`--maintenance-interval` controls periodic Raft snapshot creation and WAL
+compaction. The snapshot carries the index, term, and membership frontier.
+The node synchronizes Pebble's WAL before publishing an advanced Raft
+snapshot. For the ordering and the lifecycle of the separate Pebble images,
+see [storage snapshot creation](subsystems/storage/storage.md#snapshot-creation).
 
 ## WAL Compaction
 
@@ -524,7 +488,7 @@ Because old WAL entries are compacted:
 ```yaml
 config:
   raft:
-    maintenanceInterval: "30s"  # Periodic maintenance interval (snapshots, conditional compaction, checkpoints)
+    maintenanceInterval: "30s"  # Periodic maintenance interval (Raft WAL snapshots and compaction)
     compactionMargin: 1000      # Minimum WAL entries retained after compaction for follower catch-up
 ```
 

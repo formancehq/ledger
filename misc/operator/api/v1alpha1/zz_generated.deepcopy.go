@@ -2206,11 +2206,6 @@ func (in *PebbleConfig) DeepCopyInto(out *PebbleConfig) {
 		*out = new(int64)
 		**out = **in
 	}
-	if in.MaxCheckpoints != nil {
-		in, out := &in.MaxCheckpoints, &out.MaxCheckpoints
-		*out = new(int32)
-		**out = **in
-	}
 	if in.ValueSeparation != nil {
 		in, out := &in.ValueSeparation, &out.ValueSeparation
 		*out = new(PebbleValueSeparationConfig)

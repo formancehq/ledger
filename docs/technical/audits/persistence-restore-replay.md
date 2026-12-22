@@ -21,6 +21,17 @@ The audit covers primary-store durability, backup publication, cross-cluster
 checkpoint restore, and committed-history replay. It does not turn an audit run
 into permission to modify code, tickets, or GitHub state.
 
+### Local checkpoint lifecycle
+
+Raft maintenance advances the Raft snapshot without creating a numbered
+Pebble checkpoint. Reopen healthy local state from `live/` and the retained
+WALs. Explicit capture applies numbered retention. Follower installation
+publishes and synchronizes the replacement `live/` before discarding the
+rollback copy. It releases its temporary transfer directory when the attempt
+returns. Install two successive donor images and verify each transfer is
+released, no numbered checkpoint is allocated, and the live store exposes
+each image. On fetch failure, verify transfer cleanup without installation.
+
 ## Evidence boundary
 
 A successful backup captures a flushed Pebble checkpoint. The manifest points to

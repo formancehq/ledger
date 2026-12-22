@@ -231,7 +231,15 @@ for full store restoration.
 
 ### Snapshot Creation
 
-Snapshots are created automatically by a periodic background maintenance timer (`--maintenance-interval`, default 30s). On each tick, if `lastPersistedIndex` has advanced since the last snapshot, a new snapshot is created. The maintenance cycle also compacts the WAL and creates Pebble checkpoints.
+Snapshots are created automatically by a periodic background maintenance timer (`--maintenance-interval`, default 30s). On each tick, if `lastPersistedIndex` has advanced since the last snapshot, a new snapshot is created. The timer also advances WAL compaction behind the acknowledged Raft apply
+cursor.
+
+Explicit captures through `ledgerctl store checkpoint` keep the latest ten
+numbered checkpoint IDs. Cleanup is best effort and retries on a later
+capture. A received follower checkpoint uses temporary staging and is released
+when its installation attempt finishes. A normal restart opens `live/`.
+If it is absent after restore reconciliation, the highest numbered checkpoint
+can seed it. See [follower checkpoint installation](follower-sync.md#receiver-installation).
 
 ### Snapshot Contents
 

@@ -94,19 +94,10 @@ type QueryCheckpoints interface {
 	DeleteQueryCheckpointFiles(id uint64) error
 }
 
-// IncomingRestoreFactory encapsulates the three-step incoming-restore
-// sequence (PrepareIncomingRestore → caller writes the snapshot payload into
-// stagingDir → ActivateIncomingRestore → RestoreCheckpoint) behind a single
-// scoped callback. The Prepare/Activate/Restore primitives are not exposed
-// individually, so the contract of the sequence becomes the type itself: a
-// caller cannot leave the store half-prepared or skip the Restore step.
-//
-// If fn returns an error, the staging dir is left for offline inspection and
-// no checkpoint is restored.
-//
-// Intended consumer: FSM Machine.SynchronizeWithLeader.
+// IncomingRestoreFactory downloads a checkpoint into temporary staging,
+// installs it as the live database, and releases the transfer files.
 type IncomingRestoreFactory interface {
-	Run(fn func(stagingDir string) error) (checkpointID uint64, err error)
+	Run(fn func(stagingDir string) error) error
 }
 
 // NewSentinelFactory builds a SentinelFactory bound to store. When enabled is
@@ -147,8 +138,6 @@ func (e enabledSentinelFactory) Run(fn func(PebbleReader) error) error {
 }
 
 // NewIncomingRestoreFactory builds an IncomingRestoreFactory bound to store.
-// The factory owns the Prepare/Activate/Restore primitives; callers only see
-// Run.
 func NewIncomingRestoreFactory(store *Store) IncomingRestoreFactory {
 	return incomingRestoreFactory{store: store}
 }
@@ -157,25 +146,19 @@ type incomingRestoreFactory struct {
 	store *Store
 }
 
-func (f incomingRestoreFactory) Run(fn func(stagingDir string) error) (uint64, error) {
+func (f incomingRestoreFactory) Run(fn func(stagingDir string) error) error {
+	f.store.incomingRestoreMu.Lock()
+	defer f.store.incomingRestoreMu.Unlock()
+
 	stagingDir, err := f.store.PrepareIncomingRestore()
 	if err != nil {
-		return 0, fmt.Errorf("preparing incoming restore: %w", err)
+		return fmt.Errorf("preparing incoming restore: %w", err)
 	}
+	defer f.store.cleanupIncomingRestore()
 
 	if err := fn(stagingDir); err != nil {
-		// Staging dir is preserved for offline inspection.
-		return 0, err
+		return err
 	}
 
-	checkpointID, err := f.store.ActivateIncomingRestore()
-	if err != nil {
-		return 0, fmt.Errorf("activating incoming restore: %w", err)
-	}
-
-	if err := f.store.RestoreCheckpoint(checkpointID); err != nil {
-		return 0, fmt.Errorf("restoring checkpoint %d: %w", checkpointID, err)
-	}
-
-	return checkpointID, nil
+	return f.store.restoreCheckpoint(stagingDir, false)
 }

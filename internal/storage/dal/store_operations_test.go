@@ -268,29 +268,21 @@ func TestStore_CleanupOldCheckpoints(t *testing.T) {
 	logger := logging.FromContext(ctx)
 	meter := noop.NewMeterProvider().Meter("test")
 
-	cfg := DefaultConfig()
-	cfg.MaxCheckpoints = 3
-
-	s, err := NewStore(t.TempDir(), logger, meter, cfg)
+	s, err := NewStore(t.TempDir(), logger, meter, DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 
-	// Create multiple snapshots to exceed maxCheckpoints
-	for range 5 {
-		batch := s.OpenWriteSession()
-		require.NoError(t, batch.SetBytes([]byte("k"), []byte("v")))
-		require.NoError(t, batch.Commit())
-
+	for range retainedManualCheckpoints + 2 {
 		_, err := s.CreateSnapshot()
 		require.NoError(t, err)
 	}
 
-	// The oldest checkpoints should have been cleaned up
-	// With MaxCheckpoints=3 and 6 total (0-5), checkpoints 0-2 should be gone
-	checkpointsDir := filepath.Join(s.DataDir(), "checkpoints")
-	entries, err := os.ReadDir(checkpointsDir)
+	checkpointsPath := filepath.Join(s.DataDir(), checkpointsDir)
+	entries, err := os.ReadDir(checkpointsPath)
 	require.NoError(t, err)
-	require.LessOrEqual(t, len(entries), 4, "should have at most 4 checkpoint dirs")
+	require.Len(t, entries, retainedManualCheckpoints)
+	require.NoDirExists(t, filepath.Join(checkpointsPath, "2"))
+	require.DirExists(t, filepath.Join(checkpointsPath, "3"))
 }
 
 // TestStore_CleanupOldCheckpoints_RemovesOrphansBelowTracker is the
@@ -315,17 +307,13 @@ func TestStore_CleanupOldCheckpoints_RemovesOrphansBelowTracker(t *testing.T) {
 	checkpointsPath := filepath.Join(dataDir, "checkpoints")
 
 	// Simulate fossil pairs left by previous crashes plus the live pair
-	// that survived the most recent crash. With maxCheckpoints=2 and
-	// latestID=101, the buggy init would compute oldestCheckpoint=100,
-	// leaving {5, 6} permanently unreachable.
-	for _, id := range []string{"5", "6", "100", "101"} {
+	// that survived the most recent crash. With latest ID 101, a scan
+	// starting at the computed retention floor would miss IDs 5 and 6.
+	for _, id := range []string{"5", "6", "92", "101"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(checkpointsPath, id), 0o755))
 	}
 
-	cfg := DefaultConfig()
-	cfg.MaxCheckpoints = 2
-
-	s, err := NewStore(dataDir, logger, meter, cfg)
+	s, err := NewStore(dataDir, logger, meter, DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 
@@ -337,9 +325,8 @@ func TestStore_CleanupOldCheckpoints_RemovesOrphansBelowTracker(t *testing.T) {
 	_, err = s.CreateSnapshot()
 	require.NoError(t, err)
 
-	// After cleanup, only the last maxCheckpoints (=2) checkpoints should
-	// remain on disk: the just-created 102 and the previous 101. The
-	// fossil pair {5, 6} and the now-aged 100 must be gone.
+	// IDs 101 and 102 remain within the window. Advancing to 102 ages out
+	// ID 92, and the same scan must reclaim the crash orphans 5 and 6.
 	entries, err := os.ReadDir(checkpointsPath)
 	require.NoError(t, err)
 
@@ -350,7 +337,7 @@ func TestStore_CleanupOldCheckpoints_RemovesOrphansBelowTracker(t *testing.T) {
 
 	require.NotContains(t, remaining, "5", "fossil orphan 5 must be reclaimed")
 	require.NotContains(t, remaining, "6", "fossil orphan 6 must be reclaimed")
-	require.NotContains(t, remaining, "100", "aged-out 100 must be reclaimed")
+	require.NotContains(t, remaining, "92", "aged-out 92 must be reclaimed")
 	require.Contains(t, remaining, "101", "previous-live 101 must be kept")
 	require.Contains(t, remaining, "102", "newly-created 102 must be kept")
 }
@@ -391,37 +378,38 @@ func TestStore_PrepareIncomingRestoreLocation(t *testing.T) {
 	require.True(t, info.IsDir())
 }
 
-// TestStore_ActivateIncomingRestore_FreshFollower pins the safety net that
-// makes follower-sync work when the follower has never taken a local
-// snapshot: the leader delivers the first checkpoint before `checkpoints/`
-// exists on disk, so ActivateIncomingRestore must MkdirAll the parent
-// before renaming staging into place. A refactor that drops the MkdirAll
-// would silently reintroduce the fresh-follower failure — this test
-// catches it.
-func TestStore_ActivateIncomingRestore_FreshFollower(t *testing.T) {
+func TestIncomingRestoreReleasesTransferWithoutNumberedCheckpoints(t *testing.T) {
 	t.Parallel()
 
-	s := newTestStore(t)
+	donor := newTestStore(t)
+	receiver := newTestStore(t)
+	restore := NewIncomingRestoreFactory(receiver)
+	checkpointsPath := filepath.Join(receiver.DataDir(), checkpointsDir)
 
-	// Precondition: checkpoints/ must not exist on a fresh store.
-	_, err := os.Stat(filepath.Join(s.DataDir(), "checkpoints"))
-	require.True(t, os.IsNotExist(err), "fresh store must not have a checkpoints/ dir yet")
+	for _, value := range []string{"first image", "second image"} {
+		batch := donor.OpenWriteSession()
+		require.NoError(t, batch.SetBytes([]byte("checkpoint-key"), []byte(value)))
+		require.NoError(t, batch.Commit())
 
-	stagingDir, err := s.PrepareIncomingRestore()
+		err := restore.Run(func(stagingDir string) error {
+			if err := os.Remove(stagingDir); err != nil {
+				return err
+			}
+
+			return donor.Checkpoint(stagingDir)
+		})
+		require.NoError(t, err)
+		require.NoDirExists(t, filepath.Join(receiver.DataDir(), incomingCheckpointDir))
+		require.NoDirExists(t, checkpointsPath)
+		got, closer, err := receiver.Get([]byte("checkpoint-key"))
+		require.NoError(t, err)
+		require.Equal(t, []byte(value), got)
+		require.NoError(t, closer.Close())
+	}
+
+	id, err := receiver.CreateSnapshot()
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(stagingDir, "marker"), []byte("leader-data"), 0o644))
-
-	checkpointID, err := s.ActivateIncomingRestore()
-	require.NoError(t, err, "must succeed even without a pre-existing checkpoints/ parent")
-	require.Equal(t, uint64(1), checkpointID)
-
-	// Staging dir was renamed (not copied) into checkpoints/<id>/.
-	marker, err := os.ReadFile(filepath.Join(s.DataDir(), "checkpoints", "1", "marker"))
-	require.NoError(t, err)
-	require.Equal(t, []byte("leader-data"), marker)
-
-	_, err = os.Stat(stagingDir)
-	require.True(t, os.IsNotExist(err), "staging dir must be renamed away, not left behind")
+	require.Equal(t, uint64(1), id, "incoming restores must not allocate manual IDs")
 }
 
 func TestStore_NewIter(t *testing.T) {

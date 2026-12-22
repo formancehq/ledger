@@ -548,11 +548,6 @@ type PebbleConfig struct {
 	// +optional
 	IncrementalCompactThreshold *int64 `json:"incrementalCompactThreshold,omitempty"`
 
-	// MaxCheckpoints is the maximum number of Pebble checkpoints to keep.
-	// Default: 10.
-	// +optional
-	MaxCheckpoints *int32 `json:"maxCheckpoints,omitempty"`
-
 	// Compression is the per-level compression algorithm (L0-L6, comma-separated).
 	// Options: none, snappy, zstd, fastest, fast, balanced, good, default.
 	// +optional
@@ -596,7 +591,7 @@ type RaftConfig struct {
 	// +optional
 	CompactionMargin *int32 `json:"compactionMargin,omitempty"`
 
-	// MaintenanceInterval is the interval for background WAL snapshot + Pebble checkpoint.
+	// MaintenanceInterval is the interval for Raft WAL snapshots and compaction.
 	// Default: 30s.
 	// +optional
 	MaintenanceInterval string `json:"maintenanceInterval,omitempty"`

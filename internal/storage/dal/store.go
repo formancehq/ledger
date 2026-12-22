@@ -53,11 +53,9 @@ const (
 	liveDiscardDir          = "live.discard"
 	checkpointsDir          = "checkpoints"
 	temporaryCheckpointsDir = "tmp"
-	// incomingCheckpointDir sits at the dataDir top level (sibling of
-	// checkpointsDir) so that checkpointsDir contains only numbered
-	// checkpoint dirs. Same filesystem → ActivateIncomingRestore's
-	// Rename(incoming, checkpoints/<id>) stays atomic.
-	incomingCheckpointDir = "incoming-checkpoint"
+	// incomingCheckpointDir holds only the current follower transfer.
+	incomingCheckpointDir     = "incoming-checkpoint"
+	retainedManualCheckpoints = 10
 )
 
 // ScanLatestCheckpointID scans the checkpoints directory and returns the highest
@@ -161,14 +159,13 @@ func ValidateFreshRestoreTarget(dataDir string) error {
 type Store struct {
 	dbMu              sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
 	incarnationMu     sync.Mutex   // serializes first creation of the local SST namespace ID
-	snapshotMu        sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
+	snapshotMu        sync.Mutex   // serializes manual checkpoint creation and pruning
+	incomingRestoreMu sync.Mutex   // owns incoming-checkpoint through transfer and installation
 	db                *pebble.DB
 	opts              *pebble.Options
 	logger            logging.Logger
 	dataDir           string
 	currentCheckPoint uint64
-	oldestCheckpoint  uint64
-	maxCheckpoints    int
 	stallState        *WriteStallState
 	iopsCounters      *IOPSCounters
 	sstPrehasher      *sstPrehasher
@@ -634,23 +631,11 @@ func newStore(dataDir string, logger logging.Logger, meter metric.Meter, cfg Con
 		"totalLevelsSizeHuman":   humanize.IBytes(m.DiskSpaceUsage()),
 	}).Infof("Pebble database opened — LSM state")
 
-	// Calculate the oldest checkpoint that should exist
-	// based on latest checkpoint and max checkpoints configuration
-	var oldestCheckpoint uint64
-	if cfg.MaxCheckpoints >= 0 {
-		keep := uint64(cfg.MaxCheckpoints)
-		if latestCheckpointID >= keep {
-			oldestCheckpoint = latestCheckpointID - keep + 1
-		}
-	}
-
 	store := &Store{
 		opts:                    opts,
 		logger:                  logger.WithField("cmp", "pebble"),
 		dataDir:                 dataDir,
 		currentCheckPoint:       latestCheckpointID,
-		oldestCheckpoint:        oldestCheckpoint,
-		maxCheckpoints:          cfg.MaxCheckpoints,
 		stallState:              stallState,
 		iopsCounters:            iopsCounters,
 		sstPrehasher:            sstPrehasher,
@@ -909,7 +894,7 @@ func (s *Store) Close() error {
 }
 
 // CreateSnapshot creates a new checkpoint of the database and returns the checkpoint ID.
-// snapshotMu serializes concurrent calls (FSM triggerSnapshot vs gRPC CreateCheckpoint).
+// snapshotMu serializes manual creation and pruning.
 // dbMu is held as RLock only — checkpoint creation doesn't need to exclude readers.
 func (s *Store) CreateSnapshot() (uint64, error) {
 	s.snapshotMu.Lock()
@@ -942,12 +927,8 @@ func (s *Store) CreateSnapshot() (uint64, error) {
 
 	pebbleCheckpointDone := time.Now()
 
-	// Clean up old checkpoints beyond the configured maximum
-	// Note: it can fail, leaving old checkpoints on disk
-	// this is not critical, but we should fix it eventually
-	if err := s.cleanupOldCheckpoints(); err != nil {
-		s.logger.WithFields(map[string]any{"error": err}).Infof("Failed to cleanup old checkpoints")
-	}
+	s.currentCheckPoint = newCheckpointID
+	s.pruneCheckpoints()
 
 	s.logger.WithFields(map[string]any{
 		"checkpoint":       newCheckpointID,
@@ -956,43 +937,27 @@ func (s *Store) CreateSnapshot() (uint64, error) {
 		"pebbleCheckpoint": pebbleCheckpointDone.Sub(removeOldDone).String(),
 		"cleanup":          time.Since(pebbleCheckpointDone).String(),
 	}).Infof("Snapshot created")
-	s.currentCheckPoint = newCheckpointID
 
 	return newCheckpointID, nil
 }
 
-// cleanupOldCheckpoints removes every checkpoint dir whose ID falls below
-// (currentCheckPoint + 1) - maxCheckpoints + 1. It scans the checkpoints
-// directory on disk rather than iterating from an in-memory tracker so it
-// also reclaims fossil checkpoints left by a previous crash that fall
-// outside the running tracker's window (see EN-1409). Each non-graceful
-// exit otherwise preserves the live checkpoint set as untouchable orphans,
-// permanently leaking `maxCheckpoints * checkpoint_size` per crash.
-//
-// Non-numeric children are skipped defensively (no producer writes them
-// after the layout split that moved follower-sync staging out of
-// checkpointsDir); only numeric dirs are considered checkpoints.
+// pruneCheckpoints applies retention after explicit capture. The caller holds snapshotMu.
+func (s *Store) pruneCheckpoints() {
+	if err := s.cleanupOldCheckpoints(); err != nil {
+		s.logger.WithFields(map[string]any{"error": err}).Infof("Failed to cleanup old checkpoints")
+	}
+}
+
+// cleanupOldCheckpoints scans on-disk IDs so the next successful checkpoint
+// operation also reclaims old directories left behind by a crash.
 func (s *Store) cleanupOldCheckpoints() error {
-	newCheckpoint := s.currentCheckPoint + 1
-
-	// If we haven't reached maxCheckpoints yet there's nothing to keep
-	// below 0; skip the scan.
-	if s.maxCheckpoints < 0 {
-		// Preserve the existing no-pruning behavior for negative configuration.
-		return nil
-	}
-	keep := uint64(s.maxCheckpoints)
-	if newCheckpoint < keep {
+	if s.currentCheckPoint < retainedManualCheckpoints {
 		return nil
 	}
 
-	oldestToKeep := newCheckpoint - keep + 1
+	oldestToKeep := s.currentCheckPoint - retainedManualCheckpoints + 1
 	checkpointsPath := filepath.Join(s.dataDir, checkpointsDir)
 
-	// cleanupOldCheckpoints runs only after CreateSnapshot's db.Checkpoint()
-	// has succeeded, which (re)creates the checkpoints/ parent — so ENOENT
-	// here would signal filesystem tampering or a broken invariant, not a
-	// benign empty state. Per CLAUDE.md invariant #7, surface it loudly.
 	entries, err := os.ReadDir(checkpointsPath)
 	if err != nil {
 		return fmt.Errorf("listing checkpoints directory: %w", err)
@@ -1016,10 +981,6 @@ func (s *Store) cleanupOldCheckpoints() error {
 			return fmt.Errorf("removing old checkpoint %d: %w", id, err)
 		}
 	}
-
-	// Tracker is informational only after this change, but keep it
-	// consistent with the new floor so external readers don't drift.
-	s.oldestCheckpoint = oldestToKeep
 
 	return nil
 }
@@ -1317,8 +1278,7 @@ func (s *Store) cleanupTemporaryCheckpoints() {
 }
 
 // cleanupIncomingRestore removes the incoming restore directory on startup.
-// A partial incoming checkpoint can be left if the node crashed during follower sync
-// (between PrepareIncomingRestore and ActivateIncomingRestore). It is safe to delete.
+// Once the installer returns, or after a restart, no transfer uses this directory.
 func (s *Store) cleanupIncomingRestore() {
 	path := filepath.Join(s.dataDir, incomingCheckpointDir)
 	if err := os.RemoveAll(path); err != nil {
@@ -1352,8 +1312,7 @@ func (s *Store) PrepareCheckpointRestore(checkpointID uint64) (string, error) {
 // PrepareIncomingRestore creates a staging directory for an incoming checkpoint
 // from a leader. The directory lives outside checkpointsDir so that
 // checkpointsDir holds only numbered checkpoints and the staging path cannot
-// collide with the numbered checkpoints created by CreateSnapshot or the
-// background checkpoint goroutine.
+// collide with checkpoints created by CreateSnapshot.
 func (s *Store) PrepareIncomingRestore() (string, error) {
 	dir := filepath.Join(s.dataDir, incomingCheckpointDir)
 
@@ -1366,40 +1325,6 @@ func (s *Store) PrepareIncomingRestore() (string, error) {
 	}
 
 	return dir, nil
-}
-
-// ActivateIncomingRestore moves the incoming checkpoint to a numbered slot
-// and returns the assigned checkpoint ID. It holds snapshotMu briefly to
-// reserve the ID, preventing collision with the background checkpoint goroutine.
-func (s *Store) ActivateIncomingRestore() (uint64, error) {
-	s.snapshotMu.Lock()
-	defer s.snapshotMu.Unlock()
-
-	newID := s.currentCheckPoint + 1
-	incomingDir := filepath.Join(s.dataDir, incomingCheckpointDir)
-	targetParent := filepath.Join(s.dataDir, checkpointsDir)
-	targetDir := filepath.Join(targetParent, strconv.FormatUint(newID, 10))
-
-	// Ensure the checkpoints parent exists. Before the staging-dir split it
-	// was created as a side effect of PrepareIncomingRestore; now staging
-	// lives elsewhere and the parent may not exist on a freshly initialised
-	// follower whose first checkpoint comes from the leader.
-	if err := os.MkdirAll(targetParent, 0o750); err != nil {
-		return 0, fmt.Errorf("creating checkpoints directory: %w", err)
-	}
-
-	if err := os.RemoveAll(targetDir); err != nil {
-		return 0, fmt.Errorf("removing target checkpoint directory: %w", err)
-	}
-
-	if err := os.Rename(incomingDir, targetDir); err != nil {
-		return 0, fmt.Errorf("moving incoming checkpoint to %d: %w", newID, err)
-	}
-
-	// Reserve the ID so the background goroutine skips it.
-	s.currentCheckPoint = newID
-
-	return newID, nil
 }
 
 // reconcileLiveAfterRestore observes the live/, live.staging/ and
@@ -1500,7 +1425,14 @@ func reconcileLiveAfterRestore(dataDir string, logger logging.Logger) error {
 	return nil
 }
 
-// RestoreCheckpoint restores the database from a checkpoint using a
+// RestoreCheckpoint installs an explicitly captured numbered checkpoint.
+func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
+	checkpointDir := filepath.Join(s.dataDir, checkpointsDir, strconv.FormatUint(checkpointID, 10))
+
+	return s.restoreCheckpoint(checkpointDir, true)
+}
+
+// restoreCheckpoint restores the database from a checkpoint using a
 // staging directory + atomic publish so that any failure leaves the
 // original live directory recoverable AND so that a crash anywhere
 // during the build is unambiguous on the next boot.
@@ -1512,8 +1444,8 @@ func reconcileLiveAfterRestore(dataDir string, logger logging.Logger) error {
 //  3. Close the live DB and rename live/ -> live.discard/ (atomic, O(1)).
 //  4. Hard-link the checkpoint into a fresh live.staging/.
 //  5. Open live.staging/ as a Pebble DB.
-//  6. Re-write the preserved config, flush, and re-checkpoint.
-//  7. rename live.staging/ -> live/. THIS is the atomic commit point.
+//  6. Re-write and flush preserved config. Refresh a retained manual image if needed.
+//  7. Rename live.staging/ to live/ and sync the parent directory.
 //  8. Remove live.discard/.
 //
 // The split between steps 3-6 (build under staging) and step 7 (publish)
@@ -1537,15 +1469,12 @@ func reconcileLiveAfterRestore(dataDir string, logger logging.Logger) error {
 // reconcileLiveAfterRestore) and reverts to the pre-restore live. If
 // the process dies between steps 7 and 8, `live/` is present and stale
 // `live.discard/` is on disk; boot drops the discard.
-func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
+func (s *Store) restoreCheckpoint(checkpointDir string, retainSource bool) error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
 
-	checkpointDir := filepath.Join(s.dataDir, checkpointsDir, strconv.FormatUint(checkpointID, 10))
-
-	// Verify the checkpoint exists
 	if _, err := os.Stat(checkpointDir); err != nil {
-		return fmt.Errorf("checkpoint %d not found: %w", checkpointID, err)
+		return fmt.Errorf("opening checkpoint directory: %w", err)
 	}
 	// The replacement may carry the same SST numbers as this node's previous
 	// DB but completely different bytes. Invalidate its Raft hash inventory
@@ -1679,8 +1608,7 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 
 	s.db = newDB
 
-	// Step 6: re-write this node's persisted config and re-checkpoint
-	// (still inside the staging directory).
+	// Step 6: re-write this node's persisted config in the staging database.
 	if preservedConfig != nil {
 		if err := newDB.Set([]byte{ZoneClusterPersistent, SubGlobPersistedConfig}, preservedConfig, pebble.Sync); err != nil {
 			return rollback(fmt.Errorf("re-writing persisted config after checkpoint restore: %w", err))
@@ -1690,12 +1618,14 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 			return rollback(fmt.Errorf("flushing persisted config after checkpoint restore: %w", err))
 		}
 
-		if err := os.RemoveAll(checkpointDir); err != nil {
-			return rollback(fmt.Errorf("removing old checkpoint dir for re-checkpoint: %w", err))
-		}
+		if retainSource {
+			if err := os.RemoveAll(checkpointDir); err != nil {
+				return rollback(fmt.Errorf("removing old checkpoint dir for re-checkpoint: %w", err))
+			}
 
-		if err := newDB.Checkpoint(checkpointDir); err != nil {
-			return rollback(fmt.Errorf("re-creating checkpoint with preserved config: %w", err))
+			if err := newDB.Checkpoint(checkpointDir); err != nil {
+				return rollback(fmt.Errorf("re-creating checkpoint with preserved config: %w", err))
+			}
 		}
 	}
 
@@ -1710,8 +1640,8 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	// point — it is cheap (warm OS cache, no compactions) and only
 	// happens once per restore.
 	if closeErr := CloseSafe(newDB.Close); closeErr != nil {
-		// Same Pebble v2.1.x caveat as above: log and continue. The on-
-		// disk state is durable (Flush + Checkpoint above already synced).
+		// Same Pebble v2.1.x caveat as above: log and continue because
+		// the persisted configuration was already synced and flushed.
 		s.logger.WithFields(map[string]any{
 			"error": closeErr,
 		}).Errorf("Error closing staging DB before publish rename (continuing)")
@@ -1719,25 +1649,31 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 
 	s.db = nil
 
+	if err := fsyncDir(stagingDirectory); err != nil {
+		return rollback(fmt.Errorf("syncing live.staging before publication: %w", err))
+	}
+
 	if err := os.Rename(stagingDirectory, liveDirectory); err != nil {
 		return rollback(fmt.Errorf("publishing live.staging to live: %w", err))
 	}
 
-	// Restore committed — past this point any failure is non-fatal for
-	// correctness; the worst case is a stale live.discard/ that boot
-	// will sweep up.
+	// Keep the rollback directory until the live rename is durable.
+	publishErr := fsyncDir(s.dataDir)
 
 	s.opts.FileCache = nil
 
 	publishedDB, err := pebble.Open(liveDirectory, s.opts)
 	if err != nil {
-		// We renamed staging to live so the new state is durable, but
-		// we cannot reopen it in-process. Surface the error; the next
-		// boot will open live/ normally.
-		return fmt.Errorf("reopening published live directory after restore: %w", err)
+		return errors.Join(
+			fmt.Errorf("reopening published live directory after restore: %w", err),
+			publishErr,
+		)
 	}
 
 	s.db = publishedDB
+	if publishErr != nil {
+		return fmt.Errorf("syncing published live directory: %w", publishErr)
+	}
 
 	// Step 8: drop the rollback target.
 	if err := os.RemoveAll(discardDirectory); err != nil {
@@ -1748,13 +1684,7 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 		}).Errorf("Removing live.discard directory after successful restore (will be cleaned up on next boot)")
 	}
 
-	// Update internal state
-	s.currentCheckPoint = checkpointID
-	s.oldestCheckpoint = checkpointID
-
-	s.logger.WithFields(map[string]any{
-		"checkpointId": checkpointID,
-	}).Infof("Database restored from checkpoint")
+	s.logger.Infof("Database restored from checkpoint")
 
 	return nil
 }

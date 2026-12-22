@@ -248,9 +248,7 @@ func (s *testApplierSetup) applyEntry(t *testing.T, ctx context.Context, entry *
 }
 
 // TestDoMaintenance_NoEntries_NoOp verifies that calling doMaintenance on a
-// fresh node (no entries applied) does not create a WAL snapshot and does
-// not advance lastCheckpointPersistedIndex. The early-skip guard keeps the
-// maintenance loop free on idle clusters.
+// fresh node (no entries applied) does not create a Raft WAL snapshot.
 func TestDoMaintenance_NoEntries_NoOp(t *testing.T) {
 	t.Parallel()
 
@@ -266,14 +264,12 @@ func TestDoMaintenance_NoEntries_NoOp(t *testing.T) {
 
 	require.Equal(t, snapBefore.GetMetadata().GetIndex(), snapAfter.GetMetadata().GetIndex(),
 		"WAL snapshot must not advance when no entries are persisted")
-	require.Zero(t, node.lastCheckpointPersistedIndex,
-		"lastCheckpointPersistedIndex must not advance when nothing was checkpointed")
 }
 
-// TestDoMaintenance_AdvancesSnapshotAndCheckpoint verifies the happy path:
+// TestDoMaintenance_AdvancesRaftSnapshotWithoutPebbleCheckpoint verifies the happy path:
 // after entries are persisted, doMaintenance creates a fresh Raft WAL
-// snapshot at lastPersistedIndex and advances lastCheckpointPersistedIndex.
-func TestDoMaintenance_AdvancesSnapshotAndCheckpoint(t *testing.T) {
+// snapshot at lastPersistedIndex without creating a numbered Pebble checkpoint.
+func TestDoMaintenance_AdvancesRaftSnapshotWithoutPebbleCheckpoint(t *testing.T) {
 	t.Parallel()
 
 	ctx := logging.TestingContext()
@@ -292,15 +288,13 @@ func TestDoMaintenance_AdvancesSnapshotAndCheckpoint(t *testing.T) {
 
 	require.Equal(t, persisted, snapAfter.GetMetadata().GetIndex(),
 		"WAL snapshot index must match the lastPersistedIndex captured by doMaintenance")
-	require.Equal(t, persisted, node.lastCheckpointPersistedIndex,
-		"lastCheckpointPersistedIndex must be updated after a successful Pebble checkpoint")
+	require.NoDirExists(t, filepath.Join(setup.store.DataDir(), "checkpoints"))
 }
 
-// TestDoMaintenance_SyncWALFailure_SkipsSnapshotAndCheckpoint exercises the
+// TestDoMaintenance_SyncWALFailure_SkipsRaftSnapshot exercises the
 // safety property: if Pebble's WAL cannot be sync'd, doMaintenance must NOT
-// create a Raft WAL snapshot (which would claim durability we don't have)
-// and must NOT advance lastCheckpointPersistedIndex.
-func TestDoMaintenance_SyncWALFailure_SkipsSnapshotAndCheckpoint(t *testing.T) {
+// create a Raft WAL snapshot (which would claim durability we don't have).
+func TestDoMaintenance_SyncWALFailure_SkipsRaftSnapshot(t *testing.T) {
 	t.Parallel()
 
 	ctx := logging.TestingContext()
@@ -317,7 +311,7 @@ func TestDoMaintenance_SyncWALFailure_SkipsSnapshotAndCheckpoint(t *testing.T) {
 
 	// Force SyncWAL to fail by closing the store. ErrStoreClosed propagates
 	// out of SyncWAL, doMaintenance must bail out without touching the WAL
-	// snapshot or the checkpoint marker.
+	// snapshot.
 	require.NoError(t, setup.store.Close())
 
 	require.NoError(t, node.doMaintenance())
@@ -327,8 +321,6 @@ func TestDoMaintenance_SyncWALFailure_SkipsSnapshotAndCheckpoint(t *testing.T) {
 
 	require.Equal(t, snapBefore.GetMetadata().GetIndex(), snapAfter.GetMetadata().GetIndex(),
 		"WAL snapshot must not advance when SyncWAL fails")
-	require.Zero(t, node.lastCheckpointPersistedIndex,
-		"lastCheckpointPersistedIndex must not advance when SyncWAL fails")
 }
 
 // TestBackgroundMaintenance_WALDirectoryMissing_StopsTheLoop exercises the one
