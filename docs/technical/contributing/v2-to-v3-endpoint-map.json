@@ -160,7 +160,7 @@
       "v3": [
         "GET /v3/{ledgerName}/volumes"
       ],
-      "notes": "`address` moves into `filter`. `useInsertionDate` is not accepted."
+      "notes": "`address` moves into `filter`. `useInsertionDate` is not accepted. The aggregation has a 30-second server budget."
     },
     "GET /{ledger}/logs": {
       "operationId": "listLogs",
@@ -384,7 +384,7 @@
       "v3": [
         "GET /v3/{ledgerName}/volumes"
       ],
-      "notes": "The account query moves into `filter`. `pit` and `useInsertionDate` are not accepted."
+      "notes": "The account query moves into `filter`. `pit` and `useInsertionDate` are not accepted. The aggregation has a 30-second server budget."
     },
     "GET /v2/{ledger}/volumes": {
       "operationId": "v2GetVolumesWithBalances",
@@ -393,7 +393,7 @@
         "GET /v3/{ledgerName}/volumes",
         "GET /v3/{ledgerName}/accounts"
       ],
-      "notes": "v3 `/volumes` aggregates across matching accounts; read accounts for per-account volumes. `groupBy` becomes `groupByPrefixes`. `startTime`, `endTime` and `insertionDate` are not accepted.",
+      "notes": "v3 `/volumes` aggregates across matching accounts with a 30-second server budget; read accounts for per-account volumes. `groupBy` becomes `groupByPrefixes`. `startTime`, `endTime` and `insertionDate` are not accepted.",
       "docs": "/modules/ledger/migration/removed-capabilities"
     },
     "GET /v2/{ledger}/logs": {

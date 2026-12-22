@@ -306,6 +306,50 @@ func (c *MockBucketServiceClientBarrierCall) DoAndReturn(f func(context.Context,
 	return c
 }
 
+// BatchAggregateVolumes mocks base method.
+func (m *MockBucketServiceClient) BatchAggregateVolumes(ctx context.Context, in *servicepb.BatchAggregateVolumesRequest, opts ...grpc.CallOption) (*servicepb.BatchAggregateVolumesResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "BatchAggregateVolumes", varargs...)
+	ret0, _ := ret[0].(*servicepb.BatchAggregateVolumesResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BatchAggregateVolumes indicates an expected call of BatchAggregateVolumes.
+func (mr *MockBucketServiceClientMockRecorder) BatchAggregateVolumes(ctx, in any, opts ...any) *MockBucketServiceClientBatchAggregateVolumesCall {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BatchAggregateVolumes", reflect.TypeOf((*MockBucketServiceClient)(nil).BatchAggregateVolumes), varargs...)
+	return &MockBucketServiceClientBatchAggregateVolumesCall{Call: call}
+}
+
+// MockBucketServiceClientBatchAggregateVolumesCall wrap *gomock.Call
+type MockBucketServiceClientBatchAggregateVolumesCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockBucketServiceClientBatchAggregateVolumesCall) Return(arg0 *servicepb.BatchAggregateVolumesResponse, arg1 error) *MockBucketServiceClientBatchAggregateVolumesCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockBucketServiceClientBatchAggregateVolumesCall) Do(f func(context.Context, *servicepb.BatchAggregateVolumesRequest, ...grpc.CallOption) (*servicepb.BatchAggregateVolumesResponse, error)) *MockBucketServiceClientBatchAggregateVolumesCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockBucketServiceClientBatchAggregateVolumesCall) DoAndReturn(f func(context.Context, *servicepb.BatchAggregateVolumesRequest, ...grpc.CallOption) (*servicepb.BatchAggregateVolumesResponse, error)) *MockBucketServiceClientBatchAggregateVolumesCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // CheckStore mocks base method.
 func (m *MockBucketServiceClient) CheckStore(ctx context.Context, in *servicepb.CheckStoreRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[servicepb.CheckStoreEvent], error) {
 	m.ctrl.T.Helper()

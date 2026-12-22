@@ -1146,6 +1146,9 @@ func (impl *BucketServiceServerImpl) GetLedgerStats(ctx context.Context, req *se
 }
 
 func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *servicepb.AggregateVolumesRequest) (*commonpb.AggregateResult, error) {
+	callerCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, ctrl.MaxAggregateVolumesDuration)
+	defer cancel()
 	ctx, profile := withTransportQueryProfile(ctx)
 	defer impl.emitProfile(ctx, profile)
 
@@ -1155,7 +1158,7 @@ func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *
 
 	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
 	if err != nil {
-		return nil, err
+		return nil, aggregateLimitError(callerCtx, ctx, err, "aggregate volumes")
 	}
 	defer cleanup()
 
@@ -1167,7 +1170,53 @@ func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *
 	})
 	profile.LeaveExecute()
 
-	return result, err
+	return result, aggregateLimitError(callerCtx, ctx, err, "aggregate volumes")
+}
+
+// BatchAggregateVolumes evaluates every item against one read snapshot
+// (EN-1480). Routing and checkpoint selection happen once for the whole batch,
+// so a batch is never split across nodes or across live and checkpoint state.
+func (impl *BucketServiceServerImpl) BatchAggregateVolumes(ctx context.Context, req *servicepb.BatchAggregateVolumesRequest) (*servicepb.BatchAggregateVolumesResponse, error) {
+	callerCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, ctrl.MaxBatchAggregateDuration)
+	defer cancel()
+	ctx, profile := withTransportQueryProfile(ctx)
+	defer impl.emitProfile(ctx, profile)
+
+	if n := len(req.GetItems()); n == 0 || n > ctrl.MaxBatchAggregateItems {
+		return nil, errBatchAggregateItems
+	}
+	for _, item := range req.GetItems() {
+		if item.GetLedger() == "" {
+			return nil, domain.ErrLedgerNameRequired
+		}
+	}
+
+	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
+	if err != nil {
+		return nil, aggregateLimitError(callerCtx, ctx, err, "batch aggregate")
+	}
+	defer cleanup()
+
+	profile.EnterExecute()
+	result, err := c.BatchAggregateVolumes(ctx, req.GetItems())
+	profile.LeaveExecute()
+	if err != nil {
+		return nil, aggregateLimitError(callerCtx, ctx, err, "batch aggregate")
+	}
+
+	return result, nil
+}
+
+// aggregateLimitError keeps the server-imposed work limit terminal. The
+// generic context-error classifier maps internal timeouts to Unavailable,
+// which would retry an over-budget read with a fresh budget.
+func aggregateLimitError(callerCtx, aggregateCtx context.Context, err error, operation string) error {
+	if errors.Is(err, context.DeadlineExceeded) && callerCtx.Err() == nil && errors.Is(aggregateCtx.Err(), context.DeadlineExceeded) {
+		return status.Error(codes.DeadlineExceeded, operation+" duration limit exceeded")
+	}
+
+	return err
 }
 
 func (impl *BucketServiceServerImpl) GetNumscript(ctx context.Context, req *servicepb.GetNumscriptRequest) (*commonpb.NumscriptInfo, error) {

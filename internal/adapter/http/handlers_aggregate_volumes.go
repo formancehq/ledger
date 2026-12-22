@@ -1,10 +1,13 @@
 package http
 
 import (
+	"context"
+	"errors"
 	"math/big"
 	"net/http"
 	"strings"
 
+	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
@@ -97,7 +100,8 @@ func toAggregateVolumesJSON(result *commonpb.AggregateResult) (*aggregateVolumes
 // handleAggregateVolumes handles GET /{ledgerName}/volumes.
 func (s *Server) handleAggregateVolumes(w http.ResponseWriter, r *http.Request) {
 	// See handleListTransactions: the profile clock started in the routing layer.
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), ctrl.MaxAggregateVolumesDuration)
+	defer cancel()
 	profile := profileFromRequest(r)
 
 	ledgerName, ok := requireLedgerName(w, r)
@@ -131,6 +135,11 @@ func (s *Server) handleAggregateVolumes(w http.ResponseWriter, r *http.Request) 
 	profile.LeaveExecute()
 
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) && r.Context().Err() == nil {
+			writeErrorResponse(w, http.StatusGatewayTimeout, "AGGREGATE_TIMEOUT", errors.New("aggregate volumes duration limit exceeded"))
+
+			return
+		}
 		handleError(w, r, err)
 
 		return

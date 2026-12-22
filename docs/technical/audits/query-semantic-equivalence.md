@@ -27,6 +27,16 @@ assuming exact historical account membership from a certificate alone.
 | Prepared/direct | `internal/query/executor.go` loads the stored predicate, binds parameters through compilation and selects LIST or account aggregation. Direct callers normalize their own ordering: transaction list defaults cannot be equated with prepared traversal defaults. Compare effective ordering or full membership first, then verify each ordered window against its own documented direction. |
 | Aggregation strategies | `executor.go` routes exactly nil filters through `AggregateAllVolumes`; non-nil filters enumerate candidates for `AggregateVolumes` in `aggregate.go`. Compare equivalent options and complete bucket identities/values, including metadata-only accounts and zero buckets. Do not assume a non-nil empty filter takes the nil shortcut. |
 
+`BatchAggregateVolumes` adds a batch entry point to account aggregation. Each
+item must return, in request order, the `AggregateVolumes` result for the same
+ledger, filter and options at the batch's cut: unfiltered, main-store and
+indexed items, a ledger repeated across items, and a main-store item validated
+against an index snapshot that another item aligned or opened. The e2e specs in
+`tests/e2e/business/batch_aggregate_volumes_test.go` compare each item with a
+single call while writes are frozen; they are evidence leads, not proof. Whether
+every item reads the same cut belongs to `read-consistency-projections`. See
+[batch-aggregate-volumes.md](../architecture/subsystems/read-path/batch-aggregate-volumes.md).
+
 Prepared-query `LIST` executor inputs use the shared page-size policy: zero
 selects 100 and values above 1000 clamp to 1000 before ID collection, enrichment
 and response materialization. The cursor reports the effective size. Prove this

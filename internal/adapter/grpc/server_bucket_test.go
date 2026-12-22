@@ -3,16 +3,20 @@ package grpc
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
+	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 )
 
 func TestApplyRejectsUnsupportedResponseAlgorithmBeforeExecution(t *testing.T) {
@@ -34,6 +38,72 @@ func TestDiscoveryKeepsLegacyEd25519KeyAndListsAlgorithms(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, response.GetResponseSigningKeys(), 1)
 	require.Equal(t, signer.KeyID(), response.GetResponseSigningKeys()[0].GetKeyId())
+}
+
+func TestAggregateVolumesDeadlineStartsAtIngress(t *testing.T) {
+	t.Parallel()
+
+	controller := NewMockController(gomock.NewController(t))
+	controller.EXPECT().AggregateVolumes(gomock.Any(), "ledger", gomock.Any(), query.AggregateOptions{}).DoAndReturn(
+		func(ctx context.Context, _ string, _ *commonpb.QueryFilter, _ query.AggregateOptions) (*commonpb.AggregateResult, error) {
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok)
+			require.LessOrEqual(t, time.Until(deadline), ctrl.MaxAggregateVolumesDuration)
+			require.NoError(t, ctx.Err())
+
+			return &commonpb.AggregateResult{}, nil
+		},
+	)
+	server := &BucketServiceServerImpl{ctrl: controller}
+	_, err := server.AggregateVolumes(t.Context(), &servicepb.AggregateVolumesRequest{Ledger: "ledger"})
+	require.NoError(t, err)
+}
+
+func TestBatchAggregateVolumesDeadlineStartsAtIngress(t *testing.T) {
+	t.Parallel()
+	items := []*servicepb.AggregateVolumesItem{{Ledger: "ledger"}}
+	for _, earlierCallerDeadline := range []bool{false, true} {
+		t.Run(map[bool]string{false: "server limit", true: "earlier caller deadline"}[earlierCallerDeadline], func(t *testing.T) {
+			t.Parallel()
+			callerCtx := t.Context()
+			var callerDeadline time.Time
+			if earlierCallerDeadline {
+				var cancel context.CancelFunc
+				callerCtx, cancel = context.WithTimeout(callerCtx, 5*time.Second)
+				defer cancel()
+				callerDeadline, _ = callerCtx.Deadline()
+			}
+			controller := NewMockController(gomock.NewController(t))
+			controller.EXPECT().BatchAggregateVolumes(gomock.Any(), items).DoAndReturn(
+				func(ctx context.Context, _ []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error) {
+					deadline, ok := ctx.Deadline()
+					require.True(t, ok)
+					if earlierCallerDeadline {
+						require.Equal(t, callerDeadline, deadline)
+					} else {
+						remaining := time.Until(deadline)
+						require.LessOrEqual(t, remaining, ctrl.MaxBatchAggregateDuration)
+						require.Greater(t, remaining, ctrl.MaxBatchAggregateDuration-2*time.Second)
+					}
+
+					return &servicepb.BatchAggregateVolumesResponse{}, nil
+				},
+			)
+			server := &BucketServiceServerImpl{ctrl: controller}
+			_, err := server.BatchAggregateVolumes(callerCtx, &servicepb.BatchAggregateVolumesRequest{Items: items})
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestBatchAggregateLimitErrorIsTerminal(t *testing.T) {
+	t.Parallel()
+	callerCtx := t.Context()
+	batchCtx, cancel := context.WithDeadline(callerCtx, time.Now().Add(-time.Second))
+	defer cancel()
+	err := aggregateLimitError(callerCtx, batchCtx, context.DeadlineExceeded, "batch aggregate")
+	require.Equal(t, codes.DeadlineExceeded, status.Code(err))
+	require.Equal(t, codes.DeadlineExceeded, status.Code(convertToGRPCError(err, testLogger())))
 }
 
 // TestAdoptForwardedSnapshotIfTrusted_TrustsClusterInternal verifies that

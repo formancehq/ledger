@@ -270,6 +270,14 @@ func AlignedIndexSnapshot(ctx context.Context, rs *readstore.Store, mainReader *
 	}
 }
 
+// RequireLedgerLive applies requireLedgerLive's gate to another ledger read
+// through the same handle and aligned snapshot. It must run after
+// AlignedIndexSnapshot returned: the live view it reads is then at or ahead of
+// the projection snapshot, which is what the gate's proof needs.
+func RequireLedgerLive(mainReader *dal.ReadHandle, ledgerName string) error {
+	return requireLedgerLive(mainReader, ledgerName)
+}
+
 // requireLedgerLive rejects an aligned read whose ledger was deleted after
 // its pin (EN-1991). A folded deletion wipes every ledger-scoped projection
 // row while the pinned main snapshot still holds the ledger live, and an

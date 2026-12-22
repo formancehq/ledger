@@ -51,7 +51,8 @@
     "docs/technical/architecture/subsystems/api/ledger-info.md",
     "docs/technical/contributing/protobuf.md",
     "docs/technical/architecture/subsystems/attributes/account-lifecycle.md",
-    "docs/technical/architecture/subsystems/read-path/readstore-event-keys.md"
+    "docs/technical/architecture/subsystems/read-path/readstore-event-keys.md",
+    "docs/technical/architecture/subsystems/read-path/batch-aggregate-volumes.md"
   ],
   "invariants": [
     "Usage volume counts fold AuditSuccess.new_volume_counts exactly once per successful audit sequence, after order dispatch, with ledger deletion resetting the counters. Count new merged account/asset/color keys using Old.IsDefined at FSM commit; existing zero-balance cells do not count again. No public log tuple list or per-order deduplication supplies this projection. Preserve replay from an empty usage store and rollback-to-checkpoint cursor reset.",
@@ -67,7 +68,8 @@
     "Audit-index and usage projections expose coherent snapshots under their documented freshness semantics. Historical query-checkpoint responses never mix live usage data into frozen results; asynchronous rebuildability is not mislabeled as strong certification.",
     "Every finding identifies the temporal boundary violated, reachable production path, source and projection positions/versions, and single correction owner. Agreement between readers sharing a projection or helper is not proof of convergence to committed history.",
     "ListLedgers mirror progress is enriched through the same owned main-store snapshot as the ledger row and metadata, in current and checkpoint reads. Normal ledgers add no mirror reads; mirror errors are terminal cursor errors, not silently missing progress (EN-2780).",
-    "Ledger-log HISTORY/CONTROL classification is exhaustive and explicit, distinguishing an absent option from explicit false. The independently justified classification controls the indexbuilder durable EMPTY/NON_EMPTY decision: the first HISTORY transitions to NON_EMPTY, CONTROL alone retains EMPTY, and missing/corrupt/unclassified state fails. The tracker and fold progress share the committing batch; EMPTY direct index promotion and NON_EMPTY backfill must both publish complete rows, including CONTROL log_date rows."
+    "Ledger-log HISTORY/CONTROL classification is exhaustive and explicit, distinguishing an absent option from explicit false. The independently justified classification controls the indexbuilder durable EMPTY/NON_EMPTY decision: the first HISTORY transitions to NON_EMPTY, CONTROL alone retains EMPTY, and missing/corrupt/unclassified state fails. The tracker and fold progress share the committing batch; EMPTY direct index promotion and NON_EMPTY backfill must both publish complete rows, including CONTROL log_date rows.",
+    "BatchAggregateVolumes evaluates every item at one main ReadHandle, with routing and checkpoint selection done once per batch. Default live batches pay one ReadIndex barrier; stale batches skip it and checkpoint batches use frozen stores without a live barrier. When an item owes alignment, the batch reserves the reclaim floor, aligns one index snapshot against the first indexed ledger, and re-checks every other indexed ledger with RequireLedgerLive before any item reads; the aligned sequence equals the returned log_sequence. No item reads another node, horizon, projection version, or mix of live and checkpoint state. A successfully resolved index version and binding is reused for every later item on the same ledger and canonical index, including across a promotion flush."
   ],
   "adversarial_questions": [
     "For every public read and mode, where is ReadIndexAndWait invoked, how is its index transported, and can a direct, prepared, inspect, audit, stats, or checkpoint path drop or relabel it?",
@@ -85,7 +87,8 @@
     "Can stats, usage, audit listing, or historical reads stitch peer-store moments, claim stronger freshness than implemented, or combine frozen state with live-only projections?",
     "Is an apparent defect actually restore loss, consensus failure, fixed-state semantics, API representation, or lifecycle cancellation? Which neighboring manifest owns the required correction, and what rejects duplication?",
     "Can a missing ledger_log_is_history option silently become CONTROL, or can annotations and generated classifiers agree on an incorrect category? Trace the verdict through observeLedgerPayload and handleCreatedIndexLog to direct promotion/backfill, rather than assuming every log implies business history.",
-    "Can CONTROL-only history, FilledGap, OrderSkipped, the first HISTORY before log_date creation, rollback, restart or delete/recreate give EMPTY direct promotion incomplete rows or omit a required NON_EMPTY backfill? Are durable history state, speculative date rows, index versions and progress observed at the same committed boundary?"
+    "Can CONTROL-only history, FilledGap, OrderSkipped, the first HISTORY before log_date creation, rollback, restart or delete/recreate give EMPTY direct promotion incomplete rows or omit a required NON_EMPTY backfill? Are durable history state, speculative date rows, index versions and progress observed at the same committed boundary?",
+    "Can a BatchAggregateVolumes item read an indexed ledger whose liveness was proven only for another ledger, compile against an index snapshot whose horizon differs from log_sequence, or run after the reservation, lease, snapshot or handle was released?"
   ],
   "dynamic_checks_to_consider": [
     "Build a default/stale write-then-read matrix on leaders and followers. Record barrier R, main H and native sequence, consulted certificates/versions, and response identities; inject lag and leadership transfer at each handoff.",

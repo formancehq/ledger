@@ -15,6 +15,7 @@ must remain queryable, and delete them when their storage is no longer needed.
 2. **Query** using `checkpoint_id` on the supported read requests. Every read that exposes the
    field honors it: `GetTransaction`, `ListTransactions`, `GetAccount`,
    `ListAccounts`, `GetLedger`, `GetLedgerStats`, `AggregateVolumes`,
+   `BatchAggregateVolumes` (one checkpoint for every item),
    `GetNumscript`, `ListNumscripts`, `GetLog`, `ListLogs`, and `InspectIndex`.
    A non-zero `checkpoint_id` routes the read to a controller bound to the
    checkpoint's main store and read index instead of the live ones.
