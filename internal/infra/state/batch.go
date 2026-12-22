@@ -27,7 +27,7 @@ func appendLogRows(b *dal.WriteSession, logs []*commonpb.Log, digest hash.Hash) 
 
 		key := b.KeyBuilder.Consume()
 
-		value := b.MarshalProtoDeterministic(log.WithoutSequence())
+		value := b.MarshalProtoDeterministic(commonpb.LogWithoutSequence(log))
 		if err := b.SetBytes(key, value); err != nil {
 			return fmt.Errorf("inserting system log: %w", err)
 		}

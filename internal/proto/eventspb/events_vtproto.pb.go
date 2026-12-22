@@ -7,8 +7,7 @@ package eventspb
 import (
 	binary "encoding/binary"
 	fmt "fmt"
-	auditpb "github.com/formancehq/ledger/v3/internal/proto/auditpb"
-	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	protohelpers "github.com/planetscale/vtprotobuf/protohelpers"
 	proto "google.golang.org/protobuf/proto"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -52,9 +51,17 @@ func (m *AuditEvent) CloneVT() *AuditEvent {
 	r := new(AuditEvent)
 	r.App = m.App
 	r.Version = m.Version
-	r.Audit = m.Audit.CloneVT()
+	if rhs := m.Audit; rhs != nil {
+		if vtpb, ok := interface{}(rhs).(interface {
+			CloneVT() *ledgerpb.AuditEntryView
+		}); ok {
+			r.Audit = vtpb.CloneVT()
+		} else {
+			r.Audit = proto.Clone(rhs).(*ledgerpb.AuditEntryView)
+		}
+	}
 	if rhs := m.Logs; rhs != nil {
-		tmpContainer := make([]*commonpb.Log, len(rhs))
+		tmpContainer := make([]*ledgerpb.Log, len(rhs))
 		for k, v := range rhs {
 			tmpContainer[k] = v.CloneVT()
 		}
@@ -120,7 +127,13 @@ func (this *AuditEvent) EqualVT(that *AuditEvent) bool {
 	if this.Version != that.Version {
 		return false
 	}
-	if !this.Audit.EqualVT(that.Audit) {
+	if equal, ok := interface{}(this.Audit).(interface {
+		EqualVT(*ledgerpb.AuditEntryView) bool
+	}); ok {
+		if !equal.EqualVT(that.Audit) {
+			return false
+		}
+	} else if !proto.Equal(this.Audit, that.Audit) {
 		return false
 	}
 	if len(this.Logs) != len(that.Logs) {
@@ -130,10 +143,10 @@ func (this *AuditEvent) EqualVT(that *AuditEvent) bool {
 		vy := that.Logs[i]
 		if p, q := vx, vy; p != q {
 			if p == nil {
-				p = &commonpb.Log{}
+				p = &ledgerpb.Log{}
 			}
 			if q == nil {
-				q = &commonpb.Log{}
+				q = &ledgerpb.Log{}
 			}
 			if !p.EqualVT(q) {
 				return false
@@ -278,12 +291,24 @@ func (m *AuditEvent) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 	}
 	if m.Audit != nil {
-		size, err := m.Audit.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
+		if vtmsg, ok := interface{}(m.Audit).(interface {
+			MarshalToSizedBufferVT([]byte) (int, error)
+		}); ok {
+			size, err := vtmsg.MarshalToSizedBufferVT(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		} else {
+			encoded, err := proto.Marshal(m.Audit)
+			if err != nil {
+				return 0, err
+			}
+			i -= len(encoded)
+			copy(dAtA[i:], encoded)
+			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(encoded)))
 		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
 		dAtA[i] = 0x1a
 	}
@@ -355,7 +380,13 @@ func (m *AuditEvent) SizeVT() (n int) {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	if m.Audit != nil {
-		l = m.Audit.SizeVT()
+		if size, ok := interface{}(m.Audit).(interface {
+			SizeVT() int
+		}); ok {
+			l = size.SizeVT()
+		} else {
+			l = proto.Size(m.Audit)
+		}
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	if len(m.Logs) > 0 {
@@ -411,7 +442,7 @@ func (m *Event) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				m.Type |= commonpb.EventType(b&0x7F) << shift
+				m.Type |= ledgerpb.EventType(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
@@ -478,7 +509,7 @@ func (m *Event) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Date == nil {
-				m.Date = &commonpb.Timestamp{}
+				m.Date = &ledgerpb.Timestamp{}
 			}
 			if err := m.Date.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -524,7 +555,7 @@ func (m *Event) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Log == nil {
-				m.Log = &commonpb.Log{}
+				m.Log = &ledgerpb.Log{}
 			}
 			if err := m.Log.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -739,10 +770,18 @@ func (m *AuditEvent) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Audit == nil {
-				m.Audit = &auditpb.AuditEntryView{}
+				m.Audit = &ledgerpb.AuditEntryView{}
 			}
-			if err := m.Audit.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
+			if unmarshal, ok := interface{}(m.Audit).(interface {
+				UnmarshalVT([]byte) error
+			}); ok {
+				if err := unmarshal.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				if err := proto.Unmarshal(dAtA[iNdEx:postIndex], m.Audit); err != nil {
+					return err
+				}
 			}
 			iNdEx = postIndex
 		case 4:
@@ -774,7 +813,7 @@ func (m *AuditEvent) UnmarshalVT(dAtA []byte) error {
 			if postIndex > l {
 				return io.ErrUnexpectedEOF
 			}
-			m.Logs = append(m.Logs, &commonpb.Log{})
+			m.Logs = append(m.Logs, &ledgerpb.Log{})
 			if err := m.Logs[len(m.Logs)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}

@@ -97,7 +97,7 @@ func TestDigestRangeRestoresSequenceFromLogKey(t *testing.T) {
 	for seq := uint64(1); seq <= 6; seq++ {
 		log := ledgerLog(seq, strconv.FormatUint(seq, 10))
 		putLog(t, explicit, seq, log)
-		putLog(t, implicit, seq, log.WithoutSequence())
+		putLog(t, implicit, seq, commonpb.LogWithoutSequence(log))
 	}
 
 	want, err := digestDB(t, explicit, 2, 5)

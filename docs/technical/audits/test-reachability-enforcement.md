@@ -32,8 +32,18 @@ integration event in severity decisions.
 For a diff that selects both tooling and a root-module Go package, confirm
 that `agent-check-pr --list` lists both race checks and that the targeted run
 executes both. A tooling change must not suppress the selected package tests.
-When the diff selects the full fallback, verify that it runs both the root-module and
-`scripts` module race suites.
+When the diff selects the full fallback, verify that it runs the root,
+public protobuf, public client, and `scripts` module race suites.
+
+For changes confined to either public module or a public generator, confirm
+that pre-commit regenerates the contract and that `test-public-modules`
+executes both public race suites in their actual module directories. The
+unit coverage job must also invoke that recipe.
+
+Stage a schema change through the installed Protobuf hook and follow both
+public projections as well as the private bindings. An untracked output must
+block the commit, and changing a tracked public output during generation must
+require staging the updated file.
 
 Run the focused selector with the completion builtin `compgen` unavailable.
 Confirm that the selected package reaches `go test -race` and that a failing

@@ -11,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
+
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -234,10 +236,10 @@ func decodeValue(key, val []byte) string {
 			return tryProtoJSON(entry.MarshalDeterministicVT(nil), &auditpb.AuditEntry{})
 		}
 
-		return tryProtoJSON(val, &commonpb.Log{})
+		return tryProtoJSON(val, &ledgerpb.Log{})
 	case dal.BucketZonePerLedger:
 		if len(key) >= 2 && key[1] == dal.SubPLPreparedQuery {
-			return tryProtoJSON(val, &commonpb.PreparedQuery{})
+			return tryProtoJSON(val, &ledgerpb.PreparedQuery{})
 		}
 
 		return hexVal(val)
@@ -257,9 +259,9 @@ func decodeBucketSettingsValue(key, val []byte) string {
 
 	switch key[1] {
 	case dal.SubBucketLedgerInfo:
-		return tryProtoJSON(val, &commonpb.LedgerInfo{})
+		return tryProtoJSON(val, &ledgerpb.LedgerInfo{})
 	case dal.SubBucketSinkStatus:
-		return tryProtoJSON(val, &commonpb.SinkStatus{})
+		return tryProtoJSON(val, &ledgerpb.SinkStatus{})
 	case dal.SubBucketQueryCheckpoint:
 		return tryProtoJSON(val, &raftcmdpb.QueryCheckpointState{})
 	case dal.SubBucketNextQueryCheckpointID:
@@ -330,11 +332,11 @@ func decodeAttributeValue(key, val []byte) string {
 	case dal.SubAttrVolume:
 		return tryProtoJSON(val, &raftcmdpb.VolumePair{})
 	case dal.SubAttrMetadata:
-		return tryProtoJSON(val, &commonpb.MetadataValue{})
+		return tryProtoJSON(val, &ledgerpb.MetadataValue{})
 	case dal.SubAttrReference:
 		return tryProtoJSON(val, &commonpb.TransactionReferenceValue{})
 	case dal.SubAttrLedger:
-		return tryProtoJSON(val, &commonpb.LedgerInfo{})
+		return tryProtoJSON(val, &ledgerpb.LedgerInfo{})
 	case dal.SubAttrBoundary:
 		return tryProtoJSON(val, &raftcmdpb.LedgerBoundaries{})
 	case dal.SubAttrTransaction:

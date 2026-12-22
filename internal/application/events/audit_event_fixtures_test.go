@@ -43,7 +43,7 @@ func appendTestAuditLogs(t *testing.T, batch *dal.WriteSession, logs []*commonpb
 			Success: &auditpb.AuditSuccess{MinLogSequence: sequence, MaxLogSequence: sequence},
 		},
 		}
-		record.EffectsHash = (&auditpb.AuditEffectsPreimage{Logs: []*commonpb.Log{log.WithoutSequence()}}).Digest()
+		record.EffectsHash = auditpb.DigestEffects(&auditpb.AuditEffectsPreimage{Logs: []*commonpb.Log{commonpb.LogWithoutSequence(log)}})
 		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
 		if err := batch.SetProtoDeterministic(key, record); err != nil {
 			return err

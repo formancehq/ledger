@@ -37,13 +37,13 @@ func TestAuditReplayRejoinsIndependentLogRows(t *testing.T) {
 		}}},
 	}
 	effects := &auditpb.AuditEffectsPreimage{
-		Logs: []*commonpb.Log{logs[0].WithoutSequence(), logs[1].WithoutSequence()},
+		Logs: []*commonpb.Log{commonpb.LogWithoutSequence(logs[0]), commonpb.LogWithoutSequence(logs[1])},
 	}
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetProtoDeterministic(key(dal.SubHistoryAudit, auditSequence), &auditpb.AuditEntry{Sequence: auditSequence, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
 		Success: &auditpb.AuditSuccess{MinLogSequence: 4, MaxLogSequence: 5},
 	},
-		EffectsHash: effects.Digest(),
+		EffectsHash: auditpb.DigestEffects(effects),
 	}))
 	for i, log := range effects.GetLogs() {
 		require.NoError(t, batch.SetProtoDeterministic(key(dal.SubHistoryLog, uint64(i+4)), log))
@@ -106,11 +106,11 @@ func TestIndependentLogCoordinates(t *testing.T) {
 	log := &commonpb.Log{Sequence: 4, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{
 		Apply: &commonpb.ApplyLedgerLog{LedgerName: "ledger", Log: &commonpb.LedgerLog{Id: 2, Date: date}},
 	}}}
-	effects := &auditpb.AuditEffectsPreimage{Logs: []*commonpb.Log{log.WithoutSequence(), {}}}
+	effects := &auditpb.AuditEffectsPreimage{Logs: []*commonpb.Log{commonpb.LogWithoutSequence(log), {}}}
 	record := &auditpb.AuditEntry{Sequence: 3, Timestamp: date, Outcome: &auditpb.AuditEntry_Success{
 		Success: &auditpb.AuditSuccess{MinLogSequence: 4, MaxLogSequence: 5},
 	},
-		EffectsHash: effects.Digest(),
+		EffectsHash: auditpb.DigestEffects(effects),
 	}
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetProtoDeterministic(key(dal.SubHistoryAudit, 3), record))
@@ -177,7 +177,7 @@ func TestIndependentLogCoordinates(t *testing.T) {
 
 	wrongSequence := log.CloneVT()
 	wrongSequence.Sequence = 99
-	wrongDate := log.WithoutSequence().CloneVT()
+	wrongDate := commonpb.LogWithoutSequence(log).CloneVT()
 	wrongDate.GetPayload().GetApply().GetLog().Date = &commonpb.Timestamp{Data: 124}
 	for _, tc := range []struct {
 		name string
@@ -232,7 +232,7 @@ func TestReadLastHistorySequencesUseKeysWithoutLoadingEffects(t *testing.T) {
 	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditEntry{Sequence: auditSeq, Outcome: &auditpb.AuditEntry_Success{
 		Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
 	},
-		EffectsHash: effects.Digest(),
+		EffectsHash: auditpb.DigestEffects(effects),
 	}))
 	require.NoError(t, batch.Commit())
 

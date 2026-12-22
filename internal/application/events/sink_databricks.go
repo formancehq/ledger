@@ -213,7 +213,7 @@ func (s *DatabricksSink) Publish(ctx context.Context, events []*eventspb.AuditEv
 			return fmt.Errorf("serializing event seq=%d: %w", event.GetAudit().GetSequence(), err)
 		}
 
-		eventDate := event.GetAudit().GetTimestamp().AsTime().Time
+		eventDate := event.GetAudit().GetTimestamp().AsTime()
 
 		if i > 0 {
 			sb.WriteString(", ")

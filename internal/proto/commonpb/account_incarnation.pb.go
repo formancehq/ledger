@@ -7,6 +7,7 @@
 package commonpb
 
 import (
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -24,11 +25,11 @@ const (
 // Dates of a persisted account address.
 type AccountIncarnation struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
-	InsertedAt *Timestamp             `protobuf:"bytes,1,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
-	UpdatedAt  *Timestamp             `protobuf:"bytes,2,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	InsertedAt *ledgerpb.Timestamp    `protobuf:"bytes,1,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
+	UpdatedAt  *ledgerpb.Timestamp    `protobuf:"bytes,2,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	// Earliest effective date of a write in this lifetime. See
 	// domain.VisitAccountWrites for the date each write contributes.
-	FirstUsage    *Timestamp `protobuf:"bytes,3,opt,name=first_usage,json=firstUsage,proto3" json:"first_usage,omitempty"`
+	FirstUsage    *ledgerpb.Timestamp `protobuf:"bytes,3,opt,name=first_usage,json=firstUsage,proto3" json:"first_usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -63,21 +64,21 @@ func (*AccountIncarnation) Descriptor() ([]byte, []int) {
 	return file_account_incarnation_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *AccountIncarnation) GetInsertedAt() *Timestamp {
+func (x *AccountIncarnation) GetInsertedAt() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.InsertedAt
 	}
 	return nil
 }
 
-func (x *AccountIncarnation) GetUpdatedAt() *Timestamp {
+func (x *AccountIncarnation) GetUpdatedAt() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.UpdatedAt
 	}
 	return nil
 }
 
-func (x *AccountIncarnation) GetFirstUsage() *Timestamp {
+func (x *AccountIncarnation) GetFirstUsage() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.FirstUsage
 	}
@@ -112,7 +113,7 @@ func file_account_incarnation_proto_rawDescGZIP() []byte {
 var file_account_incarnation_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_account_incarnation_proto_goTypes = []any{
 	(*AccountIncarnation)(nil), // 0: common.AccountIncarnation
-	(*Timestamp)(nil),          // 1: common.Timestamp
+	(*ledgerpb.Timestamp)(nil), // 1: common.Timestamp
 }
 var file_account_incarnation_proto_depIdxs = []int32{
 	1, // 0: common.AccountIncarnation.inserted_at:type_name -> common.Timestamp
@@ -130,7 +131,6 @@ func file_account_incarnation_proto_init() {
 	if File_account_incarnation_proto != nil {
 		return
 	}
-	file_common_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

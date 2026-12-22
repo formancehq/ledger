@@ -3,18 +3,22 @@
 
 package commonpb
 
+import (
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
+)
+
 // AccountIncarnationReader provides read-only access to AccountIncarnation.
 // Call Mutate() to obtain a mutable clone.
 type AccountIncarnationReader interface {
-	GetInsertedAt() TimestampReader
-	GetUpdatedAt() TimestampReader
-	GetFirstUsage() TimestampReader
+	GetInsertedAt() ledgerpb.TimestampReader
+	GetUpdatedAt() ledgerpb.TimestampReader
+	GetFirstUsage() ledgerpb.TimestampReader
 	Mutate() *AccountIncarnation
 }
 
 type accountIncarnationReadonly AccountIncarnation
 
-func (r *accountIncarnationReadonly) GetInsertedAt() TimestampReader {
+func (r *accountIncarnationReadonly) GetInsertedAt() ledgerpb.TimestampReader {
 	v := (*AccountIncarnation)(r).GetInsertedAt()
 	if v == nil {
 		return nil
@@ -22,7 +26,7 @@ func (r *accountIncarnationReadonly) GetInsertedAt() TimestampReader {
 	return v.AsReader()
 }
 
-func (r *accountIncarnationReadonly) GetUpdatedAt() TimestampReader {
+func (r *accountIncarnationReadonly) GetUpdatedAt() ledgerpb.TimestampReader {
 	v := (*AccountIncarnation)(r).GetUpdatedAt()
 	if v == nil {
 		return nil
@@ -30,7 +34,7 @@ func (r *accountIncarnationReadonly) GetUpdatedAt() TimestampReader {
 	return v.AsReader()
 }
 
-func (r *accountIncarnationReadonly) GetFirstUsage() TimestampReader {
+func (r *accountIncarnationReadonly) GetFirstUsage() ledgerpb.TimestampReader {
 	v := (*AccountIncarnation)(r).GetFirstUsage()
 	if v == nil {
 		return nil
@@ -88,6 +92,6 @@ func (l accountIncarnationListReadonly) Range(yield func(int, AccountIncarnation
 
 // NewAccountIncarnationListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAccountIncarnationListReader(s []*AccountIncarnation) AccountIncarnationListReader {
+func NewAccountIncarnationListReader(s []*AccountIncarnation) accountIncarnationListReadonly {
 	return accountIncarnationListReadonly(s)
 }

@@ -193,7 +193,7 @@ func TestAdmitMetadataReplayAuditCapacityDoesNotDecodePayload(t *testing.T) {
 	replay, err := h.admission.Admit(ctx, request)
 	require.NoError(t, err)
 	require.True(t, replay.Replayed)
-	require.Equal(t, original.Logs, replay.Logs)
+	requireSameReplayLogs(t, original.Logs, replay.Logs)
 	_, err = h.admission.Admit(ctx, metadataReplayRequest("new", strings.Repeat("x", 1024)))
 	var limit *domain.ErrMetadataLimitExceeded
 	require.ErrorAs(t, err, &limit)

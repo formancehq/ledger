@@ -12,14 +12,27 @@ import (
 )
 
 func main() {
-	for _, target := range []struct {
-		path string
-		arms int
-	}{
-		{"internal/proto/auditpb/audit_vtproto.pb.go", 2},
-		{"internal/proto/raftcmdpb/raft_cmd_vtproto.pb.go", 1},
-	} {
-		if err := fix(target.path, target.arms); err != nil {
+	const auditPath = "pkg/proto/v3/ledgerpb/audit_vtproto.pb.go"
+	const raftPath = "internal/proto/raftcmdpb/raft_cmd_vtproto.pb.go"
+	paths := os.Args[1:]
+	if len(paths) > 0 && paths[0] == "--" {
+		paths = paths[1:]
+	}
+	if len(paths) == 0 {
+		paths = []string{auditPath, raftPath}
+	}
+	for _, path := range paths {
+		var arms int
+		switch path {
+		case auditPath:
+			arms = 2
+		case raftPath:
+			arms = 1
+		default:
+			fmt.Fprintln(os.Stderr, "unexpected generated capability decoder:", path)
+			os.Exit(1)
+		}
+		if err := fix(path, arms); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

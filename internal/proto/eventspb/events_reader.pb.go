@@ -4,18 +4,17 @@
 package eventspb
 
 import (
-	auditpb "github.com/formancehq/ledger/v3/internal/proto/auditpb"
-	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 )
 
 // EventReader provides read-only access to Event.
 // Call Mutate() to obtain a mutable clone.
 type EventReader interface {
-	GetType() commonpb.EventType
+	GetType() ledgerpb.EventType
 	GetLedger() string
-	GetDate() commonpb.TimestampReader
+	GetDate() ledgerpb.TimestampReader
 	GetLogSequence() uint64
-	GetLog() commonpb.LogReader
+	GetLog() ledgerpb.LogReader
 	GetApp() string
 	GetVersion() string
 	Mutate() *Event
@@ -23,7 +22,7 @@ type EventReader interface {
 
 type eventReadonly Event
 
-func (r *eventReadonly) GetType() commonpb.EventType {
+func (r *eventReadonly) GetType() ledgerpb.EventType {
 	return (*Event)(r).GetType()
 }
 
@@ -31,7 +30,7 @@ func (r *eventReadonly) GetLedger() string {
 	return (*Event)(r).GetLedger()
 }
 
-func (r *eventReadonly) GetDate() commonpb.TimestampReader {
+func (r *eventReadonly) GetDate() ledgerpb.TimestampReader {
 	v := (*Event)(r).GetDate()
 	if v == nil {
 		return nil
@@ -43,7 +42,7 @@ func (r *eventReadonly) GetLogSequence() uint64 {
 	return (*Event)(r).GetLogSequence()
 }
 
-func (r *eventReadonly) GetLog() commonpb.LogReader {
+func (r *eventReadonly) GetLog() ledgerpb.LogReader {
 	v := (*Event)(r).GetLog()
 	if v == nil {
 		return nil
@@ -109,15 +108,15 @@ func (l eventListReadonly) Range(yield func(int, EventReader) bool) {
 
 // NewEventListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewEventListReader(s []*Event) EventListReader { return eventListReadonly(s) }
+func NewEventListReader(s []*Event) eventListReadonly { return eventListReadonly(s) }
 
 // AuditEventReader provides read-only access to AuditEvent.
 // Call Mutate() to obtain a mutable clone.
 type AuditEventReader interface {
 	GetApp() string
 	GetVersion() string
-	GetAudit() auditpb.AuditEntryViewReader
-	GetLogs() commonpb.LogListReader
+	GetAudit() ledgerpb.AuditEntryViewReader
+	GetLogs() ledgerpb.LogListReader
 	Mutate() *AuditEvent
 }
 
@@ -131,7 +130,7 @@ func (r *auditEventReadonly) GetVersion() string {
 	return (*AuditEvent)(r).GetVersion()
 }
 
-func (r *auditEventReadonly) GetAudit() auditpb.AuditEntryViewReader {
+func (r *auditEventReadonly) GetAudit() ledgerpb.AuditEntryViewReader {
 	v := (*AuditEvent)(r).GetAudit()
 	if v == nil {
 		return nil
@@ -139,8 +138,8 @@ func (r *auditEventReadonly) GetAudit() auditpb.AuditEntryViewReader {
 	return v.AsReader()
 }
 
-func (r *auditEventReadonly) GetLogs() commonpb.LogListReader {
-	return commonpb.NewLogListReader((*AuditEvent)(r).GetLogs())
+func (r *auditEventReadonly) GetLogs() ledgerpb.LogListReader {
+	return ledgerpb.NewLogListReader((*AuditEvent)(r).GetLogs())
 }
 
 func (r *auditEventReadonly) Mutate() *AuditEvent {
@@ -193,4 +192,6 @@ func (l auditEventListReadonly) Range(yield func(int, AuditEventReader) bool) {
 
 // NewAuditEventListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAuditEventListReader(s []*AuditEvent) AuditEventListReader { return auditEventListReadonly(s) }
+func NewAuditEventListReader(s []*AuditEvent) auditEventListReadonly {
+	return auditEventListReadonly(s)
+}

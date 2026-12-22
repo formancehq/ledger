@@ -312,7 +312,7 @@ func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 					t.Fatalf("unexpected fixture %T", value)
 				}
 				if log != nil {
-					require.NoError(t, batch.SetProto(usageColdLogKey(item.logSeq), log.WithoutSequence()))
+					require.NoError(t, batch.SetProto(usageColdLogKey(item.logSeq), commonpb.LogWithoutSequence(log)))
 				}
 			}
 		}
@@ -1267,7 +1267,7 @@ func TestProcessAuditEntriesRetriesBatchAfterMissingLog(t *testing.T) {
 
 	batch := primary.OpenWriteSession()
 	log := createdTxLog(2, ledger, nil, postings, nil)
-	require.NoError(t, batch.SetProto(usageColdLogKey(2), log.log.WithoutSequence()))
+	require.NoError(t, batch.SetProto(usageColdLogKey(2), commonpb.LogWithoutSequence(log.log)))
 	require.NoError(t, batch.Commit())
 
 	cursor, err = builder.processAuditEntries(t.Context(), cursor, time.Time{})
@@ -1490,7 +1490,7 @@ func TestProcessAuditEntriesReadsAuditOnceThroughItsCursor(t *testing.T) {
 		seq := uint64(index) + 1
 		log := createdTxLog(seq, ledger, nil,
 			[]*commonpb.Posting{usagePosting("world", "alice", "USD", 1)}, nil)
-		stored := log.log.WithoutSequence()
+		stored := commonpb.LogWithoutSequence(log.log)
 		require.NoError(t, batch.SetProtoDeterministic(usageColdLogKey(seq), stored))
 		effects.Logs = append(effects.Logs, stored)
 		require.NoError(t, batch.SetProto(usageColdAuditItemKey(auditSeq, index), &auditpb.AuditItem{
@@ -1500,7 +1500,7 @@ func TestProcessAuditEntriesReadsAuditOnceThroughItsCursor(t *testing.T) {
 	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditEntry{Sequence: auditSeq, OrderCount: logCount, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
 		Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
 	},
-		EffectsHash: effects.Digest(),
+		EffectsHash: auditpb.DigestEffects(effects),
 	}))
 	require.NoError(t, batch.Commit())
 

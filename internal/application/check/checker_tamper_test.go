@@ -362,7 +362,7 @@ func signAuditFixtureEntry(t *testing.T, store *dal.Store, entry *auditpb.AuditE
 		effects.Logs = append(effects.Logs, log)
 	}
 	require.NoError(t, rows.Error())
-	record.EffectsHash = effects.Digest()
+	record.EffectsHash = auditpb.DigestEffects(effects)
 
 	return record
 }

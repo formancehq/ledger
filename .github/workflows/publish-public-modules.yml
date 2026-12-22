@@ -1,0 +1,78 @@
+name: Publish public Go modules
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/public-modules-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Publish nested module tags
+        env:
+          PUBLICATION_BASE: ${{ github.event.pull_request.base.ref }}
+          PUBLICATION_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="${GITHUB_HEAD_REF#release/public-modules-}"
+          if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-].*)?$ ]]; then
+            echo "Unexpected public module version: ${version}" >&2
+            exit 1
+          fi
+
+          if [[ "$PUBLICATION_BASE" != "release/public-modules-base-${version}" ]]; then
+            echo "Unexpected publication base: ${PUBLICATION_BASE}" >&2
+            exit 1
+          fi
+
+          commit="$PUBLICATION_COMMIT"
+          root_tag_commit="$(git rev-parse "${version}^{commit}")"
+          git merge-base --is-ancestor "$root_tag_commit" "$commit"
+          changed_files="$(git diff --name-only "$root_tag_commit" "$commit")"
+          while IFS= read -r path; do
+            [[ -z "$path" || "$path" == "pkg/client/v3/go.mod" || "$path" == "pkg/client/v3/go.sum" ]] || {
+              echo "Public module publication contains changes outside the client dependency metadata: ${path}" >&2
+              exit 1
+            }
+          done <<< "$changed_files"
+
+          required_proto_version="$(awk '$1 == "github.com/formancehq/ledger/pkg/proto/v3" { print $2; exit }' pkg/client/v3/go.mod)"
+          if [[ "$required_proto_version" != "$version" ]]; then
+            echo "The client requires proto ${required_proto_version}, expected ${version}" >&2
+            exit 1
+          fi
+          if ! grep -Fx "// Ledger release snapshot: ${version} ${root_tag_commit}" pkg/client/v3/go.mod >/dev/null; then
+            echo "The client metadata does not identify server release ${version} at ${root_tag_commit}" >&2
+            exit 1
+          fi
+
+          missing_tags=()
+          for tag in "pkg/proto/${version}" "pkg/client/${version}"; do
+            existing="$(git ls-remote --tags origin "refs/tags/${tag}" "refs/tags/${tag}^{}" | awk 'END { print $1 }')"
+            if [[ -z "$existing" ]]; then
+              missing_tags+=("$tag")
+            elif [[ "$existing" != "$commit" ]]; then
+              echo "Tag ${tag} already points to ${existing}, expected ${commit}" >&2
+              exit 1
+            fi
+          done
+
+          # Publish the proto dependency before the client and leave existing
+          # matching tags in place on retries.
+          for tag in "${missing_tags[@]}"; do
+            git push origin "${commit}:refs/tags/${tag}"
+          done

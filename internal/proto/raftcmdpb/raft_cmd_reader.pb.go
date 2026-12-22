@@ -5,8 +5,8 @@ package raftcmdpb
 
 import (
 	bytes "bytes"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	signaturepb "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	slices "slices"
 )
 
@@ -116,7 +116,7 @@ func (l orderListReadonly) Range(yield func(int, OrderReader) bool) {
 
 // NewOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewOrderListReader(s []*Order) OrderListReader { return orderListReadonly(s) }
+func NewOrderListReader(s []*Order) orderListReadonly { return orderListReadonly(s) }
 
 // OrderTechnicalReader provides read-only access to OrderTechnical.
 // Call Mutate() to obtain a mutable clone.
@@ -190,7 +190,7 @@ func (l orderTechnicalListReadonly) Range(yield func(int, OrderTechnicalReader) 
 
 // NewOrderTechnicalListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewOrderTechnicalListReader(s []*OrderTechnical) OrderTechnicalListReader {
+func NewOrderTechnicalListReader(s []*OrderTechnical) orderTechnicalListReadonly {
 	return orderTechnicalListReadonly(s)
 }
 
@@ -292,7 +292,7 @@ func (l preparationReadJournalListReadonly) Range(yield func(int, PreparationRea
 
 // NewPreparationReadJournalListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewPreparationReadJournalListReader(s []*PreparationReadJournal) PreparationReadJournalListReader {
+func NewPreparationReadJournalListReader(s []*PreparationReadJournal) preparationReadJournalListReadonly {
 	return preparationReadJournalListReadonly(s)
 }
 
@@ -369,7 +369,7 @@ func (l executionPlanLimitListReadonly) Range(yield func(int, ExecutionPlanLimit
 
 // NewExecutionPlanLimitListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewExecutionPlanLimitListReader(s []*ExecutionPlanLimit) ExecutionPlanLimitListReader {
+func NewExecutionPlanLimitListReader(s []*ExecutionPlanLimit) executionPlanLimitListReadonly {
 	return executionPlanLimitListReadonly(s)
 }
 
@@ -583,7 +583,7 @@ func (l ledgerScopedOrderListReadonly) Range(yield func(int, LedgerScopedOrderRe
 
 // NewLedgerScopedOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewLedgerScopedOrderListReader(s []*LedgerScopedOrder) LedgerScopedOrderListReader {
+func NewLedgerScopedOrderListReader(s []*LedgerScopedOrder) ledgerScopedOrderListReadonly {
 	return ledgerScopedOrderListReadonly(s)
 }
 
@@ -804,20 +804,20 @@ func (l systemScopedOrderListReadonly) Range(yield func(int, SystemScopedOrderRe
 
 // NewSystemScopedOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSystemScopedOrderListReader(s []*SystemScopedOrder) SystemScopedOrderListReader {
+func NewSystemScopedOrderListReader(s []*SystemScopedOrder) systemScopedOrderListReadonly {
 	return systemScopedOrderListReadonly(s)
 }
 
 // CreatePreparedQueryOrderReader provides read-only access to CreatePreparedQueryOrder.
 // Call Mutate() to obtain a mutable clone.
 type CreatePreparedQueryOrderReader interface {
-	GetQuery() commonpb.PreparedQueryReader
+	GetQuery() ledgerpb.PreparedQueryReader
 	Mutate() *CreatePreparedQueryOrder
 }
 
 type createPreparedQueryOrderReadonly CreatePreparedQueryOrder
 
-func (r *createPreparedQueryOrderReadonly) GetQuery() commonpb.PreparedQueryReader {
+func (r *createPreparedQueryOrderReadonly) GetQuery() ledgerpb.PreparedQueryReader {
 	v := (*CreatePreparedQueryOrder)(r).GetQuery()
 	if v == nil {
 		return nil
@@ -875,7 +875,7 @@ func (l createPreparedQueryOrderListReadonly) Range(yield func(int, CreatePrepar
 
 // NewCreatePreparedQueryOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewCreatePreparedQueryOrderListReader(s []*CreatePreparedQueryOrder) CreatePreparedQueryOrderListReader {
+func NewCreatePreparedQueryOrderListReader(s []*CreatePreparedQueryOrder) createPreparedQueryOrderListReadonly {
 	return createPreparedQueryOrderListReadonly(s)
 }
 
@@ -883,8 +883,8 @@ func NewCreatePreparedQueryOrderListReader(s []*CreatePreparedQueryOrder) Create
 // Call Mutate() to obtain a mutable clone.
 type UpdatePreparedQueryOrderReader interface {
 	GetName() string
-	GetFilter() commonpb.QueryFilterReader
-	GetTarget() commonpb.QueryTarget
+	GetFilter() ledgerpb.QueryFilterReader
+	GetTarget() ledgerpb.QueryTarget
 	Mutate() *UpdatePreparedQueryOrder
 }
 
@@ -894,7 +894,7 @@ func (r *updatePreparedQueryOrderReadonly) GetName() string {
 	return (*UpdatePreparedQueryOrder)(r).GetName()
 }
 
-func (r *updatePreparedQueryOrderReadonly) GetFilter() commonpb.QueryFilterReader {
+func (r *updatePreparedQueryOrderReadonly) GetFilter() ledgerpb.QueryFilterReader {
 	v := (*UpdatePreparedQueryOrder)(r).GetFilter()
 	if v == nil {
 		return nil
@@ -902,7 +902,7 @@ func (r *updatePreparedQueryOrderReadonly) GetFilter() commonpb.QueryFilterReade
 	return v.AsReader()
 }
 
-func (r *updatePreparedQueryOrderReadonly) GetTarget() commonpb.QueryTarget {
+func (r *updatePreparedQueryOrderReadonly) GetTarget() ledgerpb.QueryTarget {
 	return (*UpdatePreparedQueryOrder)(r).GetTarget()
 }
 
@@ -956,7 +956,7 @@ func (l updatePreparedQueryOrderListReadonly) Range(yield func(int, UpdatePrepar
 
 // NewUpdatePreparedQueryOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewUpdatePreparedQueryOrderListReader(s []*UpdatePreparedQueryOrder) UpdatePreparedQueryOrderListReader {
+func NewUpdatePreparedQueryOrderListReader(s []*UpdatePreparedQueryOrder) updatePreparedQueryOrderListReadonly {
 	return updatePreparedQueryOrderListReadonly(s)
 }
 
@@ -1023,20 +1023,20 @@ func (l deletePreparedQueryOrderListReadonly) Range(yield func(int, DeletePrepar
 
 // NewDeletePreparedQueryOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDeletePreparedQueryOrderListReader(s []*DeletePreparedQueryOrder) DeletePreparedQueryOrderListReader {
+func NewDeletePreparedQueryOrderListReader(s []*DeletePreparedQueryOrder) deletePreparedQueryOrderListReadonly {
 	return deletePreparedQueryOrderListReadonly(s)
 }
 
 // AddEventsSinkOrderReader provides read-only access to AddEventsSinkOrder.
 // Call Mutate() to obtain a mutable clone.
 type AddEventsSinkOrderReader interface {
-	GetConfig() commonpb.SinkConfigReader
+	GetConfig() ledgerpb.SinkConfigReader
 	Mutate() *AddEventsSinkOrder
 }
 
 type addEventsSinkOrderReadonly AddEventsSinkOrder
 
-func (r *addEventsSinkOrderReadonly) GetConfig() commonpb.SinkConfigReader {
+func (r *addEventsSinkOrderReadonly) GetConfig() ledgerpb.SinkConfigReader {
 	v := (*AddEventsSinkOrder)(r).GetConfig()
 	if v == nil {
 		return nil
@@ -1094,7 +1094,7 @@ func (l addEventsSinkOrderListReadonly) Range(yield func(int, AddEventsSinkOrder
 
 // NewAddEventsSinkOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAddEventsSinkOrderListReader(s []*AddEventsSinkOrder) AddEventsSinkOrderListReader {
+func NewAddEventsSinkOrderListReader(s []*AddEventsSinkOrder) addEventsSinkOrderListReadonly {
 	return addEventsSinkOrderListReadonly(s)
 }
 
@@ -1166,7 +1166,7 @@ func (l removeEventsSinkOrderListReadonly) Range(yield func(int, RemoveEventsSin
 
 // NewRemoveEventsSinkOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewRemoveEventsSinkOrderListReader(s []*RemoveEventsSinkOrder) RemoveEventsSinkOrderListReader {
+func NewRemoveEventsSinkOrderListReader(s []*RemoveEventsSinkOrder) removeEventsSinkOrderListReadonly {
 	return removeEventsSinkOrderListReadonly(s)
 }
 
@@ -1176,7 +1176,7 @@ type RegisterSigningKeyOrderReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
 	GetParentKeyId() string
-	GetAlgorithm() signaturepb.Algorithm
+	GetAlgorithm() ledgerpb.Algorithm
 	Mutate() *RegisterSigningKeyOrder
 }
 
@@ -1194,7 +1194,7 @@ func (r *registerSigningKeyOrderReadonly) GetParentKeyId() string {
 	return (*RegisterSigningKeyOrder)(r).GetParentKeyId()
 }
 
-func (r *registerSigningKeyOrderReadonly) GetAlgorithm() signaturepb.Algorithm {
+func (r *registerSigningKeyOrderReadonly) GetAlgorithm() ledgerpb.Algorithm {
 	return (*RegisterSigningKeyOrder)(r).GetAlgorithm()
 }
 
@@ -1248,7 +1248,7 @@ func (l registerSigningKeyOrderListReadonly) Range(yield func(int, RegisterSigni
 
 // NewRegisterSigningKeyOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewRegisterSigningKeyOrderListReader(s []*RegisterSigningKeyOrder) RegisterSigningKeyOrderListReader {
+func NewRegisterSigningKeyOrderListReader(s []*RegisterSigningKeyOrder) registerSigningKeyOrderListReadonly {
 	return registerSigningKeyOrderListReadonly(s)
 }
 
@@ -1320,7 +1320,7 @@ func (l revokeSigningKeyOrderListReadonly) Range(yield func(int, RevokeSigningKe
 
 // NewRevokeSigningKeyOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewRevokeSigningKeyOrderListReader(s []*RevokeSigningKeyOrder) RevokeSigningKeyOrderListReader {
+func NewRevokeSigningKeyOrderListReader(s []*RevokeSigningKeyOrder) revokeSigningKeyOrderListReadonly {
 	return revokeSigningKeyOrderListReadonly(s)
 }
 
@@ -1387,7 +1387,7 @@ func (l setSigningConfigOrderListReadonly) Range(yield func(int, SetSigningConfi
 
 // NewSetSigningConfigOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSetSigningConfigOrderListReader(s []*SetSigningConfigOrder) SetSigningConfigOrderListReader {
+func NewSetSigningConfigOrderListReader(s []*SetSigningConfigOrder) setSigningConfigOrderListReadonly {
 	return setSigningConfigOrderListReadonly(s)
 }
 
@@ -1454,7 +1454,7 @@ func (l setMaintenanceModeOrderListReadonly) Range(yield func(int, SetMaintenanc
 
 // NewSetMaintenanceModeOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSetMaintenanceModeOrderListReader(s []*SetMaintenanceModeOrder) SetMaintenanceModeOrderListReader {
+func NewSetMaintenanceModeOrderListReader(s []*SetMaintenanceModeOrder) setMaintenanceModeOrderListReadonly {
 	return setMaintenanceModeOrderListReadonly(s)
 }
 
@@ -1536,7 +1536,7 @@ func (l saveNumscriptOrderListReadonly) Range(yield func(int, SaveNumscriptOrder
 
 // NewSaveNumscriptOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSaveNumscriptOrderListReader(s []*SaveNumscriptOrder) SaveNumscriptOrderListReader {
+func NewSaveNumscriptOrderListReader(s []*SaveNumscriptOrder) saveNumscriptOrderListReadonly {
 	return saveNumscriptOrderListReadonly(s)
 }
 
@@ -1598,7 +1598,7 @@ func (l createQueryCheckpointOrderListReadonly) Range(yield func(int, CreateQuer
 
 // NewCreateQueryCheckpointOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewCreateQueryCheckpointOrderListReader(s []*CreateQueryCheckpointOrder) CreateQueryCheckpointOrderListReader {
+func NewCreateQueryCheckpointOrderListReader(s []*CreateQueryCheckpointOrder) createQueryCheckpointOrderListReadonly {
 	return createQueryCheckpointOrderListReadonly(s)
 }
 
@@ -1665,7 +1665,7 @@ func (l deleteQueryCheckpointOrderListReadonly) Range(yield func(int, DeleteQuer
 
 // NewDeleteQueryCheckpointOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDeleteQueryCheckpointOrderListReader(s []*DeleteQueryCheckpointOrder) DeleteQueryCheckpointOrderListReader {
+func NewDeleteQueryCheckpointOrderListReader(s []*DeleteQueryCheckpointOrder) deleteQueryCheckpointOrderListReadonly {
 	return deleteQueryCheckpointOrderListReadonly(s)
 }
 
@@ -1674,7 +1674,7 @@ func NewDeleteQueryCheckpointOrderListReader(s []*DeleteQueryCheckpointOrder) De
 type QueryCheckpointStateReader interface {
 	GetCheckpointId() uint64
 	GetMaxSequence() uint64
-	GetCreatedAt() commonpb.TimestampReader
+	GetCreatedAt() ledgerpb.TimestampReader
 	GetAppliedIndex() uint64
 	GetRestoredFromBackup() bool
 	Mutate() *QueryCheckpointState
@@ -1690,7 +1690,7 @@ func (r *queryCheckpointStateReadonly) GetMaxSequence() uint64 {
 	return (*QueryCheckpointState)(r).GetMaxSequence()
 }
 
-func (r *queryCheckpointStateReadonly) GetCreatedAt() commonpb.TimestampReader {
+func (r *queryCheckpointStateReadonly) GetCreatedAt() ledgerpb.TimestampReader {
 	v := (*QueryCheckpointState)(r).GetCreatedAt()
 	if v == nil {
 		return nil
@@ -1756,7 +1756,7 @@ func (l queryCheckpointStateListReadonly) Range(yield func(int, QueryCheckpointS
 
 // NewQueryCheckpointStateListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewQueryCheckpointStateListReader(s []*QueryCheckpointState) QueryCheckpointStateListReader {
+func NewQueryCheckpointStateListReader(s []*QueryCheckpointState) queryCheckpointStateListReadonly {
 	return queryCheckpointStateListReadonly(s)
 }
 
@@ -1823,7 +1823,7 @@ func (l setQueryCheckpointScheduleOrderListReadonly) Range(yield func(int, SetQu
 
 // NewSetQueryCheckpointScheduleOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSetQueryCheckpointScheduleOrderListReader(s []*SetQueryCheckpointScheduleOrder) SetQueryCheckpointScheduleOrderListReader {
+func NewSetQueryCheckpointScheduleOrderListReader(s []*SetQueryCheckpointScheduleOrder) setQueryCheckpointScheduleOrderListReadonly {
 	return setQueryCheckpointScheduleOrderListReadonly(s)
 }
 
@@ -1885,33 +1885,33 @@ func (l deleteQueryCheckpointScheduleOrderListReadonly) Range(yield func(int, De
 
 // NewDeleteQueryCheckpointScheduleOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDeleteQueryCheckpointScheduleOrderListReader(s []*DeleteQueryCheckpointScheduleOrder) DeleteQueryCheckpointScheduleOrderListReader {
+func NewDeleteQueryCheckpointScheduleOrderListReader(s []*DeleteQueryCheckpointScheduleOrder) deleteQueryCheckpointScheduleOrderListReadonly {
 	return deleteQueryCheckpointScheduleOrderListReadonly(s)
 }
 
 // CreateLedgerOrderReader provides read-only access to CreateLedgerOrder.
 // Call Mutate() to obtain a mutable clone.
 type CreateLedgerOrderReader interface {
-	GetInitialSchema() commonpb.SetMetadataFieldTypeCommandListReader
-	GetMode() commonpb.LedgerMode
-	GetMirrorSource() commonpb.MirrorSourceConfigReader
+	GetInitialSchema() ledgerpb.SetMetadataFieldTypeCommandListReader
+	GetMode() ledgerpb.LedgerMode
+	GetMirrorSource() ledgerpb.MirrorSourceConfigReader
 	GetAccountTypes() CreateLedgerOrder_AccountTypesMapReader
-	GetDefaultEnforcementMode() commonpb.ChartEnforcementMode
+	GetDefaultEnforcementMode() ledgerpb.ChartEnforcementMode
 	GetMetadata() CreateLedgerOrder_MetadataMapReader
 	Mutate() *CreateLedgerOrder
 }
 
 type createLedgerOrderReadonly CreateLedgerOrder
 
-func (r *createLedgerOrderReadonly) GetInitialSchema() commonpb.SetMetadataFieldTypeCommandListReader {
-	return commonpb.NewSetMetadataFieldTypeCommandListReader((*CreateLedgerOrder)(r).GetInitialSchema())
+func (r *createLedgerOrderReadonly) GetInitialSchema() ledgerpb.SetMetadataFieldTypeCommandListReader {
+	return ledgerpb.NewSetMetadataFieldTypeCommandListReader((*CreateLedgerOrder)(r).GetInitialSchema())
 }
 
-func (r *createLedgerOrderReadonly) GetMode() commonpb.LedgerMode {
+func (r *createLedgerOrderReadonly) GetMode() ledgerpb.LedgerMode {
 	return (*CreateLedgerOrder)(r).GetMode()
 }
 
-func (r *createLedgerOrderReadonly) GetMirrorSource() commonpb.MirrorSourceConfigReader {
+func (r *createLedgerOrderReadonly) GetMirrorSource() ledgerpb.MirrorSourceConfigReader {
 	v := (*CreateLedgerOrder)(r).GetMirrorSource()
 	if v == nil {
 		return nil
@@ -1923,7 +1923,7 @@ func (r *createLedgerOrderReadonly) GetAccountTypes() CreateLedgerOrder_AccountT
 	return createLedgerOrder_accountTypesMapReadonly((*CreateLedgerOrder)(r).GetAccountTypes())
 }
 
-func (r *createLedgerOrderReadonly) GetDefaultEnforcementMode() commonpb.ChartEnforcementMode {
+func (r *createLedgerOrderReadonly) GetDefaultEnforcementMode() ledgerpb.ChartEnforcementMode {
 	return (*CreateLedgerOrder)(r).GetDefaultEnforcementMode()
 }
 
@@ -1981,22 +1981,22 @@ func (l createLedgerOrderListReadonly) Range(yield func(int, CreateLedgerOrderRe
 
 // NewCreateLedgerOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewCreateLedgerOrderListReader(s []*CreateLedgerOrder) CreateLedgerOrderListReader {
+func NewCreateLedgerOrderListReader(s []*CreateLedgerOrder) createLedgerOrderListReadonly {
 	return createLedgerOrderListReadonly(s)
 }
 
 // CreateLedgerOrder_AccountTypesMapReader provides read-only access to CreateLedgerOrder.AccountTypes.
 type CreateLedgerOrder_AccountTypesMapReader interface {
 	Len() int
-	Get(k string) (commonpb.AccountTypeReader, bool)
-	Range(yield func(string, commonpb.AccountTypeReader) bool)
+	Get(k string) (ledgerpb.AccountTypeReader, bool)
+	Range(yield func(string, ledgerpb.AccountTypeReader) bool)
 }
 
-type createLedgerOrder_accountTypesMapReadonly map[string]*commonpb.AccountType
+type createLedgerOrder_accountTypesMapReadonly map[string]*ledgerpb.AccountType
 
 func (m createLedgerOrder_accountTypesMapReadonly) Len() int { return len(m) }
 
-func (m createLedgerOrder_accountTypesMapReadonly) Get(k string) (commonpb.AccountTypeReader, bool) {
+func (m createLedgerOrder_accountTypesMapReadonly) Get(k string) (ledgerpb.AccountTypeReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2004,9 +2004,9 @@ func (m createLedgerOrder_accountTypesMapReadonly) Get(k string) (commonpb.Accou
 	return v.AsReader(), true
 }
 
-func (m createLedgerOrder_accountTypesMapReadonly) Range(yield func(string, commonpb.AccountTypeReader) bool) {
+func (m createLedgerOrder_accountTypesMapReadonly) Range(yield func(string, ledgerpb.AccountTypeReader) bool) {
 	for k, v := range m {
-		var r commonpb.AccountTypeReader
+		var r ledgerpb.AccountTypeReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2019,15 +2019,15 @@ func (m createLedgerOrder_accountTypesMapReadonly) Range(yield func(string, comm
 // CreateLedgerOrder_MetadataMapReader provides read-only access to CreateLedgerOrder.Metadata.
 type CreateLedgerOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type createLedgerOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type createLedgerOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m createLedgerOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m createLedgerOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m createLedgerOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2035,9 +2035,9 @@ func (m createLedgerOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataV
 	return v.AsReader(), true
 }
 
-func (m createLedgerOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m createLedgerOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2114,7 +2114,7 @@ func (l mirrorIngestOrderListReadonly) Range(yield func(int, MirrorIngestOrderRe
 
 // NewMirrorIngestOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewMirrorIngestOrderListReader(s []*MirrorIngestOrder) MirrorIngestOrderListReader {
+func NewMirrorIngestOrderListReader(s []*MirrorIngestOrder) mirrorIngestOrderListReadonly {
 	return mirrorIngestOrderListReadonly(s)
 }
 
@@ -2122,7 +2122,7 @@ func NewMirrorIngestOrderListReader(s []*MirrorIngestOrder) MirrorIngestOrderLis
 // Call Mutate() to obtain a mutable clone.
 type MirrorLogEntryReader interface {
 	GetV2LogId() uint64
-	GetDate() commonpb.TimestampReader
+	GetDate() ledgerpb.TimestampReader
 	GetCreatedTransaction() MirrorCreatedTransactionReader
 	GetSavedMetadata() MirrorSavedMetadataReader
 	GetRevertedTransaction() MirrorRevertedTransactionReader
@@ -2138,7 +2138,7 @@ func (r *mirrorLogEntryReadonly) GetV2LogId() uint64 {
 	return (*MirrorLogEntry)(r).GetV2LogId()
 }
 
-func (r *mirrorLogEntryReadonly) GetDate() commonpb.TimestampReader {
+func (r *mirrorLogEntryReadonly) GetDate() ledgerpb.TimestampReader {
 	v := (*MirrorLogEntry)(r).GetDate()
 	if v == nil {
 		return nil
@@ -2265,7 +2265,7 @@ func (l mirrorLogEntryListReadonly) Range(yield func(int, MirrorLogEntryReader) 
 
 // NewMirrorLogEntryListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewMirrorLogEntryListReader(s []*MirrorLogEntry) MirrorLogEntryListReader {
+func NewMirrorLogEntryListReader(s []*MirrorLogEntry) mirrorLogEntryListReadonly {
 	return mirrorLogEntryListReadonly(s)
 }
 
@@ -2332,7 +2332,7 @@ func (l mirrorFillGapListReadonly) Range(yield func(int, MirrorFillGapReader) bo
 
 // NewMirrorFillGapListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewMirrorFillGapListReader(s []*MirrorFillGap) MirrorFillGapListReader {
+func NewMirrorFillGapListReader(s []*MirrorFillGap) mirrorFillGapListReadonly {
 	return mirrorFillGapListReadonly(s)
 }
 
@@ -2340,9 +2340,9 @@ func NewMirrorFillGapListReader(s []*MirrorFillGap) MirrorFillGapListReader {
 // Call Mutate() to obtain a mutable clone.
 type MirrorCreatedTransactionReader interface {
 	GetTransactionId() uint64
-	GetPostings() commonpb.PostingListReader
+	GetPostings() ledgerpb.PostingListReader
 	GetMetadata() MirrorCreatedTransaction_MetadataMapReader
-	GetTimestamp() commonpb.TimestampReader
+	GetTimestamp() ledgerpb.TimestampReader
 	GetReference() string
 	GetAccountMetadata() MirrorCreatedTransaction_AccountMetadataMapReader
 	Mutate() *MirrorCreatedTransaction
@@ -2354,15 +2354,15 @@ func (r *mirrorCreatedTransactionReadonly) GetTransactionId() uint64 {
 	return (*MirrorCreatedTransaction)(r).GetTransactionId()
 }
 
-func (r *mirrorCreatedTransactionReadonly) GetPostings() commonpb.PostingListReader {
-	return commonpb.NewPostingListReader((*MirrorCreatedTransaction)(r).GetPostings())
+func (r *mirrorCreatedTransactionReadonly) GetPostings() ledgerpb.PostingListReader {
+	return ledgerpb.NewPostingListReader((*MirrorCreatedTransaction)(r).GetPostings())
 }
 
 func (r *mirrorCreatedTransactionReadonly) GetMetadata() MirrorCreatedTransaction_MetadataMapReader {
 	return mirrorCreatedTransaction_metadataMapReadonly((*MirrorCreatedTransaction)(r).GetMetadata())
 }
 
-func (r *mirrorCreatedTransactionReadonly) GetTimestamp() commonpb.TimestampReader {
+func (r *mirrorCreatedTransactionReadonly) GetTimestamp() ledgerpb.TimestampReader {
 	v := (*MirrorCreatedTransaction)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -2428,22 +2428,22 @@ func (l mirrorCreatedTransactionListReadonly) Range(yield func(int, MirrorCreate
 
 // NewMirrorCreatedTransactionListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewMirrorCreatedTransactionListReader(s []*MirrorCreatedTransaction) MirrorCreatedTransactionListReader {
+func NewMirrorCreatedTransactionListReader(s []*MirrorCreatedTransaction) mirrorCreatedTransactionListReadonly {
 	return mirrorCreatedTransactionListReadonly(s)
 }
 
 // MirrorCreatedTransaction_MetadataMapReader provides read-only access to MirrorCreatedTransaction.Metadata.
 type MirrorCreatedTransaction_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type mirrorCreatedTransaction_metadataMapReadonly map[string]*commonpb.MetadataValue
+type mirrorCreatedTransaction_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m mirrorCreatedTransaction_metadataMapReadonly) Len() int { return len(m) }
 
-func (m mirrorCreatedTransaction_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m mirrorCreatedTransaction_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2451,9 +2451,9 @@ func (m mirrorCreatedTransaction_metadataMapReadonly) Get(k string) (commonpb.Me
 	return v.AsReader(), true
 }
 
-func (m mirrorCreatedTransaction_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m mirrorCreatedTransaction_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2466,15 +2466,15 @@ func (m mirrorCreatedTransaction_metadataMapReadonly) Range(yield func(string, c
 // MirrorCreatedTransaction_AccountMetadataMapReader provides read-only access to MirrorCreatedTransaction.AccountMetadata.
 type MirrorCreatedTransaction_AccountMetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataMapReader, bool)
-	Range(yield func(string, commonpb.MetadataMapReader) bool)
+	Get(k string) (ledgerpb.MetadataMapReader, bool)
+	Range(yield func(string, ledgerpb.MetadataMapReader) bool)
 }
 
-type mirrorCreatedTransaction_accountMetadataMapReadonly map[string]*commonpb.MetadataMap
+type mirrorCreatedTransaction_accountMetadataMapReadonly map[string]*ledgerpb.MetadataMap
 
 func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Len() int { return len(m) }
 
-func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Get(k string) (commonpb.MetadataMapReader, bool) {
+func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Get(k string) (ledgerpb.MetadataMapReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2482,9 +2482,9 @@ func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Get(k string) (comm
 	return v.AsReader(), true
 }
 
-func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Range(yield func(string, commonpb.MetadataMapReader) bool) {
+func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Range(yield func(string, ledgerpb.MetadataMapReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataMapReader
+		var r ledgerpb.MetadataMapReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2497,14 +2497,14 @@ func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Range(yield func(st
 // MirrorSavedMetadataReader provides read-only access to MirrorSavedMetadata.
 // Call Mutate() to obtain a mutable clone.
 type MirrorSavedMetadataReader interface {
-	GetTarget() commonpb.TargetReader
+	GetTarget() ledgerpb.TargetReader
 	GetMetadata() MirrorSavedMetadata_MetadataMapReader
 	Mutate() *MirrorSavedMetadata
 }
 
 type mirrorSavedMetadataReadonly MirrorSavedMetadata
 
-func (r *mirrorSavedMetadataReadonly) GetTarget() commonpb.TargetReader {
+func (r *mirrorSavedMetadataReadonly) GetTarget() ledgerpb.TargetReader {
 	v := (*MirrorSavedMetadata)(r).GetTarget()
 	if v == nil {
 		return nil
@@ -2566,22 +2566,22 @@ func (l mirrorSavedMetadataListReadonly) Range(yield func(int, MirrorSavedMetada
 
 // NewMirrorSavedMetadataListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewMirrorSavedMetadataListReader(s []*MirrorSavedMetadata) MirrorSavedMetadataListReader {
+func NewMirrorSavedMetadataListReader(s []*MirrorSavedMetadata) mirrorSavedMetadataListReadonly {
 	return mirrorSavedMetadataListReadonly(s)
 }
 
 // MirrorSavedMetadata_MetadataMapReader provides read-only access to MirrorSavedMetadata.Metadata.
 type MirrorSavedMetadata_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type mirrorSavedMetadata_metadataMapReadonly map[string]*commonpb.MetadataValue
+type mirrorSavedMetadata_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m mirrorSavedMetadata_metadataMapReadonly) Len() int { return len(m) }
 
-func (m mirrorSavedMetadata_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m mirrorSavedMetadata_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2589,9 +2589,9 @@ func (m mirrorSavedMetadata_metadataMapReadonly) Get(k string) (commonpb.Metadat
 	return v.AsReader(), true
 }
 
-func (m mirrorSavedMetadata_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m mirrorSavedMetadata_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2606,9 +2606,9 @@ func (m mirrorSavedMetadata_metadataMapReadonly) Range(yield func(string, common
 type MirrorRevertedTransactionReader interface {
 	GetRevertedTransactionId() uint64
 	GetNewTransactionId() uint64
-	GetReversePostings() commonpb.PostingListReader
+	GetReversePostings() ledgerpb.PostingListReader
 	GetMetadata() MirrorRevertedTransaction_MetadataMapReader
-	GetTimestamp() commonpb.TimestampReader
+	GetTimestamp() ledgerpb.TimestampReader
 	Mutate() *MirrorRevertedTransaction
 }
 
@@ -2622,15 +2622,15 @@ func (r *mirrorRevertedTransactionReadonly) GetNewTransactionId() uint64 {
 	return (*MirrorRevertedTransaction)(r).GetNewTransactionId()
 }
 
-func (r *mirrorRevertedTransactionReadonly) GetReversePostings() commonpb.PostingListReader {
-	return commonpb.NewPostingListReader((*MirrorRevertedTransaction)(r).GetReversePostings())
+func (r *mirrorRevertedTransactionReadonly) GetReversePostings() ledgerpb.PostingListReader {
+	return ledgerpb.NewPostingListReader((*MirrorRevertedTransaction)(r).GetReversePostings())
 }
 
 func (r *mirrorRevertedTransactionReadonly) GetMetadata() MirrorRevertedTransaction_MetadataMapReader {
 	return mirrorRevertedTransaction_metadataMapReadonly((*MirrorRevertedTransaction)(r).GetMetadata())
 }
 
-func (r *mirrorRevertedTransactionReadonly) GetTimestamp() commonpb.TimestampReader {
+func (r *mirrorRevertedTransactionReadonly) GetTimestamp() ledgerpb.TimestampReader {
 	v := (*MirrorRevertedTransaction)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -2688,22 +2688,22 @@ func (l mirrorRevertedTransactionListReadonly) Range(yield func(int, MirrorRever
 
 // NewMirrorRevertedTransactionListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewMirrorRevertedTransactionListReader(s []*MirrorRevertedTransaction) MirrorRevertedTransactionListReader {
+func NewMirrorRevertedTransactionListReader(s []*MirrorRevertedTransaction) mirrorRevertedTransactionListReadonly {
 	return mirrorRevertedTransactionListReadonly(s)
 }
 
 // MirrorRevertedTransaction_MetadataMapReader provides read-only access to MirrorRevertedTransaction.Metadata.
 type MirrorRevertedTransaction_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type mirrorRevertedTransaction_metadataMapReadonly map[string]*commonpb.MetadataValue
+type mirrorRevertedTransaction_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m mirrorRevertedTransaction_metadataMapReadonly) Len() int { return len(m) }
 
-func (m mirrorRevertedTransaction_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m mirrorRevertedTransaction_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2711,9 +2711,9 @@ func (m mirrorRevertedTransaction_metadataMapReadonly) Get(k string) (commonpb.M
 	return v.AsReader(), true
 }
 
-func (m mirrorRevertedTransaction_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m mirrorRevertedTransaction_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2726,14 +2726,14 @@ func (m mirrorRevertedTransaction_metadataMapReadonly) Range(yield func(string, 
 // MirrorDeletedMetadataReader provides read-only access to MirrorDeletedMetadata.
 // Call Mutate() to obtain a mutable clone.
 type MirrorDeletedMetadataReader interface {
-	GetTarget() commonpb.TargetReader
+	GetTarget() ledgerpb.TargetReader
 	GetKey() string
 	Mutate() *MirrorDeletedMetadata
 }
 
 type mirrorDeletedMetadataReadonly MirrorDeletedMetadata
 
-func (r *mirrorDeletedMetadataReadonly) GetTarget() commonpb.TargetReader {
+func (r *mirrorDeletedMetadataReadonly) GetTarget() ledgerpb.TargetReader {
 	v := (*MirrorDeletedMetadata)(r).GetTarget()
 	if v == nil {
 		return nil
@@ -2795,7 +2795,7 @@ func (l mirrorDeletedMetadataListReadonly) Range(yield func(int, MirrorDeletedMe
 
 // NewMirrorDeletedMetadataListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewMirrorDeletedMetadataListReader(s []*MirrorDeletedMetadata) MirrorDeletedMetadataListReader {
+func NewMirrorDeletedMetadataListReader(s []*MirrorDeletedMetadata) mirrorDeletedMetadataListReadonly {
 	return mirrorDeletedMetadataListReadonly(s)
 }
 
@@ -2857,7 +2857,7 @@ func (l promoteLedgerOrderListReadonly) Range(yield func(int, PromoteLedgerOrder
 
 // NewPromoteLedgerOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewPromoteLedgerOrderListReader(s []*PromoteLedgerOrder) PromoteLedgerOrderListReader {
+func NewPromoteLedgerOrderListReader(s []*PromoteLedgerOrder) promoteLedgerOrderListReadonly {
 	return promoteLedgerOrderListReadonly(s)
 }
 
@@ -2919,7 +2919,7 @@ func (l deleteLedgerOrderListReadonly) Range(yield func(int, DeleteLedgerOrderRe
 
 // NewDeleteLedgerOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDeleteLedgerOrderListReader(s []*DeleteLedgerOrder) DeleteLedgerOrderListReader {
+func NewDeleteLedgerOrderListReader(s []*DeleteLedgerOrder) deleteLedgerOrderListReadonly {
 	return deleteLedgerOrderListReadonly(s)
 }
 
@@ -2938,7 +2938,7 @@ type LedgerApplyOrderReader interface {
 	GetRemoveAccountType() RemoveAccountTypeOrderReader
 	GetUpdateDefaultEnforcementMode() UpdateDefaultEnforcementModeOrderReader
 	GetExecuteNumscript() ExecuteNumscriptOrderReader
-	GetSkippableReasons() []commonpb.ErrorReason
+	GetSkippableReasons() []ledgerpb.ErrorReason
 	WhichData() LedgerApplyOrder_DataReaderCase
 	Mutate() *LedgerApplyOrder
 }
@@ -3041,7 +3041,7 @@ func (r *ledgerApplyOrderReadonly) GetExecuteNumscript() ExecuteNumscriptOrderRe
 	return v.ExecuteNumscript.AsReader()
 }
 
-func (r *ledgerApplyOrderReadonly) GetSkippableReasons() []commonpb.ErrorReason {
+func (r *ledgerApplyOrderReadonly) GetSkippableReasons() []ledgerpb.ErrorReason {
 	return slices.Clone((*LedgerApplyOrder)(r).GetSkippableReasons())
 }
 
@@ -3145,21 +3145,21 @@ func (l ledgerApplyOrderListReadonly) Range(yield func(int, LedgerApplyOrderRead
 
 // NewLedgerApplyOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewLedgerApplyOrderListReader(s []*LedgerApplyOrder) LedgerApplyOrderListReader {
+func NewLedgerApplyOrderListReader(s []*LedgerApplyOrder) ledgerApplyOrderListReadonly {
 	return ledgerApplyOrderListReadonly(s)
 }
 
 // CreateIndexOrderReader provides read-only access to CreateIndexOrder.
 // Call Mutate() to obtain a mutable clone.
 type CreateIndexOrderReader interface {
-	GetId() commonpb.IndexIDReader
+	GetId() ledgerpb.IndexIDReader
 	GetControllerId() string
 	Mutate() *CreateIndexOrder
 }
 
 type createIndexOrderReadonly CreateIndexOrder
 
-func (r *createIndexOrderReadonly) GetId() commonpb.IndexIDReader {
+func (r *createIndexOrderReadonly) GetId() ledgerpb.IndexIDReader {
 	v := (*CreateIndexOrder)(r).GetId()
 	if v == nil {
 		return nil
@@ -3221,20 +3221,20 @@ func (l createIndexOrderListReadonly) Range(yield func(int, CreateIndexOrderRead
 
 // NewCreateIndexOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewCreateIndexOrderListReader(s []*CreateIndexOrder) CreateIndexOrderListReader {
+func NewCreateIndexOrderListReader(s []*CreateIndexOrder) createIndexOrderListReadonly {
 	return createIndexOrderListReadonly(s)
 }
 
 // DropIndexOrderReader provides read-only access to DropIndexOrder.
 // Call Mutate() to obtain a mutable clone.
 type DropIndexOrderReader interface {
-	GetId() commonpb.IndexIDReader
+	GetId() ledgerpb.IndexIDReader
 	Mutate() *DropIndexOrder
 }
 
 type dropIndexOrderReadonly DropIndexOrder
 
-func (r *dropIndexOrderReadonly) GetId() commonpb.IndexIDReader {
+func (r *dropIndexOrderReadonly) GetId() ledgerpb.IndexIDReader {
 	v := (*DropIndexOrder)(r).GetId()
 	if v == nil {
 		return nil
@@ -3292,20 +3292,20 @@ func (l dropIndexOrderListReadonly) Range(yield func(int, DropIndexOrderReader) 
 
 // NewDropIndexOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDropIndexOrderListReader(s []*DropIndexOrder) DropIndexOrderListReader {
+func NewDropIndexOrderListReader(s []*DropIndexOrder) dropIndexOrderListReadonly {
 	return dropIndexOrderListReadonly(s)
 }
 
 // AddAccountTypeOrderReader provides read-only access to AddAccountTypeOrder.
 // Call Mutate() to obtain a mutable clone.
 type AddAccountTypeOrderReader interface {
-	GetAccountType() commonpb.AccountTypeReader
+	GetAccountType() ledgerpb.AccountTypeReader
 	Mutate() *AddAccountTypeOrder
 }
 
 type addAccountTypeOrderReadonly AddAccountTypeOrder
 
-func (r *addAccountTypeOrderReadonly) GetAccountType() commonpb.AccountTypeReader {
+func (r *addAccountTypeOrderReadonly) GetAccountType() ledgerpb.AccountTypeReader {
 	v := (*AddAccountTypeOrder)(r).GetAccountType()
 	if v == nil {
 		return nil
@@ -3363,7 +3363,7 @@ func (l addAccountTypeOrderListReadonly) Range(yield func(int, AddAccountTypeOrd
 
 // NewAddAccountTypeOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAddAccountTypeOrderListReader(s []*AddAccountTypeOrder) AddAccountTypeOrderListReader {
+func NewAddAccountTypeOrderListReader(s []*AddAccountTypeOrder) addAccountTypeOrderListReadonly {
 	return addAccountTypeOrderListReadonly(s)
 }
 
@@ -3430,20 +3430,20 @@ func (l removeAccountTypeOrderListReadonly) Range(yield func(int, RemoveAccountT
 
 // NewRemoveAccountTypeOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewRemoveAccountTypeOrderListReader(s []*RemoveAccountTypeOrder) RemoveAccountTypeOrderListReader {
+func NewRemoveAccountTypeOrderListReader(s []*RemoveAccountTypeOrder) removeAccountTypeOrderListReadonly {
 	return removeAccountTypeOrderListReadonly(s)
 }
 
 // UpdateDefaultEnforcementModeOrderReader provides read-only access to UpdateDefaultEnforcementModeOrder.
 // Call Mutate() to obtain a mutable clone.
 type UpdateDefaultEnforcementModeOrderReader interface {
-	GetEnforcementMode() commonpb.ChartEnforcementMode
+	GetEnforcementMode() ledgerpb.ChartEnforcementMode
 	Mutate() *UpdateDefaultEnforcementModeOrder
 }
 
 type updateDefaultEnforcementModeOrderReadonly UpdateDefaultEnforcementModeOrder
 
-func (r *updateDefaultEnforcementModeOrderReadonly) GetEnforcementMode() commonpb.ChartEnforcementMode {
+func (r *updateDefaultEnforcementModeOrderReadonly) GetEnforcementMode() ledgerpb.ChartEnforcementMode {
 	return (*UpdateDefaultEnforcementModeOrder)(r).GetEnforcementMode()
 }
 
@@ -3497,22 +3497,22 @@ func (l updateDefaultEnforcementModeOrderListReadonly) Range(yield func(int, Upd
 
 // NewUpdateDefaultEnforcementModeOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewUpdateDefaultEnforcementModeOrderListReader(s []*UpdateDefaultEnforcementModeOrder) UpdateDefaultEnforcementModeOrderListReader {
+func NewUpdateDefaultEnforcementModeOrderListReader(s []*UpdateDefaultEnforcementModeOrder) updateDefaultEnforcementModeOrderListReadonly {
 	return updateDefaultEnforcementModeOrderListReadonly(s)
 }
 
 // SetMetadataFieldTypeOrderReader provides read-only access to SetMetadataFieldTypeOrder.
 // Call Mutate() to obtain a mutable clone.
 type SetMetadataFieldTypeOrderReader interface {
-	GetTargetType() commonpb.TargetType
+	GetTargetType() ledgerpb.TargetType
 	GetKey() string
-	GetType() commonpb.MetadataType
+	GetType() ledgerpb.MetadataType
 	Mutate() *SetMetadataFieldTypeOrder
 }
 
 type setMetadataFieldTypeOrderReadonly SetMetadataFieldTypeOrder
 
-func (r *setMetadataFieldTypeOrderReadonly) GetTargetType() commonpb.TargetType {
+func (r *setMetadataFieldTypeOrderReadonly) GetTargetType() ledgerpb.TargetType {
 	return (*SetMetadataFieldTypeOrder)(r).GetTargetType()
 }
 
@@ -3520,7 +3520,7 @@ func (r *setMetadataFieldTypeOrderReadonly) GetKey() string {
 	return (*SetMetadataFieldTypeOrder)(r).GetKey()
 }
 
-func (r *setMetadataFieldTypeOrderReadonly) GetType() commonpb.MetadataType {
+func (r *setMetadataFieldTypeOrderReadonly) GetType() ledgerpb.MetadataType {
 	return (*SetMetadataFieldTypeOrder)(r).GetType()
 }
 
@@ -3574,21 +3574,21 @@ func (l setMetadataFieldTypeOrderListReadonly) Range(yield func(int, SetMetadata
 
 // NewSetMetadataFieldTypeOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSetMetadataFieldTypeOrderListReader(s []*SetMetadataFieldTypeOrder) SetMetadataFieldTypeOrderListReader {
+func NewSetMetadataFieldTypeOrderListReader(s []*SetMetadataFieldTypeOrder) setMetadataFieldTypeOrderListReadonly {
 	return setMetadataFieldTypeOrderListReadonly(s)
 }
 
 // RemoveMetadataFieldTypeOrderReader provides read-only access to RemoveMetadataFieldTypeOrder.
 // Call Mutate() to obtain a mutable clone.
 type RemoveMetadataFieldTypeOrderReader interface {
-	GetTargetType() commonpb.TargetType
+	GetTargetType() ledgerpb.TargetType
 	GetKey() string
 	Mutate() *RemoveMetadataFieldTypeOrder
 }
 
 type removeMetadataFieldTypeOrderReadonly RemoveMetadataFieldTypeOrder
 
-func (r *removeMetadataFieldTypeOrderReadonly) GetTargetType() commonpb.TargetType {
+func (r *removeMetadataFieldTypeOrderReadonly) GetTargetType() ledgerpb.TargetType {
 	return (*RemoveMetadataFieldTypeOrder)(r).GetTargetType()
 }
 
@@ -3646,16 +3646,16 @@ func (l removeMetadataFieldTypeOrderListReadonly) Range(yield func(int, RemoveMe
 
 // NewRemoveMetadataFieldTypeOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewRemoveMetadataFieldTypeOrderListReader(s []*RemoveMetadataFieldTypeOrder) RemoveMetadataFieldTypeOrderListReader {
+func NewRemoveMetadataFieldTypeOrderListReader(s []*RemoveMetadataFieldTypeOrder) removeMetadataFieldTypeOrderListReadonly {
 	return removeMetadataFieldTypeOrderListReadonly(s)
 }
 
 // CreateTransactionOrderReader provides read-only access to CreateTransactionOrder.
 // Call Mutate() to obtain a mutable clone.
 type CreateTransactionOrderReader interface {
-	GetPostings() commonpb.PostingListReader
-	GetScript() commonpb.ScriptReader
-	GetTimestamp() commonpb.TimestampReader
+	GetPostings() ledgerpb.PostingListReader
+	GetScript() ledgerpb.ScriptReader
+	GetTimestamp() ledgerpb.TimestampReader
 	GetReference() string
 	GetMetadata() CreateTransactionOrder_MetadataMapReader
 	GetAccountMetadata() CreateTransactionOrder_AccountMetadataMapReader
@@ -3666,11 +3666,11 @@ type CreateTransactionOrderReader interface {
 
 type createTransactionOrderReadonly CreateTransactionOrder
 
-func (r *createTransactionOrderReadonly) GetPostings() commonpb.PostingListReader {
-	return commonpb.NewPostingListReader((*CreateTransactionOrder)(r).GetPostings())
+func (r *createTransactionOrderReadonly) GetPostings() ledgerpb.PostingListReader {
+	return ledgerpb.NewPostingListReader((*CreateTransactionOrder)(r).GetPostings())
 }
 
-func (r *createTransactionOrderReadonly) GetScript() commonpb.ScriptReader {
+func (r *createTransactionOrderReadonly) GetScript() ledgerpb.ScriptReader {
 	v := (*CreateTransactionOrder)(r).GetScript()
 	if v == nil {
 		return nil
@@ -3678,7 +3678,7 @@ func (r *createTransactionOrderReadonly) GetScript() commonpb.ScriptReader {
 	return v.AsReader()
 }
 
-func (r *createTransactionOrderReadonly) GetTimestamp() commonpb.TimestampReader {
+func (r *createTransactionOrderReadonly) GetTimestamp() ledgerpb.TimestampReader {
 	v := (*CreateTransactionOrder)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -3760,22 +3760,22 @@ func (l createTransactionOrderListReadonly) Range(yield func(int, CreateTransact
 
 // NewCreateTransactionOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewCreateTransactionOrderListReader(s []*CreateTransactionOrder) CreateTransactionOrderListReader {
+func NewCreateTransactionOrderListReader(s []*CreateTransactionOrder) createTransactionOrderListReadonly {
 	return createTransactionOrderListReadonly(s)
 }
 
 // CreateTransactionOrder_MetadataMapReader provides read-only access to CreateTransactionOrder.Metadata.
 type CreateTransactionOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type createTransactionOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type createTransactionOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m createTransactionOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m createTransactionOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m createTransactionOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -3783,9 +3783,9 @@ func (m createTransactionOrder_metadataMapReadonly) Get(k string) (commonpb.Meta
 	return v.AsReader(), true
 }
 
-func (m createTransactionOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m createTransactionOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -3798,15 +3798,15 @@ func (m createTransactionOrder_metadataMapReadonly) Range(yield func(string, com
 // CreateTransactionOrder_AccountMetadataMapReader provides read-only access to CreateTransactionOrder.AccountMetadata.
 type CreateTransactionOrder_AccountMetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataMapReader, bool)
-	Range(yield func(string, commonpb.MetadataMapReader) bool)
+	Get(k string) (ledgerpb.MetadataMapReader, bool)
+	Range(yield func(string, ledgerpb.MetadataMapReader) bool)
 }
 
-type createTransactionOrder_accountMetadataMapReadonly map[string]*commonpb.MetadataMap
+type createTransactionOrder_accountMetadataMapReadonly map[string]*ledgerpb.MetadataMap
 
 func (m createTransactionOrder_accountMetadataMapReadonly) Len() int { return len(m) }
 
-func (m createTransactionOrder_accountMetadataMapReadonly) Get(k string) (commonpb.MetadataMapReader, bool) {
+func (m createTransactionOrder_accountMetadataMapReadonly) Get(k string) (ledgerpb.MetadataMapReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -3814,9 +3814,9 @@ func (m createTransactionOrder_accountMetadataMapReadonly) Get(k string) (common
 	return v.AsReader(), true
 }
 
-func (m createTransactionOrder_accountMetadataMapReadonly) Range(yield func(string, commonpb.MetadataMapReader) bool) {
+func (m createTransactionOrder_accountMetadataMapReadonly) Range(yield func(string, ledgerpb.MetadataMapReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataMapReader
+		var r ledgerpb.MetadataMapReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -3829,9 +3829,9 @@ func (m createTransactionOrder_accountMetadataMapReadonly) Range(yield func(stri
 // ExecuteNumscriptOrderReader provides read-only access to ExecuteNumscriptOrder.
 // Call Mutate() to obtain a mutable clone.
 type ExecuteNumscriptOrderReader interface {
-	GetScript() commonpb.ScriptReader
+	GetScript() ledgerpb.ScriptReader
 	GetNumscriptReference() NumscriptReferenceReader
-	GetTimestamp() commonpb.TimestampReader
+	GetTimestamp() ledgerpb.TimestampReader
 	GetMetadata() ExecuteNumscriptOrder_MetadataMapReader
 	GetAccountMetadata() ExecuteNumscriptOrder_AccountMetadataMapReader
 	GetReference() string
@@ -3840,7 +3840,7 @@ type ExecuteNumscriptOrderReader interface {
 
 type executeNumscriptOrderReadonly ExecuteNumscriptOrder
 
-func (r *executeNumscriptOrderReadonly) GetScript() commonpb.ScriptReader {
+func (r *executeNumscriptOrderReadonly) GetScript() ledgerpb.ScriptReader {
 	v := (*ExecuteNumscriptOrder)(r).GetScript()
 	if v == nil {
 		return nil
@@ -3856,7 +3856,7 @@ func (r *executeNumscriptOrderReadonly) GetNumscriptReference() NumscriptReferen
 	return v.AsReader()
 }
 
-func (r *executeNumscriptOrderReadonly) GetTimestamp() commonpb.TimestampReader {
+func (r *executeNumscriptOrderReadonly) GetTimestamp() ledgerpb.TimestampReader {
 	v := (*ExecuteNumscriptOrder)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -3926,22 +3926,22 @@ func (l executeNumscriptOrderListReadonly) Range(yield func(int, ExecuteNumscrip
 
 // NewExecuteNumscriptOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewExecuteNumscriptOrderListReader(s []*ExecuteNumscriptOrder) ExecuteNumscriptOrderListReader {
+func NewExecuteNumscriptOrderListReader(s []*ExecuteNumscriptOrder) executeNumscriptOrderListReadonly {
 	return executeNumscriptOrderListReadonly(s)
 }
 
 // ExecuteNumscriptOrder_MetadataMapReader provides read-only access to ExecuteNumscriptOrder.Metadata.
 type ExecuteNumscriptOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type executeNumscriptOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type executeNumscriptOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m executeNumscriptOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m executeNumscriptOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m executeNumscriptOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -3949,9 +3949,9 @@ func (m executeNumscriptOrder_metadataMapReadonly) Get(k string) (commonpb.Metad
 	return v.AsReader(), true
 }
 
-func (m executeNumscriptOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m executeNumscriptOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -3964,15 +3964,15 @@ func (m executeNumscriptOrder_metadataMapReadonly) Range(yield func(string, comm
 // ExecuteNumscriptOrder_AccountMetadataMapReader provides read-only access to ExecuteNumscriptOrder.AccountMetadata.
 type ExecuteNumscriptOrder_AccountMetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataMapReader, bool)
-	Range(yield func(string, commonpb.MetadataMapReader) bool)
+	Get(k string) (ledgerpb.MetadataMapReader, bool)
+	Range(yield func(string, ledgerpb.MetadataMapReader) bool)
 }
 
-type executeNumscriptOrder_accountMetadataMapReadonly map[string]*commonpb.MetadataMap
+type executeNumscriptOrder_accountMetadataMapReadonly map[string]*ledgerpb.MetadataMap
 
 func (m executeNumscriptOrder_accountMetadataMapReadonly) Len() int { return len(m) }
 
-func (m executeNumscriptOrder_accountMetadataMapReadonly) Get(k string) (commonpb.MetadataMapReader, bool) {
+func (m executeNumscriptOrder_accountMetadataMapReadonly) Get(k string) (ledgerpb.MetadataMapReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -3980,9 +3980,9 @@ func (m executeNumscriptOrder_accountMetadataMapReadonly) Get(k string) (commonp
 	return v.AsReader(), true
 }
 
-func (m executeNumscriptOrder_accountMetadataMapReadonly) Range(yield func(string, commonpb.MetadataMapReader) bool) {
+func (m executeNumscriptOrder_accountMetadataMapReadonly) Range(yield func(string, ledgerpb.MetadataMapReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataMapReader
+		var r ledgerpb.MetadataMapReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -4065,7 +4065,7 @@ func (l numscriptReferenceListReadonly) Range(yield func(int, NumscriptReference
 
 // NewNumscriptReferenceListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewNumscriptReferenceListReader(s []*NumscriptReference) NumscriptReferenceListReader {
+func NewNumscriptReferenceListReader(s []*NumscriptReference) numscriptReferenceListReadonly {
 	return numscriptReferenceListReadonly(s)
 }
 
@@ -4096,14 +4096,14 @@ func (m numscriptReference_varsMapReadonly) Range(yield func(string, string) boo
 // SaveMetadataOrderReader provides read-only access to SaveMetadataOrder.
 // Call Mutate() to obtain a mutable clone.
 type SaveMetadataOrderReader interface {
-	GetTarget() commonpb.TargetReader
+	GetTarget() ledgerpb.TargetReader
 	GetMetadata() SaveMetadataOrder_MetadataMapReader
 	Mutate() *SaveMetadataOrder
 }
 
 type saveMetadataOrderReadonly SaveMetadataOrder
 
-func (r *saveMetadataOrderReadonly) GetTarget() commonpb.TargetReader {
+func (r *saveMetadataOrderReadonly) GetTarget() ledgerpb.TargetReader {
 	v := (*SaveMetadataOrder)(r).GetTarget()
 	if v == nil {
 		return nil
@@ -4165,22 +4165,22 @@ func (l saveMetadataOrderListReadonly) Range(yield func(int, SaveMetadataOrderRe
 
 // NewSaveMetadataOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSaveMetadataOrderListReader(s []*SaveMetadataOrder) SaveMetadataOrderListReader {
+func NewSaveMetadataOrderListReader(s []*SaveMetadataOrder) saveMetadataOrderListReadonly {
 	return saveMetadataOrderListReadonly(s)
 }
 
 // SaveMetadataOrder_MetadataMapReader provides read-only access to SaveMetadataOrder.Metadata.
 type SaveMetadataOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type saveMetadataOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type saveMetadataOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m saveMetadataOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m saveMetadataOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m saveMetadataOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -4188,9 +4188,9 @@ func (m saveMetadataOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataV
 	return v.AsReader(), true
 }
 
-func (m saveMetadataOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m saveMetadataOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -4278,22 +4278,22 @@ func (l revertTransactionOrderListReadonly) Range(yield func(int, RevertTransact
 
 // NewRevertTransactionOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewRevertTransactionOrderListReader(s []*RevertTransactionOrder) RevertTransactionOrderListReader {
+func NewRevertTransactionOrderListReader(s []*RevertTransactionOrder) revertTransactionOrderListReadonly {
 	return revertTransactionOrderListReadonly(s)
 }
 
 // RevertTransactionOrder_MetadataMapReader provides read-only access to RevertTransactionOrder.Metadata.
 type RevertTransactionOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type revertTransactionOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type revertTransactionOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m revertTransactionOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m revertTransactionOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m revertTransactionOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -4301,9 +4301,9 @@ func (m revertTransactionOrder_metadataMapReadonly) Get(k string) (commonpb.Meta
 	return v.AsReader(), true
 }
 
-func (m revertTransactionOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m revertTransactionOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -4316,14 +4316,14 @@ func (m revertTransactionOrder_metadataMapReadonly) Range(yield func(string, com
 // DeleteMetadataOrderReader provides read-only access to DeleteMetadataOrder.
 // Call Mutate() to obtain a mutable clone.
 type DeleteMetadataOrderReader interface {
-	GetTarget() commonpb.TargetReader
+	GetTarget() ledgerpb.TargetReader
 	GetKey() string
 	Mutate() *DeleteMetadataOrder
 }
 
 type deleteMetadataOrderReadonly DeleteMetadataOrder
 
-func (r *deleteMetadataOrderReadonly) GetTarget() commonpb.TargetReader {
+func (r *deleteMetadataOrderReadonly) GetTarget() ledgerpb.TargetReader {
 	v := (*DeleteMetadataOrder)(r).GetTarget()
 	if v == nil {
 		return nil
@@ -4385,7 +4385,7 @@ func (l deleteMetadataOrderListReadonly) Range(yield func(int, DeleteMetadataOrd
 
 // NewDeleteMetadataOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDeleteMetadataOrderListReader(s []*DeleteMetadataOrder) DeleteMetadataOrderListReader {
+func NewDeleteMetadataOrderListReader(s []*DeleteMetadataOrder) deleteMetadataOrderListReadonly {
 	return deleteMetadataOrderListReadonly(s)
 }
 
@@ -4452,22 +4452,22 @@ func (l saveLedgerMetadataOrderListReadonly) Range(yield func(int, SaveLedgerMet
 
 // NewSaveLedgerMetadataOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSaveLedgerMetadataOrderListReader(s []*SaveLedgerMetadataOrder) SaveLedgerMetadataOrderListReader {
+func NewSaveLedgerMetadataOrderListReader(s []*SaveLedgerMetadataOrder) saveLedgerMetadataOrderListReadonly {
 	return saveLedgerMetadataOrderListReadonly(s)
 }
 
 // SaveLedgerMetadataOrder_MetadataMapReader provides read-only access to SaveLedgerMetadataOrder.Metadata.
 type SaveLedgerMetadataOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type saveLedgerMetadataOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type saveLedgerMetadataOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m saveLedgerMetadataOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m saveLedgerMetadataOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m saveLedgerMetadataOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -4475,9 +4475,9 @@ func (m saveLedgerMetadataOrder_metadataMapReadonly) Get(k string) (commonpb.Met
 	return v.AsReader(), true
 }
 
-func (m saveLedgerMetadataOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m saveLedgerMetadataOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -4550,7 +4550,7 @@ func (l deleteLedgerMetadataOrderListReadonly) Range(yield func(int, DeleteLedge
 
 // NewDeleteLedgerMetadataOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDeleteLedgerMetadataOrderListReader(s []*DeleteLedgerMetadataOrder) DeleteLedgerMetadataOrderListReader {
+func NewDeleteLedgerMetadataOrderListReader(s []*DeleteLedgerMetadataOrder) deleteLedgerMetadataOrderListReadonly {
 	return deleteLedgerMetadataOrderListReadonly(s)
 }
 
@@ -4631,20 +4631,20 @@ func (l executionBatchListReadonly) Range(yield func(int, ExecutionBatchReader) 
 
 // NewExecutionBatchListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewExecutionBatchListReader(s []*ExecutionBatch) ExecutionBatchListReader {
+func NewExecutionBatchListReader(s []*ExecutionBatch) executionBatchListReadonly {
 	return executionBatchListReadonly(s)
 }
 
 // SetClusterPolicyProposalReader provides read-only access to SetClusterPolicyProposal.
 // Call Mutate() to obtain a mutable clone.
 type SetClusterPolicyProposalReader interface {
-	GetPolicy() commonpb.ClusterPolicyReader
+	GetPolicy() ledgerpb.ClusterPolicyReader
 	Mutate() *SetClusterPolicyProposal
 }
 
 type setClusterPolicyProposalReadonly SetClusterPolicyProposal
 
-func (r *setClusterPolicyProposalReadonly) GetPolicy() commonpb.ClusterPolicyReader {
+func (r *setClusterPolicyProposalReadonly) GetPolicy() ledgerpb.ClusterPolicyReader {
 	v := (*SetClusterPolicyProposal)(r).GetPolicy()
 	if v == nil {
 		return nil
@@ -4702,7 +4702,7 @@ func (l setClusterPolicyProposalListReadonly) Range(yield func(int, SetClusterPo
 
 // NewSetClusterPolicyProposalListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSetClusterPolicyProposalListReader(s []*SetClusterPolicyProposal) SetClusterPolicyProposalListReader {
+func NewSetClusterPolicyProposalListReader(s []*SetClusterPolicyProposal) setClusterPolicyProposalListReadonly {
 	return setClusterPolicyProposalListReadonly(s)
 }
 
@@ -4710,16 +4710,16 @@ func NewSetClusterPolicyProposalListReader(s []*SetClusterPolicyProposal) SetClu
 // Call Mutate() to obtain a mutable clone.
 type ProposalReader interface {
 	GetId() uint64
-	GetDate() commonpb.TimestampReader
+	GetDate() ledgerpb.TimestampReader
 	GetExecutionPlan() ExecutionPlanReader
 	GetPredictedIndex() uint64
-	GetCallerSnapshot() commonpb.CallerSnapshotReader
-	GetIdempotency() commonpb.IdempotencyReader
-	GetSignature() signaturepb.SignedApplyBatchReader
+	GetCallerSnapshot() ledgerpb.CallerSnapshotReader
+	GetIdempotency() ledgerpb.IdempotencyReader
+	GetSignature() ledgerpb.SignedApplyBatchReader
 	GetRequiredCapabilities() []uint32
 	GetBatch() ExecutionBatchReader
 	GetSetClusterPolicy() SetClusterPolicyProposalReader
-	GetCapabilityActivation() commonpb.CapabilityActivationReader
+	GetCapabilityActivation() ledgerpb.CapabilityActivationReader
 	WhichPayload() Proposal_PayloadReaderCase
 	Mutate() *Proposal
 }
@@ -4730,7 +4730,7 @@ func (r *proposalReadonly) GetId() uint64 {
 	return (*Proposal)(r).GetId()
 }
 
-func (r *proposalReadonly) GetDate() commonpb.TimestampReader {
+func (r *proposalReadonly) GetDate() ledgerpb.TimestampReader {
 	v := (*Proposal)(r).GetDate()
 	if v == nil {
 		return nil
@@ -4750,7 +4750,7 @@ func (r *proposalReadonly) GetPredictedIndex() uint64 {
 	return (*Proposal)(r).GetPredictedIndex()
 }
 
-func (r *proposalReadonly) GetCallerSnapshot() commonpb.CallerSnapshotReader {
+func (r *proposalReadonly) GetCallerSnapshot() ledgerpb.CallerSnapshotReader {
 	v := (*Proposal)(r).GetCallerSnapshot()
 	if v == nil {
 		return nil
@@ -4758,7 +4758,7 @@ func (r *proposalReadonly) GetCallerSnapshot() commonpb.CallerSnapshotReader {
 	return v.AsReader()
 }
 
-func (r *proposalReadonly) GetIdempotency() commonpb.IdempotencyReader {
+func (r *proposalReadonly) GetIdempotency() ledgerpb.IdempotencyReader {
 	v := (*Proposal)(r).GetIdempotency()
 	if v == nil {
 		return nil
@@ -4766,7 +4766,7 @@ func (r *proposalReadonly) GetIdempotency() commonpb.IdempotencyReader {
 	return v.AsReader()
 }
 
-func (r *proposalReadonly) GetSignature() signaturepb.SignedApplyBatchReader {
+func (r *proposalReadonly) GetSignature() ledgerpb.SignedApplyBatchReader {
 	v := (*Proposal)(r).GetSignature()
 	if v == nil {
 		return nil
@@ -4794,7 +4794,7 @@ func (r *proposalReadonly) GetSetClusterPolicy() SetClusterPolicyProposalReader 
 	return v.SetClusterPolicy.AsReader()
 }
 
-func (r *proposalReadonly) GetCapabilityActivation() commonpb.CapabilityActivationReader {
+func (r *proposalReadonly) GetCapabilityActivation() ledgerpb.CapabilityActivationReader {
 	v, ok := (*Proposal)(r).GetPayload().(*Proposal_CapabilityActivation)
 	if !ok || v == nil {
 		return nil
@@ -4875,7 +4875,7 @@ func (l proposalListReadonly) Range(yield func(int, ProposalReader) bool) {
 
 // NewProposalListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewProposalListReader(s []*Proposal) ProposalListReader { return proposalListReadonly(s) }
+func NewProposalListReader(s []*Proposal) proposalListReadonly { return proposalListReadonly(s) }
 
 // TechnicalUpdateReader provides read-only access to TechnicalUpdate.
 // Call Mutate() to obtain a mutable clone.
@@ -5039,7 +5039,7 @@ func (l technicalUpdateListReadonly) Range(yield func(int, TechnicalUpdateReader
 
 // NewTechnicalUpdateListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewTechnicalUpdateListReader(s []*TechnicalUpdate) TechnicalUpdateListReader {
+func NewTechnicalUpdateListReader(s []*TechnicalUpdate) technicalUpdateListReadonly {
 	return technicalUpdateListReadonly(s)
 }
 
@@ -5111,7 +5111,7 @@ func (l drainMarkerListReadonly) Range(yield func(int, DrainMarkerReader) bool) 
 
 // NewDrainMarkerListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDrainMarkerListReader(s []*DrainMarker) DrainMarkerListReader {
+func NewDrainMarkerListReader(s []*DrainMarker) drainMarkerListReadonly {
 	return drainMarkerListReadonly(s)
 }
 
@@ -5178,7 +5178,7 @@ func (l drainReleaseListReadonly) Range(yield func(int, DrainReleaseReader) bool
 
 // NewDrainReleaseListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDrainReleaseListReader(s []*DrainRelease) DrainReleaseListReader {
+func NewDrainReleaseListReader(s []*DrainRelease) drainReleaseListReadonly {
 	return drainReleaseListReadonly(s)
 }
 
@@ -5265,7 +5265,9 @@ func (l drainStateListReadonly) Range(yield func(int, DrainStateReader) bool) {
 
 // NewDrainStateListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDrainStateListReader(s []*DrainState) DrainStateListReader { return drainStateListReadonly(s) }
+func NewDrainStateListReader(s []*DrainState) drainStateListReadonly {
+	return drainStateListReadonly(s)
+}
 
 // BackupDestinationReader provides read-only access to BackupDestination.
 // Call Mutate() to obtain a mutable clone.
@@ -5374,7 +5376,7 @@ func (l backupDestinationListReadonly) Range(yield func(int, BackupDestinationRe
 
 // NewBackupDestinationListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupDestinationListReader(s []*BackupDestination) BackupDestinationListReader {
+func NewBackupDestinationListReader(s []*BackupDestination) backupDestinationListReadonly {
 	return backupDestinationListReadonly(s)
 }
 
@@ -5451,7 +5453,7 @@ func (l s3BackupTargetListReadonly) Range(yield func(int, S3BackupTargetReader) 
 
 // NewS3BackupTargetListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewS3BackupTargetListReader(s []*S3BackupTarget) S3BackupTargetListReader {
+func NewS3BackupTargetListReader(s []*S3BackupTarget) s3BackupTargetListReadonly {
 	return s3BackupTargetListReadonly(s)
 }
 
@@ -5528,7 +5530,7 @@ func (l azureBackupTargetListReadonly) Range(yield func(int, AzureBackupTargetRe
 
 // NewAzureBackupTargetListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAzureBackupTargetListReader(s []*AzureBackupTarget) AzureBackupTargetListReader {
+func NewAzureBackupTargetListReader(s []*AzureBackupTarget) azureBackupTargetListReadonly {
 	return azureBackupTargetListReadonly(s)
 }
 
@@ -5717,7 +5719,7 @@ func (l backupJobListReadonly) Range(yield func(int, BackupJobReader) bool) {
 
 // NewBackupJobListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupJobListReader(s []*BackupJob) BackupJobListReader { return backupJobListReadonly(s) }
+func NewBackupJobListReader(s []*BackupJob) backupJobListReadonly { return backupJobListReadonly(s) }
 
 // BackupOrderReader provides read-only access to BackupOrder.
 // Call Mutate() to obtain a mutable clone.
@@ -5840,7 +5842,7 @@ func (l backupOrderListReadonly) Range(yield func(int, BackupOrderReader) bool) 
 
 // NewBackupOrderListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupOrderListReader(s []*BackupOrder) BackupOrderListReader {
+func NewBackupOrderListReader(s []*BackupOrder) backupOrderListReadonly {
 	return backupOrderListReadonly(s)
 }
 
@@ -5935,7 +5937,7 @@ func (l backupOrderStartListReadonly) Range(yield func(int, BackupOrderStartRead
 
 // NewBackupOrderStartListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupOrderStartListReader(s []*BackupOrderStart) BackupOrderStartListReader {
+func NewBackupOrderStartListReader(s []*BackupOrderStart) backupOrderStartListReadonly {
 	return backupOrderStartListReadonly(s)
 }
 
@@ -6048,7 +6050,7 @@ func (l backupCredentialsListReadonly) Range(yield func(int, BackupCredentialsRe
 
 // NewBackupCredentialsListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupCredentialsListReader(s []*BackupCredentials) BackupCredentialsListReader {
+func NewBackupCredentialsListReader(s []*BackupCredentials) backupCredentialsListReadonly {
 	return backupCredentialsListReadonly(s)
 }
 
@@ -6120,7 +6122,7 @@ func (l s3BackupCredentialsListReadonly) Range(yield func(int, S3BackupCredentia
 
 // NewS3BackupCredentialsListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewS3BackupCredentialsListReader(s []*S3BackupCredentials) S3BackupCredentialsListReader {
+func NewS3BackupCredentialsListReader(s []*S3BackupCredentials) s3BackupCredentialsListReadonly {
 	return s3BackupCredentialsListReadonly(s)
 }
 
@@ -6187,7 +6189,7 @@ func (l azureBackupCredentialsListReadonly) Range(yield func(int, AzureBackupCre
 
 // NewAzureBackupCredentialsListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAzureBackupCredentialsListReader(s []*AzureBackupCredentials) AzureBackupCredentialsListReader {
+func NewAzureBackupCredentialsListReader(s []*AzureBackupCredentials) azureBackupCredentialsListReadonly {
 	return azureBackupCredentialsListReadonly(s)
 }
 
@@ -6319,7 +6321,7 @@ func (l backupOrderCompleteListReadonly) Range(yield func(int, BackupOrderComple
 
 // NewBackupOrderCompleteListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupOrderCompleteListReader(s []*BackupOrderComplete) BackupOrderCompleteListReader {
+func NewBackupOrderCompleteListReader(s []*BackupOrderComplete) backupOrderCompleteListReadonly {
 	return backupOrderCompleteListReadonly(s)
 }
 
@@ -6451,7 +6453,7 @@ func (l backupPublicationIntentListReadonly) Range(yield func(int, BackupPublica
 
 // NewBackupPublicationIntentListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupPublicationIntentListReader(s []*BackupPublicationIntent) BackupPublicationIntentListReader {
+func NewBackupPublicationIntentListReader(s []*BackupPublicationIntent) backupPublicationIntentListReadonly {
 	return backupPublicationIntentListReadonly(s)
 }
 
@@ -6543,7 +6545,7 @@ func (l backupPublishedCheckpointListReadonly) Range(yield func(int, BackupPubli
 
 // NewBackupPublishedCheckpointListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupPublishedCheckpointListReader(s []*BackupPublishedCheckpoint) BackupPublishedCheckpointListReader {
+func NewBackupPublishedCheckpointListReader(s []*BackupPublishedCheckpoint) backupPublishedCheckpointListReadonly {
 	return backupPublishedCheckpointListReadonly(s)
 }
 
@@ -6620,7 +6622,7 @@ func (l backupOrderFailListReadonly) Range(yield func(int, BackupOrderFailReader
 
 // NewBackupOrderFailListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupOrderFailListReader(s []*BackupOrderFail) BackupOrderFailListReader {
+func NewBackupOrderFailListReader(s []*BackupOrderFail) backupOrderFailListReadonly {
 	return backupOrderFailListReadonly(s)
 }
 
@@ -6705,7 +6707,7 @@ func (l idempotencyEvictionListReadonly) Range(yield func(int, IdempotencyEvicti
 
 // NewIdempotencyEvictionListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewIdempotencyEvictionListReader(s []*IdempotencyEviction) IdempotencyEvictionListReader {
+func NewIdempotencyEvictionListReader(s []*IdempotencyEviction) idempotencyEvictionListReadonly {
 	return idempotencyEvictionListReadonly(s)
 }
 
@@ -6713,7 +6715,7 @@ func NewIdempotencyEvictionListReader(s []*IdempotencyEviction) IdempotencyEvict
 // Call Mutate() to obtain a mutable clone.
 type MirrorSyncUpdateReader interface {
 	GetLedgerName() string
-	GetError() commonpb.MirrorSyncErrorReader
+	GetError() ledgerpb.MirrorSyncErrorReader
 	GetClearError() bool
 	GetSourceLogCount() uint64
 	Mutate() *MirrorSyncUpdate
@@ -6725,7 +6727,7 @@ func (r *mirrorSyncUpdateReadonly) GetLedgerName() string {
 	return (*MirrorSyncUpdate)(r).GetLedgerName()
 }
 
-func (r *mirrorSyncUpdateReadonly) GetError() commonpb.MirrorSyncErrorReader {
+func (r *mirrorSyncUpdateReadonly) GetError() ledgerpb.MirrorSyncErrorReader {
 	v := (*MirrorSyncUpdate)(r).GetError()
 	if v == nil {
 		return nil
@@ -6791,7 +6793,7 @@ func (l mirrorSyncUpdateListReadonly) Range(yield func(int, MirrorSyncUpdateRead
 
 // NewMirrorSyncUpdateListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewMirrorSyncUpdateListReader(s []*MirrorSyncUpdate) MirrorSyncUpdateListReader {
+func NewMirrorSyncUpdateListReader(s []*MirrorSyncUpdate) mirrorSyncUpdateListReadonly {
 	return mirrorSyncUpdateListReadonly(s)
 }
 
@@ -6800,7 +6802,7 @@ func NewMirrorSyncUpdateListReader(s []*MirrorSyncUpdate) MirrorSyncUpdateListRe
 type EventsSinkUpdateReader interface {
 	GetSinkName() string
 	GetCursor() uint64
-	GetError() commonpb.SinkErrorReader
+	GetError() ledgerpb.SinkErrorReader
 	GetClearError() bool
 	Mutate() *EventsSinkUpdate
 }
@@ -6815,7 +6817,7 @@ func (r *eventsSinkUpdateReadonly) GetCursor() uint64 {
 	return (*EventsSinkUpdate)(r).GetCursor()
 }
 
-func (r *eventsSinkUpdateReadonly) GetError() commonpb.SinkErrorReader {
+func (r *eventsSinkUpdateReadonly) GetError() ledgerpb.SinkErrorReader {
 	v := (*EventsSinkUpdate)(r).GetError()
 	if v == nil {
 		return nil
@@ -6877,14 +6879,14 @@ func (l eventsSinkUpdateListReadonly) Range(yield func(int, EventsSinkUpdateRead
 
 // NewEventsSinkUpdateListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewEventsSinkUpdateListReader(s []*EventsSinkUpdate) EventsSinkUpdateListReader {
+func NewEventsSinkUpdateListReader(s []*EventsSinkUpdate) eventsSinkUpdateListReadonly {
 	return eventsSinkUpdateListReadonly(s)
 }
 
 // CreatedLogOrReferenceReader provides read-only access to CreatedLogOrReference.
 // Call Mutate() to obtain a mutable clone.
 type CreatedLogOrReferenceReader interface {
-	GetCreatedLog() commonpb.LogReader
+	GetCreatedLog() ledgerpb.LogReader
 	GetReferenceSequence() uint64
 	WhichType() CreatedLogOrReference_TypeReaderCase
 	Mutate() *CreatedLogOrReference
@@ -6892,7 +6894,7 @@ type CreatedLogOrReferenceReader interface {
 
 type createdLogOrReferenceReadonly CreatedLogOrReference
 
-func (r *createdLogOrReferenceReadonly) GetCreatedLog() commonpb.LogReader {
+func (r *createdLogOrReferenceReadonly) GetCreatedLog() ledgerpb.LogReader {
 	v, ok := (*CreatedLogOrReference)(r).GetType().(*CreatedLogOrReference_CreatedLog)
 	if !ok || v == nil {
 		return nil
@@ -6978,7 +6980,7 @@ func (l createdLogOrReferenceListReadonly) Range(yield func(int, CreatedLogOrRef
 
 // NewCreatedLogOrReferenceListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewCreatedLogOrReferenceListReader(s []*CreatedLogOrReference) CreatedLogOrReferenceListReader {
+func NewCreatedLogOrReferenceListReader(s []*CreatedLogOrReference) createdLogOrReferenceListReadonly {
 	return createdLogOrReferenceListReadonly(s)
 }
 
@@ -7055,21 +7057,21 @@ func (l ledgerBoundariesListReadonly) Range(yield func(int, LedgerBoundariesRead
 
 // NewLedgerBoundariesListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewLedgerBoundariesListReader(s []*LedgerBoundaries) LedgerBoundariesListReader {
+func NewLedgerBoundariesListReader(s []*LedgerBoundaries) ledgerBoundariesListReadonly {
 	return ledgerBoundariesListReadonly(s)
 }
 
 // VolumePairReader provides read-only access to VolumePair.
 // Call Mutate() to obtain a mutable clone.
 type VolumePairReader interface {
-	GetInput() commonpb.Uint256Reader
-	GetOutput() commonpb.Uint256Reader
+	GetInput() ledgerpb.Uint256Reader
+	GetOutput() ledgerpb.Uint256Reader
 	Mutate() *VolumePair
 }
 
 type volumePairReadonly VolumePair
 
-func (r *volumePairReadonly) GetInput() commonpb.Uint256Reader {
+func (r *volumePairReadonly) GetInput() ledgerpb.Uint256Reader {
 	v := (*VolumePair)(r).GetInput()
 	if v == nil {
 		return nil
@@ -7077,7 +7079,7 @@ func (r *volumePairReadonly) GetInput() commonpb.Uint256Reader {
 	return v.AsReader()
 }
 
-func (r *volumePairReadonly) GetOutput() commonpb.Uint256Reader {
+func (r *volumePairReadonly) GetOutput() ledgerpb.Uint256Reader {
 	v := (*VolumePair)(r).GetOutput()
 	if v == nil {
 		return nil
@@ -7135,7 +7137,9 @@ func (l volumePairListReadonly) Range(yield func(int, VolumePairReader) bool) {
 
 // NewVolumePairListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewVolumePairListReader(s []*VolumePair) VolumePairListReader { return volumePairListReadonly(s) }
+func NewVolumePairListReader(s []*VolumePair) volumePairListReadonly {
+	return volumePairListReadonly(s)
+}
 
 // ExecutionPlanReader provides read-only access to ExecutionPlan.
 // Call Mutate() to obtain a mutable clone.
@@ -7215,7 +7219,7 @@ func (l executionPlanListReadonly) Range(yield func(int, ExecutionPlanReader) bo
 
 // NewExecutionPlanListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewExecutionPlanListReader(s []*ExecutionPlan) ExecutionPlanListReader {
+func NewExecutionPlanListReader(s []*ExecutionPlan) executionPlanListReadonly {
 	return executionPlanListReadonly(s)
 }
 
@@ -7300,7 +7304,7 @@ func (l attributeCoverageListReadonly) Range(yield func(int, AttributeCoverageRe
 
 // NewAttributeCoverageListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAttributeCoverageListReader(s []*AttributeCoverage) AttributeCoverageListReader {
+func NewAttributeCoverageListReader(s []*AttributeCoverage) attributeCoverageListReadonly {
 	return attributeCoverageListReadonly(s)
 }
 
@@ -7367,7 +7371,7 @@ func (l attributeValueListReadonly) Range(yield func(int, AttributeValueReader) 
 
 // NewAttributeValueListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAttributeValueListReader(s []*AttributeValue) AttributeValueListReader {
+func NewAttributeValueListReader(s []*AttributeValue) attributeValueListReadonly {
 	return attributeValueListReadonly(s)
 }
 
@@ -7443,7 +7447,7 @@ func (l reloadIdempotencyKeyListReadonly) Range(yield func(int, ReloadIdempotenc
 
 // NewReloadIdempotencyKeyListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewReloadIdempotencyKeyListReader(s []*ReloadIdempotencyKey) ReloadIdempotencyKeyListReader {
+func NewReloadIdempotencyKeyListReader(s []*ReloadIdempotencyKey) reloadIdempotencyKeyListReadonly {
 	return reloadIdempotencyKeyListReadonly(s)
 }
 
@@ -7510,7 +7514,7 @@ func (l cacheGenerationMetaListReadonly) Range(yield func(int, CacheGenerationMe
 
 // NewCacheGenerationMetaListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewCacheGenerationMetaListReader(s []*CacheGenerationMeta) CacheGenerationMetaListReader {
+func NewCacheGenerationMetaListReader(s []*CacheGenerationMeta) cacheGenerationMetaListReadonly {
 	return cacheGenerationMetaListReadonly(s)
 }
 
@@ -7577,7 +7581,7 @@ func (l cacheSnapshotMetaListReadonly) Range(yield func(int, CacheSnapshotMetaRe
 
 // NewCacheSnapshotMetaListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewCacheSnapshotMetaListReader(s []*CacheSnapshotMeta) CacheSnapshotMetaListReader {
+func NewCacheSnapshotMetaListReader(s []*CacheSnapshotMeta) cacheSnapshotMetaListReadonly {
 	return cacheSnapshotMetaListReadonly(s)
 }
 
@@ -7664,7 +7668,7 @@ func (l peerAddressListReadonly) Range(yield func(int, PeerAddressReader) bool) 
 
 // NewPeerAddressListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewPeerAddressListReader(s []*PeerAddress) PeerAddressListReader {
+func NewPeerAddressListReader(s []*PeerAddress) peerAddressListReadonly {
 	return peerAddressListReadonly(s)
 }
 
@@ -7746,7 +7750,7 @@ func (l removedMemberEntryListReadonly) Range(yield func(int, RemovedMemberEntry
 
 // NewRemovedMemberEntryListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewRemovedMemberEntryListReader(s []*RemovedMemberEntry) RemovedMemberEntryListReader {
+func NewRemovedMemberEntryListReader(s []*RemovedMemberEntry) removedMemberEntryListReadonly {
 	return removedMemberEntryListReadonly(s)
 }
 
@@ -7818,6 +7822,6 @@ func (l attributeIDListReadonly) Range(yield func(int, AttributeIDReader) bool) 
 
 // NewAttributeIDListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAttributeIDListReader(s []*AttributeID) AttributeIDListReader {
+func NewAttributeIDListReader(s []*AttributeID) attributeIDListReadonly {
 	return attributeIDListReadonly(s)
 }

@@ -7,8 +7,7 @@
 package eventspb
 
 import (
-	auditpb "github.com/formancehq/ledger/v3/internal/proto/auditpb"
-	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -26,11 +25,11 @@ const (
 // Event represents a domain event derived from a committed global log entry.
 type Event struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Type          commonpb.EventType     `protobuf:"varint,1,opt,name=type,proto3,enum=common.EventType" json:"type,omitempty"`
+	Type          ledgerpb.EventType     `protobuf:"varint,1,opt,name=type,proto3,enum=common.EventType" json:"type,omitempty"`
 	Ledger        string                 `protobuf:"bytes,2,opt,name=ledger,proto3" json:"ledger,omitempty"`
-	Date          *commonpb.Timestamp    `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"`
+	Date          *ledgerpb.Timestamp    `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"`
 	LogSequence   uint64                 `protobuf:"fixed64,4,opt,name=log_sequence,json=logSequence,proto3" json:"log_sequence,omitempty"`
-	Log           *commonpb.Log          `protobuf:"bytes,5,opt,name=log,proto3" json:"log,omitempty"`
+	Log           *ledgerpb.Log          `protobuf:"bytes,5,opt,name=log,proto3" json:"log,omitempty"`
 	App           string                 `protobuf:"bytes,6,opt,name=app,proto3" json:"app,omitempty"`         // Stable producer identifier ("ledger").
 	Version       string                 `protobuf:"bytes,7,opt,name=version,proto3" json:"version,omitempty"` // Event envelope generation ("v3").
 	unknownFields protoimpl.UnknownFields
@@ -67,11 +66,11 @@ func (*Event) Descriptor() ([]byte, []int) {
 	return file_events_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *Event) GetType() commonpb.EventType {
+func (x *Event) GetType() ledgerpb.EventType {
 	if x != nil {
 		return x.Type
 	}
-	return commonpb.EventType(0)
+	return ledgerpb.EventType(0)
 }
 
 func (x *Event) GetLedger() string {
@@ -81,7 +80,7 @@ func (x *Event) GetLedger() string {
 	return ""
 }
 
-func (x *Event) GetDate() *commonpb.Timestamp {
+func (x *Event) GetDate() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.Date
 	}
@@ -95,7 +94,7 @@ func (x *Event) GetLogSequence() uint64 {
 	return 0
 }
 
-func (x *Event) GetLog() *commonpb.Log {
+func (x *Event) GetLog() *ledgerpb.Log {
 	if x != nil {
 		return x.Log
 	}
@@ -120,11 +119,11 @@ func (x *Event) GetVersion() string {
 // A failed proposal has an audit entry and no logs. Audit fields and logs
 // carry only their sensitive-data-projected values.
 type AuditEvent struct {
-	state         protoimpl.MessageState  `protogen:"open.v1"`
-	App           string                  `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
-	Version       string                  `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	Audit         *auditpb.AuditEntryView `protobuf:"bytes,3,opt,name=audit,proto3" json:"audit,omitempty"`
-	Logs          []*commonpb.Log         `protobuf:"bytes,4,rep,name=logs,proto3" json:"logs,omitempty"`
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	App           string                   `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
+	Version       string                   `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	Audit         *ledgerpb.AuditEntryView `protobuf:"bytes,3,opt,name=audit,proto3" json:"audit,omitempty"`
+	Logs          []*ledgerpb.Log          `protobuf:"bytes,4,rep,name=logs,proto3" json:"logs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -173,14 +172,14 @@ func (x *AuditEvent) GetVersion() string {
 	return ""
 }
 
-func (x *AuditEvent) GetAudit() *auditpb.AuditEntryView {
+func (x *AuditEvent) GetAudit() *ledgerpb.AuditEntryView {
 	if x != nil {
 		return x.Audit
 	}
 	return nil
 }
 
-func (x *AuditEvent) GetLogs() []*commonpb.Log {
+func (x *AuditEvent) GetLogs() []*ledgerpb.Log {
 	if x != nil {
 		return x.Logs
 	}
@@ -221,12 +220,12 @@ func file_events_proto_rawDescGZIP() []byte {
 
 var file_events_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_events_proto_goTypes = []any{
-	(*Event)(nil),                  // 0: events.Event
-	(*AuditEvent)(nil),             // 1: events.AuditEvent
-	(commonpb.EventType)(0),        // 2: common.EventType
-	(*commonpb.Timestamp)(nil),     // 3: common.Timestamp
-	(*commonpb.Log)(nil),           // 4: common.Log
-	(*auditpb.AuditEntryView)(nil), // 5: audit.AuditEntryView
+	(*Event)(nil),                   // 0: events.Event
+	(*AuditEvent)(nil),              // 1: events.AuditEvent
+	(ledgerpb.EventType)(0),         // 2: common.EventType
+	(*ledgerpb.Timestamp)(nil),      // 3: common.Timestamp
+	(*ledgerpb.Log)(nil),            // 4: common.Log
+	(*ledgerpb.AuditEntryView)(nil), // 5: audit.AuditEntryView
 }
 var file_events_proto_depIdxs = []int32{
 	2, // 0: events.Event.type:type_name -> common.EventType
