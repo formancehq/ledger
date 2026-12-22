@@ -51,7 +51,7 @@ func equalAccounts(a, b replicaState) bool { return maps.Equal(a.Ledgers, b.Ledg
 func readReplica(ctx context.Context, client servicepb.BucketServiceClient) (replicaState, error) {
 	result := replicaState{Ledgers: make(map[string]ledgerState)}
 	var ledgers []*commonpb.LedgerInfo
-	err := readPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[commonpb.LedgerInfo], error) {
+	err := internal.ReadPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[commonpb.LedgerInfo], error) {
 		return client.ListLedgers(ctx, &servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{PageSize: 100, Cursor: cursor}})
 	}, func(info *commonpb.LedgerInfo) error {
 		if info.GetName() == "" || info.GetId() == 0 {
@@ -77,7 +77,7 @@ func readReplica(ctx context.Context, client servicepb.BucketServiceClient) (rep
 		}
 		state := ledgerState{ID: ledger.GetId()}
 		var lastAddress string
-		err := readPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[commonpb.Account], error) {
+		err := internal.ReadPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[commonpb.Account], error) {
 			return client.ListAccounts(ctx, &servicepb.ListAccountsRequest{Ledger: ledger.GetName(), Options: &commonpb.ListOptions{PageSize: 100, Cursor: cursor}})
 		}, func(account *commonpb.Account) error {
 			if account.GetAddress() == "" || (state.Accounts > 0 && account.GetAddress() <= lastAddress) {
@@ -103,7 +103,7 @@ func readAudit(ctx context.Context, client servicepb.BucketServiceClient) (audit
 	var result auditState
 	digest := sha256.New()
 	var last *auditpb.AuditEntryView
-	err := readPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[auditpb.AuditEntryView], error) {
+	err := internal.ReadPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[auditpb.AuditEntryView], error) {
 		return client.ListAuditEntries(ctx, &servicepb.ListAuditEntriesRequest{Options: &commonpb.ListOptions{PageSize: 100, Cursor: cursor}})
 	}, func(entry *auditpb.AuditEntryView) error {
 		if entry.GetSequence() == 0 || entry.GetSequence() <= result.Last {
@@ -183,46 +183,4 @@ func digestMessage(digest hash.Hash, message proto.Message) error {
 	_, err = digest.Write(data)
 
 	return err
-}
-
-// EOF completes a page. Only absence of a continuation trailer completes the
-// collection; transport errors and repeated cursors invalidate the whole sweep.
-func readPages[T any](ctx context.Context, open func(context.Context, string) (grpc.ServerStreamingClient[T], error), consume func(*T) error) error {
-	seen := map[string]bool{"": true}
-	cursor := ""
-	for {
-		pageCtx, cancel := context.WithCancel(ctx)
-		stream, err := open(pageCtx, cursor)
-		if err != nil {
-			cancel()
-
-			return err
-		}
-		for {
-			item, err := stream.Recv()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				cancel()
-
-				return err
-			}
-			if err := consume(item); err != nil {
-				cancel()
-
-				return err
-			}
-		}
-		values := stream.Trailer().Get("x-next-cursor")
-		cancel()
-		if len(values) == 0 {
-			return nil
-		}
-		if len(values) != 1 || values[0] == "" || seen[values[0]] {
-			return fmt.Errorf("invalid or repeated cursor %q", values)
-		}
-		cursor = values[0]
-		seen[cursor] = true
-	}
 }

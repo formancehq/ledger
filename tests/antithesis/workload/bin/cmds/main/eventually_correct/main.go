@@ -2,14 +2,13 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"log"
 	"math/big"
 	"sync"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
+	"google.golang.org/grpc"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -105,37 +104,34 @@ func main() {
 	wg.Wait()
 }
 
-// listAccounts streams all accounts for a ledger. On a mid-stream error it
-// returns what was collected so far plus the error.
+// listAccounts reads every page of a ledger's accounts. On error it returns
+// what was collected so far plus the error.
 func listAccounts(ctx context.Context, client servicepb.BucketServiceClient, ledger string) ([]*commonpb.Account, error) {
-	stream, err := client.ListAccounts(ctx, &servicepb.ListAccountsRequest{Ledger: ledger})
-	if err != nil {
-		return nil, err
-	}
-
 	var accounts []*commonpb.Account
-
-	for {
-		account, err := stream.Recv()
-		if errors.Is(err, io.EOF) {
-			return accounts, nil
-		}
-		if err != nil {
-			return accounts, err
-		}
-
+	err := internal.ReadPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[commonpb.Account], error) {
+		return client.ListAccounts(ctx, &servicepb.ListAccountsRequest{Ledger: ledger, Options: &commonpb.ListOptions{Cursor: cursor}})
+	}, func(account *commonpb.Account) error {
 		accounts = append(accounts, account)
-	}
+
+		return nil
+	})
+
+	return accounts, err
 }
 
 // checkBalanced verifies that all aggregated volumes sum to zero for each asset.
 func checkBalanced(ctx context.Context, client servicepb.BucketServiceClient, ledger string) {
 	accounts, err := listAccounts(ctx, client, ledger)
-	if err != nil && !internal.IsTransient(err) {
-		assert.Unreachable("listAccounts returned unexpected error", internal.Details{
-			"ledger": ledger,
-			"error":  err,
-		})
+	if err != nil {
+		if !internal.IsTransient(err) {
+			assert.Unreachable("listAccounts returned unexpected error", internal.Details{
+				"ledger": ledger,
+				"error":  err,
+			})
+		}
+
+		// A partial account set does not sum to zero.
+		return
 	}
 
 	// Double-entry holds per (asset, color) bucket.
@@ -168,7 +164,7 @@ func checkBalanced(ctx context.Context, client servicepb.BucketServiceClient, le
 	if len(aggregated) == 0 {
 		assert.Always(true, "double-entry: sum of balances should be 0", internal.Details{
 			"ledger": ledger,
-			"note":   "no accounts or stream error",
+			"note":   "no accounts",
 		})
 	} else {
 		for asset, total := range aggregated {

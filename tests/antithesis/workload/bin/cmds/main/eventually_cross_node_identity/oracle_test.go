@@ -358,7 +358,7 @@ func TestIdentityOracleRejectsIncompleteEvidence(t *testing.T) {
 				require.False(t, reports[0].Qualified)
 				require.NotEmpty(t, reports[0].Error)
 				if scenario == "repeated_cursor" {
-					require.Contains(t, reports[0].Error, "invalid or repeated cursor")
+					require.Contains(t, reports[0].Error, "invalid or repeated pagination cursor")
 				}
 				if scenario == "unavailable_member" || scenario == "wrong_status_identity" || scenario == "stale_replica" || scenario == "syncing_replica" {
 					require.Contains(t, reports[0].Error, "member 3 did not reach exact durable horizon")
