@@ -40,9 +40,10 @@ func TestLedgerctlExecOutputWrappers(t *testing.T) {
 					pod := ownedPod(sts, 0)
 					requests := make(chan url.Values, 1)
 					serverErrors := make(chan error, 1)
+					clientDone := make(chan struct{})
 					config := ledgerctlExecServer(t, pod, func(writer http.ResponseWriter, request *http.Request) {
 						requests <- request.URL.Query()
-						serverErrors <- serveLedgerctlExecStreams(writer, request, execFails, nil)
+						serverErrors <- serveLedgerctlExecStreams(writer, request, execFails, nil, clientDone)
 					})
 					clientset, err := kubernetes.NewForConfig(config)
 					require.NoError(t, err)
@@ -63,6 +64,7 @@ func TestLedgerctlExecOutputWrappers(t *testing.T) {
 							Scopes: []string{"ledger:ReadLedger"},
 						})
 					}
+					close(clientDone)
 					if execFails {
 						require.ErrorContains(t, err, "ledgerctl ledgers: exec failed:")
 						require.ErrorContains(t, err, "exit code 7")
@@ -103,9 +105,10 @@ func TestClusterLedgerctlExecSensitiveInput(t *testing.T) {
 	}
 	requests := make(chan url.Values, 2)
 	serverErrors := make(chan error, 2)
+	clientDone := make(chan struct{}, 2)
 	config := ledgerctlExecServer(t, pod, func(writer http.ResponseWriter, request *http.Request) {
 		requests <- request.URL.Query()
-		serverErrors <- serveLedgerctlExecStreams(writer, request, len(requests) == 1, invocation.Stdin)
+		serverErrors <- serveLedgerctlExecStreams(writer, request, len(requests) == 1, invocation.Stdin, clientDone)
 	})
 	clientset, err := kubernetes.NewForConfig(config)
 	require.NoError(t, err)
@@ -115,6 +118,7 @@ func TestClusterLedgerctlExecSensitiveInput(t *testing.T) {
 	defer cancel()
 	for attempt := range 2 {
 		output, err := reconciler.ledgerctlExecOutput(ctx, cluster, 9999, invocation)
+		clientDone <- struct{}{}
 		if attempt == 0 {
 			require.EqualError(t, err, "ledgerctl events: exec with sensitive input failed")
 		} else {
@@ -162,7 +166,7 @@ func ledgerctlExecServer(t *testing.T, pod *corev1.Pod, exec http.HandlerFunc) *
 	return &rest.Config{Host: server.URL}
 }
 
-func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request, execFails bool, expectedStdin []byte) (retErr error) {
+func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request, execFails bool, expectedStdin []byte, clientDone <-chan struct{}) error {
 	if _, err := httpstream.Handshake(request, writer, []string{remotecommand.StreamProtocolV4Name}); err != nil {
 		return err
 	}
@@ -184,11 +188,9 @@ func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request
 		return errors.New("SPDY upgrade failed")
 	}
 	defer func() {
-		select {
-		case <-connection.CloseChan():
-		default:
-			retErr = errors.Join(retErr, connection.Close())
-		}
+		// The client may already have closed its socket after reading the
+		// final status. A teardown error cannot change the command result.
+		_ = connection.Close()
 	}()
 	byType := make(map[string]httpstream.Stream, streamCount)
 	for range streamCount {
@@ -261,7 +263,9 @@ func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request
 	if err := statusStream.WriteData(payload, true); err != nil {
 		return err
 	}
-	<-connection.CloseChan()
+	// The client can finish reading the status before SPDY completes its
+	// shutdown handshake. Once exec returns, the server can safely close.
+	<-clientDone
 
 	return nil
 }
