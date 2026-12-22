@@ -104,7 +104,6 @@ func TestMachineLastPersistedIndex(t *testing.T) {
 func TestMachineIsStoreUpToDate(t *testing.T) {
 	t.Parallel()
 
-	ctx := t.Context()
 	machine, dataStore, _ := newTestMachine(t)
 
 	recovery := NewRecovery(machine, dataStore)
@@ -112,21 +111,15 @@ func TestMachineIsStoreUpToDate(t *testing.T) {
 
 	// With no snapshot and lastAppliedIndex=0, the store is up to date
 	// (snapshotIndex == 0, lastAppliedIndex == 0)
-	upToDate, err := sync.IsStoreUpToDate(ctx)
-	require.NoError(t, err)
-	require.True(t, upToDate)
+	require.True(t, sync.IsStoreUpToDate())
 
 	// If snapshot index is ahead of lastAppliedIndex, store is not up to date
 	machine.State.SnapshotIndex = 10
-	upToDate, err = sync.IsStoreUpToDate(ctx)
-	require.NoError(t, err)
-	require.False(t, upToDate)
+	require.False(t, sync.IsStoreUpToDate())
 
 	// Catch up lastAppliedIndex
 	machine.State.LastAppliedIndex = 10
-	upToDate, err = sync.IsStoreUpToDate(ctx)
-	require.NoError(t, err)
-	require.True(t, upToDate)
+	require.True(t, sync.IsStoreUpToDate())
 }
 
 func TestReadLastLog(t *testing.T) {

@@ -144,8 +144,8 @@ func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRehydrate(t *t
 	// Regression test for the concurrency window between rawNode.Status() and
 	// membership.PeerAddresses() in the pre-fix GetConfiguredPeers. The fix
 	// wraps both reads inside membership.WithPeerAddresses (which holds m.mu.RLock
-	// for the duration), so a concurrent Rehydrate / OnSnapshotInstalled calling
-	// m.mu.Lock cannot interleave and produce a mixed snapshot.
+	// for the duration), so a concurrent route update holding the write lock
+	// cannot interleave and produce a mixed snapshot.
 	//
 	// This test runs a concurrent Set() that races with cmd.fn(). Either:
 	//   • Set() wins: fn() sees the new addresses (new:7777 / next-instance-id).

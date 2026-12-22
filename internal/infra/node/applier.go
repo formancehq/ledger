@@ -96,8 +96,7 @@ type Applier struct {
 	// its node-local threshold to derive the cache epoch.
 	requireJoinConfig bool
 
-	// snapshotMembership resolves donor candidates
-	// cache after a checkpoint has been installed.
+	// snapshotMembership resolves checkpoint donors from the live peer routes.
 	snapshotMembership SnapshotMembership
 
 	status           *atomic.Int32
@@ -588,10 +587,7 @@ func (a *Applier) recoverAndReplay(ctx context.Context, forceJoinCheckpoint bool
 
 	storeCheckStart := time.Now()
 	a.logger.Infof("Checking startup store against WAL snapshot")
-	isStoreUpToDate, err := a.synchronizer.IsStoreUpToDate(ctx)
-	if err != nil {
-		return false, fmt.Errorf("checking if store is up to date: %w", err)
-	}
+	isStoreUpToDate := a.synchronizer.IsStoreUpToDate()
 	a.logger.WithFields(map[string]any{
 		"duration":      time.Since(storeCheckStart).String(),
 		"storeUpToDate": isStoreUpToDate,

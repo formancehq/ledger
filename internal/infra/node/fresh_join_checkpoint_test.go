@@ -201,9 +201,7 @@ func TestFreshJoinRestartAfterPreConfigCheckpointKeepsGate(t *testing.T) {
 		testJoinCheckpointAtIndex(t, 3, true),
 	}}
 	restartedNode := newSyncDonorTestNode(t, restarted, []uint64{2}, 2)
-	storeUpToDate, err := restarted.applier.synchronizer.IsStoreUpToDate(t.Context())
-	require.NoError(t, err)
-	require.True(t, storeUpToDate, "the checkpoint left Pebble at the WAL snapshot index")
+	require.True(t, restarted.applier.synchronizer.IsStoreUpToDate(), "the checkpoint left Pebble at the WAL snapshot index")
 	require.True(t, restarted.applier.requireJoinConfig)
 	require.EqualValues(t, statusOutOfSync, restarted.applier.Status(), "restart must not replay the retained config entry")
 	require.Equal(t, uint64(2), restarted.fsm.LastAppliedIndex())

@@ -429,9 +429,7 @@ type Node struct {
 	// proposal enters the Raft queue. It is injected at construction so every
 	// proposal producer shares the same serialized-boundary check.
 	proposalAdmission ProposalAdmission
-	// membership owns the live peer address directory and the
-	// OnSnapshotInstalled / ValidateConfChange callbacks
-	// wired into Applier and Machine. EN-1413.
+	// membership owns the live peer address directory restored from the WAL.
 	membership *membership.Membership
 	// pendingConfChanges is keyed by the proposal-specific ID committed in
 	// ConfChangeContext, never by node ID. A canceled proposal may commit late;

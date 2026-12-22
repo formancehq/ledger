@@ -135,6 +135,6 @@ func (s *Synchronizer) InstallSnapshot(snapshotIndex uint64) {
 // IsStoreUpToDate reports whether the in-memory applied index has caught up
 // to the latest received snapshot index. Used by the applier to decide
 // whether SynchronizeWithLeader is needed.
-func (s *Synchronizer) IsStoreUpToDate(_ context.Context) (bool, error) {
-	return s.apply.State.LastAppliedIndex >= s.apply.State.SnapshotIndex, nil
+func (s *Synchronizer) IsStoreUpToDate() bool {
+	return s.apply.State.LastAppliedIndex >= s.apply.State.SnapshotIndex
 }

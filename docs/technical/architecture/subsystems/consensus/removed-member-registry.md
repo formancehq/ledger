@@ -95,21 +95,20 @@ The peer stores its `instanceID` next to the WAL, in a small file `INSTANCE_ID` 
 
 - **First boot** (no WAL, no marker): `bootstrap/module.go` generates a random UUID and writes `INSTANCE_ID` **before** calling `JoinAsLearner`. The join RPC carries the freshly written value.
 - **Subsequent boot** (WAL present, `INSTANCE_ID` present): value is read from disk and used for any RPC that identifies the peer (including `JoinAsLearner`, discovery and restart membership refresh).
-- **Subsequent boot** (WAL present, `INSTANCE_ID` missing): impossible under normal operation and fatal. `EnsureInstanceID` detects `CLUSTER_JOINED`, the WAL creation marker, or an existing WAL/snapshot directory and refuses to generate a replacement identity. Rotating the identity while retaining local consensus state would split this peer's identity from the value already replicated in other members' rows; recovery requires restoring the original marker or reprovisioning the WAL/PVC as a genuinely fresh instance.
+- **Subsequent boot** (WAL present, `INSTANCE_ID` missing): impossible under normal operation and fatal. `EnsureInstanceID` detects `CLUSTER_JOINED`, the WAL creation marker, or an existing WAL/snapshot directory and refuses to generate a replacement identity. Rotating the identity while retaining local consensus state would split this peer's identity from the value already replicated in the other members' WALs; recovery requires restoring the original marker or reprovisioning the WAL/PVC as a genuinely fresh instance.
 
 Persistence uses the same directory as the existing `CLUSTER_JOINED` marker (`cfg.RaftConfig.WalDir`), colocated because the two markers share the same lifetime property: they identify a specific `(pod, PVC)` incarnation. Reprovisioning the PVC drops both markers together, which is the correct behavior — a wiped PVC is a genuinely new instance.
 
-Note on directionality: the authoritative `instanceID` is generated once on each peer. It reaches the leader through `JoinAsLearner` or the administrative `AddLearner` request, is persisted in the replicated Membership row, and is returned by `GetPeers` so a joining node can persist complete rows for bootstrap-seed voters. Discovery copies do not replace the peer's own `INSTANCE_ID`; they describe other configured members.
-
 ### Identity propagation
 
-Bootstrap and initial join stage the routes with their instance IDs. The
-initial WAL snapshot publishes both the route directory and the initial
-ConfState. `GetPeers` reads each configured member with its registered
-addresses and identity in the same orchestrate command. Discovery carries that
-identity into the new member's initial snapshot. Administrative registration
-and fresh-WAL boot both require the identity and retain their distinct API
-intent.
+Peers supply their own `instanceID` through `JoinAsLearner` or the
+administrative `AddLearner` request. Each replica persists the identity
+of a committed registration in its WAL membership record. `GetPeers`
+reads each configured member with its registered addresses and identity in
+the same orchestrate command. A joining node seeds its initial WAL snapshot
+with the discovered voter routes and the initial ConfState. Those routes
+describe the other members. The joining node uses its own `INSTANCE_ID`
+marker for its identity.
 
 Committed registrations require both endpoints and a valid identity. Runtime
 endpoint changes keep the Raft send loop and retry owner active even if an
