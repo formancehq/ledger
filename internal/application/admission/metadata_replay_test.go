@@ -198,6 +198,14 @@ func TestAdmitMetadataPolicyRefusalIsAudited(t *testing.T) {
 	}
 }
 
+func requireSameReplayLogs(t *testing.T, original, replay []*commonpb.Log) {
+	t.Helper()
+	require.Len(t, replay, len(original))
+	for i, log := range original {
+		require.True(t, log.EqualVT(replay[i]), "replayed log %d differs from the original", i)
+	}
+}
+
 func TestAdmitMetadataPolicyTighteningReplaysCommittedOutcome(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
@@ -213,7 +221,7 @@ func TestAdmitMetadataPolicyTighteningReplaysCommittedOutcome(t *testing.T) {
 	replay, err := h.admission.Admit(ctx, request)
 	require.NoError(t, err)
 	require.True(t, replay.Replayed)
-	require.Equal(t, original.Logs, replay.Logs)
+	requireSameReplayLogs(t, original.Logs, replay.Logs)
 	require.Equal(t, beforeAudit, h.machine.State.NextAuditSequenceID)
 	require.Equal(t, beforeSequence, h.machine.State.NextSequenceID)
 	_, err = h.admission.Admit(ctx, metadataReplayRequest("new", strings.Repeat("v", 1024)))
@@ -287,7 +295,7 @@ func TestAdmitMetadataReplayUsesOrdinaryProposal(t *testing.T) {
 			h.changePolicy(t, func(p *commonpb.ClusterPolicy) { p.MetadataMaxValueBytes = 512 })
 			replay, err := h.admission.Admit(ctx, request)
 			require.NoError(t, err)
-			require.Equal(t, original.Logs, replay.Logs)
+			requireSameReplayLogs(t, original.Logs, replay.Logs)
 			require.Len(t, h.proposals, 2)
 			retry := h.proposals[1]
 			require.Len(t, retry.GetBatch().GetOrders(), 1)
@@ -339,7 +347,7 @@ func TestAdmitMetadataPolicyTighteningDimensions(t *testing.T) {
 			replay, err := h.admission.Admit(ctx, request)
 			require.NoError(t, err)
 			require.True(t, replay.Replayed)
-			require.Equal(t, original.Logs, replay.Logs)
+			requireSameReplayLogs(t, original.Logs, replay.Logs)
 			request.GetUnsigned().IdempotencyKey = "new"
 			_, err = h.admission.Admit(ctx, request)
 			var limit *domain.ErrMetadataLimitExceeded

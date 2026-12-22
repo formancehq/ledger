@@ -187,7 +187,7 @@ func TestAdmitNumscriptReferenceReplaysAfterLedgerDelete(t *testing.T) {
 			replay, err := h.admission.Admit(ctx, request)
 			require.NoError(t, err)
 			require.True(t, replay.Replayed)
-			require.Equal(t, original.Logs, replay.Logs)
+			requireSameReplayLogs(t, original.Logs, replay.Logs)
 			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 			require.Equal(t, sequence, h.machine.State.NextSequenceID)
 
