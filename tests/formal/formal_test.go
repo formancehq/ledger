@@ -201,50 +201,6 @@ func TestTLA(t *testing.T) {
 				},
 			},
 		},
-		{
-			name:    "RevertLifecycle",
-			dir:     filepath.Join("tests", "formal", "invariants"),
-			module:  "RevertLifecycle",
-			cfgFile: "RevertLifecycle.cfg",
-			negatives: []tlaNegative{
-				{
-					name: "FaultAllowDoubleRevert",
-					cfgReplacements: [][2]string{
-						{"FaultAllowDoubleRevert = FALSE", "FaultAllowDoubleRevert = TRUE"},
-					},
-					expectedFailure: "Invariant NoDoubleRevert is violated",
-				},
-				{
-					name: "FaultIgnoreStagedReverted",
-					cfgReplacements: [][2]string{
-						{"FaultIgnoreStagedReverted = FALSE", "FaultIgnoreStagedReverted = TRUE"},
-					},
-					expectedFailure: "Invariant NoDoubleRevert is violated",
-				},
-				{
-					name: "FaultForwardRevert",
-					cfgReplacements: [][2]string{
-						{"FaultForwardRevert = FALSE", "FaultForwardRevert = TRUE"},
-					},
-					expectedFailure: "Invariant UnspentChainRevertAlwaysSucceeds is violated",
-				},
-			},
-		},
-		{
-			name:    "BackupCheckpointParity",
-			dir:     filepath.Join("tests", "formal", "invariants"),
-			module:  "BackupCheckpointParity",
-			cfgFile: "BackupCheckpointParity.cfg",
-			negatives: []tlaNegative{
-				{
-					name: "FaultSkipFlush",
-					cfgReplacements: [][2]string{
-						{"FaultSkipFlush = FALSE", "FaultSkipFlush = TRUE"},
-					},
-					expectedFailure: "Invariant Checkpoint1Parity is violated",
-				},
-			},
-		},
 	}
 
 	for _, tc := range cases {

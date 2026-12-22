@@ -339,7 +339,7 @@ test-e2e-full:
 test-scenarios:
     go test -race -tags scenario ./tests/scenarios/... -timeout 300s
 
-# Run formal verification proofs (TLA+ / TLC and Gobra --overflow) with negative controls.
+# Run bounded TLA+ models with TLC with negative controls.
 # Always executes inside the pinned Nix `.#formal` shell with `-race -count=1` so Go test
 # caching cannot serve stale results for source files read by external verifiers and the Go
 # parallel runner is checked by the race detector.

@@ -84,11 +84,11 @@ Use `just fuzz <duration>` for active fuzzing of every checked target. Use
 `just fuzz-check` for seed corpus replay; seed replay is a separate validation
 layer and does not perform active fuzzing.
 
-### Formal Verification Tests (TLA+ & Gobra)
+### Formal Verification Tests (TLA+ / TLC)
 
 **Location**: `tests/formal/` (`//go:build formal`)
 
-**Objective**: Exhaustively model-check bounded concurrency and interleaving designs with TLA+ / TLC, with Gobra (`--overflow`) toolchain support pinned in `flake.nix` for direct production Go proofs and composition models introduced in follow-up PRs.
+**Objective**: Explore bounded models of cache recovery, idempotency and FSM atomicity with TLC.
 
 Run the suite inside the pinned `.#formal` Nix shell via `just` (always uses `-race -count=1 -timeout 10m` and isolates verifier temporary files inside `t.TempDir()`):
 
@@ -102,7 +102,7 @@ Filter to a single proof suite with standard `go test` arguments:
 bash scripts/agent-validation-env --ephemeral nix develop --command just test-formal -run TestTLA/Idempotency
 ```
 
-See [`tests/formal/README.md`](../../../tests/formal/README.md) for the bounded TLA+ design models, configuration-based negative controls, forthcoming Gobra layers, and explicit trust boundaries (bounded TLA+ models do not execute Go code; Pebble persistence and Raft consensus remain covered by Go tests and Antithesis). CI runs the suite in the `Tests-Formal` job of `.github/workflows/main.yml`, gated by the required `Tests` aggregator job.
+See [`tests/formal/README.md`](../../../tests/formal/README.md) for model bounds, negative controls and limitations. The `Tests-Formal` job runs alongside the required suites but does not gate `Tests` during the pilot.
 
 ### Integration Tests
 

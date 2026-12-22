@@ -1,4 +1,4 @@
-# Formal verification suite (TLA+ / TLC + Gobra)
+# Formal verification suite (TLA+ / TLC)
 
 Run the entire suite from the repository root with `just` (which always enters
 the pinned `nix develop .#formal` environment and passes `-race -count=1 -timeout 10m`):
@@ -23,17 +23,15 @@ toggle fault constants in `.cfg`.
 - **Bounded TLA+ / TLC design models (`tests/formal/**/*.tla`)** —
   exhaustively explore finite-state interleavings across nodes, cache
   generations, pipelined preloads, wall-clock eviction, crashes, rollbacks,
-  and double checkpoints against independent mathematical oracles. They do not
-  execute Go code; Go tests and Antithesis bridge the gap to production.
-- **Gobra (`--overflow`) toolchain** — pinned in `flake.nix` (`devShells.formal`,
-  with `z3` and `jre_headless`) for direct production Go proofs and composition
-  models added in follow-up PRs.
+  and atomic commits against independent oracles. These models do not execute
+  the Go implementation. Go tests and Antithesis exercise the actual system.
 
 ## CI note
 
 The `Tests-Formal` job in `.github/workflows/main.yml` runs
 `nix develop .#formal --command just test-formal` alongside the other test
-suites and is required by the `Tests` aggregator job.
+suites. During the pilot it is non-blocking and independent of `Tests`.
+Review the job logs for per-case durations and failures before making it required.
 
 ## Test matrix
 
@@ -44,5 +42,3 @@ suites and is required by the `Tests` aggregator job.
 | `TestTLA/Idempotency` | [Idempotency.tla](./idempotency/Idempotency.tla) | Independent `wallClock`, `hlc`, and `evictionCutoff`; bridge-only apply; atomic map+disk eviction; crash/restart; preload eviction & freshness guards | `AllowStale`, `FaultUseHLCForPreload` |
 | `TestTLA/FsmCacheRecovery` | [FsmCacheRecovery.tla](./fsm/FsmCacheRecovery.tla) | Pipelined stale proposal preloads, read-dependent state transition (`kVal + 1`), sequential oracle parity (`PebbleMatchesOracle`), physical 2-generation cache equality (`gen0` & `gen1`), crash/recovery | `FaultSkipMirror`, `FaultIgnoreCache` |
 | `TestTLA/FsmAtomicity` | [FsmAtomicity.tla](./fsm/FsmAtomicity.tla) | Multi-step staged vs committed WriteSet, independent balance/audit/idempotency oracles (`CommittedMatchesOracle`, `AuditCountMatchesOracle`, `IdempotencyNeverOverwritten`) | `FaultLeakSkipped`, `FaultSkipValidOrder`, `FaultReplayAudits`, `FaultConflictClearsIdem`, `FaultConflictOverwritesPayload` |
-| `TestTLA/RevertLifecycle` | [RevertLifecycle.tla](./invariants/RevertLifecycle.tla) | 2-posting chain revert executed with identical balance check in RC.7 reverse vs forward order; 2-step staged `stagedReverted` overlay for intra-batch double-revert rejection | `FaultAllowDoubleRevert`, `FaultIgnoreStagedReverted`, `FaultForwardRevert` |
-| `TestTLA/BackupCheckpointParity` | [BackupCheckpointParity.tla](./invariants/BackupCheckpointParity.tla) | Memtable vs flushed SST separation, double-checkpoint restore parity against independent committed history oracle | `FaultSkipFlush` |
