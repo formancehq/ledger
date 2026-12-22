@@ -251,10 +251,11 @@ A complete Pebble checkpoint captures the persisted FSM state and cache mirror:
 
 The FSM cache is persisted via `CacheSnapshotter` to Pebble zone `0x02` (`BucketZoneCache`). There is no aggregate snapshot message -- no `MemorySnapshot`, and no per-generation envelope either. The cache is written **one Pebble row per cache entry**, so a batch persists only the keys it touched instead of re-serializing a whole generation.
 
-Each row is keyed by generation and cache type:
+Each physical key includes the bucket envelope, generation, and cache type.
+RC.7 uses bucket ID zero for `default`.
 
-```
-[BucketZoneCache][gen][cacheType][U128]  ->  [8-byte tag LE][1-byte flag][value bytes]
+```text
+[0x09][bucketID BE8][BucketZoneCache][gen][cacheType][U128]  ->  [8-byte tag LE][1-byte flag][value bytes]
 ```
 
 The value uses the "lean" format (`internal/infra/state/cache_incremental.go`, `cacheValueHeaderLen = 9`): an 8-byte little-endian tag, a one-byte live/tombstone flag, then the attribute value marshalled with vtproto. `protoSnapshotSlot[V]` (`internal/infra/state/cache_snapshotter.go`) supplies the per-type marshalling, so each cache type (volumes, metadata, ledger info, boundaries, references, transaction state) persists its own proto value rather than a field in a shared message.

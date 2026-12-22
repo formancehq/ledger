@@ -200,9 +200,11 @@ deleted-ledger and checked sequence-exhaustion semantics; shared producer logic
 still does not independently prove accounting correctness.
 
 Inventory the independent entire-prefix `AuditItem` scan as well as the chain
-walk. Every retained item, including a zero-log item, needs an exact 14-byte key,
-a nonzero parent sequence, an existing parent whose key and payload sequences
-agree, and agreement between the item's key index and payload `OrderIndex`.
+walk. Every retained item, including a zero-log item, needs a 23-byte physical
+key. After validating and stripping the nine-byte bucket envelope, the checker
+requires a 14-byte suffix, a nonzero parent sequence, an existing parent whose
+key and payload sequences agree, and agreement between the item's key index
+and payload `OrderIndex`.
 Membership is structural evidence, never authorization to influence replay.
 Surplus items under a real parent remain subject to hash verification. Physical
 validation remains applicable even when the chain is incomplete. Inspect existing

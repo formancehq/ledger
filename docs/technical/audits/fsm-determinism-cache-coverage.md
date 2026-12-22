@@ -213,6 +213,9 @@ normalize or safely tolerate an otherwise valid local history.
 For persisted volume convergence, use the `TestCacheDivergence` scenarios.
 Require seeded volume rows in the default bucket, use the complete encoded
 volume bounds, and check iterator errors before comparing both replicas.
+Use `TestCacheCoherenceAfterRestart` to compare active in-memory volume keys
+with the physical cache mirror in both directions after accepted writes and
+cache rotations.
 
 ### Bloom projection provenance and commit boundary
 
