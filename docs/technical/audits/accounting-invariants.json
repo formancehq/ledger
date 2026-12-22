@@ -37,6 +37,7 @@
     "tests/e2e/business/**",
     "tests/e2e/cluster/**",
     "tests/antithesis/**",
+    "tests/formal/**",
     "tests/oracle/**"
   ],
   "related_docs": [
@@ -46,6 +47,7 @@
     "docs/technical/contributing/ai-audit.md",
     "docs/technical/contributing/ai-audit-challenge.md",
     "docs/technical/contributing/testing.md",
+    "tests/formal/README.md",
     "docs/technical/architecture/audit-vs-technical-state.md",
     "docs/technical/architecture/subsystems/fsm/",
     "docs/technical/architecture/subsystems/checker/",

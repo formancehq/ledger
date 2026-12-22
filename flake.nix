@@ -203,6 +203,16 @@
             ];
           };
 
+          formal = pkgs.mkShell {
+            packages = [
+              go
+              pkgs-unstable.just
+              pkgs.tlaplus
+            ];
+            GOTOOLCHAIN = "local";
+            LEDGER_FORMAL_SHELL = "1";
+          };
+
           # Three-voter rc.1 binary upgrade in an isolated kind cluster.
           upgrade = pkgs.mkShell {
             packages = ciPackages ++ (with pkgs; [ kyverno-chainsaw kind kubectl docker-client gh grpcurl ]);

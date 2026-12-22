@@ -84,6 +84,26 @@ Use `just fuzz <duration>` for active fuzzing of every checked target. Use
 `just fuzz-check` for seed corpus replay; seed replay is a separate validation
 layer and does not perform active fuzzing.
 
+### Formal Verification Tests (TLA+ / TLC)
+
+**Location**: `tests/formal/` (`//go:build formal`)
+
+**Objective**: Explore bounded models of cache recovery, idempotency and FSM atomicity with TLC.
+
+Run the suite inside the pinned `.#formal` Nix shell via `just` (always uses `-race -count=1 -timeout 10m` and isolates verifier temporary files inside `t.TempDir()`):
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-formal
+```
+
+Filter to a single proof suite with standard `go test` arguments:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-formal -run TestTLA/Idempotency
+```
+
+See [`tests/formal/README.md`](../../../tests/formal/README.md) for model bounds, negative controls and limitations. The `Tests-Formal` job runs alongside the required suites but does not gate `Tests` during the pilot.
+
 ### Integration Tests
 
 **Location**: Files `*_integration_test.go`
