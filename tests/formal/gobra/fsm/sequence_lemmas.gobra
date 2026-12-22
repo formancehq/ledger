@@ -1,0 +1,35 @@
+// +gobra
+
+package seqcheck
+
+// Relational sequence allocator proofs over internal/domain/seqcheck/sequence_rules.go.
+
+// proofTwoConsecutiveSequencesStrictlyIncrease proves that two successful
+// allocations produce strictly ordered, non-zero IDs with no wraparound.
+requires 0 <= s0 && s0 <= MaxSequenceUint64
+ensures (ok1 && ok2) ==> s0 < s1 && s1 < s2 && s1 != 0 && s2 != 0
+decreases
+func proofTwoConsecutiveSequencesStrictlyIncrease(s0 uint64) (s1, s2 uint64, ok1, ok2 bool) {
+	s1, ok1 = CheckedNextSequenceValue(s0)
+	if !ok1 {
+		return 0, 0, false, false
+	}
+
+	s2, ok2 = CheckedNextSequenceValue(s1)
+	return s1, s2, ok1, ok2
+}
+
+// proofLedgerIDNeverWrapsToZero proves that ledger ID allocation never wraps
+// to zero even across consecutive calls near MaxUint32.
+requires 0 <= id0 && id0 <= MaxSequenceUint32
+ensures (ok1 && ok2) ==> id0 < id1 && id1 < id2 && id1 != 0 && id2 != 0
+decreases
+func proofLedgerIDNeverWrapsToZero(id0 uint32) (id1, id2 uint32, ok1, ok2 bool) {
+	id1, ok1 = CheckedNextLedgerIDValue(id0)
+	if !ok1 {
+		return 0, 0, false, false
+	}
+
+	id2, ok2 = CheckedNextLedgerIDValue(id1)
+	return id1, id2, ok1, ok2
+}

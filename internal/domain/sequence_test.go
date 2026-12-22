@@ -5,6 +5,16 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/ledger/v3/internal/domain/seqcheck"
+)
+
+// Compile-time strict equality checks tying Gobra constants to math.MaxUint64 / math.MaxUint32.
+var (
+	_ [math.MaxUint64 - seqcheck.MaxSequenceUint64]struct{}
+	_ [seqcheck.MaxSequenceUint64 - math.MaxUint64]struct{}
+	_ [math.MaxUint32 - seqcheck.MaxSequenceUint32]struct{}
+	_ [seqcheck.MaxSequenceUint32 - math.MaxUint32]struct{}
 )
 
 func TestCheckedNextSequence(t *testing.T) {

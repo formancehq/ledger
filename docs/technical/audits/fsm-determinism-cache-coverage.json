@@ -4,6 +4,7 @@
   "purpose": "Find reachable correctness failures where the same committed proposal and prior committed state can produce different apply results, cache state, audit evidence, or durable writes across replicas because apply depends on node-local state, undeclared reads, cache history, unsafe mutation, non-deterministic iteration, or storage reads. Apply the companion evidence and ownership contract; exclude accounting arithmetic, Raft quorum, persistence recovery, read projections, generic lifecycle, and API translation unless they are direct evidence for an apply/cache root cause.",
   "paths": [
     "internal/domain/processing/**",
+    "internal/domain/seqcheck/**",
     "internal/domain/preparation_reads*.go",
     "internal/infra/capabilities/**",
     "internal/domain/validation.go",

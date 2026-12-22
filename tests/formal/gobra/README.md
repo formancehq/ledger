@@ -8,8 +8,11 @@ just test-formal -run TestGobra
 
 See [tests/formal/README.md](../README.md) for the full scope and trust
 boundaries of direct Gobra proofs on production Go files
-(`internal/infra/state/idempotency_rules.go`), where every exported function has a
-direct production caller.
+(`internal/infra/state/idempotency_rules.go`,
+`internal/domain/seqcheck/sequence_rules.go`,
+`internal/domain/processing/revert_rules.go`,
+`internal/domain/processing/deterministic_min_rules.go`), where every exported
+function has a direct production caller.
 
 ## `uint64` soundness note
 
@@ -21,7 +24,7 @@ parameters. Two safeguards keep the proofs sound with respect to Go's runtime:
    with `--overflow` so no intermediate expression can wrap around.
 2. Explicit `[0, maxUint64]` preconditions express the range statically
    guaranteed by Go's `uint64` type, and bidirectional compile-time assertions
-   in Go tests verify exact equality with `math.MaxUint64`.
+   in Go tests verify exact equality with `math.MaxUint64` / `math.MaxUint32`.
 
 ## Negative controls
 

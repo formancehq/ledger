@@ -530,7 +530,7 @@ func validateMergedAccountMetadata(
 			continue
 		}
 
-		if worstErr == nil || account < worstAccount {
+		if ShouldReplaceMinOffender(worstErr != nil, account, worstAccount) {
 			worstAccount, worstErr = account, err
 		}
 	}

@@ -484,6 +484,57 @@ func TestGobra(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "FSMSequences",
+			files: []string{
+				"internal/domain/seqcheck/sequence_rules.go",
+				"tests/formal/gobra/fsm/sequence_lemmas.gobra",
+			},
+			mutations: []gobraMutation{
+				{
+					name:            "sequence_wraparound",
+					targetFile:      "internal/domain/seqcheck/sequence_rules.go",
+					targetFunc:      "CheckedNextSequenceValue",
+					oldText:         "if current == MaxSequenceUint64 {",
+					newText:         "if false {",
+					expectedPattern: "Expression may cause integer overflow.",
+				},
+			},
+		},
+		{
+			name: "Revert",
+			files: []string{
+				"internal/domain/processing/revert_rules.go",
+				"tests/formal/gobra/invariants/revert_lemmas.gobra",
+			},
+			mutations: []gobraMutation{
+				{
+					name:            "double_revert_permitted",
+					targetFile:      "internal/domain/processing/revert_rules.go",
+					targetFunc:      "EvaluateRevertTargetBounds",
+					oldText:         "if alreadyReverted {",
+					newText:         "if false {",
+					expectedPattern: "Postcondition might not hold.",
+				},
+			},
+		},
+		{
+			name: "DeterministicMin",
+			files: []string{
+				"internal/domain/processing/deterministic_min_rules.go",
+				"tests/formal/gobra/invariants/deterministic_min_lemmas.gobra",
+			},
+			mutations: []gobraMutation{
+				{
+					name:            "nondeterministic_error_selection",
+					targetFile:      "internal/domain/processing/deterministic_min_rules.go",
+					targetFunc:      "ShouldReplaceMinOffender",
+					oldText:         "return !hasCurrent || candidate < currentMin",
+					newText:         "return !hasCurrent || candidate > currentMin",
+					expectedPattern: "Postcondition might not hold.",
+				},
+			},
+		},
 	}
 
 	for _, gc := range cases {

@@ -21,12 +21,12 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 		ID:         order.GetTransactionId(),
 	}
 
-	// Check if transaction exists (ID must be less than next transaction ID)
-	if order.GetTransactionId() >= boundaries.GetNextTransactionId() {
+	// Check existence before reading the reverted bitset (Gobra-verified).
+	if !RevertTargetExists(order.GetTransactionId(), boundaries.GetNextTransactionId()) {
 		return nil, &domain.ErrTransactionNotFound{TransactionID: order.GetTransactionId()}
 	}
 
-	// Check if the transaction is already reverted (bitset lookup, never errors)
+	// Check if the transaction is already reverted (bitset lookup, never errors).
 	reverted, err := s.GetReverted(txKey)
 	if err != nil {
 		return nil, domain.StoreFailure("checking reverted status", err)
@@ -37,8 +37,16 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 			"ledger": ledger, "transactionId": order.GetTransactionId(),
 		})
 	}
-	if reverted {
+	switch status := EvaluateRevertTargetBounds(order.GetTransactionId(), boundaries.GetNextTransactionId(), reverted); status {
+	case RevertStatusEligible:
+	case RevertStatusAlreadyReverted:
 		return nil, &domain.ErrTransactionAlreadyReverted{TransactionID: order.GetTransactionId()}
+	default:
+		assert.Unreachable("revert eligibility matches prior existence check", map[string]any{
+			"ledger": ledger, "transactionId": order.GetTransactionId(), "status": status,
+		})
+
+		return nil, &domain.ErrTransactionStateInconsistent{TransactionID: order.GetTransactionId(), Operation: "revert"}
 	}
 
 	// The original postings live on the transaction's own state, which
@@ -105,7 +113,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// (account, asset, color) on the way out, so they must return under the same bucket.
 	revertPostings := make([]*commonpb.Posting, len(originalPostings))
 	for i, originalPosting := range originalPostings {
-		index := len(originalPostings) - 1 - i
+		index := RevertPostingTargetIndex(len(originalPostings), i)
 		revertPostings[index] = &commonpb.Posting{
 			Source:      originalPosting.GetDestination(),
 			Destination: originalPosting.GetSource(),

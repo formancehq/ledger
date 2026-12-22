@@ -1,6 +1,6 @@
 package domain
 
-import "math"
+import "github.com/formancehq/ledger/v3/internal/domain/seqcheck"
 
 // SequenceCounter identifies the authoritative allocator that exhausted.
 // These values are exposed as ErrorInfo metadata, so keep them stable.
@@ -20,11 +20,12 @@ const (
 // store the next value: accepting it would make the persisted next value zero
 // and permit identifier/key reuse. See EN-1860.
 func CheckedNextSequence(current uint64, counter SequenceCounter) (uint64, *ErrSequenceExhausted) {
-	if current == math.MaxUint64 {
+	next, ok := seqcheck.CheckedNextSequenceValue(current)
+	if !ok {
 		return 0, &ErrSequenceExhausted{Counter: counter}
 	}
 
-	return current + 1, nil
+	return next, nil
 }
 
 // CheckedNextLedgerID checks that current is a safe ledger ID and returns
@@ -36,9 +37,10 @@ func CheckedNextSequence(current uint64, counter SequenceCounter) (uint64, *ErrS
 // because persisting it as the next value would wrap the uint32 counter to zero
 // on the following allocation, permitting identifier reuse.
 func CheckedNextLedgerID(current uint32) (uint32, *ErrSequenceExhausted) {
-	if current == math.MaxUint32 {
+	next, ok := seqcheck.CheckedNextLedgerIDValue(current)
+	if !ok {
 		return 0, &ErrSequenceExhausted{Counter: SequenceCounterLedgerID}
 	}
 
-	return current + 1, nil
+	return next, nil
 }

@@ -648,3 +648,11 @@ the coordinated restart. A future feature must register a stable activation ID,
 stamp its final persisted proposals, and provide deterministic replay semantics.
 The generic pending-admission fence already covers all audited order batches;
 features must not add a separate activation switch.
+
+## Behavior-preserving formal-verification extractions
+
+Extracting pure Gobra-verified decision helpers in `internal/domain/processing/`
+(`revert_rules.go` and `deterministic_min_rules.go`) preserves exact FSM apply
+semantics, persisted formats, audit entries, and error precedence. No Raft
+command schema, replay rule, or capability behavior changes, so no new
+capability ID is required.

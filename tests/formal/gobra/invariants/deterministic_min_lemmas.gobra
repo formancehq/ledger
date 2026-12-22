@@ -1,0 +1,74 @@
+// +gobra
+
+package processing
+
+// Permutation-invariance proof verified by Gobra against the production
+// predicate in internal/domain/processing/deterministic_min_rules.go.
+
+ghost
+pure
+decreases
+func maxMinSliceLen() int {
+	return 1073741824 // 1 << 30
+}
+
+// selectMinInvalidKeyModel models the loop in validateMergedAccountMetadata
+// using the real production predicate ShouldReplaceMinOffender.
+decreases
+requires len(keys) == len(invalid) && len(keys) <= maxMinSliceLen()
+requires forall k int :: { &keys[k] } 0 <= k && k < len(keys) ==> acc(&keys[k], 1/2)
+requires forall k int :: { &invalid[k] } 0 <= k && k < len(invalid) ==> acc(&invalid[k], 1/2)
+ensures forall k int :: { &keys[k] } 0 <= k && k < len(keys) ==> acc(&keys[k], 1/2)
+ensures forall k int :: { &invalid[k] } 0 <= k && k < len(invalid) ==> acc(&invalid[k], 1/2)
+ensures forall k int :: { &keys[k] } 0 <= k && k < len(keys) ==> keys[k] == old(keys[k])
+ensures forall k int :: { &invalid[k] } 0 <= k && k < len(invalid) ==> invalid[k] == old(invalid[k])
+ensures found == (exists j int :: { &invalid[j] } 0 <= j && j < len(keys) && invalid[j])
+ensures found ==> (exists j int :: { &keys[j] } { &invalid[j] } 0 <= j && j < len(keys) && invalid[j] && keys[j] == minKey)
+ensures found ==> (forall j int :: { &keys[j] } { &invalid[j] } 0 <= j && j < len(keys) && invalid[j] ==> minKey <= keys[j])
+func selectMinInvalidKeyModel(keys []string, invalid []bool) (minKey string, found bool) {
+	invariant 0 <= i && i <= len(keys)
+	invariant forall k int :: { &keys[k] } 0 <= k && k < len(keys) ==> acc(&keys[k], 1/2)
+	invariant forall k int :: { &invalid[k] } 0 <= k && k < len(invalid) ==> acc(&invalid[k], 1/2)
+	invariant forall k int :: { &keys[k] } 0 <= k && k < len(keys) ==> keys[k] == old(keys[k])
+	invariant forall k int :: { &invalid[k] } 0 <= k && k < len(invalid) ==> invalid[k] == old(invalid[k])
+	invariant found == (exists j int :: { &invalid[j] } 0 <= j && j < i && invalid[j])
+	invariant found ==> (exists j int :: { &keys[j] } { &invalid[j] } 0 <= j && j < i && invalid[j] && keys[j] == minKey)
+	invariant found ==> (forall j int :: { &keys[j] } { &invalid[j] } 0 <= j && j < i && invalid[j] ==> minKey <= keys[j])
+	decreases len(keys) - i
+	for i := 0; i < len(keys); i++ {
+		if invalid[i] && ShouldReplaceMinOffender(found, keys[i], minKey) {
+			minKey = keys[i]
+			found = true
+		}
+	}
+
+	return minKey, found
+}
+
+// proofDeterministicMinPermutationInvariant proves that two nodes scanning the
+// same set of invalid keys in different orders always select the same minKey.
+requires len(keysA) == len(invA) && len(keysA) <= maxMinSliceLen()
+requires len(keysB) == len(invB) && len(keysB) <= maxMinSliceLen()
+requires forall k int :: { &keysA[k] } 0 <= k && k < len(keysA) ==> acc(&keysA[k], 1/2)
+requires forall k int :: { &invA[k] } 0 <= k && k < len(invA) ==> acc(&invA[k], 1/2)
+requires forall k int :: { &keysB[k] } 0 <= k && k < len(keysB) ==> acc(&keysB[k], 1/2)
+requires forall k int :: { &invB[k] } 0 <= k && k < len(invB) ==> acc(&invB[k], 1/2)
+requires forall i int :: { &keysA[i] } { &invA[i] } 0 <= i && i < len(keysA) && invA[i] ==>
+	(exists j int :: { &keysB[j] } { &invB[j] } 0 <= j && j < len(keysB) && invB[j] && keysB[j] == keysA[i])
+requires forall j int :: { &keysB[j] } { &invB[j] } 0 <= j && j < len(keysB) && invB[j] ==>
+	(exists i int :: { &keysA[i] } { &invA[i] } 0 <= i && i < len(keysA) && invA[i] && keysA[i] == keysB[j])
+ensures forall k int :: { &keysA[k] } 0 <= k && k < len(keysA) ==> acc(&keysA[k], 1/2)
+ensures forall k int :: { &invA[k] } 0 <= k && k < len(invA) ==> acc(&invA[k], 1/2)
+ensures forall k int :: { &keysB[k] } 0 <= k && k < len(keysB) ==> acc(&keysB[k], 1/2)
+ensures forall k int :: { &invB[k] } 0 <= k && k < len(invB) ==> acc(&invB[k], 1/2)
+ensures foundA == foundB
+ensures foundA ==> minA == minB
+decreases
+func proofDeterministicMinPermutationInvariant(
+	keysA []string, invA []bool,
+	keysB []string, invB []bool,
+) (minA string, foundA bool, minB string, foundB bool) {
+	minA, foundA = selectMinInvalidKeyModel(keysA, invA)
+	minB, foundB = selectMinInvalidKeyModel(keysB, invB)
+	return minA, foundA, minB, foundB
+}

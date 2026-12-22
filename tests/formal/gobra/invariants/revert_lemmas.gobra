@@ -1,0 +1,15 @@
+// +gobra
+
+package processing
+
+// Relational revert proofs verified by Gobra against the production functions
+// in internal/domain/processing/revert_rules.go.
+
+// proofRevertRejectsNonExistentAndDoubleRevert proves that EvaluateRevertTargetBounds
+// strictly forbids reverting any non-existent or already-reverted transaction.
+requires txID >= nextTxID || alreadyReverted
+ensures status != RevertStatusEligible
+decreases
+func proofRevertRejectsNonExistentAndDoubleRevert(txID, nextTxID uint64, alreadyReverted bool) (status RevertEligibilityStatus) {
+	return EvaluateRevertTargetBounds(txID, nextTxID, alreadyReverted)
+}

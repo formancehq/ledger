@@ -50,6 +50,9 @@ suites and is required by the `Tests` aggregator job.
 | Go Test | Production File (direct callers) | Companion Lemma File | Verified Properties | Negative Controls (AST-scoped) |
 |---|---|---|---|---|
 | `TestGobra/Idempotency` | [idempotency_rules.go](../../internal/infra/state/idempotency_rules.go) | [lemmas.gobra](./gobra/lemmas.gobra) | Expiry/eviction frontier, overflow-free `MaxUint64` saturation, preload candidate & freshness gate, exhaustive replay/conflict classification, conflict non-overwrite (lemma) | `missing_overflow_guard`, `stale_preload_overwrite`, `off_by_one_expiry`, `conflict_overwrites_idempotency` |
+| `TestGobra/FSMSequences` | [sequence_rules.go](../../internal/domain/seqcheck/sequence_rules.go) | [sequence_lemmas.gobra](./gobra/fsm/sequence_lemmas.gobra) | Non-wrapping `uint64`/`uint32` sequence allocators | `sequence_wraparound` |
+| `TestGobra/Revert` | [revert_rules.go](../../internal/domain/processing/revert_rules.go) | [revert_lemmas.gobra](./gobra/invariants/revert_lemmas.gobra) | Existence & double-revert guards, RC.7 reverse-order index bijection | `double_revert_permitted` |
+| `TestGobra/DeterministicMin` | [deterministic_min_rules.go](../../internal/domain/processing/deterministic_min_rules.go) | [deterministic_min_lemmas.gobra](./gobra/invariants/deterministic_min_lemmas.gobra) | Lexicographic minimum predicate + permutation-invariant offender selection (lemma) | `nondeterministic_error_selection` |
 
 ### Bounded TLA+ / TLC design models
 

@@ -684,7 +684,9 @@ volumes or unrelated metadata. Deterministic account-retention tests cover
 type-only preservation, final-chart selection and metadata retention independently
 of a stochastic run.
 
-Bounded design models under `tests/formal/` (such as `FsmCacheRecovery.tla` and
-`FsmAtomicity.tla`) provide supplementary design-level verification; a passing
-formal model is not independent runtime proof of Go production code, call-site
-preconditions, protobuf aliasing, persistence, or Raft convergence.
+Formal proofs and bounded design models under `tests/formal/` (Gobra contracts
+on pure `*_rules.go` and `internal/domain/seqcheck/` helpers, plus TLA+ models
+such as `FsmCacheRecovery.tla` and `FsmAtomicity.tla`) provide supplementary
+design and rule-level verification; a passing formal model is not independent
+runtime proof of Go production code, call-site preconditions, protobuf aliasing,
+persistence, or Raft convergence.
