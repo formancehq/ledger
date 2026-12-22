@@ -304,7 +304,7 @@ capture point. The Raft WAL is not uploaded.
 
 For filesystem destinations, `internal/infra/backup/manager.go` enforces this order:
 
-1. Capture the executor’s read index when available, then finish the primary checkpoint.
+1. Capture the executor’s read index first, then finish the primary checkpoint.
    Enumerate and hash both file inventories.
 2. Read the previous manifest and list destination objects.
 3. Upload every object the new manifest needs but storage lacks.
@@ -400,6 +400,10 @@ history. Each new backup captures a new pair. Pebble pins SSTs with hard links
 on the read-index volume. The backup releases them after the attempt. After a
 crash, opening the read store reclaims abandoned links under the Pebble lock.
 A terminal projection worker failure aborts capture before manifest publication.
+The manager's primary-only entry points select a single inventory explicitly
+at preparation time. The server requests both stores. An index failure never
+changes a paired attempt into a primary-only backup, including during recovery
+of a committed publication intent.
 
 The optional v1 `readIndex` inventory includes file names, sizes and
 content-addressed keys. Its `inventorySHA256` binds it to the primary inventory.
@@ -409,17 +413,26 @@ against its size and object hash. These checks detect a mismatched inventory
 or corrupted transfer. They do not authenticate the manifest or verify source
 index rows against the audit chain.
 
-Both restore paths stage the read index separately and verify the log watermark
-and shared audit cursor against records in the primary checkpoint. When the
-last folded audit entry produced logs, its final log must match the watermark. Restore clears
-both source Raft certificates in one batch and flushes before committing the
+The gRPC service and offline bootstrap use the same downloader for each
+selected inventory, with separate staging roots. It confines names to the
+root, verifies sizes and hashes, syncs and closes each file before counting
+it, then syncs directories from the leaves up to the root.
+
+Capture and restore check the shared audit cursor and log watermark against
+the paired primary. Starting at the cursor, they walk back over entries that
+produced no logs. The last log of the first log-producing entry they reach
+must equal the watermark. A prefix without logs requires a zero watermark.
+Restore clears both aggregate Raft certificates and the certificate of each
+audit field in one batch, preserves native cursors and flushes before committing the
 generation. The first boot installs the generation named in `RESTORED` before
 opening either database. The worker folds the remaining history and certifies
 progress for the destination cluster before serving dependent reads.
 
-Version-2 backups without the extension and backups with an unknown read-index format use
-a fresh read store. Damage to a supported seed fails restore. See the
-[RC.7 decoder compatibility limits](../../../../ops/upgrades.md#signing-schema-4-boundary-next-rc). This adds no primary-store format, Raft entry or service wire change.
+A missing extension or an explicitly unsupported nonzero version selects a
+fresh read store. An extension without a version or with version zero fails
+validation. Damage to a supported seed fails restore by default. See the
+[RC.7 decoder compatibility limits](../../../../ops/upgrades.md#signing-schema-4-boundary-next-rc). The explicit rebuild option skips decoding the index inventory and stages an
+empty generation. Primary validation and the Raft genesis boundary are unchanged.
 The separate usage store and physical query-checkpoint directories are excluded.
 
 The restored seed stays staged until startup moves it to the configured read
@@ -432,6 +445,15 @@ tree. If deletion stops partway through, the active staging name is free and
 the next retry can remove the remaining tree using the container's separate
 ownership tag. An unrelated installed read store or unowned staging/cleanup
 directory is left untouched.
+
+Before Raft bootstrap, the [offline recovery command](../../../../ops/backup-restore.md#recover-without-the-read-index)
+checks the stopped WAL, pending primary and marker boundary. It first writes
+and syncs a primary-only marker. Only then can it retire the old staging tree,
+stage an empty read store and atomically publish its new generation in
+`RESTORED`. A failure between publications leaves a valid primary-only marker
+that startup can use to stage a fresh generation. A directory sync error after
+either rename leaves the renamed marker in place with uncertain durability.
+The operation never rewrites the primary or cleans the external index volume.
 
 ### Global key lifetimes
 

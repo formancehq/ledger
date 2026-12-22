@@ -67,7 +67,7 @@ func TestReadIndexCheckpointReplacement(t *testing.T) {
 	root, err := os.OpenRoot(old)
 	require.NoError(t, err)
 	var verifiedFiles, verifiedBytes atomic.Int64
-	require.NoError(t, DownloadReadIndex(ctx, storage, id, afterFailure.Checkpoint, root, ReadIndexDownloadOptions{
+	require.NoError(t, DownloadReadIndex(ctx, storage, id, afterFailure.Checkpoint, root, DownloadOptions{
 		Parallelism: 2, FileVerified: func(size int64) { verifiedBytes.Add(size); verifiedFiles.Add(1) },
 	}))
 	var total int64
@@ -139,7 +139,7 @@ func TestDownloadReadIndexRejectsInvalidInventory(t *testing.T) {
 			defer func() { require.NoError(t, root.Close()) }()
 			cp := &CheckpointManifest{ReadIndex: &ReadIndexManifest{Version: ReadIndexVersion, Files: map[string]CheckpointFile{tc.filename: {Key: tc.key}}}}
 			cp.ReadIndex.InventorySHA256 = readIndexBinding(cp.Files, cp.ReadIndex.Files)
-			require.ErrorContains(t, DownloadReadIndex(t.Context(), newInMemoryBackupStorage(), id, cp, root, ReadIndexDownloadOptions{Parallelism: 2}), tc.want)
+			require.ErrorContains(t, DownloadReadIndex(t.Context(), newInMemoryBackupStorage(), id, cp, root, DownloadOptions{Parallelism: 2}), tc.want)
 		})
 	}
 }
@@ -174,7 +174,7 @@ func TestDownloadReadIndexRejectsCorruptFilesAndSymlinks(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, root.Close()) }()
 			var verified atomic.Int64
-			err = DownloadReadIndex(ctx, storage, "bucket", cp, root, ReadIndexDownloadOptions{Parallelism: 1, FileVerified: func(int64) { verified.Add(1) }})
+			err = DownloadReadIndex(ctx, storage, "bucket", cp, root, DownloadOptions{Parallelism: 1, FileVerified: func(int64) { verified.Add(1) }})
 			require.Zero(t, verified.Load(), "a failed file must not advance job progress")
 			if tc.symlink {
 				require.ErrorIs(t, err, os.ErrExist)
@@ -329,4 +329,29 @@ func TestPreparedBackupChecksReadIndexBeforeIntent(t *testing.T) {
 		}
 	}
 	t.Fatal("expected an SST unique to the read index")
+}
+
+func TestDecodeManifestForRestoreExplicitRebuild(t *testing.T) {
+	t.Parallel()
+	const prefix = `{"formatVersion":2,"checkpoint":{"lastAppliedIndex":123,"files":{"CURRENT":{"key":"primary","size":1}},"readIndex":`
+	for _, seed := range []string{`{}`, `null`, `{"version":null}`, `{"version":0}`, `{"version":1,"files":["bad"]}`} {
+		data := []byte(prefix + seed + "}}")
+		_, err := DecodeManifest(data)
+		require.ErrorContains(t, err, "decoding manifest read index")
+		m, err := DecodeManifestForRestore(data, true)
+		require.NoError(t, err)
+		require.NoError(t, ValidateCheckpointOnlyManifest(m))
+		require.Nil(t, m.Checkpoint.ReadIndex)
+		require.EqualValues(t, 123, m.Checkpoint.LastAppliedIndex)
+		require.Equal(t, CheckpointFile{Key: "primary", Size: 1}, m.Checkpoint.Files["CURRENT"])
+	}
+	for _, data := range []string{
+		`{"formatVersion":1,"checkpoint":{}}`,
+		`{"formatVersion":2,"checkpoint":{"unknown":true}}`,
+		`{"formatVersion":2,"checkpoint":{"files":["bad"]}}`,
+		`{"formatVersion":2,"checkpoint":{}}{}`,
+	} {
+		_, err := DecodeManifestForRestore([]byte(data), true)
+		require.Error(t, err)
+	}
 }

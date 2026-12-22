@@ -64,7 +64,7 @@ func TestReadIndexRejectsSwappedFullsWithEqualHistoryHeads(t *testing.T) {
 		dir := t.TempDir()
 		root, err := os.OpenRoot(dir)
 		require.NoError(t, err)
-		require.NoError(t, DownloadReadIndex(ctx, pair.storage, id, pair.checkpoint, root, ReadIndexDownloadOptions{Parallelism: 2}))
+		require.NoError(t, DownloadReadIndex(ctx, pair.storage, id, pair.checkpoint, root, DownloadOptions{Parallelism: 2}))
 		require.NoError(t, root.Close())
 		index, err := readstore.OpenReadOnly(dir, logger)
 		require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestReadIndexRejectsSwappedFullsWithEqualHistoryHeads(t *testing.T) {
 		// the mixed pair.
 		root, err := os.OpenRoot(t.TempDir())
 		require.NoError(t, err)
-		err = DownloadReadIndex(ctx, storage, id, &mixed, root, ReadIndexDownloadOptions{Parallelism: 2})
+		err = DownloadReadIndex(ctx, storage, id, &mixed, root, DownloadOptions{Parallelism: 2})
 		require.ErrorIs(t, err, ErrCheckpointFileCorrupted)
 		require.ErrorContains(t, err, "inventory binding mismatch")
 		entries, err := os.ReadDir(root.Name())

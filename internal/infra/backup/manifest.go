@@ -75,6 +75,9 @@ func (m *ReadIndexManifest) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &header); err != nil {
 		return err
 	}
+	if header.Version == 0 {
+		return errors.New("read index requires a nonzero version")
+	}
 	if header.Version != ReadIndexVersion {
 		*m = ReadIndexManifest{Version: header.Version, unknown: bytes.Clone(data)}
 
@@ -169,20 +172,45 @@ func ReadManifest(ctx context.Context, storage Storage, key string) (*Manifest, 
 	return DecodeManifest(data)
 }
 
-// DecodeManifest decodes already-read manifest bytes. The gRPC restore path
-// and offline bootstrap command use this helper after their own size guards.
+// DecodeManifest decodes both inventories, including the read-index version.
 func DecodeManifest(data []byte) (*Manifest, error) {
-	var manifest Manifest
+	return DecodeManifestForRestore(data, false)
+}
+
+// DecodeManifestForRestore leaves the extension opaque on explicit rebuild.
+// Keep the exact same strict decoder for the envelope and primary in both modes.
+func DecodeManifestForRestore(data []byte, rebuildReadIndex bool) (*Manifest, error) {
+	var wire struct {
+		Manifest
+
+		Checkpoint *struct {
+			CheckpointManifest
+
+			ReadIndex json.RawMessage `json:"readIndex"`
+		} `json:"checkpoint"`
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&manifest); err != nil {
+	if err := decoder.Decode(&wire); err != nil {
 		return nil, fmt.Errorf("decoding manifest: %w", err)
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("decoding manifest: trailing data: %w", err)
 	}
+	manifest := wire.Manifest
 	if manifest.FormatVersion != CurrentManifestFormatVersion {
 		return nil, fmt.Errorf("unsupported backup manifest format version %d", manifest.FormatVersion)
+	}
+
+	if cp := wire.Checkpoint; cp != nil {
+		manifest.Checkpoint = &cp.CheckpointManifest
+		if !rebuildReadIndex && cp.ReadIndex != nil {
+			var seed ReadIndexManifest
+			if err := json.Unmarshal(cp.ReadIndex, &seed); err != nil {
+				return nil, fmt.Errorf("decoding manifest read index: %w", err)
+			}
+			manifest.Checkpoint.ReadIndex = &seed
+		}
 	}
 
 	return &manifest, nil

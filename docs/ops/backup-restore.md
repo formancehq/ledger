@@ -499,6 +499,7 @@ ledgerctl restore download --driver azure --azure-account-name myaccount --azure
 | `--azure-container` | azure only | Azure Blob Storage container name (required when `driver=azure`) |
 | `--azure-endpoint` | No | Custom Azure endpoint (for Azurite) |
 | `--bucket-id` | No | Namespace prefix for backup files (default: cluster-id) |
+| `--rebuild-read-index` | No | Skip the index inventory and rebuild from primary history on first boot (default off) |
 | `--poll-interval` | No | Interval between progress polls (default: 3s) |
 | `--rpc-timeout` | No | Per-RPC timeout for Start, status poll, and Cancel (default: 30s) |
 
@@ -682,6 +683,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
 | `--bucket-id` | `default` | Source namespace prefix for backup files; set it explicitly when the backup used another cluster ID |
 | `--data-dir` | | Target data directory (required, must be fresh) |
+| `--rebuild-read-index` | `false` | Ignore the index inventory and rebuild from primary history on startup |
 | `--max-manifest-bytes` | | Manifest byte limit (default 32 MiB). Increase only for a trusted oversized backup. |
 | `-y, --yes` | `false` | Skip confirmation prompt |
 
@@ -748,8 +750,9 @@ ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data -
 
 The first restored node starts indexing from the read index's saved cursors.
 It folds the history between those cursors and the primary checkpoint, then
-certifies destination-cluster progress. With no index or an unknown index
-format, the node starts the rebuild from the beginning of primary history.
+certifies destination-cluster progress. If the extension is absent or declares an
+unsupported nonzero version, the node rebuilds from the beginning of primary
+history. A present extension must specify a nonzero version.
 A file hash mismatch in a supported index format stops restore. A matching
 hash cannot detect a logically incorrect row already present at capture.
 
@@ -767,6 +770,30 @@ Measure backup duration, bytes transferred, and time to the first successful
 indexed read on representative hardware. A lagging read index increases replay
 after restore. Capturing and transferring the read index adds backup I/O.
 
+### Recover without the read index
+
+If a supported index is damaged or an index object is missing, the default
+download fails. Retry `ledgerctl restore download` or `ledgerctl store bootstrap`
+with `--rebuild-read-index`. Use a matching restore server for gRPC. This option
+skips the index inventory entirely. It does not relax manifest size, primary
+file verification, source schema or Raft boundary checks. It does not modify
+the backup. The destination folds all primary history from the beginning,
+which can delay indexed reads substantially.
+
+If installation on a separate index volume fails **after** finalization, reuse
+the finalized primary instead of downloading it again. Only use this procedure
+before the node bootstraps Raft.
+
+1. Stop the server and keep its original data and WAL directories together.
+2. Run `ledgerctl store rebuild-read-index --data-dir ./data --wal-dir ./wal`
+   with those directories. The command requires a matching `RESTORED` marker
+   and checkpoint, no live primary and no initialized Raft state.
+3. Restart with the same data and WAL directories and a fresh writable
+   `--read-index-dir`. The command leaves the previous index volume untouched.
+
+If the command fails, keep the primary, WAL and marker intact. Resolve the
+reported problem before retrying. Do not remove Raft state to force a rebuild.
+
 ## Post-Restore Bootstrap
 
 After finalize (either via `restore finalize` or `store bootstrap`), restart the server in normal mode:
@@ -776,7 +803,7 @@ ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./data --boots
 ```
 
 Before opening either database, startup validates the configured read-index
-location and installs the generation from `RESTORED`. A schema-4 marker can omit
+location and installs the generation from `RESTORED`. A schema-5 marker can omit
 the generation. In that case startup stages an empty index for a cold rebuild.
 Startup rejects markers without the required storage schema. The node then
 handles the marker in
@@ -825,16 +852,16 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 {
   "lastAppliedIndex": 8500,
   "lastAppliedTimestamp": 1700000000000000,
-  "storageSchemaVersion": 4,
+  "storageSchemaVersion": 5,
   "readIndexGeneration": "10f5c74a-bf6f-4e3f-be15-21b87366a999"
 }
 ```
 
 - `lastAppliedIndex`: The Raft index the restored genesis occupies in the new log — the checkpoint's applied index preserved by backup preparation (1 for a genesis checkpoint, never 0). The restored bootstrap creates its WAL snapshot at this index. It labels the restored checkpoint in the destination log.
 - `lastAppliedTimestamp`: The HLC timestamp (microseconds) of the last applied entry.
-- `storageSchemaVersion`: The source storage schema verified before preparation. RC.7 requires schema 4.
+- `storageSchemaVersion`: The source storage schema verified before preparation. RC.7 requires schema 5.
 - `readIndexGeneration`: The prepared read-index generation, including an empty
-  seed for a cold rebuild. Earlier schema-4 markers can omit this field.
+  seed for a cold rebuild. Earlier schema-5 markers can omit this field.
 
 **File**: `internal/infra/node/restored_marker.go`
 

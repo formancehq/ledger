@@ -318,7 +318,7 @@ leaves the shared business cursor unchanged. Primary audit scans remain
 available during search repair.
 
 A [physical read index](../backup/README.md#read-index-recovery) restores the
-shared audit cursor and log watermark together. The destination clears both
+shared audit cursor and log watermark together. The destination clears aggregate and per-field
 source Raft certificates before the worker resumes the fold.
 
 ## Backfill — Atomic Switch

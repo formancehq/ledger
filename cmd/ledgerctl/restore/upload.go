@@ -46,6 +46,7 @@ func NewDownloadCommand() *cobra.Command {
 
 	cmdutil.AddBackupStorageFlags(cmd)
 	cmd.Flags().String("bucket-id", "", "Namespace prefix for backup files (default: cluster-id)")
+	cmd.Flags().Bool("rebuild-read-index", false, "Ignore the backed-up read index and rebuild it from primary history on startup")
 	cmd.Flags().Duration("poll-interval", defaultPollInterval, "Interval between progress polls")
 	cmd.Flags().Duration("rpc-timeout", defaultRPCTimeout, "Per-RPC timeout for Start, status poll, and Cancel")
 
@@ -54,6 +55,7 @@ func NewDownloadCommand() *cobra.Command {
 
 func runDownload(cmd *cobra.Command, _ []string) error {
 	bucketID, _ := cmd.Flags().GetString("bucket-id")
+	rebuildReadIndex, _ := cmd.Flags().GetBool("rebuild-read-index")
 	pollInterval, _ := cmd.Flags().GetDuration("poll-interval")
 	rpcTimeout, _ := cmd.Flags().GetDuration("rpc-timeout")
 
@@ -85,8 +87,9 @@ func runDownload(cmd *cobra.Command, _ []string) error {
 	defer stop()
 
 	startResp, err := startDownload(rootCtx, client, rpcTimeout, &restorepb.StartDownloadBackupRequest{
-		Storage:  storage,
-		BucketId: bucketID,
+		Storage:          storage,
+		BucketId:         bucketID,
+		RebuildReadIndex: rebuildReadIndex,
 	})
 	if err != nil {
 		return cmdutil.FormatGRPCError("starting download", err)

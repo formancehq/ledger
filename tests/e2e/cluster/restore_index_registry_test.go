@@ -5,8 +5,8 @@ package cluster
 import (
 	"context"
 	"math/big"
-	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -26,6 +26,7 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
+	"github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
@@ -86,11 +87,13 @@ var _ = Describe("Restore index registry", Ordered, func() {
 	ports := lease.Ports()
 
 	var (
-		ctx            context.Context
-		restoreWalDir  string
-		restoreDataDir string
-		minioEndpoint  string
-		indexedPrefix  uint64
+		ctx             context.Context
+		restoreWalDir   string
+		restoreDataDir  string
+		minioEndpoint   string
+		indexedPrefix   uint64
+		objects         backup.Storage
+		firstCheckpoint *backup.CheckpointManifest
 
 		// sourceRows carries the source node's complete registry rows (keyed
 		// by metadata field key) from Phase 1 into the Phase 3 comparison.
@@ -186,10 +189,9 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		GinkgoT().Setenv("AWS_ACCESS_KEY_ID", restoreMinioAccessKey)
 		GinkgoT().Setenv("AWS_SECRET_ACCESS_KEY", restoreMinioSecretKey)
 
-		restoreWalDir, err = os.MkdirTemp("", "idxreg-restore-wal-*")
-		Expect(err).To(Succeed())
-		restoreDataDir, err = os.MkdirTemp("", "idxreg-restore-data-*")
-		Expect(err).To(Succeed())
+		objects = backup.NewS3Storage(s3Client, s3Bucket)
+		restoreWalDir = GinkgoT().TempDir()
+		restoreDataDir = GinkgoT().TempDir()
 	})
 
 	Describe("Phase 1: registry lifecycle across the checkpoint boundary", Ordered, func() {
@@ -283,6 +285,10 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			backupResp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{Storage: storage()})
 			Expect(err).To(Succeed())
 			Expect(backupResp.GetTotalFiles()).To(BeNumerically(">", 0))
+			manifest, err := backup.ReadManifest(ctx, objects, backup.ManifestKey(sourceCluster))
+			Expect(err).To(Succeed())
+			firstCheckpoint = manifest.Checkpoint
+			Expect(firstCheckpoint.ReadIndex).NotTo(BeNil())
 		})
 
 		It("mutates the registry before the later checkpoint", func() {
@@ -430,7 +436,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		})
 	})
 
-	Describe("Phase 2: restore", Ordered, func() {
+	restorePhase := func(rebuild bool) {
 		var (
 			restoreClient restorepb.RestoreServiceClient
 			grpcConn      *grpc.ClientConn
@@ -466,17 +472,52 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(server.Stop(stopCtx)).To(Succeed())
 		})
 
-		It("downloads and finalizes the backup", func() {
-			startResp, err := restoreClient.StartDownloadBackup(ctx, &restorepb.StartDownloadBackupRequest{BucketId: sourceCluster, Storage: storage()})
+		download := func(rebuildReadIndex bool, want restorepb.DownloadState) string {
+			GinkgoHelper()
+			start, err := restoreClient.StartDownloadBackup(ctx, &restorepb.StartDownloadBackupRequest{
+				BucketId: sourceCluster, Storage: storage(), RebuildReadIndex: rebuildReadIndex,
+			})
 			Expect(err).To(Succeed())
-
+			var message string
 			Eventually(func() restorepb.DownloadState {
-				resp, statusErr := restoreClient.GetDownloadStatus(ctx, &restorepb.GetDownloadStatusRequest{JobId: startResp.GetJobId()})
-				Expect(statusErr).To(Succeed())
+				resp, err := restoreClient.GetDownloadStatus(ctx, &restorepb.GetDownloadStatusRequest{JobId: start.GetJobId()})
+				Expect(err).To(Succeed())
+				message = resp.GetErrorMessage()
 				return resp.GetState()
-			}, 2*time.Minute, 500*time.Millisecond).Should(Equal(restorepb.DownloadState_DOWNLOAD_STATE_SUCCEEDED))
+			}, 2*time.Minute, 500*time.Millisecond).Should(Equal(want))
+			return message
+		}
 
-			_, err = restoreClient.FinalizeRestore(ctx, &restorepb.FinalizeRestoreRequest{})
+		if rebuild {
+			It("fails by default when an SST exclusive to the second index is missing", func() {
+				manifest, err := backup.ReadManifest(ctx, objects, backup.ManifestKey(sourceCluster))
+				Expect(err).To(Succeed())
+				latest := manifest.Checkpoint
+				Expect(latest.ReadIndex).NotTo(BeNil())
+				protected := make(map[string]bool)
+				for _, inventory := range []map[string]backup.CheckpointFile{firstCheckpoint.Files, firstCheckpoint.ReadIndex.Files, latest.Files} {
+					for _, file := range inventory {
+						protected[file.Key] = true
+					}
+				}
+				var key string
+				for name, file := range latest.ReadIndex.Files {
+					if strings.HasSuffix(name, ".sst") && !protected[file.Key] {
+						key = file.Key
+						break
+					}
+				}
+				Expect(key).NotTo(BeEmpty())
+				Expect(objects.DeleteFile(ctx, key)).To(Succeed())
+				message := download(false, restorepb.DownloadState_DOWNLOAD_STATE_FAILED)
+				Expect(message).To(ContainSubstring(key))
+				Expect(message).To(ContainSubstring(backup.ErrFileNotFound.Error()))
+			})
+		}
+
+		It("downloads and finalizes the backup", func() {
+			download(rebuild, restorepb.DownloadState_DOWNLOAD_STATE_SUCCEEDED)
+			_, err := restoreClient.FinalizeRestore(ctx, &restorepb.FinalizeRestoreRequest{})
 			Expect(err).To(Succeed())
 		})
 
@@ -505,9 +546,9 @@ var _ = Describe("Restore index registry", Ordered, func() {
 				Expect(proto.Equal(log, sourceBulkLogs[i])).To(BeTrue(), "restored log %d differs from its source value", log.GetSequence())
 			}
 		})
-	})
+	}
 
-	Describe("Phase 3: verify the restored registry", Ordered, func() {
+	verifyPhase := func(rebuild bool) {
 		var (
 			client   servicepb.BucketServiceClient
 			grpcConn *grpc.ClientConn
@@ -546,12 +587,17 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			Expect(server.Stop(stopCtx)).To(Succeed())
-			_ = os.RemoveAll(restoreWalDir)
-			_ = os.RemoveAll(restoreDataDir)
 		})
 
-		It("resumes the captured physical index with the latest checkpoint state", func() {
-			expectIndexResumedFromBackup(ctx, client, ports.HTTP(), indexedPrefix)
+		It("serves both original and updated rows after indexing the latest checkpoint", func() {
+			if rebuild {
+				head := caughtUpReadIndexSequence(ctx, client)
+				Expect(head).To(BeNumerically(">=", indexedPrefix))
+				Expect(foldedLogCount(ctx, ports.HTTP())).To(BeNumerically("==", head), "a cold rebuild must fold the entire history")
+			} else {
+				expectIndexResumedFromBackup(ctx, client, ports.HTTP(), indexedPrefix)
+			}
+			Expect(actions.WaitForMetadataIndexReady(ctx, client, ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, ownedCheckpointKey)).To(Succeed())
 			// The second backup must preserve the untouched row and reflect the
 			// intervening update already folded before the second checkpoint.
 			for value, address := range map[string]string{"before-checkpoint": "unchanged", "after-checkpoint": "updated"} {
@@ -561,6 +607,19 @@ var _ = Describe("Restore index registry", Ordered, func() {
 				Expect(rows[0].GetAddress()).To(Equal(address))
 			}
 		})
+
+		if rebuild {
+			It("passes CheckStore after a cold rebuild", func() {
+				result, err := actions.CollectCheckStoreEvents(ctx, client)
+				Expect(err).To(Succeed())
+				Expect(result.Progress).NotTo(BeEmpty())
+				final := result.Progress[len(result.Progress)-1]
+				Expect(final.GetTotalLogs()).To(BeNumerically(">", 0))
+				Expect(final.GetLogsChecked()).To(Equal(final.GetTotalLogs()))
+				Expect(result.Errors).To(BeEmpty())
+			})
+			return
+		}
 
 		It("restores the complete registry rows", func() {
 			// expectSameRow compares the full logical row, not just presence:
@@ -758,5 +817,17 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(removed.GetDroppedIndex()).ToNot(BeNil(),
 				"field removal reported nothing dropped — the registry lost the index across the restore")
 		})
+	}
+
+	Describe("Phase 2: restore", Ordered, func() { restorePhase(false) })
+	Describe("Phase 3: verify the restored registry", Ordered, func() { verifyPhase(false) })
+
+	Describe("Phase 4: recover without the damaged index", Ordered, func() {
+		BeforeAll(func() {
+			restoreWalDir = GinkgoT().TempDir()
+			restoreDataDir = GinkgoT().TempDir()
+		})
+		Describe("restore to fresh volumes", Ordered, func() { restorePhase(true) })
+		Describe("verify the rebuilt registry", Ordered, func() { verifyPhase(true) })
 	})
 })

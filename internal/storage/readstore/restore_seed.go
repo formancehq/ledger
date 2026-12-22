@@ -1,6 +1,7 @@
 package readstore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -19,40 +20,53 @@ import (
 // paired primary checkpoint. A newer primary could conceal a seed that
 // already covers history absent from the paired checkpoint. A lagging seed
 // is valid.
-func ValidateBackupSeed(dir string, logger logging.Logger, primary dal.PebbleGetter, maxLogSequence, maxAuditSequence uint64) (retErr error) {
+func ValidateBackupSeed(ctx context.Context, dir string, logger logging.Logger, primary dal.PebbleGetter, maxLogSequence, maxAuditSequence uint64) (retErr error) {
 	db, err := openSeed(dir, logger, true)
 	if err != nil {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, db.Close()) }()
 
-	return validateSeed(db, primary, maxLogSequence, maxAuditSequence)
+	return validateSeed(ctx, db, primary, maxLogSequence, maxAuditSequence)
 }
 
 // PrepareRestoreSeed prepares a private, downloaded read-index checkpoint for
 // use by a new cluster. Call before publishing the directory. Native cursors,
-// event stamps and backfill state use portable history sequences. The two Raft
-// certificates are only meaningful in the source cluster: both must disappear
+// event stamps and backfill state use portable history sequences. Aggregate and
+// per-field Raft certificates apply only in the source cluster and must disappear
 // before the shared worker can certify the destination's complete restored head.
-func PrepareRestoreSeed(dir string, logger logging.Logger, primary dal.PebbleGetter, maxLogSequence, maxAuditSequence uint64) (retErr error) {
+func PrepareRestoreSeed(ctx context.Context, dir string, logger logging.Logger, primary dal.PebbleGetter, maxLogSequence, maxAuditSequence uint64) (retErr error) {
 	db, err := openSeed(dir, logger, false)
 	if err != nil {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, db.Close()) }()
 
-	if err := validateSeed(db, primary, maxLogSequence, maxAuditSequence); err != nil {
+	if err := validateSeed(ctx, db, primary, maxLogSequence, maxAuditSequence); err != nil {
 		return err
 	}
 
-	batch := db.NewBatch()
-	defer func() { retErr = errors.Join(retErr, batch.Close()) }()
+	batch := dal.NewWriteSessionFromDB(db)
+	defer func() { retErr = errors.Join(retErr, batch.Cancel()) }()
 	for _, key := range [][]byte{ReadRaftProgressKey(), AuditRaftProgressKey()} {
-		if err := batch.Delete(key, nil); err != nil {
+		if err := batch.DeleteKey(key); err != nil {
 			return fmt.Errorf("deleting source projection certificate: %w", err)
 		}
 	}
-	if err := batch.Commit(pebble.NoSync); err != nil {
+	for field := AuditFieldOutcome; field <= AuditFieldIdempotencyKey; field++ {
+		state, err := ReadAuditFieldState(db, field)
+		if err != nil {
+			return err
+		}
+		if state.AppliedIndex == 0 {
+			continue
+		}
+		state.AppliedIndex = 0
+		if err := WriteAuditFieldState(batch, field, state); err != nil {
+			return fmt.Errorf("clearing source audit field %d certificate: %w", field, err)
+		}
+	}
+	if err := batch.Commit(); err != nil {
 		return fmt.Errorf("clearing source projection certificates: %w", err)
 	}
 	// The read store disables WAL. Make the deletion durable before returning
@@ -74,7 +88,7 @@ func openSeed(dir string, logger logging.Logger, readOnly bool) (*pebble.DB, err
 		ReadOnly:         readOnly,
 		DisableWAL:       !readOnly,
 		ErrorIfNotExists: true,
-		// Staging writes exactly two tombstones. Do not compact the backup or
+		// Staging changes only certificate metadata. Do not compact the backup or
 		// wait for a disabled compactor if its existing L0 exceeds the normal
 		// live write-stall threshold when Flush rotates this one memtable.
 		L0StopWritesThreshold:       math.MaxInt,
@@ -87,7 +101,7 @@ func openSeed(dir string, logger logging.Logger, readOnly bool) (*pebble.DB, err
 	return db, nil
 }
 
-func validateSeed(seed, primary dal.PebbleGetter, maxLogSequence, maxAuditSequence uint64) error {
+func validateSeed(ctx context.Context, seed, primary dal.PebbleGetter, maxLogSequence, maxAuditSequence uint64) error {
 	log, err := seedAnchor[*commonpb.Log](seed, primary, progressCursor, "log", dal.SubHistoryLog, maxLogSequence)
 	if err != nil {
 		return err
@@ -101,18 +115,48 @@ func validateSeed(seed, primary dal.PebbleGetter, maxLogSequence, maxAuditSequen
 	if audit == nil && log != nil {
 		return errors.New("read-index seed: log watermark without a shared audit cursor")
 	}
-	if last := audit.GetSuccess().GetMaxLogSequence(); last != 0 && last != log.GetSequence() {
-		return fmt.Errorf("read-index seed: audit %d ends at log %d, inconsistent with log watermark %d", audit.GetSequence(), last, log.GetSequence())
+	// Walk only the trailing run of entries without logs. The last entry
+	// that emitted logs determines the exact watermark for this prefix.
+	for audit != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		first, last := audit.GetSuccess().GetMinLogSequence(), audit.GetSuccess().GetMaxLogSequence()
+		if first != 0 || last != 0 {
+			if first == 0 || last < first {
+				return fmt.Errorf("read-index seed: audit %d has invalid log range [%d, %d]", audit.GetSequence(), first, last)
+			}
+			if last != log.GetSequence() {
+				return fmt.Errorf("read-index seed: audit %d ends at log %d, inconsistent with log watermark %d", audit.GetSequence(), last, log.GetSequence())
+			}
+
+			return nil
+		}
+		if audit.GetSuccess() == nil && audit.GetFailure() == nil {
+			return fmt.Errorf("read-index seed: audit %d has no outcome", audit.GetSequence())
+		}
+		if audit.GetSequence() == 1 {
+			break
+		}
+		audit, err = seedRecord[*auditpb.AuditEntry](primary, "audit", dal.SubHistoryAudit, audit.GetSequence()-1)
+		if err != nil {
+			return err
+		}
+	}
+	if log != nil {
+		return fmt.Errorf("read-index seed: audit prefix has no logs, inconsistent with log watermark %d", log.GetSequence())
 	}
 
 	return nil
 }
 
-// A nonzero position must reference a record in the paired primary checkpoint.
-func seedAnchor[T interface {
+type seedHistoryRecord interface {
 	proto.Message
 	GetSequence() uint64
-}](seed, primary dal.PebbleGetter, cursor Uint64Cursor, name string, sub byte, head uint64) (T, error) {
+}
+
+// A nonzero position must reference a record in the paired primary checkpoint.
+func seedAnchor[T seedHistoryRecord](seed, primary dal.PebbleGetter, cursor Uint64Cursor, name string, sub byte, head uint64) (T, error) {
 	var zero T
 	seq, err := cursor.Read(seed)
 	if err != nil {
@@ -124,7 +168,13 @@ func seedAnchor[T interface {
 	if seq > head {
 		return zero, fmt.Errorf("read-index seed: %s cursor %d exceeds full checkpoint head %d", name, seq, head)
 	}
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(seq).Build()
+
+	return seedRecord[T](primary, name, sub, seq)
+}
+
+func seedRecord[T seedHistoryRecord](primary dal.PebbleGetter, name string, sub byte, seq uint64) (T, error) {
+	var zero T
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, sub).PutUint64(seq).Build()
 	row, err := dal.ReadProto[T](primary, key)
 	if err != nil {
 		return zero, fmt.Errorf("reading full checkpoint %s at sequence %d: %w", name, seq, err)

@@ -45,31 +45,6 @@ const (
 	maxRestoreManifestFiles = backup.MaxRestoreManifestFiles
 )
 
-// safeStagingName normalizes a manifest filename for use with the staging
-// root. The os.Root operations enforce containment when files are created.
-func safeStagingName(filename string) (string, error) {
-	if filename == "" {
-		return "", errors.New("manifest entry has empty filename")
-	}
-
-	osName := filepath.FromSlash(filename)
-
-	if filepath.IsAbs(osName) {
-		return "", fmt.Errorf("manifest entry %q is an absolute path", filename)
-	}
-
-	if !filepath.IsLocal(osName) {
-		return "", fmt.Errorf("manifest entry %q escapes the staging directory", filename)
-	}
-
-	name := filepath.Clean(osName)
-	if name == "." {
-		return "", fmt.Errorf("manifest entry %q names the staging directory itself", filename)
-	}
-
-	return name, nil
-}
-
 // clampParallelism returns a download parallelism value within [min, max],
 // substituting the default when v == 0.
 func clampParallelism(v int) int {

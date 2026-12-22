@@ -138,15 +138,18 @@ func reserveDirectory(dataDir, name, tagName, tagValue, subdir string) (retErr e
 
 // StageCold prepares an owned, empty read store for an older backup or marker.
 func StageCold(ctx context.Context, dataDir string) (string, error) {
-	return Stage(ctx, dataDir, "", nil, nil, nil, backup.ReadIndexDownloadOptions{}, nil)
+	return Stage(ctx, dataDir, "", nil, nil, nil, backup.DownloadOptions{}, nil)
 }
 
 // Stage verifies the physical seed against the downloaded primary checkpoint.
-// Missing or unknown seed versions use
-// a fresh read store; corruption of a supported seed fails the restore.
-func Stage(ctx context.Context, dataDir, bucketID string, storage backup.Storage, checkpoint *backup.CheckpointManifest, primary dal.PebbleGetter, options backup.ReadIndexDownloadOptions, logger logging.Logger) (_ string, retErr error) {
+// An absent extension or an explicitly unsupported version uses a fresh read
+// store. A missing version or a corrupt supported seed fails the restore.
+func Stage(ctx context.Context, dataDir, bucketID string, storage backup.Storage, checkpoint *backup.CheckpointManifest, primary dal.PebbleGetter, options backup.DownloadOptions, logger logging.Logger) (_ string, retErr error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if checkpoint != nil && checkpoint.ReadIndex != nil && checkpoint.ReadIndex.Version == 0 {
+		return "", errors.New("read index requires a nonzero version")
 	}
 	if err := Discard(dataDir); err != nil {
 		return "", fmt.Errorf("discarding stale read-index staging: %w", err)
@@ -176,7 +179,7 @@ func Stage(ctx context.Context, dataDir, bucketID string, storage backup.Storage
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			if err := readstore.PrepareRestoreSeed(dir, logger, primary, checkpoint.LastLogSequence, checkpoint.LastAuditSequence); err != nil {
+			if err := readstore.PrepareRestoreSeed(ctx, dir, logger, primary, checkpoint.LastLogSequence, checkpoint.LastAuditSequence); err != nil {
 				return "", fmt.Errorf("preparing read-index seed: %w", err)
 			}
 		} else {

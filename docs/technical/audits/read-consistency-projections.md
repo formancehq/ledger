@@ -271,7 +271,9 @@ points. Label proposed checks as unexecuted.
 
 Open a read index that already contains rows and native progress on another
 cluster. Keep the shared projection worker behind the restored primary and check
-that neither source certificate can satisfy a destination read. Let the worker
+that no aggregate or per-field source certificate can satisfy a destination read.
+Include a trailing run of audit entries without logs and reject a watermark
+that differs from the last log produced by that prefix. Let the worker
 catch up and compare indexed results, including the later operations in the primary,
 against independently expected IDs. Confirm the starting audit cursor and log watermark: correct final results alone do not
 distinguish resume from a full replay. Backup transport, seed selection and

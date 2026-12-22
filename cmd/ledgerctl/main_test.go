@@ -647,3 +647,20 @@ func TestRescaleFlagValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestRebuildReadIndexCommandContract(t *testing.T) {
+	t.Parallel()
+	root := newRootCommand()
+	cmd, remaining, err := root.Find([]string{"store", "rebuild-read-index"})
+	require.NoError(t, err)
+	require.Empty(t, remaining)
+	require.Equal(t, "ledgerctl store rebuild-read-index", cmd.CommandPath())
+	require.Error(t, cmd.Args(cmd, []string{"extra"}))
+	require.ErrorContains(t, cmd.ValidateRequiredFlags(), "data-dir")
+	require.NoError(t, cmd.Flags().Set("data-dir", t.TempDir()))
+	require.ErrorContains(t, cmd.ValidateRequiredFlags(), "wal-dir")
+	require.NoError(t, cmd.Flags().Set("wal-dir", t.TempDir()))
+	require.NoError(t, cmd.ValidateRequiredFlags())
+	cmd.SetContext(t.Context())
+	require.ErrorContains(t, cmd.RunE(cmd, nil), "expected a finalized RESTORED marker")
+}

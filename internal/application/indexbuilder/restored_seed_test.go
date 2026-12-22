@@ -58,7 +58,7 @@ func TestRestoredReadIndexFoldsOnlyHistoryAfterSeed(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, primary.Close()) })
 	handle, err := primary.NewDirectReadHandle()
 	require.NoError(t, err)
-	err = readstore.PrepareRestoreSeed(seed, noopLogger{}, handle, 4, 4)
+	err = readstore.PrepareRestoreSeed(t.Context(), seed, noopLogger{}, handle, 4, 4)
 	require.NoError(t, handle.Close())
 	require.NoError(t, err)
 
@@ -114,7 +114,7 @@ func TestRestoredSeedCertifiesNewHorizonWithoutNewLogs(t *testing.T) {
 	commitBootQueryState(t, source, 8, nil, nil)
 	handle, err := source.pebbleStore.NewReadHandle()
 	require.NoError(t, err)
-	err = readstore.PrepareRestoreSeed(seed, noopLogger{}, handle, 1, 1)
+	err = readstore.PrepareRestoreSeed(t.Context(), seed, noopLogger{}, handle, 1, 1)
 	require.NoError(t, handle.Close())
 	require.NoError(t, err)
 	restored, err := readstore.New(filepath.Dir(seed), noopLogger{}, readstore.DefaultConfig())

@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"golang.org/x/sync/errgroup"
 )
 
 // A portable read-store checkpoint consists of flat Pebble files. Accept the
@@ -29,72 +27,19 @@ func validReadIndexFilename(name string) bool {
 	return true
 }
 
-// ReadIndexDownloadOptions controls parallel downloads and optional reporting.
-// FileVerified may run concurrently and counts only completely verified files.
-type ReadIndexDownloadOptions struct {
-	Parallelism  int
-	FileVerified func(size int64)
-}
-
 // DownloadReadIndex stages a versioned read-store seed in its own newly
 // created directory. Each final open is confined by dest; O_EXCL prevents
 // replacing files through existing names, symlinks or case-folding aliases.
 // On error the caller must discard the entire directory before retrying.
-func DownloadReadIndex(ctx context.Context, storage Storage, bucketID string, checkpoint *CheckpointManifest, dest *os.Root, options ReadIndexDownloadOptions) error {
+func DownloadReadIndex(ctx context.Context, storage Storage, bucketID string, checkpoint *CheckpointManifest, dest *os.Root, options DownloadOptions) error {
 	if checkpoint == nil || checkpoint.ReadIndex == nil {
 		return nil
 	}
 	if err := checkpoint.validateReadIndex(bucketID); err != nil {
 		return err
 	}
-	seed := checkpoint.ReadIndex
-	if options.Parallelism <= 0 {
-		return errors.New("read index download parallelism must be positive")
-	}
-	group, gctx := errgroup.WithContext(ctx)
-	group.SetLimit(options.Parallelism)
-	for name, cf := range seed.Files {
-		group.Go(func() error {
-			if err := gctx.Err(); err != nil {
-				return err
-			}
-			if err := downloadReadIndexFile(gctx, storage, dest, name, cf); err != nil {
-				return fmt.Errorf("downloading read index file %q: %w", name, err)
-			}
-			if options.FileVerified != nil {
-				options.FileVerified(cf.Size)
-			}
 
-			return nil
-		})
-	}
-	if err := group.Wait(); err != nil {
-		return err
-	}
-	dir, err := dest.Open(".")
-	if err != nil {
-		return err
-	}
-
-	return errors.Join(dir.Sync(), dir.Close())
-}
-
-func downloadReadIndexFile(ctx context.Context, storage Storage, dest *os.Root, name string, cf CheckpointFile) error {
-	src, err := storage.GetFile(ctx, cf.Key)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = src.Close() }() // CopyVerified reports read errors.
-	out, err := dest.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = cf.CopyVerified(out, src)
-	if err == nil {
-		err = out.Sync()
-	}
-
-	return errors.Join(err, out.Close())
+	return DownloadCheckpointFiles(ctx, storage, checkpoint.ReadIndex.Files, dest, options)
 }
 
 func (checkpoint *CheckpointManifest) validateReadIndex(bucketID string) error {

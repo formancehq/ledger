@@ -54,6 +54,9 @@ both primary-only and paired checkpoints. RC.7 development builds with a strict
 decoder predating the optional `readIndex` field reject paired manifests.
 Update all backup executors, coordinators and restore tools together. Keep a
 separate primary-only restore point if an earlier RC.7 build must read it.
+The additive `StartDownloadBackupRequest.rebuild_read_index` field defaults
+to false and keeps protocol revision 40. An older restore server ignores it.
+Upgrade the server and CLI together before requesting a rebuild.
 Use a fresh read-index directory on the destination. See
 [read availability after restore](backup-restore.md#read-availability-after-restore).
 

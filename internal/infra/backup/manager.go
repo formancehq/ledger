@@ -38,7 +38,7 @@ type Result struct {
 	Duration          time.Duration
 }
 
-// RunBackup performs a full checkpoint backup cycle.
+// RunBackup explicitly publishes a primary-only checkpoint.
 // It flushes memtables, creates a Pebble checkpoint, uploads missing
 // content-addressed files, publishes a manifest, and prunes stale objects.
 //
@@ -55,10 +55,12 @@ func RunBackup(
 	bucketID string,
 	checkpointName string,
 ) (*Result, error) {
-	return RunBackupWithReadIndex(ctx, logger, store, storage, bucketID, checkpointName, "")
+	result, _, err := runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, false, "", nil, "")
+
+	return result, err
 }
 
-// RunBackupWithReadIndex publishes a primary checkpoint with an optional physical
+// RunBackupWithReadIndex publishes a primary checkpoint with a required physical
 // read-index seed. The caller owns the immutable read checkpoint. It must take
 // that checkpoint first, so every row the indexer consumed belongs to the
 // primary checkpoint captured here (or an earlier prefix of it).
@@ -66,12 +68,15 @@ func RunBackupWithReadIndex(
 	ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage,
 	bucketID, checkpointName, readIndexCheckpointPath string,
 ) (*Result, error) {
+	if readIndexCheckpointPath == "" {
+		return nil, errors.New("paired backup requires a read index checkpoint")
+	}
 	result, _, err := runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, false, "", nil, readIndexCheckpointPath)
 
 	return result, err
 }
 
-// PrepareBackup uploads immutable checkpoint objects and returns their complete
+// PrepareBackup explicitly uploads primary-only checkpoint objects and returns their complete
 // manifest without publishing it or deleting any object. A coordinator must
 // validate and publish the returned manifest while it owns the destination.
 // It reuses a hash only for the same immutable SST filename and byte size in
@@ -79,12 +84,17 @@ func RunBackupWithReadIndex(
 // from Raft. Pebble compaction emits new numbered SSTs and Checkpoint links or
 // copies immutable source bytes; a database replacement rotates the incarnation.
 func PrepareBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName, incarnation string, inventory map[string]CheckpointFile) (*Manifest, *Result, error) {
-	return PrepareBackupWithReadIndex(ctx, logger, store, storage, bucketID, checkpointName, incarnation, inventory, "")
+	result, manifest, err := runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, true, incarnation, inventory, "")
+
+	return manifest, result, err
 }
 
 // PrepareBackupWithReadIndex prepares both stores for conditional publication.
 // The inventory and incarnation belong exclusively to the primary store.
 func PrepareBackupWithReadIndex(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName, incarnation string, inventory map[string]CheckpointFile, readIndexCheckpointPath string) (*Manifest, *Result, error) {
+	if readIndexCheckpointPath == "" {
+		return nil, nil, errors.New("paired backup requires a read index checkpoint")
+	}
 	result, manifest, err := runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, true, incarnation, inventory, readIndexCheckpointPath)
 
 	return manifest, result, err
@@ -136,46 +146,47 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		}
 	}
 
-	checkpoint, err := inspectBackupCheckpoint(logger, checkpointPath, readIndexCheckpointPath)
+	checkpoint, err := inspectBackupCheckpoint(ctx, logger, checkpointPath, readIndexCheckpointPath)
 	if err != nil {
 		return nil, nil, err
 	}
 	inspected := time.Now()
-	var indexFiles map[string]CheckpointFile
+	// 2. Bound both inventories before hashing either store. Only the primary
+	// can reuse hashes: rebuilding the index can reuse an SST name and size
+	// without changing the primary's incarnation.
+	primary := checkpointSource{dir: checkpointPath, inventory: inventory, lookupPrehash: store.LookupPrehashedSST}
+	index := checkpointSource{dir: readIndexCheckpointPath}
+	sources := []*checkpointSource{&primary}
+	limit := 0
 	if readIndexCheckpointPath != "" {
-		// A rebuilt index can reuse an SST name and size without changing the primary's incarnation.
-		// Hash the immutable index files independently, then deduplicate by content.
-		if _, err := checkpointNames(ctx, checkpointPath, false, MaxRestoreManifestFiles); err != nil {
-			return nil, nil, err
-		}
-		if _, err := checkpointNames(ctx, readIndexCheckpointPath, true, MaxRestoreManifestFiles); err != nil {
-			return nil, nil, err
-		}
-		indexFiles, _, _, err = listCheckpointFilesWithInventory(ctx, bucketID, readIndexCheckpointPath, nil, nil)
+		sources = append(sources, &index)
+		limit = MaxRestoreManifestFiles
+	}
+	for _, source := range sources {
+		source.names, err = checkpointNames(ctx, source.dir, source == &index, limit)
 		if err != nil {
-			return nil, nil, fmt.Errorf("listing read index checkpoint files: %w", err)
+			return nil, nil, err
 		}
-		if len(indexFiles) == 0 {
-			return nil, nil, errors.New("empty read index checkpoint")
+		if len(source.names) == 0 {
+			return nil, nil, errors.New("empty checkpoint inventory")
 		}
 	}
-
-	// 2. List every checkpoint file and obtain a content hash from the published
-	// inventory, a matching physical prehash, or a fresh read of the file.
-	// The hash makes the object key immutable per content.
-	checkpointFiles, cached, prehashed, err := listCheckpointFilesWithInventory(ctx, bucketID, checkpointPath, inventory, store.LookupPrehashedSST)
-	if err != nil {
-		return nil, nil, fmt.Errorf("listing checkpoint files: %w", err)
-	}
-	hashDone := time.Now()
 	var hashedBytes, prehashedBytes int64
-	for name, file := range checkpointFiles {
-		if _, computed := prehashed[name]; computed {
-			prehashedBytes += file.Size
-		} else if _, reused := cached[name]; !reused {
-			hashedBytes += file.Size
+	for _, source := range sources {
+		if err := source.hashFiles(ctx, bucketID); err != nil {
+			return nil, nil, fmt.Errorf("hashing checkpoint files: %w", err)
+		}
+		for name, file := range source.files {
+			if _, computed := source.prehashed[name]; computed {
+				prehashedBytes += file.Size
+			} else if _, reused := source.cached[name]; !reused {
+				hashedBytes += file.Size
+			}
 		}
 	}
+	checkpointFiles, cached, prehashed := primary.files, primary.cached, primary.prehashed
+	indexFiles := index.files
+	hashDone := time.Now()
 
 	// 3. A directly published backup reads the existing manifest. It is used
 	// for two things: logging the upload
@@ -239,14 +250,8 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	var totalBytes, sstBytes, sstUploadedBytes int64
 	var sstFiles, sstFilesUploaded int
 
-	for _, source := range []struct {
-		dir   string
-		files map[string]CheckpointFile
-	}{{checkpointPath, checkpointFiles}, {readIndexCheckpointPath, indexFiles}} {
+	for _, source := range sources {
 		for filename, cf := range source.files {
-			if source.dir == readIndexCheckpointPath {
-				hashedBytes += cf.Size
-			}
 			totalBytes += cf.Size
 			isSST := strings.HasSuffix(filename, ".sst")
 			if isSST {
@@ -551,66 +556,59 @@ func uploadFile(ctx context.Context, storage Storage, checkpointPath, key, filen
 	return nil
 }
 
-// listCheckpointFilesWithInventory walks the checkpoint directory, hashing
-// mutable files and returning published and precomputed SST hits separately.
-// Only published hits need rehashing when their expected object is missing.
-func listCheckpointFilesWithInventory(ctx context.Context, bucketID, dir string, inventory map[string]CheckpointFile, lookupPrehash func(string, os.FileInfo) (string, bool)) (map[string]CheckpointFile, map[string]struct{}, map[string]struct{}, error) {
-	files := make(map[string]CheckpointFile)
-	cached := make(map[string]struct{})
-	prehashed := make(map[string]struct{})
+type checkpointSource struct {
+	dir               string
+	names             []string
+	inventory         map[string]CheckpointFile
+	lookupPrehash     func(string, os.FileInfo) (string, bool)
+	files             map[string]CheckpointFile
+	cached, prehashed map[string]struct{}
+}
 
-	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
+// Only published hits need rehashing when the expected object is missing.
+func (s *checkpointSource) hashFiles(ctx context.Context, bucketID string) error {
+	s.files = make(map[string]CheckpointFile, len(s.names))
+	s.cached = make(map[string]struct{})
+	s.prehashed = make(map[string]struct{})
+	for _, name := range s.names {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if info.IsDir() {
-			return nil
-		}
-
-		relPath, err := filepath.Rel(dir, path)
+		path := filepath.Join(s.dir, filepath.FromSlash(name))
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
-
-		name := filepath.ToSlash(relPath)
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("invalid checkpoint file %q", name)
+		}
 		if filepath.Ext(name) == ".sst" {
-			if known, ok := inventory[name]; ok && known.Size == info.Size() {
+			if known, ok := s.inventory[name]; ok && known.Size == info.Size() {
 				if hash, valid := checkpointKeyHash(known.Key); valid && strings.HasSuffix(known.Key, "/data/"+name+"."+hash) {
 					known.Key = CheckpointFileKey(bucketID, name, hash)
-					files[name] = known
-					cached[name] = struct{}{}
+					s.files[name] = known
+					s.cached[name] = struct{}{}
 
-					return nil
+					continue
 				}
 			}
-			if lookupPrehash != nil {
-				if hash, ok := lookupPrehash(name, info); ok {
-					files[name] = CheckpointFile{Size: info.Size(), Key: CheckpointFileKey(bucketID, name, hash)}
-					prehashed[name] = struct{}{}
+			if s.lookupPrehash != nil {
+				if hash, ok := s.lookupPrehash(name, info); ok {
+					s.files[name] = CheckpointFile{Size: info.Size(), Key: CheckpointFileKey(bucketID, name, hash)}
+					s.prehashed[name] = struct{}{}
 
-					return nil
+					continue
 				}
 			}
 		}
 		hash, err := hashFile(path)
 		if err != nil {
-			return fmt.Errorf("hashing %s: %w", relPath, err)
+			return fmt.Errorf("hashing %s: %w", name, err)
 		}
+		s.files[name] = CheckpointFile{Size: info.Size(), Key: CheckpointFileKey(bucketID, name, hash)}
+	}
 
-		// Normalize to forward slashes for consistent keys across platforms.
-		files[name] = CheckpointFile{
-			Size: info.Size(),
-			Key:  CheckpointFileKey(bucketID, name, hash),
-		}
-
-		return nil
-	})
-
-	return files, cached, prehashed, err
+	return nil
 }
 
 func rehashMissingCachedFiles(ctx context.Context, bucketID, dir string, files map[string]CheckpointFile, cached map[string]struct{}, existing map[string]struct{}) (int64, error) {
@@ -656,7 +654,7 @@ func hashFile(path string) (string, error) {
 
 // inspectBackupCheckpoint releases its two Pebble handles before the backup's
 // potentially long upload. The two directories remain frozen throughout.
-func inspectBackupCheckpoint(logger logging.Logger, checkpointPath, readIndexCheckpointPath string) (_ *CheckpointManifest, retErr error) {
+func inspectBackupCheckpoint(ctx context.Context, logger logging.Logger, checkpointPath, readIndexCheckpointPath string) (_ *CheckpointManifest, retErr error) {
 	checkpointStore, err := dal.OpenReadOnly(checkpointPath, logger)
 	if err != nil {
 		return nil, fmt.Errorf("opening checkpoint for reading sequences: %w", err)
@@ -694,7 +692,7 @@ func inspectBackupCheckpoint(logger logging.Logger, checkpointPath, readIndexChe
 	// Validate the captured read progress against the frozen primary before any
 	// remote upload. A failed capture never replaces the previous backup.
 	if readIndexCheckpointPath != "" {
-		if err := readstore.ValidateBackupSeed(readIndexCheckpointPath, logger, readHandle, lastLogSeq, lastAuditSeq); err != nil {
+		if err := readstore.ValidateBackupSeed(ctx, readIndexCheckpointPath, logger, readHandle, lastLogSeq, lastAuditSeq); err != nil {
 			return nil, fmt.Errorf("validating read index checkpoint: %w", err)
 		}
 	}

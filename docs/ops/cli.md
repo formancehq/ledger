@@ -2406,6 +2406,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
 | `--bucket-id` | `default` | Source namespace prefix for backup files; set it explicitly when the backup used another cluster ID |
 | `--data-dir` | | Target data directory (required, must be fresh) |
+| `--rebuild-read-index` | `false` | Ignore the index inventory and rebuild from primary history on startup |
 | `--max-manifest-bytes` | `33554432` (32 MiB) | Raise the byte limit for a trusted oversized backup |
 | `-y, --yes` | `false` | Skip confirmation prompt |
 
@@ -2455,6 +2456,18 @@ ledgerctl store bootstrap --driver azure --azure-account-name myaccount --azure-
 ```
 
 ---
+
+### store rebuild-read-index
+
+Use this offline command only after finalization and before Raft bootstrap.
+Stop the server and supply its data and WAL directories. The command keeps
+the finalized primary, replaces the staged read index with an empty generation,
+and leaves the external index volume alone. Restart with a fresh writable
+read-index directory. See [recovery steps](backup-restore.md#recover-without-the-read-index).
+
+```bash
+ledgerctl store rebuild-read-index --data-dir ./data --wal-dir ./wal
+```
 
 ### store rebuild-audit-index
 
@@ -3933,6 +3946,7 @@ ledgerctl restore download --driver azure --azure-account-name myaccount --azure
 | `--azure-container` | azure only | Azure Blob Storage container name (required when `driver=azure`) |
 | `--azure-endpoint` | No | Custom Azure endpoint (for Azurite) |
 | `--bucket-id` | No | Namespace prefix for backup files (default: cluster-id) |
+| `--rebuild-read-index` | No | Skip the index inventory and rebuild from primary history on first boot (default off) |
 | `--poll-interval` | No | Interval between progress polls (default: 3s) |
 | `--rpc-timeout` | No | Per-RPC timeout for Start, status poll, and Cancel (default: 30s) |
 

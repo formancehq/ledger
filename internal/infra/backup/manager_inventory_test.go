@@ -151,3 +151,32 @@ func TestInventoryStopsBetweenSSTsOnCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, []string{"000001.sst"}, visited)
 }
+
+func listCheckpointFilesWithInventory(ctx context.Context, bucketID, dir string, inventory map[string]CheckpointFile, lookupPrehash func(string, os.FileInfo) (string, bool)) (map[string]CheckpointFile, map[string]struct{}, map[string]struct{}, error) {
+	names, err := checkpointNames(ctx, dir, false, 0)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	source := checkpointSource{dir: dir, names: names, inventory: inventory, lookupPrehash: lookupPrehash}
+	err = source.hashFiles(ctx, bucketID)
+
+	return source.files, source.cached, source.prehashed, err
+}
+
+func TestPairedBackupRequiresReadIndexCheckpoint(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := newBackupTestStore(t)
+	storage := newInMemoryBackupStorage()
+	_, err := RunBackupWithReadIndex(ctx, logging.Testing(), store, storage, "bucket", "paired", "")
+	require.ErrorContains(t, err, "paired backup requires a read index checkpoint")
+	_, _, err = PrepareBackupWithReadIndex(ctx, logging.Testing(), store, storage, "bucket", "paired", "", nil, "")
+	require.ErrorContains(t, err, "paired backup requires a read index checkpoint")
+	_, err = storage.GetFile(ctx, ManifestKey("bucket"))
+	require.ErrorIs(t, err, ErrFileNotFound)
+
+	manifest, _, err := PrepareBackup(ctx, logging.Testing(), store, storage, "bucket", "primary", "", nil)
+	require.NoError(t, err)
+	require.Nil(t, manifest.Checkpoint.ReadIndex)
+	require.NoError(t, ValidatePreparedBackup(ctx, storage, "bucket", nil, manifest, 1))
+}

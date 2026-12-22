@@ -70,7 +70,8 @@ claim to that case. Preserve allowed nested paths and do not impose a blanket
 symlink, archive-type or filename policy absent from the contract.
 
 A checkpoint backup can supply a second file inventory for the physical read
-index. Cover both restore entry points and use equal basenames with distinct
+index. Trace both inventories through `backup.DownloadCheckpointFiles`.
+Cover both restore entry points and use equal basenames with distinct
 contents as a control: a seed file must not address the primary staging root
 or the configured live read-index directory. Test rejection or containment
 without disturbing adjacent directories, including a foreign installed read

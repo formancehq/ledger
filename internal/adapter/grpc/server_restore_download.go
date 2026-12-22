@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -266,7 +264,7 @@ func (s *RestoreServiceServerImpl) prepareDownload(
 			"backup manifest exceeds %d bytes; refusing to read", maxRestoreManifestBytes)
 	}
 
-	manifestPtr, err := backup.DecodeManifest(manifestData)
+	manifestPtr, err := backup.DecodeManifestForRestore(manifestData, req.GetRebuildReadIndex())
 	if err != nil {
 		return nil, nil, status.Errorf(codes.FailedPrecondition, "parsing manifest: %v", err)
 	}
@@ -345,16 +343,7 @@ func (s *RestoreServiceServerImpl) executeDownload(
 		return nil, fmt.Errorf("opening staging store: %w", err)
 	}
 
-	options := backup.ReadIndexDownloadOptions{
-		Parallelism:  s.parallelism,
-		FileVerified: job.recordDownloadedFile,
-	}
-	if hasSupportedSeed {
-		// The files are downloaded concurrently; avoid naming a primary SST
-		// that has already finished throughout a potentially long second phase.
-		phase := "read index"
-		job.currentFile.Store(&phase)
-	}
+	options := job.downloadOptions(s.parallelism, "read index/")
 	job.readIndexGeneration, err = restoreseed.Stage(ctx, s.dataDir, bucketID, storage, checkpoint, stagingStore, options, s.logger)
 	if err != nil {
 		return nil, errors.Join(err, stagingStore.Close())
@@ -368,9 +357,14 @@ func (job *downloadJob) recordDownloadedFile(size int64) {
 	job.bytesDownloaded.Add(uint64(size)) // #nosec G115 -- CopyVerified reports a nonnegative byte count on success.
 }
 
-// downloadCheckpointFiles fans out checkpoint downloads across a worker pool
-// sized by s.parallelism. The first error cancels the group; the remaining
-// workers exit at their next ctx check.
+func (job *downloadJob) downloadOptions(parallelism int, prefix string) backup.DownloadOptions {
+	return backup.DownloadOptions{
+		Parallelism:  parallelism,
+		FileStarted:  func(name string) { current := prefix + name; job.currentFile.Store(&current) },
+		FileVerified: job.recordDownloadedFile,
+	}
+}
+
 func (s *RestoreServiceServerImpl) downloadCheckpointFiles(
 	ctx context.Context,
 	job *downloadJob,
@@ -384,91 +378,15 @@ func (s *RestoreServiceServerImpl) downloadCheckpointFiles(
 	}
 	defer func() { retErr = errors.Join(retErr, root.Close()) }()
 
-	names := make(map[string]string, len(manifest.Checkpoint.Files))
-	for filename := range manifest.Checkpoint.Files {
-		name, err := safeStagingName(filename)
-		if err != nil {
-			return status.Errorf(codes.InvalidArgument, "invalid manifest entry: %v", err)
-		}
-		if previous, ok := names[name]; ok {
-			return status.Errorf(codes.InvalidArgument, "manifest entries %q and %q have the same staging name", previous, filename)
-		}
-		names[name] = filename
-	}
-
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(s.parallelism)
-
-	for localName, filename := range names {
-		g.Go(func() error {
-			if err := gctx.Err(); err != nil {
-				return err
-			}
-
-			return s.downloadOneFile(gctx, job, storage, root, localName, filename, manifest.Checkpoint.Files[filename])
-		})
-	}
-
-	if err := g.Wait(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return errCanceled
-		}
-
+	err = backup.DownloadCheckpointFiles(ctx, storage, manifest.Checkpoint.Files, root, job.downloadOptions(s.parallelism, ""))
+	switch {
+	case errors.Is(err, backup.ErrInvalidStagingName):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, context.Canceled):
+		return errCanceled
+	default:
 		return err
 	}
-
-	return nil
-}
-
-// downloadOneFile resolves the destination path, fetches the object, streams
-// it to disk while verifying its size and sha256 against the manifest entry,
-// and bumps the job counters. Workers call this concurrently.
-func (s *RestoreServiceServerImpl) downloadOneFile(
-	ctx context.Context,
-	job *downloadJob,
-	storage backup.Storage,
-	root *os.Root,
-	localName string,
-	filename string,
-	cf backup.CheckpointFile,
-) error {
-	if err := root.MkdirAll(filepath.Dir(localName), 0o750); err != nil {
-		return fmt.Errorf("creating directory for %s: %w", filename, err)
-	}
-
-	name := filename
-	job.currentFile.Store(&name)
-
-	// cf.Key is the content-addressed object key recorded in the manifest;
-	// downloads resolve by that key, never by reconstructing prefix+filename,
-	// and CopyVerified checks the bytes against the hash the key embeds, so a
-	// damaged or replaced object fails the job instead of reaching staging.
-	reader, err := storage.GetFile(ctx, cf.Key)
-	if err != nil {
-		return fmt.Errorf("downloading %s: %w", filename, err)
-	}
-
-	defer func() { _ = reader.Close() }()
-
-	outFile, err := root.OpenFile(localName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return fmt.Errorf("creating file %s: %w", filename, err)
-	}
-
-	n, err := cf.CopyVerified(outFile, reader)
-	closeErr := outFile.Close()
-
-	if err != nil {
-		return fmt.Errorf("writing file %s: %w", filename, err)
-	}
-
-	if closeErr != nil {
-		return fmt.Errorf("closing file %s: %w", filename, closeErr)
-	}
-
-	job.recordDownloadedFile(n)
-
-	return nil
 }
 
 // finishJob applies the terminal state under the lock. On success the staging

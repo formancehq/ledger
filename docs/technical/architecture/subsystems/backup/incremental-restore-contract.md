@@ -78,7 +78,7 @@ the destination's index fold. Use a second checkpoint after a meaningful
 mutation. Assert the native cursor used at startup, then compare indexed
 results with independent expected values before and after the restore. A
 correct final result alone cannot distinguish resume from a replay from zero.
-Both source Raft certificates must be cleared before destination reads.
+Aggregate and per-field source Raft certificates must be cleared before destination reads.
 
 ## Code and test map
 

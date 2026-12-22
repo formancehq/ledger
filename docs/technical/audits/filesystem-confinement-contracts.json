@@ -12,6 +12,7 @@
     "internal/adapter/grpc/server_restore*.go",
     "internal/infra/backup/manifest.go",
     "internal/infra/backup/read_index*.go",
+    "internal/infra/backup/download*.go",
     "internal/application/restoreseed/**",
     "cmd/ledgerctl/store/bootstrap*.go",
     "internal/infra/backup/storage.go",

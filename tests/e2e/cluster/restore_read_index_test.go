@@ -36,6 +36,13 @@ func expectIndexResumedFromBackup(ctx context.Context, client servicepb.BucketSe
 	GinkgoHelper()
 	head := caughtUpReadIndexSequence(ctx, client)
 	Expect(head).To(BeNumerically(">=", prefix))
+	folded := foldedLogCount(ctx, httpPort)
+	Expect(folded).To(BeNumerically("<=", head-prefix),
+		"restored indexer folded %d logs from a history of %d; the checkpoint already covered at least %d", folded, head, prefix)
+}
+
+func foldedLogCount(ctx context.Context, httpPort int) int64 {
+	GinkgoHelper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/metrics", httpPort), nil)
 	Expect(err).NotTo(HaveOccurred())
 	resp, err := http.DefaultClient.Do(req)
@@ -60,11 +67,10 @@ func expectIndexResumedFromBackup(ctx context.Context, client servicepb.BucketSe
 				Expect(instrument.Data.DataPoints).To(HaveLen(1))
 				folded, err := instrument.Data.DataPoints[0].Value.Int64()
 				Expect(err).NotTo(HaveOccurred())
-				Expect(folded).To(BeNumerically("<=", head-prefix),
-					"restored indexer folded %d logs from a history of %d; the checkpoint already covered at least %d", folded, head, prefix)
-				return
+				return folded
 			}
 		}
 	}
 	Fail("missing index.builder.logs_indexed from restored node metrics")
+	return 0
 }

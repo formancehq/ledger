@@ -12,6 +12,15 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
 )
 
+func TestStageRejectsUnversionedIndex(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	cp := &backup.CheckpointManifest{ReadIndex: &backup.ReadIndexManifest{}}
+	_, err := Stage(t.Context(), data, "bucket", nil, cp, nil, backup.DownloadOptions{}, logging.NopZap())
+	require.ErrorContains(t, err, "read index requires a nonzero version")
+	require.NoDirExists(t, filepath.Join(data, stageDir))
+}
+
 func TestColdReadIndexStage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -25,7 +34,7 @@ func TestColdReadIndexStage(t *testing.T) {
 			data, index := t.TempDir(), t.TempDir()
 			require.NoError(t, reserveDirectory(data, stageDir, ownerFile, ownerTag, "readindex"))
 			require.NoError(t, os.WriteFile(filepath.Join(seedPath(data), "stale.sst"), []byte("old attempt"), 0o600))
-			id, err := Stage(t.Context(), data, "bucket", nil, tc.checkpoint, nil, backup.ReadIndexDownloadOptions{Parallelism: 1}, logging.NopZap())
+			id, err := Stage(t.Context(), data, "bucket", nil, tc.checkpoint, nil, backup.DownloadOptions{Parallelism: 1}, logging.NopZap())
 			require.NoError(t, err)
 			target := filepath.Join(index, "readindex")
 			require.NoError(t, os.Mkdir(target, 0o700))
@@ -98,7 +107,7 @@ func TestStageNeverReclaimsAnUnownedDirectory(t *testing.T) {
 	require.NoError(t, os.Mkdir(dir, 0o750))
 	file := filepath.Join(dir, "unrelated")
 	require.NoError(t, os.WriteFile(file, []byte("owned by an older deployment"), 0o600))
-	_, err := Stage(t.Context(), data, "bucket", nil, nil, nil, backup.ReadIndexDownloadOptions{Parallelism: 1}, logging.NopZap())
+	_, err := Stage(t.Context(), data, "bucket", nil, nil, nil, backup.DownloadOptions{Parallelism: 1}, logging.NopZap())
 	require.ErrorContains(t, err, "unowned read-index staging")
 	require.ErrorContains(t, Discard(data), "unowned read-index staging")
 	got, err := os.ReadFile(file)
