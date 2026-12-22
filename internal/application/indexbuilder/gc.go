@@ -221,7 +221,7 @@ func (b *Builder) flushWriteBatch() error {
 		b.eventGCWriteEpoch = make(map[byte]uint64, 4)
 	}
 
-	for _, zone := range []byte{readstore.PrefixMetadataIndex, readstore.PrefixEntityExists, readstore.PrefixAccountByAsset, readstore.PrefixAssetByAccount} {
+	for _, zone := range []byte{readstore.PrefixMetadataIndex, readstore.PrefixEntityExists, readstore.PrefixAccountByAsset} {
 		if eventZones.Has(zone) {
 			b.eventGCWriteEpoch[zone]++
 		}
@@ -246,7 +246,7 @@ func (b *Builder) runEventGC(cursor uint64) {
 		return
 	}
 
-	for _, zone := range []byte{readstore.PrefixMetadataIndex, readstore.PrefixEntityExists, readstore.PrefixAccountByAsset, readstore.PrefixAssetByAccount} {
+	for _, zone := range []byte{readstore.PrefixMetadataIndex, readstore.PrefixEntityExists, readstore.PrefixAccountByAsset} {
 		state := b.eventGCCycle(zone)
 		writeEpoch := b.eventGCWriteEpoch[zone]
 

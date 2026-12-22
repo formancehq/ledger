@@ -20,10 +20,9 @@ RFC3339. Metadata reuses the typed metadata value contract. Schema maps use
 `accountFields`, `transactionFields`, `ledgerFields` and short `type` tokens,
 including the default `string` declaration.
 
-Mode is always `NORMAL` or `MIRROR`. Default enforcement is always `STRICT` or
-`AUDIT`. Account types use `NORMAL`, `EPHEMERAL` or `TRANSIENT` persistence and
-the same REST segment discriminators as account-type reads: `regex`, `uuid`,
-`uint64`, `bytes`; null denotes an unconstrained non-empty segment.
+Mode is `NORMAL` or `MIRROR`; default enforcement is `STRICT` or `AUDIT`.
+Account types expose name, pattern and segment constraints (`regex`, `uuid`,
+`uint64`, `bytes`); null denotes an unconstrained non-empty segment.
 
 Mirror progress always contains `state` (`SYNCING` or `FOLLOWING`), `cursor`,
 `sourceLogCount` and `remainingLogs`, including zero values. Each counter is a

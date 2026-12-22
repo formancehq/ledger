@@ -46,23 +46,23 @@ func TestSegmentPredicates(t *testing.T) {
 func TestSegmentTypes_ConstraintSelectsTheType(t *testing.T) {
 	t.Parallel()
 
-	add := func(name, pattern string, p commonpb.AccountTypePersistence, st map[string]*commonpb.SegmentType) *servicepb.Request {
+	add := func(name, pattern string, st map[string]*commonpb.SegmentType) *servicepb.Request {
 		return &servicepb.Request{Type: &servicepb.Request_AddAccountType{AddAccountType: &servicepb.AddAccountTypeLedgerRequest{
 			Ledger:      "L",
-			AccountType: &commonpb.AccountType{Name: name, Pattern: pattern, Persistence: p, SegmentTypes: st},
+			AccountType: &commonpb.AccountType{Name: name, Pattern: pattern, SegmentTypes: st},
 		}}}
 	}
 	digits := map[string]*commonpb.SegmentType{"id": {Constraint: &commonpb.SegmentType_Uint64{Uint64: &commonpb.Uint64Constraint{}}}}
 
 	g := mustApply(t, NewGlobalState(),
-		add("num", "u:{id}", ephemeral, digits),
-		add("any", "{a}:{b}", normal, nil),
+		add("num", "u:{id}", digits),
+		add("any", "{a}:{b}", nil),
 	)
 	ls := g.Ledger("L")
 	require.Equal(t, "num", ls.MatchAddress("u:42").Name)
 	require.Equal(t, "any", ls.MatchAddress("u:ab").Name)
 
-	res := g.Apply(bulkOf(add("bad", "v:{id}", normal, map[string]*commonpb.SegmentType{"nope": digits["id"]})))
+	res := g.Apply(bulkOf(add("bad", "v:{id}", map[string]*commonpb.SegmentType{"nope": digits["id"]})))
 	require.False(t, res.OK)
 }
 

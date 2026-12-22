@@ -669,11 +669,10 @@ func TestAddSchemaRewriteTask_ResetsInFlightBackfill(t *testing.T) {
 
 	b.backfillTasks = []*backfillTask{
 		{
-			ledger:             "ledger1",
-			index:              id,
-			cursor:             50,
-			appliedProposalSeq: 7,
-			bbKey:              bbKey,
+			ledger: "ledger1",
+			index:  id,
+			cursor: 50,
+			bbKey:  bbKey,
 		},
 	}
 
@@ -701,7 +700,6 @@ func TestAddSchemaRewriteTask_ResetsInFlightBackfill(t *testing.T) {
 	require.Len(t, b.backfillTasks, 1)
 	assert.Equal(t, uint64(0), b.backfillTasks[0].cursor,
 		"existing backfill must restart from 0 so it replays under the new declared_type")
-	assert.Equal(t, uint64(0), b.backfillTasks[0].appliedProposalSeq, "audit cursor must reset too")
 
 	state, ok := b.versionStateFor("ledger1", indexes.Canonical(id))
 	require.True(t, ok)
@@ -750,11 +748,10 @@ func TestAddSchemaRewriteTask_ResetsBackfillEvenWhenIndexStripped(t *testing.T) 
 
 	b.backfillTasks = []*backfillTask{
 		{
-			ledger:             "ledger1",
-			index:              id,
-			cursor:             250,
-			appliedProposalSeq: 9,
-			bbKey:              bbKey,
+			ledger: "ledger1",
+			index:  id,
+			cursor: 250,
+			bbKey:  bbKey,
 		},
 	}
 
@@ -780,7 +777,6 @@ func TestAddSchemaRewriteTask_ResetsBackfillEvenWhenIndexStripped(t *testing.T) 
 	require.Len(t, b.backfillTasks, 1)
 	assert.Equal(t, uint64(0), b.backfillTasks[0].cursor,
 		"stripped index must not block the retype reset — backfill must restart from 0")
-	assert.Equal(t, uint64(0), b.backfillTasks[0].appliedProposalSeq)
 	assert.Empty(t, b.schemaRewriteTasks, "no separate schema rewrite needed; backfill replay covers it")
 
 	state, ok := b.versionStateFor("ledger1", indexes.Canonical(id))
@@ -809,11 +805,10 @@ func TestAddSchemaRewriteTask_DoesNotResetOtherLedgersBackfill(t *testing.T) {
 	otherBBKey := backfillBBKey("other-ledger", id)
 	b.backfillTasks = []*backfillTask{
 		{
-			ledger:             "other-ledger",
-			index:              id,
-			cursor:             42,
-			appliedProposalSeq: 3,
-			bbKey:              otherBBKey,
+			ledger: "other-ledger",
+			index:  id,
+			cursor: 42,
+			bbKey:  otherBBKey,
 		},
 	}
 
@@ -826,7 +821,6 @@ func TestAddSchemaRewriteTask_DoesNotResetOtherLedgersBackfill(t *testing.T) {
 	require.Len(t, b.backfillTasks, 1)
 	assert.Equal(t, uint64(42), b.backfillTasks[0].cursor,
 		"the other ledger's backfill cursor must NOT be touched")
-	assert.Equal(t, uint64(3), b.backfillTasks[0].appliedProposalSeq)
 
 	require.Len(t, b.schemaRewriteTasks, 1, "the retyped ledger must still get its schema rewrite")
 	assert.Equal(t, "retyped-ledger", b.schemaRewriteTasks[0].ledger)
@@ -1346,11 +1340,6 @@ func TestInitIndexConfig_PropagatesReadError(t *testing.T) {
 	require.Error(t, err, "a boot read failure must propagate, not be swallowed")
 }
 
-// TestInitIndexConfig_IdempotentAcrossRetries pins EN-1441: initIndexConfig
-// may run more than once (the loop retries it on a transient boot error), so
-// a second call must not double-schedule the backfillTasks / schemaRewriteTasks
-// slices. A registry entry with no persisted version state stays unresolved
-// until its CreatedIndexLog is replayed; retries must not duplicate it.
 func TestInitIndexConfig_IdempotentAcrossRetries(t *testing.T) {
 	t.Parallel()
 

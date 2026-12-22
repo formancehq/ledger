@@ -10,18 +10,21 @@
   incarnation. This change adds response fields. Existing gRPC clients can
   still call the account RPCs and decode their responses.
 - The service gRPC protocol revision stays at 40 for this change.
-- Ephemeral accounts close when their balances reach zero across all assets
-  and colors. Their current volumes, metadata, incarnation, and indexed account
-  membership are removed together; transaction and audit history remain.
-  Funding the same address later opens a fresh incarnation. Adding a matching
-  EPHEMERAL type or removing a more-specific type does not scan or immediately
-  convert older accounts. Later writes use the final account-type chart and
-  can convert an existing NORMAL incarnation to EPHEMERAL, closing it at zero
-  live cells. Newly opened incarnations use the same final chart.
-- `GetAccount` now returns 404 for an EPHEMERAL address without a current
-  incarnation, including after purge. Normal zero-balance accounts retain
-  their prior point-read behavior. This is a breaking response-status change;
-  the RC.7 service protocol revision remains 40.
+- Account persistence modes are removed. Every account retains its volumes,
+  metadata and dates at zero balance. Account types now define address patterns
+  and segment constraints only; HTTP/configuration account-type objects omit
+  `persistence`, and `ledgerctl account-types add` no longer accepts `--persistence`.
+  HTTP creation/add-account-type and JSON/YAML configuration imports reject
+  non-null obsolete `persistence` settings rather than silently changing the
+  requested retention guarantee. Remove these settings before submitting.
+- Protobuf removes AccountTypePersistence, AccountType.persistence and ephemeral/
+  transient account annotations and errors. Remaining field and enum tags are
+  compacted: AccountType.segment_types is 3; AccountIncarnation dates are 1–3;
+  LedgerLog omits new_kept_volumes; LedgerStats has seven fields. Existing gRPC
+  clients must regenerate bindings to decode the new layouts and error values.
+  HTTP stats omit ephemeralEvictedCount and transientUsedCount. Service methods
+  remain callable and protocol revision stays 40. Use the existing fresh-storage
+  RC.7 cutover and never reuse earlier development-build storage.
 
 ## Backup and restore compatibility
 

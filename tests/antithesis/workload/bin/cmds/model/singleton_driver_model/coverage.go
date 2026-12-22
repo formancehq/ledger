@@ -75,19 +75,15 @@ const (
 	coveragePromotionMessage = coveragePrefix + "mirror promotion and write recovery verified"
 )
 
-// Account-date probes: one lifetime served at two write counts, and a lifetime
-// served after its account's EPHEMERAL predecessor closed. Without them the
-// cross-read date rules could pass vacuously.
+// Account-date coverage requires observations at two different write counts.
 const (
-	coverageDatesMovedMessage     = coveragePrefix + "an account lifetime was observed at two write counts"
-	coverageDatesReopenedMessage  = coveragePrefix + "a reopened account lifetime was observed"
-	coveragePurgedAccountsMessage = coveragePrefix + "a served log listed closed accounts"
-	coverageDescriptionMessage    = coveragePrefix + "a numscript description was read back"
-	coverageMetadataOnlyMessage   = coveragePrefix + "a metadata-only numscript execution committed"
-	coverageBackPageMessage       = coveragePrefix + "a back page was served"
-	coverageFailureFactsMessage   = coveragePrefix + "a rejection's failure facts matched the model"
-	coverageAuditDetailsMessage   = coveragePrefix + "an audit failure entry's details matched the model"
-	coverageBloomPolicyMessage    = coveragePrefix + "a bloom policy change was committed"
+	coverageDatesMovedMessage   = coveragePrefix + "an account lifetime was observed at two write counts"
+	coverageDescriptionMessage  = coveragePrefix + "a numscript description was read back"
+	coverageMetadataOnlyMessage = coveragePrefix + "a metadata-only numscript execution committed"
+	coverageBackPageMessage     = coveragePrefix + "a back page was served"
+	coverageFailureFactsMessage = coveragePrefix + "a rejection's failure facts matched the model"
+	coverageAuditDetailsMessage = coveragePrefix + "an audit failure entry's details matched the model"
+	coverageBloomPolicyMessage  = coveragePrefix + "a bloom policy change was committed"
 )
 
 // Query probes are evaluated by served pages; lifecycle probes are evaluated
@@ -116,10 +112,9 @@ func checkpointCoverageMessages() []string {
 func coverageMessages() []string {
 	out := append(queryCoverageMessages(), checkpointCoverageMessages()...)
 
-	return append(out, coverageDeletionMessage, coveragePromotionMessage, coverageDatesMovedMessage, coverageDatesReopenedMessage,
-		coveragePurgedAccountsMessage, coverageDescriptionMessage, coverageMetadataOnlyMessage,
-		coverageBackPageMessage, coverageFailureFactsMessage, coverageAuditDetailsMessage,
-		coverageBloomPolicyMessage)
+	return append(out, coverageDeletionMessage, coveragePromotionMessage, coverageDatesMovedMessage,
+		coverageDescriptionMessage, coverageMetadataOnlyMessage,
+		coverageBackPageMessage, coverageFailureFactsMessage, coverageAuditDetailsMessage, coverageBloomPolicyMessage)
 }
 
 // registerCoverage declares every probe before the run loop starts, so one that

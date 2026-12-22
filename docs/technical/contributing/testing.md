@@ -523,8 +523,7 @@ segregation (postings draw a color geometrically, so the uncolored bucket
 dominates while a long tail of rarely-touched ones keeps appearing),
 account/transaction/ledger metadata, the typed-metadata schema and
 its index lifecycle (create, retype with serving-window closure, remove), the
-prepared-query registry (create, update, delete), and the transient/ephemeral
-persistence classes — and reads them back: account, whole-ledger,
+prepared-query registry (create, update, delete), and reads them back: account, whole-ledger,
 transaction-by-id, and declared-schema reads, the filtered, paginated list
 surface (ListAccounts, ListTransactions, ListLogs, indexed metadata-range
 queries), and the prepared-query surface (ListPreparedQueries, and

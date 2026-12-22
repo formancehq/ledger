@@ -632,15 +632,11 @@ ledgerctl ledgers promote
 Get FSM-backed transaction/log counts and asynchronous usage counters for a
 ledger.
 
-On a default live read, `transactionCount` and `logCount` come from FSM-backed
-ledger boundaries and share the request's applied-state horizon. Other
-consistency modes follow the global contract above. `postingCount`, `revertCount`,
-`numscriptExecutionCount`, `referenceCount`, `ephemeralEvictedCount`,
-`transientUsedCount`, and `volumeCount` come from the per-node asynchronous
-usagestore projection. Those seven fields can lag committed state even after a
-default ReadIndex barrier; they are a mutually consistent usagestore snapshot,
-not a projection aligned to the barrier. See the
-[usagebuilder pipeline](../technical/architecture/subsystems/usage/usagebuilder.md).
+On a default live read, `transactionCount` and `logCount` share the request's
+applied-state horizon. `postingCount`, `revertCount`, `numscriptExecutionCount`,
+`referenceCount`, `volumeCount` come from one per-node
+asynchronous usage-store snapshot. They may lag even after a ReadIndex barrier.
+See the [usagebuilder pipeline](../technical/architecture/subsystems/usage/usagebuilder.md).
 
 **Aliases:** `st`
 
@@ -1110,6 +1106,11 @@ ledgerctl ledgers configuration export <name> [flags]
 
 Apply a configuration from a file to a ledger.
 
+JSON and YAML configuration imports reject non-null account-type `persistence`
+settings, including an empty string. Remove the setting before importing; all
+account volumes, metadata, and dates are retained at zero balance.
+
+
 ```bash
 ledgerctl ledgers configuration apply <name> [flags]
 ```
@@ -1306,7 +1307,7 @@ audit-only conditions are rejected on other list endpoints.
 | `source ^= value` | Source address prefix match (transactions only) |
 | `destination == value` | Exact destination address match (transactions only) |
 | `destination ^= value` | Destination address prefix match (transactions only) |
-| `has asset BASE` | Accounts holding a volume cell of asset `BASE` with precision 0, in any color. EPHEMERAL accounts stop matching once drained and purged; TRANSIENT accounts match only through a cell persisted before their type became TRANSIENT, until it is drained (requires `account-asset` index) |
+| `has asset BASE` | Accounts holding a persisted volume cell of asset `BASE` with precision 0 in any color, including zero balances (requires `account-asset` index) |
 | `has asset BASE/PRECISION` | Accounts holding a volume cell of asset `BASE` with the given precision, under the same rules (requires `account-asset` index) |
 | `reference == value` / `reference in (v1, v2)` | Transaction reference exact match (transactions only; requires `reference` index). JSON: `{"$match":{"reference":"…"}}` |
 | `reverted == true` / `reverted == false` | Transaction revert status (transactions only). JSON: `{"$match":{"reverted":true}}` |
@@ -1892,7 +1893,7 @@ ledgerctl transactions analyze --ledger my-ledger --json
 
 Manage account types (pattern-based account validation).
 
-Account types define address structure and volume persistence. They do not
+Account types define address structure. They do not
 populate default metadata; set it explicitly with Numscript `set_account_meta`
 or the transaction's `accountMetadata`. Those writes are explicit business
 operations, not automatic first-use initialization.
@@ -1904,7 +1905,7 @@ operations, not automatic first-use initialization.
 Add a new account type to a ledger.
 
 ```bash
-ledgerctl account-types add <name> <pattern> --ledger <ledger> [--persistence <mode>]
+ledgerctl account-types add <name> <pattern> --ledger <ledger>
 ```
 
 **Arguments:**
@@ -1915,19 +1916,6 @@ ledgerctl account-types add <name> <pattern> --ledger <ledger> [--persistence <m
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
-| `--persistence` | `normal` | Volume persistence mode (see below) |
-
-**Persistence modes:**
-| Mode | Description |
-|------|-------------|
-| `normal` | Default. Volumes are fully persisted. |
-| `ephemeral` | Volumes are persisted but purged when the account reaches zero balance (input == output). |
-| `transient` | Volumes are never written to storage. The account must have zero balance at the end of each batch. Ideal for staging/intermediary accounts that are only used within a single batch. |
-
-A mirror ledger refuses a `transient` type with `LEDGER_IN_MIRROR_MODE`, because
-mirror ingestion cannot keep a matching account at zero. See
-[client writes on a mirror ledger](../technical/architecture/subsystems/events-mirror/mirror.md#client-writes-on-a-mirror-ledger).
-
 **Pattern syntax:**
 - Fixed segments: `users`, `bank`, `checking`
 - Variable segments: `{id}`, `{name}`
@@ -1937,8 +1925,6 @@ mirror ingestion cannot keep a matching account at zero. See
 ```bash
 ledgerctl at add user-checking "users:{id}:checking" --ledger my-ledger
 ledgerctl at add bank-main "banks:{iban:^[A-Z]{2}[0-9]{14}$}:main" --ledger my-ledger
-ledgerctl at add fx-clearing "fx:clearing" --ledger my-ledger --persistence ephemeral
-ledgerctl at add staging "staging:{txhash}" --ledger my-ledger --persistence transient
 ```
 
 #### account-types list
@@ -1962,7 +1948,7 @@ Get details of a specific account type.
 ledgerctl account-types get <name> --ledger <ledger>
 ```
 
-Shows name, pattern, and persistence mode.
+Shows name and pattern.
 
 #### account-types remove
 

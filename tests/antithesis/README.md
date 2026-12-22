@@ -104,8 +104,7 @@ was restored and checked by the model oracle.
 
 Aggregate comparisons retain stored zero-volume cells, including those created
 by zero-amount postings. These cells participate in precision normalization and
-color grouping. Purged cells are removed from the oracle state instead; missing
-or invented zero buckets still fail the comparison.
+color grouping. Missing or invented zero buckets fail the comparison.
 
 ## Model checkpoint coverage
 

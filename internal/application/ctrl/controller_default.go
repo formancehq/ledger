@@ -20,7 +20,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/analysis"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
@@ -542,16 +541,6 @@ func (ctrl *DefaultController) GetAccount(ctx context.Context, ledgerName string
 
 		return nil, err
 	}
-	if matched := accounttype.FindMatchingType(address, ctrl.accountTypes.get(ledgerInfo)); matched != nil && matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-		key := domain.AccountKey{LedgerName: ledgerInfo.GetName(), Account: address}
-		incarnation, err := ctrl.attrs.AccountIncarnation.Get(handle, key.Bytes())
-		if err != nil {
-			return nil, fmt.Errorf("reading account incarnation: %w", err)
-		}
-		if incarnation == nil {
-			return nil, commonpb.NewNotFoundError("account %s not found", address)
-		}
-	}
 
 	return scanAccount(handle, ctrl.attrs, ledgerInfo.GetName(), address, opts.CollapseColors, ctrl.logger)
 }
@@ -559,9 +548,8 @@ func (ctrl *DefaultController) GetAccount(ctx context.Context, ledgerName string
 // GetLedgerStats returns aggregate statistics for a ledger.
 // TransactionCount and LogCount come from the LedgerBoundaries attribute —
 // they are ID-generator state used by the FSM itself. Every projected
-// counter (PostingCount, RevertCount, NumscriptExecutionCount,
-// ReferenceCount, EphemeralEvictedCount, TransientUsedCount, VolumeCount)
-// is derived from the audit chain by the usagebuilder and read from the
+// counter (PostingCount, RevertCount, NumscriptExecutionCount, ReferenceCount,
+// VolumeCount) is derived from the audit chain by the usagebuilder and read from the
 // usagestore side-store through a single Pebble snapshot. The projection may
 // lag the live FSM while the usagebuilder drains pending batches. See EN-1420
 // and EN-1422.
@@ -637,14 +625,6 @@ func (ctrl *DefaultController) GetLedgerStats(ctx context.Context, ledgerName st
 
 	if stats.ReferenceCount, err = usageSnap.GetCounter(ledgerName, usagestore.CounterReference); err != nil {
 		return nil, fmt.Errorf("reading reference counter: %w", err)
-	}
-
-	if stats.EphemeralEvictedCount, err = usageSnap.GetCounter(ledgerName, usagestore.CounterEphemeralEvicted); err != nil {
-		return nil, fmt.Errorf("reading ephemeral evicted counter: %w", err)
-	}
-
-	if stats.TransientUsedCount, err = usageSnap.GetCounter(ledgerName, usagestore.CounterTransientUsed); err != nil {
-		return nil, fmt.Errorf("reading transient used counter: %w", err)
 	}
 
 	if stats.VolumeCount, err = usageSnap.GetCounter(ledgerName, usagestore.CounterVolume); err != nil {

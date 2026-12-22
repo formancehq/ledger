@@ -138,15 +138,6 @@ func TestCacheSnapshotter_BloomBootOrdering_RestoreIsSynchronous(t *testing.T) {
 		"rebuilt bloom must contain the persisted key")
 }
 
-// TestCacheSnapshotter_BloomBootOrdering_PopulatePathStaysAsync is the
-// counterpart contract: when there are no persisted bloom blocks (cold
-// start, or right after a Rebuild that purged them), the full attribute
-// scan runs in the background. Blocking boot on this scan would be
-// unacceptable -- on a large database it can take minutes.
-//
-// This path is safe even though the rebuild is async: a crash leaves
-// hasPersistedBloomBlocks == false, so the next boot re-enters this
-// same path and re-scans 0x01 from scratch.
 func TestCacheSnapshotter_BloomBootOrdering_PopulatePathStaysAsync(t *testing.T) {
 	t.Parallel()
 
@@ -262,15 +253,6 @@ func TestCacheSnapshotter_EN1527_RestoreRejectsMalformedBloomBlock(t *testing.T)
 		"bloom must not be published ready after a failed restore (EN-1527)")
 }
 
-// TestCacheSnapshotter_EN1527_RestoreToleratesConfigDrift is the counterpart to
-// the malformed-block test: a persisted bloom block for a KNOWN attribute type
-// that the current (CLI-derived) config disables is config drift, not
-// corruption. The node was restarted with bloom settings that turn off an
-// attribute the persisted cluster config had enabled; the config-update
-// proposal that purges and rebuilds those blocks only runs after the node boots
-// and acquires leadership. Recovery must therefore NOT abort on those blocks —
-// it must take the full-rebuild (async populate) path so the node boots and can
-// eventually reconcile the drift. Aborting here would brick the node.
 func TestCacheSnapshotter_EN1527_RestoreToleratesConfigDrift(t *testing.T) {
 	t.Parallel()
 

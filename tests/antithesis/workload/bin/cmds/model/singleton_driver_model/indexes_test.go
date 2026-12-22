@@ -405,9 +405,9 @@ func TestIndexNotFoundMatchedByReason(t *testing.T) {
 	require.False(t, ok, "a reasonless precondition error must stay a finding")
 
 	// Unrelated reason on the same code: also a finding.
-	other, err := status.New(codes.FailedPrecondition, "transient account non-zero").WithDetails(&errdetails.ErrorInfo{
+	other, err := status.New(codes.FailedPrecondition, "insufficient funds").WithDetails(&errdetails.ErrorInfo{
 		Domain: "ledger",
-		Reason: "TRANSIENT_ACCOUNT_NON_ZERO",
+		Reason: "INSUFFICIENT_FUND",
 	})
 	require.NoError(t, err)
 	_, ok = classifyIndexedQueryError(other.Err())

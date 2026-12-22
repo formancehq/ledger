@@ -156,9 +156,11 @@ func runRotationThresholdHelper(t *testing.T) {
 
 		return listener
 	}
+	// Reserve the persisted Raft address before ephemeral listeners can claim it
+	// on restart.
+	raftListener := listen(os.Getenv("LEDGER_ROTATION_THRESHOLD_RAFT"))
 	httpListener := listen("127.0.0.1:0")
 	serviceListener := listen("127.0.0.1:0")
-	raftListener := listen(os.Getenv("LEDGER_ROTATION_THRESHOLD_RAFT"))
 	fmt.Printf("ROTATION_THRESHOLD_ADDRESSES=%s %s\n", serviceListener.Addr(), raftListener.Addr())
 	command := NewRunCommandWithBindings(network.Bindings{HTTP: httpListener, Service: serviceListener, Raft: raftListener})
 	dataDir := os.Getenv("LEDGER_ROTATION_THRESHOLD_DIR")

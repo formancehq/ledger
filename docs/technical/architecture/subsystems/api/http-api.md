@@ -1936,3 +1936,12 @@ To deepen your understanding:
 2. [General Architecture](../../overview.md) - How the APIs integrate
 3. [Data Flows](../../data-flows.md) - Detailed flows of requests
 4. [Development](../../../contributing/development.md) - Add new endpoints
+
+## Obsolete account retention input
+
+Account types define address patterns and segment constraints only. The HTTP
+add-account-type endpoint and initial `accountTypes` on ledger creation reject
+a non-null `persistence` setting with HTTP 400 `INVALID_REQUEST`, including
+`NORMAL`, `TRANSIENT`, `EPHEMERAL`, and the empty string. Omitted or null settings
+carry no retention request. Remove the setting from requests: all account cells,
+metadata, and dates remain present at zero balance.

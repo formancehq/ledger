@@ -97,10 +97,7 @@ func (x *LedgerInfo) jsonValue() (any, error) {
 	if len(x.GetAccountTypes()) > 0 {
 		accounts = make(map[string]ledgerAccountTypeJSON, len(x.GetAccountTypes()))
 		for name, at := range x.GetAccountTypes() {
-			if _, ok := AccountTypePersistence_name[int32(at.GetPersistence())]; !ok {
-				return nil, fmt.Errorf("ledger info: unknown account persistence %v", at.GetPersistence())
-			}
-			item := ledgerAccountTypeJSON{Name: at.GetName(), Pattern: at.GetPattern(), Persistence: PersistenceToString(at.GetPersistence())}
+			item := ledgerAccountTypeJSON{Name: at.GetName(), Pattern: at.GetPattern()}
 			if len(at.GetSegmentTypes()) > 0 {
 				item.SegmentTypes = make(map[string]*SegmentTypeJSON, len(at.GetSegmentTypes()))
 				for variable, constraint := range at.GetSegmentTypes() {
@@ -154,7 +151,6 @@ func ledgerMetadataFieldsJSON(fields map[string]*MetadataFieldSchema) (map[strin
 type ledgerAccountTypeJSON struct {
 	Name         string                      `json:"name"`
 	Pattern      string                      `json:"pattern"`
-	Persistence  string                      `json:"persistence"`
 	SegmentTypes map[string]*SegmentTypeJSON `json:"segmentTypes,omitempty"`
 }
 

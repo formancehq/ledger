@@ -218,7 +218,7 @@ func (s *Store) IsWriteStalled() bool {
 //	0x01  Attributes   — derived data (volumes, metadata, transactions, ...).
 //	0x02  Cache        — in-memory cache snapshot persisted before checkpoints.
 //	0x03  Per-ledger   — per-ledger config/state (prepared queries, reversions, mirror).
-//	0x04  History            — permanent history (logs, audit entries/items, applied proposals).
+//	0x04  History            — permanent history (logs, audit entries/items).
 //	0x05  Idempotency        — TTL-managed idempotency keys (evicted by Raft command).
 //	0x06  Global             — state retained across a cross-cluster restore.
 //	0x07  ClusterTransient   — FSM-tracked state that has no meaning after restore (backup jobs, future ephemeral state).
@@ -285,10 +285,10 @@ const (
 
 // History sub-prefixes (zone 0x04).
 const (
-	SubHistoryLog             byte = 0x01
-	SubHistoryAudit           byte = 0x02
-	SubHistoryAuditItem       byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
-	SubHistoryAppliedProposal byte = 0x04 // [ZoneHistory][SubHistoryAppliedProposal][applied_proposal_seq BE 8] → AppliedProposal
+	SubHistoryLog       byte = 0x01
+	SubHistoryAudit     byte = 0x02
+	SubHistoryAuditItem byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
+	// History sub-prefix 0x04 is reserved (former applied-proposal journal).
 )
 
 // Idempotency sub-prefixes (zone 0x05).

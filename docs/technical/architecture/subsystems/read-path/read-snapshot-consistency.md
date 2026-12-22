@@ -146,11 +146,9 @@ the causal cross-projection certificate:
 - add-only index leaves (timestamp, inserted_at, address→tx, reference,
   reverted_at) keep plain keys and can only *exceed* the handle
   (entities committed after it); the `MainHorizonKeep` filter trims those
-  back for TRANSACTIONS and LOGS. ACCOUNTS get no trim: main-store existence
-  is not a horizon signal there (purged accounts legitimately keep their
-  metadata index rows), and account enrichment renders
-  absent accounts as address-only rows. The has-asset event leaf still resolves
-  membership at the pin, so fold-ahead touches do not leak into account results.
+  back for TRANSACTIONS and LOGS. ACCOUNTS get no additional trim: account metadata and has-asset event leaves
+  already resolve membership at the pin, so fold-ahead touches do not leak into
+  account results.
 
 Consumers: `listEntities` (ListTransactions/ListAccounts/ListLogs — including
 the reverse LOGS arm, whose unfiltered scan also iterates the read index),

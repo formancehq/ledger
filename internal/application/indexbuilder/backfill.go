@@ -21,11 +21,10 @@ import (
 
 // backfillTask tracks the progress of backfilling a single index.
 type backfillTask struct {
-	ledger             string // ledger name (used for BB keys, readstore keys, logging)
-	index              *commonpb.IndexID
-	cursor             uint64 // current position (persisted in Pebble)
-	appliedProposalSeq uint64 // safe AppliedProposal resume sequence for transient-account filtering
-	bbKey              []byte // precomputed key for progress persistence
+	ledger string // ledger name (used for BB keys, readstore keys, logging)
+	index  *commonpb.IndexID
+	cursor uint64 // current position (persisted in Pebble)
+	bbKey  []byte // precomputed key for progress persistence
 
 	// Progress logging state.
 	lastProgressLog time.Time // last time a progress log was emitted
@@ -312,16 +311,13 @@ func (b *Builder) addSchemaRewriteTask(cfg *ledgerIndexConfig, ledgerName string
 		}
 
 		priorCursor := bt.cursor
-		priorAppliedProposalSeq := bt.appliedProposalSeq
 		priorLastProgressSeq := bt.lastProgressSeq
 		b.recordFoldRollback(func() {
 			bt.cursor = priorCursor
-			bt.appliedProposalSeq = priorAppliedProposalSeq
 			bt.lastProgressSeq = priorLastProgressSeq
 		})
 
 		bt.cursor = 0
-		bt.appliedProposalSeq = 0
 		bt.lastProgressSeq = 0
 
 		return nil
@@ -1408,16 +1404,6 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 	// Build a temporary index config with only the backfilling index enabled.
 	cfg := b.buildBackfillConfig(task)
 
-	var proposals *appliedProposalSync
-	if cfg.indexesPostingAddressMappings() {
-		proposals, err = newAppliedProposalSync(ctx, handle, task.appliedProposalSeq)
-		if err != nil {
-			return fmt.Errorf("creating applied proposal sync for backfill: %w", err)
-		}
-
-		defer func() { _ = proposals.close() }()
-	}
-
 	for time.Now().Before(deadline) {
 		select {
 		case <-stop:
@@ -1500,40 +1486,13 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 				return fmt.Errorf("invariant: unclassified ledger log payload %T at global sequence %d", ledgerLog.GetData().GetPayload(), log.GetSequence())
 			}
 			if !isHistoryLog(log) {
-				// A CONTROL log can carry a terminal account purge (for
-				// example, AddAccountType). Fold the annotation without
-				// replaying the control handler during index backfill.
-				if len(ledgerLog.GetPurgedAccounts()) > 0 {
-					b.wb.SetEventSequence(log.GetSequence())
-					if err := b.indexPurgedAccounts(cfg, task.ledger, ledgerLog.GetPurgedAccounts()); err != nil {
-						_ = batch.Cancel()
-
-						return err
-					}
-				}
-
 				continue
 			}
 
-			if err := b.indexLogEntry(cfg, log, proposals); err != nil {
+			if err := b.indexLogEntry(cfg, log); err != nil {
 				_ = batch.Cancel()
 
 				return err
-			}
-		}
-
-		// AppliedProposal cursor errors set during indexLogEntry must be
-		// surfaced BEFORE the batch is flushed: every excludedForLog call
-		// in this batch could have stashed an iterErr (coverage mismatch
-		// or corrupt proto) and returned an empty exclusion set, in which
-		// case the per-log mappings already written into b.wb are
-		// incomplete. Committing them would persist account->tx mappings
-		// for volumes that should have been excluded.
-		if proposals != nil {
-			if err := proposals.err(); err != nil {
-				_ = batch.Cancel()
-
-				return fmt.Errorf("applied proposal cursor failed: %w", err)
 			}
 		}
 
@@ -1557,13 +1516,6 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 		}
 
 		task.cursor = lastSeq
-		if proposals != nil {
-			proposals.advanceBefore(lastSeq + 1)
-			if err := proposals.err(); err != nil {
-				return fmt.Errorf("applied proposal cursor failed: %w", err)
-			}
-			task.appliedProposalSeq = proposals.resumeSequence()
-		}
 
 		if eof {
 			break
@@ -1577,7 +1529,6 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 // the backfilling index enabled.
 func (b *Builder) buildBackfillConfig(task *backfillTask) *ledgerIndexConfig {
 	cfg := newLedgerIndexConfig()
-	cfg.initialBackfill = true
 	if task.index == nil {
 		return cfg
 	}

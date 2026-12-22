@@ -367,7 +367,7 @@ func (p *Builder) buildPreloadsAt(nextIndex uint64, snap cache.ConfigSnapshot, n
 	}
 
 	var accountSnapshot *dal.ReadHandle
-	accountSource := accountPreloadSource{open: sync.OnceValues(func() (*dal.ReadHandle, error) {
+	accountSource := preloadSource{open: sync.OnceValues(func() (*dal.ReadHandle, error) {
 		var err error
 		accountSnapshot, err = p.store.NewReadHandle()
 
@@ -378,10 +378,6 @@ func (p *Builder) buildPreloadsAt(nextIndex uint64, snap cache.ConfigSnapshot, n
 			_ = accountSnapshot.Close() // All resolver lookups have already released their Pebble values.
 		}
 	}()
-	identities, err := p.resolveAccountCacheIdentities(nextIndex, needs, accountSource)
-	if err != nil {
-		return nil, nil, err
-	}
 
 	slotCount := len(activeAttrCodes)
 	if len(needs.IdempotencyKeys) > 0 {
@@ -408,7 +404,7 @@ func (p *Builder) buildPreloadsAt(nextIndex uint64, snap cache.ConfigSnapshot, n
 			r, err := resolver.Resolve(
 				set,
 				nextIndex, boundary, snap.Epoch,
-				accountSource, p.logger, identities[attrCode], p.attrs.AccountIncarnation.Get,
+				accountSource, p.logger,
 			)
 			results[i].resolve = r
 			results[i].err = err

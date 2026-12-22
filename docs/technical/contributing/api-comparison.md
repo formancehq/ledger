@@ -307,17 +307,10 @@ Apply: account-type add/remove, metadata-field-type set/remove, default
 enforcement-mode set, and prepared-query update/delete. This matches the
 existing batch idempotency behavior of other v3 HTTP writes.
 
-Adding an EPHEMERAL type or removing a more-specific type does not scan or
-immediately convert existing accounts. Later account writes use the proposal's
-final chart and can convert existing NORMAL incarnations to EPHEMERAL. A
-converted account closes in that proposal when its live cell count is zero,
-including after a metadata-only write. Newly opened incarnations use the same
-final chart.
-
 ### LedgerInfo reads (EN-2780 / EN-1635)
 
-Get/list use camelCase LedgerInfo properties and typed metadata; mode, enforcement
-and account persistence use explicit short enum defaults. Mirror progress includes
+Get/list use camelCase LedgerInfo properties and typed metadata; mode and
+enforcement use explicit short enum defaults. Mirror progress includes
 zero values and unsigned numeric counters (`integer/uint64` in OpenAPI), covering
 the full `0..18446744073709551615` range; clients must use lossless integer
 parsing above JavaScript's safe-integer range. v2 stats/log IDs
@@ -487,14 +480,14 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Bulk atomic | ✅ | ✅ | HTTP bulk is ledger-scoped; cross-ledger batches use gRPC `Apply` or HTTP `POST /v3/_/apply` |
 | Bulk continueOnFailure | ✅ | ✅ | |
 | **Ledger** |
-| Create ledger | ✅ | ✅ | HTTP + gRPC accept the full model: `initialSchema`, `accountTypes` (name/pattern/persistence/segmentTypes), `defaultEnforcementMode` |
+| Create ledger | ✅ | ✅ | HTTP + gRPC accept the full model: `initialSchema`, `accountTypes` (name/pattern/segmentTypes), `defaultEnforcementMode` |
 | Create mirror ledger | ✅ | ❌ | HTTP or PostgreSQL source |
 | Promote mirror ledger | ✅ | ❌ | Mirror → Normal mode |
 | Delete ledger | ✅ | ✅ | |
 | Get ledger | ✅ | ✅ | |
 | List ledgers | ✅ | ✅ | |
 | **Account Types** |
-| Add account type | ✅ | ❌ | Full model over HTTP + gRPC: name, pattern, `persistence`, `segmentTypes` |
+| Add account type | ✅ | ❌ | Full model over HTTP + gRPC: name, pattern, `segmentTypes` |
 | List account types | ✅ | ❌ | List all types for a ledger (HTTP + gRPC; includes persistence + segmentTypes) |
 | Get account type | ✅ | ❌ | Get details of a specific type |
 | Remove account type | ✅ | ❌ | Remove a type from a ledger |
@@ -505,7 +498,6 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Get account volumes | ✅ | ✅ | Returns input/output/balance per asset |
 | Analyze accounts | ✅ | ❌ | Suggest Chart of Accounts from address patterns |
 | Aggregate volumes | ✅ | ✅ | Per-asset aggregated volumes for filtered accounts (direct RPC, no prepared query needed). Exact totals, including above 2^256 (`BigUint` on gRPC since `v3.0.0-rc.5`) |
-| Account date fields (`firstUsage`/`insertionDate`/`updatedAt`) | ⚠️ | ✅ | All three are returned for normal and live ephemeral accounts with an incarnation. Date filters and date ordering remain absent ([details](#6--account-date-fields-first_usage-insertion_date-updated_at)) |
 | **Logs** |
 | List logs | ✅ | ✅ | HTTP `GET /v3/{ledgerName}/logs` accepts text or structured JSON `id` filters (exact/range); the gRPC stream accepts the equivalent `QueryFilter` protobuf. `ledger == "foo"` selects one ledger when its opt-in index is ready. |
 | **Import/Export** |
@@ -905,7 +897,7 @@ The v2 schemaVersion/parallel options are not added to v3 by this correction.
 ### 5. Ledger Management
 
 **Endpoints:**
-- `POST /v3/{ledgerName}` - Create a ledger. Optional body fields: `metadata`, `mode`, `mirrorSource`, `defaultEnforcementMode`, `initialSchema` (metadata field types), and `accountTypes` (full account-type model — name/pattern/persistence/segmentTypes). These mirror the gRPC `CreateLedgerRequest`. Initial typed metadata is atomic with creation in normal and mirror modes and requires only `ledger:WriteLedger`; later saves require `ledger:WriteMetadata`. JSON null entries are omitted. Schema declarations do not enforce write-time value types. See [the creation contract](../architecture/subsystems/api/atomic-ledger-creation.md).
+- `POST /v3/{ledgerName}` - Create a ledger. Optional body fields: `metadata`, `mode`, `mirrorSource`, `defaultEnforcementMode`, `initialSchema` (metadata field types), and `accountTypes` (full account-type model — name/pattern/segmentTypes). These mirror the gRPC `CreateLedgerRequest`. Initial typed metadata is atomic with creation in normal and mirror modes and requires only `ledger:WriteLedger`; later saves require `ledger:WriteMetadata`. JSON null entries are omitted. Schema declarations do not enforce write-time value types. See [the creation contract](../architecture/subsystems/api/atomic-ledger-creation.md).
 - `DELETE /v3/{ledgerName}` - Delete a ledger
 - `GET /v3/{ledgerName}` - Get ledger info (read)
 - `GET /v3/` - List all ledgers (read)
@@ -915,37 +907,10 @@ The v2 schemaVersion/parallel options are not added to v3 by this correction.
 **Endpoints:**
 - `GET /v3/{ledgerName}/account-types` - List all account types for a ledger
 - `GET /v3/{ledgerName}/account-types/{typeName}` - Get details of a specific account type
-- `POST /v3/{ledgerName}/account-types` - Add a new account type (body: name, pattern, optional `persistence` and `segmentTypes`)
+- `POST /v3/{ledgerName}/account-types` - Add a new account type (body: name, pattern, optional `segmentTypes`)
 - `DELETE /v3/{ledgerName}/account-types/{typeName}` - Remove an account type
 
-**Features:**
-- ✅ Pattern-based account address validation (e.g., `users:{id}:checking`)
-- ✅ Variable segments with optional regex constraints (e.g., `{iban:^[A-Z]{2}[0-9]{14}$}`)
-- ✅ Ledger-level default enforcement mode: STRICT (reject) or AUDIT (accept without reporting)
-- ✅ Longest-match / highest-specificity resolution when multiple types match
-- ✅ `world` account always passes validation
-- ✅ Account types can be set at ledger creation time or added later
-- ✅ Persistence modes: `NORMAL` (default), `EPHEMERAL` (purged when zero balance), `TRANSIENT` (never persisted, must be zero at end of batch)
-- ✅ A mirror ledger refuses `TRANSIENT` types (see [Mirror Ledgers](#8-mirror-ledgers))
-
 ### 6. Transaction Read
-
-Exact transaction address filters use retained historical mappings for any,
-source and destination roles, independently of current account existence. An
-EPHEMERAL volume purge must therefore preserve funding and draining transaction
-matches. Address prefixes continue enumerating current accounts; historical
-prefix expansion is not supported. Indexed transaction metadata and reference
-searches retain their existing behavior. Account-target exact lookup still
-requires current account existence.
-
-This restores the historical-search principle of v2: `release/v2.4` at
-`21d1e51378b4dbb6b9858313cafc2d8bab62f329`,
-`internal/storage/ledger/transactions.go`, records posting sources/destinations
-on transactions and filters those arrays without probing current accounts.
-V3 retains its existing routes, envelopes, filter syntax, index requirements,
-errors and pagination. No v2 EPHEMERAL lifecycle equivalence is implied. Existing
-omitted v3 mappings need the explicit repair described in
-[Upgrades](../../ops/upgrades.md); restarting alone does not reconstruct them.
 
 **`updatedAt`.** A transaction's `updatedAt` starts at its insertion date and
 moves to the date of each later metadata save, metadata delete or revert of
@@ -1010,8 +975,6 @@ a `color` matching `^[A-Z]{0,32}$`, and a unique `(asset, color)` target. The
 list is fixed at creation and is returned in `mirrorSource.assetMappings` by
 `GET /v3/{ledgerName}`. See
 [asset mappings](../architecture/subsystems/events-mirror/mirror.md#asset-mappings).
-
-**Write guard:** Business writes (create transaction, execute Numscript, save metadata, delete metadata, revert transaction) are rejected on mirror-mode ledgers with HTTP 409 (`LEDGER_IN_MIRROR_MODE`) or gRPC `FailedPrecondition`. So is adding a TRANSIENT account type, because that type would stall mirror ingestion. Local configuration is accepted: NORMAL and EPHEMERAL account types, account-type removal, the default enforcement mode, metadata field types, indexes, ledger metadata, Numscript library saves and prepared queries. Creating a mirror ledger with a TRANSIENT initial account type returns HTTP 400 / gRPC `InvalidArgument` (`VALIDATION`). See [client writes on a mirror ledger](../architecture/subsystems/events-mirror/mirror.md#client-writes-on-a-mirror-ledger).
 
 **Sync progress:** `GET /v3/{ledgerName}` returns a `mirrorSyncProgress` object for mirror ledgers with:
 - `state`: `SYNCING` (catching up with history) or `FOLLOWING` (up to date)
@@ -1250,17 +1213,6 @@ date-ordered account pagination.
 fields. The original decision to omit date filtering and ordering is tracked
 in [ledger#2025](https://github.com/formancehq/ledger/issues/2025).
 
-- **Response fields.** The existing `Account.first_usage`, `insertion_date`
-  and `updated_at` proto fields are hydrated from the account incarnation on
-  get and list reads. Normal and live ephemeral accounts expose them when an
-  incarnation is stored.
-  When every asset and color balance reaches zero, an ephemeral account's
-  current volumes, metadata, incarnation, and indexed membership are purged;
-  `GetAccount` returns 404 for that EPHEMERAL address until a later funding
-  starts new dates. Other accounts without a stored incarnation, including
-  transient accounts, omit the fields. `insertion_date` and `updated_at`
-  describe accepted account writes in this ledger, not the original ledger's
-  account-row dates.
 - **`first_usage`** is the earliest effective date of any account write in the
   incarnation. A created or reverted transaction's writes, postings and
   account metadata, take effect at that transaction's timestamp. Every other
@@ -1450,14 +1402,6 @@ and reverted transactions and rejects the entry without one, and a mirrored
 transaction keeps its own v2 effective timestamp
 (`processMirrorCreatedTransaction` preserves `ct.GetTimestamp()`).
 
-Do **not** shortcut that through the `new_kept_volumes` log annotation. It
-records the cells a log *first materialized*, which is a different set: a
-backdated transaction against an already-materialized cell lowers v2's
-`first_usage` but produces no new-kept entry, and a cell created and drained
-within a single log is recorded as `ephemeral_volumes` instead, so an account
-whose only activity is a pass-through never appears at all. The annotation is
-also keyed per `(account, asset, color)` while `first_usage` is per address.
-
 ---
 
 ## Intentionally Removed Features
@@ -1623,7 +1567,7 @@ Read endpoints comparison with the original ledger:
 | `GET /v3/{ledgerName}/accounts/{address}/volumes` | ❌ | ✅ | Get account volumes |
 | `GET /v3/{ledgerName}/volumes` | ✅ | ✅ | Aggregate volumes (per-asset, generic account `filter`) |
 | `GET /v3/{ledgerName}/logs` | ✅ | ✅ | List per-ledger logs, ascending by ledger-local log id unless `reverse=true` ([pagination](#pagination)). Ledger-scoped read → requires `ledger:read` (granular `ledger:ReadLedger`) on both transports |
-| `GET /v3/{ledgerName}/stats` | ✅ | ✅ | Ledger usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution, ephemeral-evicted and transient-used counts). A missing or deleted ledger returns `404 LEDGER_NOT_FOUND` |
+| `GET /v3/{ledgerName}/stats` | ✅ | ✅ | Ledger usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution counts). A missing or deleted ledger returns `404 LEDGER_NOT_FOUND` |
 | `GET /v3/{ledgerName}` | ✅ | ✅ | Get ledger info |
 | `POST /v3/{ledgerName}/promote` | ✅ | ❌ | Promote mirror ledger to normal mode |
 | `GET /v3/` | ✅ | ✅ | List ledgers, paged by name ([pagination](#pagination)) |
@@ -1842,7 +1786,7 @@ Paged list RPCs follow the shared `ListOptions` contract and publish the
 | `Discovery` | Return server capabilities (response signing config), build info (`ServerInfo`: version, commit, build date, Go version), and committed `ClusterPolicy` | ✅ |
 | `AnalyzeAccounts` | Analyze accounts and suggest Chart of Accounts | ✅ |
 | `GetIndexStatus` | Read index builder progress (lag, file size) | ✅ |
-| `GetLedgerStats` | Get aggregate usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution, ephemeral-evicted and transient-used counts) | ✅ |
+| `GetLedgerStats` | Get aggregate usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution counts) | ✅ |
 | `AggregateVolumes` | Per-asset aggregated volumes for filtered accounts | ✅ |
 | `InspectIndex` | Inspect metadata index (distinct values, facets, summary) | ✅ |
 

@@ -32,7 +32,6 @@ var ledgerScopedPrefixes = [][]byte{
 	{PrefixTransactionInsertedAt},
 	{PrefixTransactionRevertedAt},
 	{PrefixAccountByAsset},
-	{PrefixAssetByAccount},
 	{PrefixInternal, SubInternalBackfill},
 	{PrefixInternal, SubInternalIndexVersion},
 }

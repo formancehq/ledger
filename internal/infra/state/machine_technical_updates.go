@@ -276,7 +276,7 @@ func (fsm *Machine) applyEventsSinkUpdate(batch *dal.WriteSession, update *raftc
 // since EN-1513 that lives solely in LedgerBoundaries.last_mirror_v2_log_id,
 // advanced by the order-apply path (processMirrorIngest). The actual Pebble
 // writes happen later in buffer.Merge, which only runs when ProcessOrders +
-// ValidateTransientVolumes succeed. This gating matters because the mirror
+// account-date maintenance succeed. This gating matters because the mirror
 // worker bundles ingest orders + this TU in a single proposal (see
 // internal/application/mirror/worker.go): without queuing through the
 // WriteSet, a business-rejected order would leave the reported source head

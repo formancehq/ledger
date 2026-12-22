@@ -158,10 +158,6 @@ func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64
 			break
 		}
 
-		// A concurrent compaction can delete an SST between the manifest
-		// snapshot and the hard-link, surfacing as ErrNotExist. This is
-		// transient — retry after clearing the partial temp directory so the
-		// next CreateCheckpoint starts from a clean slate.
 		if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("creating read index checkpoint %d: %w", checkpointID, err)
 		}

@@ -120,7 +120,6 @@ failures. No assertion adds a storage read to the FSM apply path.
 | `volume delta matches posting quantities` | Gross input/output changes differ from the postings. |
 | `nonzero volume delta is explained by postings` | An additional nonzero update has no posting, including an unrelated balanced pair. |
 | `all volume updates conserve double entry` | Existing conservation check over all logical updates fails. |
-| `persisted volume updates conserve double entry` | Existing conservation check after persistence-class partitioning fails. |
 
 Existing property names, including volume monotonicity, cache/Pebble divergence,
 aggregated conservation, preload generation crossings, stale proposals and

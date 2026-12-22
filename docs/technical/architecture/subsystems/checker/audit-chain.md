@@ -4,7 +4,7 @@
 
 The checker claims coverage only for projections with an implemented checker pass. Prepared queries and persisted bloom blocks are not re-derived today; a clean checker run must not be interpreted as validating those projections.
 
-The audit hash chain is the **only cryptographically-bound dataset** in the system. Every other persisted dataset — volumes, metadata, transaction state, idempotency outcomes, applied-proposal records, the index registry, the read-side inverted index — is a *projection* of orders that already live in the audit chain, so every projection is derivable from the chain by replaying those orders. Per invariant #8 the checker must verify every such projection **it persists in the primary FSM store** on every `Check()` run (peer secondary stores are out of that scope), and it does so today for volumes, metadata, transactions, exclusion projections, reversion bitsets, idempotency outcomes, and the index **registry**. The mirror ingestion position (`LedgerBoundaries.last_mirror_v2_log_id`) is verified by `compareMirrorV2LogID` (EN-1550) — its stored value must equal the audit-derived max. The former **advanced-cursor path** (a separately persisted cursor advanced beyond the source head fetching no source logs and reporting FOLLOWING, silently under-ingesting v2→v3) is **closed**: EN-1513 removed that second durable position entirely, so the only durable ingestion position is the checker-verified boundary. The readstore inverted-index *contents* are a peer secondary store, out of main-store checker scope as a rule (in the main store only the registry presence/identity is checked); their integrity is a current open gap until per-replica detect/drop/rebuild is wired (`EN-1514` / `EN-1323`). Reverse-map (`0x03`) row presence and values are peer-store data and are not checked by `Check()`. Field removal uses a bounded `DeleteRange`, while automated corruption detection and repair remain open index-builder work. A few main-store projections remain derivable but **not yet** re-derived by a checker pass — notably prepared queries and persisted bloom blocks reloaded on restart. Those are tracked integrity gaps rather than checker-verified state; see [Audit-Bound vs Technical State](../../audit-vs-technical-state.md) for the current coverage map.
+The audit hash chain is the **only cryptographically-bound dataset** in the system. Every other persisted dataset — volumes, metadata, transaction state, idempotency outcomes, the index registry, the read-side inverted index — is a *projection* of orders that already live in the audit chain, so every projection is derivable from the chain by replaying those orders. Per invariant #8 the checker must verify every such projection **it persists in the primary FSM store** on every `Check()` run (peer secondary stores are out of that scope), and it does so today for volumes, metadata, transactions, exclusion projections, reversion bitsets, idempotency outcomes, and the index **registry**. The mirror ingestion position (`LedgerBoundaries.last_mirror_v2_log_id`) is verified by `compareMirrorV2LogID` (EN-1550) — its stored value must equal the audit-derived max. The former **advanced-cursor path** (a separately persisted cursor advanced beyond the source head fetching no source logs and reporting FOLLOWING, silently under-ingesting v2→v3) is **closed**: EN-1513 removed that second durable position entirely, so the only durable ingestion position is the checker-verified boundary. The readstore inverted-index *contents* are a peer secondary store, out of main-store checker scope as a rule (in the main store only the registry presence/identity is checked); their integrity is a current open gap until per-replica detect/drop/rebuild is wired (`EN-1514` / `EN-1323`). Reverse-map (`0x03`) row presence and values are peer-store data and are not checked by `Check()`. Field removal uses a bounded `DeleteRange`, while automated corruption detection and repair remain open index-builder work. A few main-store projections remain derivable but **not yet** re-derived by a checker pass — notably prepared queries and persisted bloom blocks reloaded on restart. Those are tracked integrity gaps rather than checker-verified state; see [Audit-Bound vs Technical State](../../audit-vs-technical-state.md) for the current coverage map.
 
 The chain serves two purposes:
 
@@ -37,6 +37,17 @@ Built by `state.BuildHashedHeaderPayload(entry)` (`internal/infra/state/audit_en
 | `RequiredCapabilities` | when nonempty: count and capability IDs as `uint32` BE |
 
 Every field is hashed — none is "informational and excluded". `IdempotencyExpiresAt` is the server-derived retention deadline computed once from the committed policy TTL at apply time (HLC microseconds; `0` = never expires). It is stamped on every keyed proposal — including ones that freeze no outcome (an `IDEMPOTENCY_KEY_CONFLICT`, or a non-freezable failure), where it is the deadline the freeze *would* have taken; the checker derives no expectation from those entries (`IdempotencyValueFromAudit` returns `ok=false`), so the stamped value is inert for them. Binding it into the chain lets restore and the checker read the expiry back from the audit entry without consulting any node-local TTL configuration.
+
+### Successful outcome sub-payload
+
+The success payload begins with `min_log_sequence` and `max_log_sequence`,
+each encoded as a big-endian `uint64`. Each `new_volume_counts` entry follows
+in ledger-name order: the ledger name as a big-endian `uint32` byte length
+followed by its UTF-8 bytes, then the new retained-cell count as a big-endian
+`uint64`. The outer outcome payload is length-prefixed. Counts distinguish
+account/asset/color cells and are computed once from merged volume updates;
+existing cells and deleted ledgers contribute nothing. Empty counts append
+no bytes. Chain verification therefore detects changed ledger names or counts.
 
 ### `CallerSnapshot` sub-payload
 
@@ -210,7 +221,6 @@ The FSM writes up to four datasets per proposal, all in `ZoneHistory`, but they 
 |----------|-----|--------------------|--------------------|-------------------|----------------------|
 | `SubHistoryAudit = 0x02` — `AuditEntry` | `[seq BE 8]` | 1 | 1 | **0** | **0** |
 | `SubHistoryAuditItem = 0x03` — `AuditItem` | `[seq BE 8][order_idx BE 4]` | N | N, each with `LogSequence = 0` | **0** | **0** |
-| `SubHistoryAppliedProposal = 0x04` — `AppliedProposal` | `[seq BE 8]` | 1 | **0** | **0** | **0** |
 | `SubHistoryLog = 0x01` — `Log` | `[log_seq BE 8]` | 0..M (=`MaxLog-MinLog+1`) | 0 | 0 | 0 |
 
 **Idempotent replay writes no new `AuditEntry`:** when the proposal carries a previously-recorded idempotency key with a matching hash, `applyProposal` short-circuits (its `if replayed { … return }` branch, `internal/infra/state/machine.go`) and returns the recorded outcome verbatim — no new pipeline run, logs or audit entry. `audit_sequence` does **not** advance for that proposal. The first-time apply of that key is already recorded under the "Success" or "Definitive failure" column.
@@ -225,7 +235,7 @@ audit entry. No persisted format or checker rule changes. A
 [missing Numscript library reference](../admission/idempotency.md#replay-after-a-referenced-script-is-removed)
 follows the same path.
 
-An FSM-side same-key-different-hash conflict, by contrast, is **not** a replay — it's a fresh rejection, so it takes the Failure column (1 audit entry, N items each with `LogSequence = 0`, no applied proposal, no log).
+An FSM-side same-key-different-hash conflict, by contrast, is **not** a replay — it's a fresh rejection, so it takes the Failure column (1 audit entry, N items each with `LogSequence = 0`, no log).
 
 Two independent monotone counters, bridged per successful non-replayed proposal:
 
@@ -234,13 +244,12 @@ Two independent monotone counters, bridged per successful non-replayed proposal:
 
 Gaps live on the **companion streams**, not on `audit_sequence` itself:
 
-- `SubHistoryAppliedProposal` iteration shows a gap at every failed audit_seq.
 - `SubHistoryAuditItem[seq][…]` is dense across successes and failures alike — a failed audit_seq still carries one item per order, and no persisted audit_seq carries zero items: an order-less proposal writes no `AuditEntry` in the first place, so there is no such sequence to be sparse at.
 - A `Log` reader has no visibility into failures at all.
 
 ### Implication for downstream code
 
-**Neither the `Log` count nor the `AppliedProposal` count follows from the audit count.** A range consisting of only definitive business failures has one `AuditEntry` per such outcome (audit_seq advances), zero `AppliedProposal` rows and zero `Log` rows. An `UncommittedFailure` adds none of these rows or sequence advances. Anything that assumes the streams rise together — an indexer that scans `AppliedProposal` alongside `AuditEntry`, or a mirror that assumes a log per audit — must guard on each companion stream's own count.
+**The `Log` count does not follow from the audit count.** A range consisting of only definitive business failures has one `AuditEntry` per such outcome (audit_seq advances), zero `Log` rows. An `UncommittedFailure` adds none of these rows or sequence advances. Anything that assumes the streams rise together — a consumer that assumes a log per audit — must guard on each companion stream's own count.
 
 For each audited outcome, the `AuditItem` count equals its order count regardless of success or failure. Every persisted `AuditEntry` has at least one order, so every non-empty audit range has `auditItem.count > 0`. The writer (`writeAuditEntry` in `internal/infra/state/machine.go`) builds one item per serialized order. Missing items are a **corruption signal**: the per-item payloads are part of the hash pre-image and `OrderCount` is bound into the hashed header, so the chain reports `HASH_MISMATCH`. `LogSequence` does not identify the outcome: an item reads `0` on a failure, but also on a success whose order neither created a log nor resolved to a positive in-batch reference sequence. Only `AuditEntry.outcome` distinguishes the two.
 

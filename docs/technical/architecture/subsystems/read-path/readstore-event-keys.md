@@ -19,19 +19,6 @@ deleted. Only history does.
 [prefix][ledger 64B][ns][metadataKey\x00][version 4B][encodedValue][entity]\x00[logSeq 8B BE][op 1B]
 ```
 
-`op` is `ADD` (`0x01`) or `DEL` (`0x00`). The exists index uses the same shape
-with the null flag in place of the encoded value. The account-by-asset key is
-`[0x0C][ledger 64B][assetBase\x00][precision 1B][account\x00][color\x00][seq BE8][op]`:
-its group is one volume cell, `account\x00color`. A posting appends `ADD` when
-its cell is still held once the proposal commits and `DEL` when the proposal
-evicted it (`LedgerLog.purged_volumes` or `ephemeral_volumes`); TRANSIENT cells
-with no persisted row (never persisted, or already drained and purged) append
-nothing. A cell persisted before its account type became TRANSIENT is kept
-until drained, then purged, like an EPHEMERAL cell. An account matches `has asset` while any of its cells for the
-asset resolves to `ADD`, so the account readers
-(`NewAccountAssetResolveIterator` and its reverse twin) emit each account once
-and skip its other cells. Colors, like accounts, contain no NUL.
-
 RC.7 read stores and query checkpoints use per-cell events from creation.
 The RC.7 deployment requires new data volumes; read-store files from earlier
 RCs must remain with their matching older binary.
@@ -94,17 +81,8 @@ if it is an `ADD` (a `DEL` decides the same verdict as absence, so the whole
 dead group goes). Verdicts at every admissible pin are unchanged by a pass —
 that is a test, not a claim.
 
-In `0x0C` and its account-first mirror `0x0E`, a group is one cell, so an
-evicted cell is reclaimed whole and both zones shrink to cells still held.
-The reverse mirror is builder-only bookkeeping: terminal account purge also
-range-deletes each cell's reverse events through the purge sequence, without
-waiting for a query lease. Forward events remain available at earlier admissible
-query pins. Buffered events and committed-row masks follow those deletions in
-the same batch. During an initial build, only ordered backfill writes and prunes
-the reverse mirror; live folding may still append forward posting events.
-Backfill must reach the live cursor before readiness promotion. This keeps
-reverse enumeration bounded by the current lifetime's distinct cells rather
-than all closed lifetimes, including when catch-up runs before GC.
+In `0x0C`, a group is one retained account/asset/color cell. Its latest `ADD`
+survives reclamation; draining the balance does not delete membership.
 
 The budget applies inside a group. Each slice compares adjacent events below
 the watermark and commits deletion of superseded predecessors. If a slice
@@ -135,7 +113,7 @@ the floor after the walk would reopen exactly that gap.
 ### Edge-triggered cycles
 
 The indexbuilder keeps an in-memory cycle state independently for `0x01`,
-`0x02`, `0x0C`, and `0x0E`. An inactive zone starts a full traversal only when it has never
+`0x02` and `0x0C`. An inactive zone starts a full traversal only when it has never
 completed one, its effective lease-bounded watermark advanced, or its local
 committed write epoch advanced. A traversal remains budgeted to 4,096 keys per
 wake and captures one stable `(watermark, write epoch)` tuple at its start.

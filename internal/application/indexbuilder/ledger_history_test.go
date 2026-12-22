@@ -16,7 +16,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -832,12 +831,12 @@ func TestIndexLogEntryRejectsMalformedDelete(t *testing.T) {
 	cfg := newLedgerIndexConfig()
 	err := b.indexLogEntry(cfg, &commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeleteLedger{
 		DeleteLedger: nil,
-	}}}, nil)
+	}}})
 	require.ErrorContains(t, err, "nil DeletedLedger payload")
 
 	err = b.indexLogEntry(cfg, &commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeleteLedger{
 		DeleteLedger: &commonpb.DeletedLedgerLog{Name: "ledger"},
-	}}}, nil)
+	}}})
 	require.ErrorContains(t, err, "without an active readstore batch")
 }
 
@@ -941,15 +940,16 @@ func TestCreateIndexTrackerAndVersionRollbackTogether(t *testing.T) {
 	}, 20))
 
 	corruptKey := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).
+		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
 		PutUint64(3).
 		Build()
 	corrupt := b.pebbleStore.OpenWriteSession()
 	require.NoError(t, corrupt.SetBytes(corruptKey, []byte{0x80}))
 	require.NoError(t, corrupt.Commit())
+	writeLogToFSM(t, b, &commonpb.Log{Sequence: 4, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SetMaintenanceMode{SetMaintenanceMode: &commonpb.SetMaintenanceModeLog{}}}})
 
 	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
-	require.ErrorContains(t, err, "applied proposal cursor failed")
+	require.ErrorContains(t, err, "unexpected EOF")
 	assert.Zero(t, cursor)
 	_, exists := b.historyStateFor(ledger)
 	assert.False(t, exists)
@@ -962,11 +962,11 @@ func TestCreateIndexTrackerAndVersionRollbackTogether(t *testing.T) {
 	assert.NotContains(t, b.indexConfig, ledger)
 
 	repair := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, repair.SetProto(corruptKey, &proposalpb.AppliedProposal{Sequence: 3}))
+	require.NoError(t, repair.SetProto(corruptKey, &commonpb.Log{Sequence: 3, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SetMaintenanceMode{SetMaintenanceMode: &commonpb.SetMaintenanceModeLog{}}}}))
 	require.NoError(t, repair.Commit())
 	cursor, err = b.processLogs(context.Background(), 0, time.Time{})
 	require.NoError(t, err)
-	assert.Equal(t, uint64(2), cursor)
+	assert.Equal(t, uint64(4), cursor)
 	state, exists := b.historyStateFor(ledger)
 	require.True(t, exists)
 	assert.Equal(t, ledgerHistoryEmpty, state)
@@ -1452,8 +1452,6 @@ func TestInitialIndexesBeforeHistoryInSameFoldSkipBackfill(t *testing.T) {
 	writeLogToFSM(t, b, ledgerPayloadLog(5, ledger, 4, &commonpb.LedgerLogPayload_OrderSkipped{
 		OrderSkipped: &commonpb.OrderSkippedLog{},
 	}, 50))
-	writeAppliedProposalToFSM(t, b, 1, 1, 4)
-	writeAppliedProposalToFSM(t, b, 2, 5, 5)
 	cursor, err := b.processLogs(t.Context(), 0, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), cursor)

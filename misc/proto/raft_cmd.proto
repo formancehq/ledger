@@ -50,7 +50,7 @@ message OrderTechnical {
   // readable (closes the batch-level vs order-level coverage gap). Length =
   // ceil(len(attributes)/8). Empty/absent admits NO plan — every read surfaces
   // as *ErrCoverageMiss. Proposal-wide scopes (used by the FSM's
-  // ValidateTransientVolumes) go through state.ScopeFactory.NewProposalScope
+  // proposal validation) go through state.ScopeFactory.NewProposalScope
   // instead, not through an "empty bits means admit all" convention.
   bytes coverage_bits = 1;
   // Exact logical reads in call order. Successful preparation can have zero
@@ -797,7 +797,7 @@ message LedgerBoundaries {
   fixed64 next_log_id = 2;
 
   // Per-ledger usage counters (volume_count, metadata_count, reference_count,
-  // posting_count, ephemeral_evicted_count, transient_used_count, revert_count,
+  // posting_count, revert_count,
   // numscript_execution_count) live in the usagestore projection, not here
   // (EN-1420 / EN-1422).
   // Highest source (v2) log ID already applied to this mirror ledger. Gates
@@ -861,9 +861,7 @@ message AttributeCoverage {
 // this message to avoid carrying the kind in two places.
 message AttributeValue {
   bytes raw_value = 1;
-  // Birth of the account incarnation from the same snapshot as the seed.
-  // Only used by disk-loaded volume and account metadata seeds, including zero.
-  uint64 birth_sequence = 2;
+
 }
 
 // ReloadIdempotencyKey rides on ExecutionPlan.idempotency_keys, not on the

@@ -33,13 +33,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 
 	defer func() { _ = iter.Close() }()
 
-	proposals, err := newAppliedProposalSync(ctx, handle, task.appliedProposalSeq)
-	if err != nil {
-		return fmt.Errorf("creating applied proposal sync for postings backfill: %w", err)
-	}
-
-	defer func() { _ = proposals.close() }()
-
 	// Determine which posting-derived index this task drives. The shared
 	// posting walk gates each output on a flag (address mappings) or on the
 	// cfg (account-by-asset hook), so exactly one of the two backfill modes
@@ -78,8 +71,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 		// function to tx-address builtins and the account has-asset index.
 		return fmt.Errorf("invariant: processBackfillPostings reached with non-posting index %v", task.index.GetKind())
 	}
-
-	cfg.initialBackfill = true
 
 	var parsed parsedLog
 
@@ -160,13 +151,11 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 				continue
 			}
 
-			// Metadata-only logs can still carry a terminal account purge.
-			if parsed.LogType == 0 && len(parsed.PurgedAccounts) == 0 {
+			if parsed.LogType == 0 {
 				continue
 			}
 
 			kb := b.kb
-			excludedVolumes := proposals.excludedForLog(parsed.Sequence, parsed.Ledger, &parsed)
 
 			// Stamp the account-by-asset rows with the source log's own
 			// sequence — the same value the live fold writes for this log,
@@ -178,31 +167,12 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 				p := &parsed.Postings[i]
 				if err := b.indexPostingAddressMappings(
 					kb, cfg, parsed.Ledger, parsed.TxID, p.Source, p.Destination, p.Asset, p.Color,
-					indexAny, indexSource, indexDestination, excludedVolumes,
-				); err != nil {
+					indexAny, indexSource, indexDestination); err != nil {
 					_ = batch.Cancel()
 
 					return err
 				}
 			}
-			if err := b.indexPurgedAccounts(cfg, parsed.Ledger, parsed.PurgedAccounts); err != nil {
-				_ = batch.Cancel()
-
-				return err
-			}
-		}
-
-		// AppliedProposal cursor errors set during excludedForLog must be
-		// surfaced BEFORE the batch is flushed: any call in this batch
-		// could have stashed an iterErr (coverage mismatch or corrupt
-		// proto) and returned an empty exclusion set, in which case the
-		// posting mappings already written into b.wb are incomplete.
-		// Committing them would persist account->tx mappings for volumes
-		// that should have been excluded.
-		if err := proposals.err(); err != nil {
-			_ = batch.Cancel()
-
-			return fmt.Errorf("applied proposal cursor failed: %w", err)
 		}
 
 		// Persist backfill cursor and flush.
@@ -225,11 +195,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 		}
 
 		task.cursor = lastSeq
-		proposals.advanceBefore(lastSeq + 1)
-		if err := proposals.err(); err != nil {
-			return fmt.Errorf("applied proposal cursor failed: %w", err)
-		}
-		task.appliedProposalSeq = proposals.resumeSequence()
 
 		if eof {
 			break

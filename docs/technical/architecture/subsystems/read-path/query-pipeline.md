@@ -235,14 +235,10 @@ The filter compiler turns a `QueryFilter` proto into a tree of these. `Seek` is 
 
 ### Current accounts and historical address matches
 
-An exact address filter on TRANSACTIONS reads the selected ANY, SOURCE or
-DESTINATION mapping even when the account has no remaining primary-store
-volume or metadata attributes. These mappings describe historical postings,
-so purging an EPHEMERAL account's volume cells does not remove its funding or
-draining transactions from exact address search. Both hardcoded and
-parameterized exact matches follow this rule in either sort direction. The
-normal index readiness, projection alignment and main-store horizon gates
-still apply.
+Exact TRANSACTIONS address filters read historical ANY, SOURCE or DESTINATION
+mappings independently of current account attributes. Literal and parameterized
+matches follow this rule in both directions, subject to normal index readiness,
+projection alignment and main-store horizon gates.
 
 Exact address filters on ACCOUNTS continue checking current primary-store
 attributes. Prefix address filters on either target enumerate current accounts

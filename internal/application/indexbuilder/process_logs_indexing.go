@@ -7,7 +7,6 @@ import (
 	"github.com/cockroachdb/pebble/v2"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -19,24 +18,17 @@ func (b *Builder) indexPayload(
 	cfg *ledgerIndexConfig,
 	ledgerName string,
 	payload any,
-	excludedVolumes *postingExclusions,
 ) error {
 	switch p := payload.(type) {
 	case *commonpb.LedgerLogPayload_CreatedTransaction:
-		return b.indexCreatedTransaction(kb, cfg, ledgerName, p.CreatedTransaction, excludedVolumes)
+		return b.indexCreatedTransaction(kb, cfg, ledgerName, p.CreatedTransaction)
 	case *commonpb.LedgerLogPayload_RevertedTransaction:
-		return b.indexRevertedTransaction(kb, cfg, ledgerName, p.RevertedTransaction, excludedVolumes)
+		return b.indexRevertedTransaction(kb, cfg, ledgerName, p.RevertedTransaction)
 	case *commonpb.LedgerLogPayload_SavedMetadata:
-		if account := p.SavedMetadata.GetTarget().GetAccount().GetAddr(); excludedVolumes.isPurgedAccount(account) {
-			return nil
-		}
 
 		return b.indexSavedMetadata(kb, cfg, ledgerName, p.SavedMetadata)
 	case *commonpb.LedgerLogPayload_AccountMetadataUpdated:
 		for account, metadata := range p.AccountMetadataUpdated.GetAccountMetadata() {
-			if excludedVolumes.isPurgedAccount(account) {
-				continue
-			}
 			if err := b.indexSavedMetadata(kb, cfg, ledgerName, &commonpb.SavedMetadata{
 				Target:   &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: account}}},
 				Metadata: metadata.GetValues(),
@@ -47,9 +39,6 @@ func (b *Builder) indexPayload(
 
 		return nil
 	case *commonpb.LedgerLogPayload_DeletedMetadata:
-		if account := p.DeletedMetadata.GetTarget().GetAccount().GetAddr(); excludedVolumes.isPurgedAccount(account) {
-			return nil
-		}
 
 		return b.indexDeletedMetadata(kb, cfg, ledgerName, p.DeletedMetadata)
 	case *commonpb.LedgerLogPayload_SetMetadataFieldType:
@@ -101,7 +90,7 @@ func (b *Builder) backfillLogDateRow(cfg *ledgerIndexConfig, log *commonpb.Log) 
 // It does NOT call WriteProgress — the caller batches that.
 // cfg is the index configuration to use for this log entry (may differ from
 // b.indexConfig during backfill, where a temporary config is used).
-func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, proposals *appliedProposalSync) error {
+func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log) error {
 	if log.GetPayload() == nil {
 		return nil
 	}
@@ -136,8 +125,6 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 		return nil
 	}
 
-	excludedVolumes := proposals.excludedForLog(log.GetSequence(), ledgerName, ledgerLog)
-
 	b.wb.SetEventSequence(log.GetSequence())
 
 	// Per-ledger log index is always maintained — see the live-path comment.
@@ -161,11 +148,11 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 	// for CONTROL payloads without also changing their protobuf category
 	// annotation: an unreachable second implementation of the schema rewrite is
 	// what this replaced.
-	if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload(), excludedVolumes); err != nil {
+	if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload()); err != nil {
 		return err
 	}
 
-	return b.indexPurgedAccounts(cfg, ledgerName, ledgerLog.GetPurgedAccounts())
+	return nil
 }
 
 // indexCreatedTransaction handles CreatedTransaction logs by indexing:
@@ -179,7 +166,6 @@ func (b *Builder) indexCreatedTransaction(
 	cfg *ledgerIndexConfig,
 	ledger string,
 	ct *commonpb.CreatedTransaction,
-	excludedVolumes *postingExclusions,
 ) error {
 	if ct.GetTransaction() == nil {
 		return nil
@@ -202,8 +188,7 @@ func (b *Builder) indexCreatedTransaction(
 
 		if err := b.indexPostingAddressMappings(
 			kb, cfg, ledger, txn.GetId(), posting.GetSource(), posting.GetDestination(), posting.GetAsset(), posting.GetColor(),
-			indexAny, indexSource, indexDestination, excludedVolumes,
-		); err != nil {
+			indexAny, indexSource, indexDestination); err != nil {
 			return err
 		}
 	}
@@ -213,9 +198,6 @@ func (b *Builder) indexCreatedTransaction(
 	// committed state). The overlay also makes repeated account updates in the
 	// same batch replace one another correctly during a schema rewrite.
 	for account, metadataMap := range ct.GetAccountMetadata() {
-		if excludedVolumes.isPurgedAccount(account) {
-			continue
-		}
 		if metadataMap != nil {
 			for key, value := range metadataMap.GetValues() {
 				if !cfg.isMetadataIndexed(commonpb.TargetType_TARGET_TYPE_ACCOUNT, key) {
@@ -297,7 +279,6 @@ func (b *Builder) indexRevertedTransaction(
 	cfg *ledgerIndexConfig,
 	ledger string,
 	rt *commonpb.RevertedTransaction,
-	excludedVolumes *postingExclusions,
 ) error {
 	if rt.GetRevertTransaction() == nil {
 		return nil
@@ -319,8 +300,7 @@ func (b *Builder) indexRevertedTransaction(
 
 		if err := b.indexPostingAddressMappings(
 			kb, cfg, ledger, revertTxn.GetId(), posting.GetSource(), posting.GetDestination(), posting.GetAsset(), posting.GetColor(),
-			indexAny, indexSource, indexDestination, excludedVolumes,
-		); err != nil {
+			indexAny, indexSource, indexDestination); err != nil {
 			return err
 		}
 	}
@@ -389,61 +369,40 @@ func (b *Builder) indexPostingAddressMappings(
 	indexAny bool,
 	indexSource bool,
 	indexDestination bool,
-	excludedVolumes *postingExclusions,
 ) error {
 	wb := b.wb
-	var transient, evicted map[domain.AccountAssetKey]struct{}
-	if excludedVolumes != nil {
-		transient, evicted = excludedVolumes.transient, excludedVolumes.evicted
-	}
-	sourceExcluded := isExcluded(transient, source, asset, color)
-	destinationExcluded := isExcluded(transient, destination, asset, color)
-
-	// Account has-asset index: record whether each (account, asset, color)
-	// cell a posting touches is held (ADD) or evicted (DEL) once its proposal
-	// commits, for both source and destination. Routed through the shared
-	// posting walk so created and reverted transactions are both covered.
+	// Account has-asset membership retains every cell touched by a posting.
+	// The shared walk covers both created and reverted transactions.
 	if cfg.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET) {
 		assetBase, precision := domain.ParseAssetPrecision(asset)
 
-		if !sourceExcluded {
-			op := cellEventOp(evicted, source, asset, color)
-			if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision, op, b.accountAssetReverseEnabled(cfg, ledger)); err != nil {
-				return err
-			}
+		if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision); err != nil {
+			return err
 		}
 
-		if !destinationExcluded {
-			op := cellEventOp(evicted, destination, asset, color)
-			if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision, op, b.accountAssetReverseEnabled(cfg, ledger)); err != nil {
-				return err
-			}
+		if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision); err != nil {
+			return err
 		}
 	}
 
 	if indexAny {
-		if !sourceExcluded {
-			if err := wb.WriteAccountTxMapping(kb, ledger, source, txID); err != nil {
-				return err
-			}
+		if err := wb.WriteAccountTxMapping(kb, ledger, source, txID); err != nil {
+			return err
 		}
 
-		if !destinationExcluded {
-			if err := wb.WriteAccountTxMapping(kb, ledger, destination, txID); err != nil {
-				return err
-			}
+		if err := wb.WriteAccountTxMapping(kb, ledger, destination, txID); err != nil {
+			return err
 		}
 	}
 
-	// Historical role mappings skip only TRANSIENT cells. Purging an
-	// EPHEMERAL cell must not erase its source or destination relationship.
-	if indexSource && !sourceExcluded {
+	// Record source and destination roles for every posting.
+	if indexSource {
 		if err := wb.WriteSourceAccountTxMapping(kb, ledger, source, txID); err != nil {
 			return err
 		}
 	}
 
-	if indexDestination && !destinationExcluded {
+	if indexDestination {
 		if err := wb.WriteDestinationAccountTxMapping(kb, ledger, destination, txID); err != nil {
 			return err
 		}
@@ -452,32 +411,16 @@ func (b *Builder) indexPostingAddressMappings(
 	return nil
 }
 
-// cellEventOp is the has-asset event for a touched cell: DEL when its
-// proposal evicted it, ADD otherwise.
-func cellEventOp(evicted map[domain.AccountAssetKey]struct{}, account, asset, color string) byte {
-	if isExcluded(evicted, account, asset, color) {
-		return readstore.IndexEventDel
-	}
-
-	return readstore.IndexEventAdd
-}
-
 // writeAccountByAssetDedup appends each cell event once per sequence in this
 // batch. Earlier backfill sequences can arrive after later live folds, so
 // committed membership cannot be used to suppress an event.
-func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, color, assetBase string, precision uint8, op byte, reverse bool) error {
-	key := readstore.AccountByAssetEventKey(kb, ledger, assetBase, precision, account, color, b.wb.EventSequence(), op)
+func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, color, assetBase string, precision uint8) error {
+	key := readstore.AccountByAssetEventKey(kb, ledger, assetBase, precision, account, color, b.wb.EventSequence(), readstore.IndexEventAdd)
 	sk := string(key)
 	if _, ok := b.seenAcctAsset[sk]; ok {
 		return nil
 	}
-	var err error
-	if reverse {
-		err = b.wb.WriteAccountByAssetIndex(kb, ledger, account, color, assetBase, precision, op)
-	} else {
-		err = b.wb.WriteAccountByAssetForwardEvent(kb, ledger, account, color, assetBase, precision, op)
-	}
-	if err != nil {
+	if err := b.wb.WriteAccountByAssetIndex(kb, ledger, account, color, assetBase, precision); err != nil {
 		return err
 	}
 	b.seenAcctAsset[sk] = struct{}{}
@@ -485,93 +428,14 @@ func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, 
 	return nil
 }
 
-// accountAssetReverseEnabled keeps reverse cells on one ordered stream while
-// an initial build is pending. A live purge must not remove an older backfill
-// batch's context before that task reaches the matching historical closure.
-func (b *Builder) accountAssetReverseEnabled(cfg *ledgerIndexConfig, ledger string) bool {
-	if cfg.initialBackfill {
-		return true
-	}
-	current, pending := b.versionFor(ledger, indexes.Canonical(indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)))
-
-	return current != 0 || pending == 0
-}
-
-// indexPurgedAccountMembership ends every held cell of a terminally purged
-// account at the current log sequence. The account-first mirror bounds the
-// lookup to this address and resolves prior live and uncommitted events at
-// the sequence before the purge. Historical transaction mappings are intact.
-func (b *Builder) indexPurgedAccountMembership(cfg *ledgerIndexConfig, ledger, account string) error {
-	if !cfg.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET) || !b.accountAssetReverseEnabled(cfg, ledger) {
-		return nil
-	}
-	seq := b.wb.EventSequence()
-	if seq == 0 {
-		return errors.New("invariant: purge membership without event sequence")
-	}
-	cells, err := b.wb.LiveAssetCells(b.readStore.DB(), ledger, account, seq-1)
-	if err != nil {
-		return err
-	}
-	for _, cell := range cells {
-		if err := b.writeAccountByAssetDedup(b.kb, ledger, account, cell.Color, cell.AssetBase, cell.Precision, readstore.IndexEventDel, true); err != nil {
-			return err
-		}
-	}
-
-	return b.wb.PruneAssetCells(b.readStore.DB(), ledger, account, seq)
-}
-
-// indexPurgedAccounts removes current account projections at a terminal
-// purge signal. Metadata DELs preserve earlier pinned membership; reverse-map
-// rows are builder bookkeeping and are removed immediately by their owning
-// stream. Initial backfill owns pending-only metadata until promotion.
-// Historical account-to-transaction mappings remain append-only.
-func (b *Builder) indexPurgedAccounts(cfg *ledgerIndexConfig, ledger string, accounts []string) error {
-	if cfg == nil || len(accounts) == 0 {
-		return nil
-	}
-	for _, account := range accounts {
-		if err := b.indexPurgedAccountMembership(cfg, ledger, account); err != nil {
-			return err
-		}
-		for _, index := range cfg.byCanonical {
-			meta, ok := index.GetId().GetKind().(*commonpb.IndexID_Metadata)
-			if !ok || meta.Metadata == nil || meta.Metadata.GetTarget() != commonpb.TargetType_TARGET_TYPE_ACCOUNT {
-				continue
-			}
-			key := meta.Metadata.GetKey()
-			current, pending := b.versionFor(ledger, indexes.Canonical(index.GetId()))
-			if !cfg.initialBackfill && current == 0 && pending != 0 {
-				// Ordered backfill still needs this reverse value to close an
-				// earlier lifetime. It will replay this purge before promotion.
-				continue
-			}
-			if err := b.dualDeleteMetadataEntry(b.kb, ledger, readstore.NamespaceAccount, key,
-				commonpb.TargetType_TARGET_TYPE_ACCOUNT, []byte(account),
-				func(version uint32) []byte {
-					return readstore.AccountReverseMapKeyV(b.kb, ledger, account, key, version)
-				}); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-// deleteAccountAssetIndexes clears both projections and their buffered
-// membership when an index or historical ledger generation is removed.
+// deleteAccountAssetIndexes clears account asset membership for a removed index or ledger.
 func (b *Builder) deleteAccountAssetIndexes(ledger string) error {
 	if b.wb == nil || b.wb.Batch() == nil {
 		return errors.New("invariant: deleting account asset indexes without an active readstore batch")
 	}
-	for _, prefix := range []byte{readstore.PrefixAccountByAsset, readstore.PrefixAssetByAccount} {
-		if err := readstore.DeleteLedgerIndexPrefix(b.wb.Batch(), prefix, ledger); err != nil {
-			return err
-		}
+	if err := readstore.DeleteLedgerIndexPrefix(b.wb.Batch(), readstore.PrefixAccountByAsset, ledger); err != nil {
+		return err
 	}
-	b.wb.ClearAccountAssetMembership(ledger)
 
 	return nil
 }
@@ -725,17 +589,4 @@ func cloneBytes(b []byte) []byte {
 	copy(c, b)
 
 	return c
-}
-
-// isExcluded returns true if the (account, asset, color) tuple is in the set.
-// All three dimensions matter: one color of an asset can be transient or
-// evicted while another color of the same asset stays kept.
-func isExcluded(excluded map[domain.AccountAssetKey]struct{}, account, asset, color string) bool {
-	if excluded == nil {
-		return false
-	}
-
-	_, ok := excluded[domain.AccountAssetKey{Account: account, Asset: asset, Color: color}]
-
-	return ok
 }

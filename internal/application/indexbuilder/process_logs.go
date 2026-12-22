@@ -71,14 +71,6 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 
 	defer func() { _ = logsCursor.Close() }()
 
-	// Open the AppliedProposal iterator for transient-account filtering.
-	proposals, err := newAppliedProposalSync(ctx, handle, b.lastAppliedProposalSeq)
-	if err != nil {
-		return cursor, fmt.Errorf("creating applied proposal sync: %w", err)
-	}
-
-	defer func() { _ = proposals.close() }()
-
 	// cursor is the last durably committed native sequence and is therefore the
 	// safe value returned on failure. unpersistedCursor is the latest sequence
 	// consumed from this snapshot; loop bounds must use it so coalesced empty
@@ -267,10 +259,6 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 			}
 
 			cfg := b.ledgerConfig(ledgerName)
-			var excludedVolumes *postingExclusions
-			if cfg.indexesPostingDerived() || len(ledgerLog.GetPurgedAccounts()) > 0 {
-				excludedVolumes = proposals.excludedForLog(lastSeq, ledgerName, ledgerLog)
-			}
 
 			b.wb.SetEventSequence(log.GetSequence())
 
@@ -306,12 +294,7 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 				}
 			}
 
-			if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload(), excludedVolumes); err != nil {
-				_ = batch.Cancel()
-
-				return cursor, err
-			}
-			if err := b.indexPurgedAccounts(cfg, ledgerName, ledgerLog.GetPurgedAccounts()); err != nil {
+			if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload()); err != nil {
 				_ = batch.Cancel()
 
 				return cursor, err
@@ -332,19 +315,9 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 			// checkpoint action holds them back until it has run: its log is
 			// the batch's only log and writes no rows, so a builder that dies
 			// before the action resumes at this log and runs it again.
-			appliedProposalSeq := b.lastAppliedProposalSeq
 			if !hasCheckpointAction {
 				// Write progress into the same batch before Flush commits it.
 				if err := b.readStore.WriteProgress(batch, lastSeq); err != nil {
-					_ = batch.Cancel()
-
-					return cursor, err
-				}
-
-				// Persist only AppliedProposal entries whose log range is fully behind lastSeq.
-				var err error
-				appliedProposalSeq, err = b.persistAppliedProposalProgress(proposals, batch, lastSeq)
-				if err != nil {
 					_ = batch.Cancel()
 
 					return cursor, err
@@ -382,7 +355,7 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 				unpersistedCursor = lastSeq
 				unpersistedCount += batchCount
 			} else {
-				b.advanceCursors(lastSeq, appliedProposalSeq, batchCount+unpersistedCount)
+				b.advanceCursors(lastSeq, batchCount+unpersistedCount)
 				cursor, unpersistedCursor, unpersistedCount = lastSeq, lastSeq, 0
 			}
 
@@ -423,13 +396,13 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 
 		// The checkpoint action has run: the cursors may now pass its log.
 		if hasCheckpointAction {
-			appliedProposalSeq, err := b.commitCheckpointProgress(proposals, lastSeq)
+			err := b.commitCheckpointProgress(lastSeq)
 			if err != nil {
 				return cursor, err
 			}
 
 			// The checkpoint batch folded its own count into unpersistedCount.
-			b.advanceCursors(lastSeq, appliedProposalSeq, unpersistedCount)
+			b.advanceCursors(lastSeq, unpersistedCount)
 			cursor, unpersistedCursor, unpersistedCount = lastSeq, lastSeq, 0
 		}
 
@@ -470,12 +443,11 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 	// Persist progress once if we advanced the cursor without any index writes.
 	// This reduces fsyncs from O(logs/batchSize) to O(1) when no indexes are active.
 	if needsPersist {
-		appliedProposalSeq, err := b.commitCoalescedProgress(proposals, unpersistedCursor, targetSequence, targetAppliedIndex)
+		err := b.commitCoalescedProgress(unpersistedCursor, targetSequence, targetAppliedIndex)
 		if err != nil {
 			return cursor, err
 		}
 
-		b.lastAppliedProposalSeq = appliedProposalSeq
 		cursor = unpersistedCursor
 		b.lastIndexedSeq.Store(cursor)
 		b.logsIndexed.Add(uint64(unpersistedCount))
@@ -519,10 +491,8 @@ func purgeSpeculativeLogDates(batch *dal.WriteSession, ledgerName string) error 
 	return readstore.DeleteLedgerIndexPrefix(batch, readstore.PrefixLedgerLogDate, ledgerName)
 }
 
-// advanceCursors publishes a committed progress batch: both durable cursors now
-// stand at lastSeq and indexed logs were folded under it.
-func (b *Builder) advanceCursors(lastSeq, appliedProposalSeq uint64, indexed int) {
-	b.lastAppliedProposalSeq = appliedProposalSeq
+// advanceCursors publishes the committed native log progress and indexed count.
+func (b *Builder) advanceCursors(lastSeq uint64, indexed int) {
 	b.lastIndexedSeq.Store(lastSeq)
 	b.logsIndexed.Add(uint64(indexed)) // #nosec G115 -- The caller adds the number of records it just indexed, which cannot be negative.
 	b.readStore.NotifyProgress()
@@ -550,80 +520,51 @@ func (b *Builder) pinProjectionTarget(handle *dal.ReadHandle) error {
 	return nil
 }
 
-// persistAppliedProposalProgress includes only proposals wholly behind the
-// native log frontier. A cursor error aborts the batch before it can certify
-// an incomplete transient-volume exclusion set.
-func (b *Builder) persistAppliedProposalProgress(proposals *appliedProposalSync, batch *dal.WriteSession, lastProcessedSeq uint64) (uint64, error) {
-	proposals.advanceBefore(lastProcessedSeq + 1)
-	if err := proposals.err(); err != nil {
-		return b.lastAppliedProposalSeq, fmt.Errorf("applied proposal cursor failed: %w", err)
-	}
-	if seq := proposals.resumeSequence(); seq > b.lastAppliedProposalSeq {
-		if err := b.readStore.WriteAppliedProposalProgress(batch, seq); err != nil {
-			return b.lastAppliedProposalSeq, err
-		}
-
-		return seq, nil
-	}
-
-	return b.lastAppliedProposalSeq, nil
-}
-
 // commitCheckpointProgress runs only after the checkpoint filesystem action.
 // Its separate commit keeps the durable cursor before that log until a retry
 // can safely re-cross it; the checkpoint's projection batch was committed first.
-func (b *Builder) commitCheckpointProgress(proposals *appliedProposalSync, lastSeq uint64) (uint64, error) {
+func (b *Builder) commitCheckpointProgress(lastSeq uint64) error {
 	batch := b.readStore.NewBatch()
 	if err := b.readStore.WriteProgress(batch, lastSeq); err != nil {
 		_ = batch.Cancel()
 
-		return b.lastAppliedProposalSeq, fmt.Errorf("writing progress past checkpoint log %d: %w", lastSeq, err)
+		return fmt.Errorf("writing progress past checkpoint log %d: %w", lastSeq, err)
 	}
-	seq, err := b.persistAppliedProposalProgress(proposals, batch, lastSeq)
-	if err != nil {
-		_ = batch.Cancel()
 
-		return b.lastAppliedProposalSeq, fmt.Errorf("writing applied proposal progress past checkpoint log %d: %w", lastSeq, err)
-	}
 	if err := batch.Commit(); err != nil {
 		_ = batch.Cancel()
 
-		return b.lastAppliedProposalSeq, fmt.Errorf("committing progress past checkpoint log %d: %w", lastSeq, err)
+		return fmt.Errorf("committing progress past checkpoint log %d: %w", lastSeq, err)
 	}
 
-	return seq, nil
+	return nil
 }
 
 // commitCoalescedProgress pays one fsync for a run of native logs that wrote
 // no index rows. It certifies the Raft target only after the native frontier
 // has reached the fixed snapshot's last sequence.
-func (b *Builder) commitCoalescedProgress(proposals *appliedProposalSync, lastSeq, targetSequence, targetAppliedIndex uint64) (uint64, error) {
+func (b *Builder) commitCoalescedProgress(lastSeq, targetSequence, targetAppliedIndex uint64) error {
 	batch := b.readStore.NewBatch()
 	if err := b.readStore.WriteProgress(batch, lastSeq); err != nil {
 		_ = batch.Cancel()
 
-		return b.lastAppliedProposalSeq, fmt.Errorf("writing progress: %w", err)
+		return fmt.Errorf("writing progress: %w", err)
 	}
-	seq, err := b.persistAppliedProposalProgress(proposals, batch, lastSeq)
-	if err != nil {
-		_ = batch.Cancel()
 
-		return b.lastAppliedProposalSeq, fmt.Errorf("writing applied proposal progress: %w", err)
-	}
 	if lastSeq >= targetSequence {
 		if err := b.readStore.WriteRaftProgress(batch, targetAppliedIndex); err != nil {
 			_ = batch.Cancel()
 
-			return b.lastAppliedProposalSeq, fmt.Errorf("writing read projection Raft progress: %w", err)
+			return fmt.Errorf("writing read projection Raft progress: %w", err)
 		}
 	}
 	if err := batch.Commit(); err != nil {
 		_ = batch.Cancel()
 
-		return b.lastAppliedProposalSeq, fmt.Errorf("committing progress: %w", err)
+		return fmt.Errorf("committing progress: %w", err)
 	}
 
-	return seq, nil
+	return nil
 }
 
 // certifyRaftOnlyProgress handles applied entries that produced no native log.

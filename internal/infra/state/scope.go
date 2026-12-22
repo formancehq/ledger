@@ -63,7 +63,7 @@ func (*ErrCoverageMiss) PublicDetails() (string, map[string]string, bool) {
 //
 // One gatedScope is allocated per proposal and reused across the
 // sequential applyTechnicalUpdates → ProcessOrders →
-// ValidateTransientVolumes phases. NewScope truncates the slots in
+// account-date maintenance phases. NewScope truncates the slots in
 // place and re-applies the plans selected by coverage_bits; the slots'
 // backing arrays survive across calls, so steady-state runs allocate
 // nothing in the gate path. The FSM apply loop is strictly sequential
@@ -75,7 +75,7 @@ func (*ErrCoverageMiss) PublicDetails() (string, map[string]string, bool) {
 // declared, so order N's reconfigured scope cannot read keys declared
 // by order M. Empty bits admit no plan; the only way to obtain a
 // proposal-wide scope (admit every declared plan) is the separate
-// NewProposalScope entry point, used only by ValidateTransientVolumes.
+// NewProposalScope entry point, used only by account-date maintenance.
 type gatedScope struct {
 	*WriteSet // embedded: implicit forward for every engine method we don't override
 
@@ -226,7 +226,7 @@ func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, c
 
 // applyAllPlans admits every plan in the slice (proposal-wide scope).
 // Used by NewProposalScope for cross-order checks such as
-// ValidateTransientVolumes that must reach into any ledger the proposal
+// account-date maintenance that must reach into any ledger the proposal
 // may have touched.
 //
 // Returns *ErrInvalidExecutionPlan when a plan declares an attr_code
@@ -265,7 +265,7 @@ func applyAllPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage
 // reconfigures coverage in-place and returns the same pointer.
 //
 // Callers within applyProposal — applyTechnicalUpdates, ProcessOrders,
-// then ValidateTransientVolumes — invoke NewScope sequentially, finishing
+// then account-date maintenance — invoke NewScope sequentially, finishing
 // with the returned scope before requesting another one. A single
 // gatedScope per proposal therefore suffices; the previous coverage is
 // overwritten on each call, and the slots' backing arrays live across
@@ -327,7 +327,7 @@ func (g *gatedScope) NewScope(coverageBits []byte) (processing.Scope, error) {
 }
 
 // NewProposalScope reconfigures the scope to admit every AttributeCoverage
-// the proposal declared. Used by ValidateTransientVolumes and other
+// the proposal declared. Used by account-date maintenance and other
 // cross-order checks that must reach into any ledger the proposal may
 // have touched.
 func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
@@ -339,7 +339,7 @@ func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
 }
 
 // CheckCoverage exposes the gate for paths that bypass the engine's
-// overlay reads. ValidateTransientVolumes uses it before a direct
+// overlay reads. account-date maintenance uses it before a direct
 // Derived.Volumes.Parent().GetKey to keep the coverage invariant.
 //
 // The key's canonical bytes are built into g.scratch — a single

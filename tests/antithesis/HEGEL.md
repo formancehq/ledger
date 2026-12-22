@@ -146,8 +146,8 @@ allows executable memory mappings.
 - The cloud callback guard passed panic/native-error tests and independent
   concurrent runs under the race detector. Removing the guard caused seven
   user callback invocations in the mutation check.
-- Five real-server driver tests passed: bulk metadata, idempotence, idempotency
-  conflict, balanced/unbalanced transient accounts and insufficient funds.
+- Four retained real-server driver tests passed: bulk metadata, idempotence,
+  idempotency conflict and insufficient funds.
   A separate deliberate generation panic emitted the expected SDK failure
   while executing the driver callback once.
 - A 45-second single-node model run reported no findings. Four index/retype

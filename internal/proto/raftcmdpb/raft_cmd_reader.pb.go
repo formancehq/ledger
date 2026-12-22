@@ -7279,7 +7279,6 @@ func NewAttributeCoverageListReader(s []*AttributeCoverage) AttributeCoverageLis
 // Call Mutate() to obtain a mutable clone.
 type AttributeValueReader interface {
 	GetRawValue() []byte
-	GetBirthSequence() uint64
 	Mutate() *AttributeValue
 }
 
@@ -7287,10 +7286,6 @@ type attributeValueReadonly AttributeValue
 
 func (r *attributeValueReadonly) GetRawValue() []byte {
 	return bytes.Clone((*AttributeValue)(r).GetRawValue())
-}
-
-func (r *attributeValueReadonly) GetBirthSequence() uint64 {
-	return (*AttributeValue)(r).GetBirthSequence()
 }
 
 func (r *attributeValueReadonly) Mutate() *AttributeValue {

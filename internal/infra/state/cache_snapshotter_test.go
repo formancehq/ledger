@@ -787,22 +787,6 @@ func TestCacheSnapshotter_MachineIntegration(t *testing.T) {
 	require.Equal(t, int64(100), restored.Data.GetInput().ToBigInt().Int64())
 }
 
-// TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart drives the full
-// EN-1242 cycle end-to-end with a real Pebble store under the lazy-tombstone model:
-//
-//  1. Put a metadata key — mem gen0 + disk gen0 byte = live.
-//  2. Rotate the cache (mem) and writeCacheRotation (disk) — the live row
-//     migrates: mem gen1 holds it, gen0 is empty; disk's old gen0 byte now
-//     plays gen1, and the new gen0 byte was purged.
-//  3. FSM-apply batch: KeyStore.Tombstone (via a Gen0 tombstone Put)
-//     lazy-fabricates a gen0 tombstone from Gen1's tag — no separate
-//     MirrorTouch pass needed. writeCacheTombstone writes the tombstone to
-//     disk gen0 byte.
-//  4. Reset memory and RestoreFromStore — exactly as a crashed node does.
-//  5. Verify: mem gen0 = tombstone, mem gen1 = unchanged live row (carried
-//     over from the rotation step), and Get returns ErrNotFound. Cache and
-//     disk are byte-equivalent for the same applied index (invariant #1).
-//  6. Another rotation purges the stale gen1 row everywhere.
 func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	t.Parallel()
 
@@ -889,8 +873,6 @@ func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	_, _, err = ks.Get(canonical)
 	require.ErrorIs(t, err, domain.ErrNotFound, "Get must surface ErrNotFound after restart")
 
-	// Step 6: Next rotation must purge the stale Gen1 live row both in memory
-	// and on disk; only the tombstone migrates into the new Gen1.
 	registry.Cache.LedgerMetadata.Rotate()
 	postRotateGen := newGen + 1
 	registry.Cache.SetCurrentGeneration(postRotateGen)
@@ -912,9 +894,6 @@ func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	require.True(t, ok, "post-rotation Gen1 must keep the tombstone")
 	require.True(t, postRotateMemGen1.Deleted)
 
-	// And on disk: the byte that was previously Gen1 (carrying the live row)
-	// is now Gen0 and was purged by writeCacheRotation; the byte that was
-	// previously Gen0 (carrying the tombstone) is now Gen1.
 	registry.Cache.Reset()
 	require.NoError(t, snapshotter.RestoreFromStore(dataStore))
 

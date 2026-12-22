@@ -365,7 +365,6 @@ paths:
         events and rejected. Other underscore-prefixed names remain valid.
         MIRROR requires mirrorSource. NORMAL, including when mode is omitted,
         must omit mirrorSource. A mismatch returns HTTP 400 without creating a ledger.
-        MIRROR also rejects a TRANSIENT entry in accountTypes with HTTP 400.
       operationId: v3CreateLedger
       x-speakeasy-name-override: CreateLedger
       tags:
@@ -490,16 +489,16 @@ paths:
       summary: Get ledger statistics
       description: >-
         Returns aggregate usage statistics (transaction, volume, reference, posting, log, revert
-        and Numscript-execution counts, plus ephemeral-evicted and transient-used volume tallies)
+        and Numscript-execution counts, plus volume tallies)
         for a ledger. Requires `ledger:read` scope.
         On live reads, `transactionCount` and `logCount` are FSM-backed. The seven
         usage-derived counters (`postingCount`, `revertCount`, `numscriptExecutionCount`,
-        `referenceCount`, `ephemeralEvictedCount`, `transientUsedCount`, `volumeCount`)
+        `referenceCount`, `volumeCount`)
         are materialised asynchronously in the serving replica's usagestore and may lag
         committed state even after the request's ReadIndex barrier.
         Note: for checkpoint-scoped (historical) reads, only `transactionCount` and `logCount` are
         checkpoint-consistent; the usage-derived counters (`postingCount`, `revertCount`,
-        `numscriptExecutionCount`, `referenceCount`, `ephemeralEvictedCount`, `transientUsedCount`,
+        `numscriptExecutionCount`, `referenceCount`,
         `volumeCount`) are sourced from the live usagestore projection, which is not checkpoint-aware,
         and are returned as `0` at a checkpoint rather than a live value — treat `0` on a checkpoint
         read as "not available at this checkpoint".
@@ -1071,9 +1070,7 @@ paths:
 
         Exact address filters search retained transaction history for any,
         source and destination roles even when the current account is absent.
-        Address prefixes enumerate current accounts. Purging an EPHEMERAL
-        volume does not remove exact historical address matches. Previously
-        omitted index mappings require an explicit address-index repair.
+        Address prefixes enumerate current accounts.
 
         This is a live read, linearizable by default. `X-Consistency: stale`
         reads the receiving node's local state, which may lag the leader. Every
@@ -1323,7 +1320,6 @@ paths:
       summary: Get an account
       description: |
         Retrieves account information including metadata for a specific account address. Requires `ledger:read` scope.
-        An EPHEMERAL address without a current incarnation returns 404, including after its last non-zero balance is drained.
       operationId: v3GetAccount
       x-speakeasy-name-override: GetAccount
       tags:
@@ -3043,10 +3039,6 @@ paths:
         Adds a new account type to a ledger's chart of accounts. Account types define
         address patterns for account validation. Requires `ledger:WriteMetadata` scope.
         This type-only change preserves existing accounts and their current state.
-        Later account writes use the final chart of their successful proposal;
-        when the final chart classifies an existing NORMAL account as EPHEMERAL,
-        it closes if no live volume cells remain, including on metadata-only writes.
-        A mirror ledger refuses a TRANSIENT type with `409 LEDGER_IN_MIRROR_MODE`.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:
@@ -3223,9 +3215,6 @@ paths:
       description: |
         Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
         This type-only change preserves existing accounts and their current state.
-        Later account writes use the final chart of their successful proposal;
-        accounts that then become EPHEMERAL close if no live volume cells remain,
-        including on metadata-only writes.
       operationId: v3RemoveAccountType
       x-speakeasy-name-override: RemoveAccountType
       tags:
@@ -4753,16 +4742,6 @@ components:
           type: string
         pattern:
           type: string
-        persistence:
-          anyOf:
-            - enum:
-                - ACCOUNT_TYPE_NORMAL
-                - ACCOUNT_TYPE_EPHEMERAL
-                - ACCOUNT_TYPE_TRANSIENT
-              type: string
-            - format: int32
-              type: integer
-          description: Protobuf enum name or numeric enum value; admission validates supported values.
         segmentTypes:
           additionalProperties:
             $ref: '#/components/schemas/AtomicApplySegmentType'
@@ -7076,7 +7055,6 @@ components:
             user-checking:
               name: user-checking
               pattern: 'users:{id}:checking'
-              persistence: EPHEMERAL
               segmentTypes:
                 id:
                   type: uuid
@@ -7836,8 +7814,6 @@ components:
         - referenceCount
         - postingCount
         - logCount
-        - ephemeralEvictedCount
-        - transientUsedCount
         - revertCount
         - numscriptExecutionCount
       properties:
@@ -7866,16 +7842,6 @@ components:
           format: uint64
           minimum: 0
           description: Number of log entries in the ledger
-        ephemeralEvictedCount:
-          type: integer
-          format: uint64
-          minimum: 0
-          description: Number of ephemeral/draining volumes evicted from storage at commit
-        transientUsedCount:
-          type: integer
-          format: uint64
-          minimum: 0
-          description: Number of transient volumes used across proposals
         revertCount:
           type: integer
           format: uint64
@@ -7903,15 +7869,15 @@ components:
         firstUsage:
           type: string
           format: date-time
-          description: Earliest effective date of a write to this account's current incarnation in this ledger. Writes made by a created or reverted transaction take effect at the transaction timestamp; other writes take effect when they are accepted. A later write with an earlier effective date lowers this value, and a future-dated transaction can place it after insertionDate. Available for normal and live ephemeral accounts with a stored incarnation. Closing an ephemeral incarnation removes this date; reopening starts a new date.
+          description: Earliest effective date of a write to this account's current incarnation in this ledger. Writes made by a created or reverted transaction take effect at the transaction timestamp; other writes take effect when they are accepted. A later write with an earlier effective date lowers this value, and a future-dated transaction can place it after insertionDate. Available for accounts with a stored incarnation.
         insertionDate:
           type: string
           format: date-time
-          description: First accepted write to this account's current incarnation in this ledger. Available for normal and live ephemeral accounts with a stored incarnation. Closing an ephemeral incarnation removes this date; reopening starts a new date.
+          description: First accepted write to this account's current incarnation in this ledger. Available for accounts with a stored incarnation.
         updatedAt:
           type: string
           format: date-time
-          description: Latest accepted write to a volume or metadata of this account's current incarnation in this ledger. Available for normal and live ephemeral accounts with a stored incarnation. Closing an ephemeral incarnation removes this date; reopening starts a new date.
+          description: Latest accepted write to a volume or metadata of this account's current incarnation in this ledger. Available for accounts with a stored incarnation.
         volumes:
           type: array
           items:
@@ -9964,6 +9930,7 @@ components:
           example: '[A-Z]{2}[0-9]{14}'
 
     AddAccountTypeRequest:
+      description: Account address validation only. Non-null obsolete persistence settings are rejected with INVALID_REQUEST; account cells are retained at zero balance.
       type: object
       required:
         - name
@@ -9977,16 +9944,6 @@ components:
           type: string
           description: Account address pattern for validation. Variables use `{name}` segments.
           example: 'users:{id}:checking'
-        persistence:
-          type: string
-          enum: [NORMAL, EPHEMERAL, TRANSIENT]
-          default: NORMAL
-          description: |
-            How account volumes are stored.
-            NORMAL: fully persisted (default).
-            EPHEMERAL: persisted, purged when zero balance after commit.
-            TRANSIENT: never persisted, must be zero at end of batch.
-          example: EPHEMERAL
         segmentTypes:
           type: object
           description: Maps a pattern variable name to a type constraint.
@@ -10001,7 +9958,6 @@ components:
       required:
         - name
         - pattern
-        - persistence
       properties:
         name:
           type: string
@@ -10009,10 +9965,6 @@ components:
         pattern:
           type: string
           description: Account address pattern
-        persistence:
-          type: string
-          enum: [NORMAL, EPHEMERAL, TRANSIENT]
-          description: How account volumes are stored (NORMAL, EPHEMERAL, or TRANSIENT)
         segmentTypes:
           type: object
           description: Maps a pattern variable name to a type constraint.
@@ -10165,6 +10117,17 @@ components:
         maxLogSequence:
           type: integer
           format: uint64
+
+        newVolumeCounts:
+          type: array
+          items:
+            type: object
+            properties:
+              ledger:
+                type: string
+              count:
+                type: integer
+                format: uint64
 
     AuditFailure:
       type: object

@@ -46,13 +46,13 @@ func TestCheckerBoundaryRebuildRejectsExhaustedCounters(t *testing.T) {
 			logs := engine.processAndCommit(createTransactionOrder("ledger", true, &commonpb.Posting{
 				Source: "world", Destination: "alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1),
 			}))
-			require.Empty(t, runFSMPurgeCheck(t, engine.store, engine.attrs))
+			require.Empty(t, runFSMCheck(t, engine.store, engine.attrs))
 			log := logs[0]
 			tc.tamper(log.GetPayload().GetApply().GetLog())
 			batch := engine.store.OpenWriteSession()
 			require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{log}))
 			require.NoError(t, batch.Commit())
-			findings := runFSMPurgeCheck(t, engine.store, engine.attrs)
+			findings := runFSMCheck(t, engine.store, engine.attrs)
 			require.NotEmpty(t, errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH))
 			require.Empty(t, errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH),
 				"a forged terminal ID must not seed or wrap the boundary expectation")
@@ -887,28 +887,6 @@ func updateDefaultEnforcementModeOrder(ledger string, mode commonpb.ChartEnforce
 	}
 }
 
-func addAccountTypeOrder(ledger, name, pattern string, persistence commonpb.AccountTypePersistence) *raftcmdpb.Order {
-	return &raftcmdpb.Order{
-		Type: &raftcmdpb.Order_LedgerScoped{
-			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-				Ledger: ledger,
-				Payload: &raftcmdpb.LedgerScopedOrder_Apply{
-					Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddAccountType{
-						AddAccountType: &raftcmdpb.AddAccountTypeOrder{
-							AccountType: &commonpb.AccountType{
-								Name:        name,
-								Pattern:     pattern,
-								Persistence: persistence,
-							},
-						},
-					},
-					},
-				},
-			},
-		},
-	}
-}
-
 func deleteLedgerOrder(name string) *raftcmdpb.Order {
 	return &raftcmdpb.Order{
 		Type: &raftcmdpb.Order_LedgerScoped{
@@ -1290,36 +1268,6 @@ func TestCheckerComprehensive(t *testing.T) {
 	require.Empty(t, errors, "store built from valid operations should have no integrity errors")
 }
 
-func TestCheckerReplaysEphemeralPurgeAtProposalBoundary(t *testing.T) {
-	t.Parallel()
-
-	engine := newTestEngine(t)
-
-	engine.processAndCommit(createLedgerOrder("ledger"))
-	engine.processAndCommit(addAccountTypeOrder(
-		"ledger",
-		"orders",
-		"orders:{id}",
-		commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-	))
-
-	fund := createTransactionOrder("ledger", true,
-		newPosting("world", "orders:1", "USD", 5),
-	)
-	drain := createTransactionOrder("ledger", true,
-		newPosting("orders:1", "world", "USD", 5),
-	)
-	refund := createTransactionOrder("ledger", true,
-		newPosting("world", "orders:1", "USD", 3),
-	)
-
-	engine.processAndCommit(fund, drain, refund)
-
-	errors := collectCheckErrors(t, engine.store, engine.attrs)
-	require.Empty(t, errors, "ephemeral purge must use the proposal boundary, not each transaction log")
-}
-
-// TestCheckerDetectsSequenceGap verifies the checker detects missing log entries.
 func TestCheckerDetectsSequenceGap(t *testing.T) {
 	t.Parallel()
 
@@ -1638,13 +1586,6 @@ func TestCheckerDetectsLiveOnlyTransaction(t *testing.T) {
 	require.True(t, hasRogue, "checker must flag a transaction present in live but absent from the replayed logs (got %d errors total)", count)
 }
 
-// TestCheckerDetectsSymmetricVolumeMutation is a regression test for #347:
-// the previous "input == output → skip" heuristic in compareVolumes masked
-// every symmetric mutation, not just transient accounts. A normal account
-// whose volume was tampered with from (100, 100) to (999, 999) went
-// undetected. With audit-driven exclusion the heuristic is gone — only
-// accounts that the audit log explicitly marks as transient or purged are
-// skipped, so a tampered normal account triggers VOLUME_MISMATCH.
 func TestCheckerDetectsSymmetricVolumeMutation(t *testing.T) {
 	t.Parallel()
 
@@ -1660,10 +1601,6 @@ func TestCheckerDetectsSymmetricVolumeMutation(t *testing.T) {
 		newPosting("user:alice", "world", "USD", 100),
 	))
 
-	// Tamper with the live volume on a NORMAL account: replace (100, 100)
-	// with (999, 999). Both sides remain balanced, so the old heuristic
-	// would skip the comparison entirely; the audit log doesn't list
-	// user:alice as transient/purged, so the new path reports it.
 	batch := engine.store.OpenWriteSession()
 	tamperedKey := domain.VolumeKey{
 		AccountKey: domain.AccountKey{LedgerName: "test", Account: "user:alice"},
@@ -1687,17 +1624,9 @@ func TestCheckerDetectsSymmetricVolumeMutation(t *testing.T) {
 		}
 	}
 
-	require.True(t, hasVolErr, "checker must flag a symmetric volume mutation on a non-transient account")
+	require.True(t, hasVolErr, "checker must flag a symmetric volume mutation on a normal account")
 }
 
-// TestCheckerSurfacesCorruptAuditEntry is a regression test for the #399
-// review finding: the audit-cursor loops in collectExcludedAccounts and
-// verifyAuditHashChain used to treat ANY cursor error as end-of-cursor,
-// silently truncating the scan. A corrupted audit entry then either let
-// the hash chain partially-verify or skipped later transient/purged
-// accounts in the exclusion set, masking the very integrity issue the
-// checker is meant to detect. Both loops now distinguish io.EOF from
-// real errors and propagate the latter as a Check error.
 func TestCheckerSurfacesCorruptAuditEntry(t *testing.T) {
 	t.Parallel()
 
@@ -1978,113 +1907,6 @@ func writeVolumes(batch *dal.WriteSession, attrs *attributes.Attributes, posting
 	return err
 }
 
-// TestCompareExclusionProjections_Identical asserts the corruption-detection
-// pass stays silent when the stored AppliedProposal/LedgerLog projections
-// match the replay-derived set. This is the happy path the FSM produces on
-// every well-formed proposal.
-func TestCompareExclusionProjections_Identical(t *testing.T) {
-	t.Parallel()
-
-	set := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
-			{Account: "transient:b", Asset: "EUR"}: {},
-		},
-		"L2": map[domain.AccountAssetKey]struct{}{
-			{Account: "x", Asset: "JPY"}: {},
-		},
-	}
-	other := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
-			{Account: "transient:b", Asset: "EUR"}: {},
-		},
-		"L2": map[domain.AccountAssetKey]struct{}{
-			{Account: "x", Asset: "JPY"}: {},
-		},
-	}
-
-	var events []*servicepb.CheckStoreEvent
-	compareExclusionProjections(set, other, func(e *servicepb.CheckStoreEvent) {
-		events = append(events, e)
-	})
-
-	require.Empty(t, events, "compareExclusionProjections must stay silent on matching sets")
-}
-
-// TestCompareExclusionProjections_ExtraInStored mimics a corruption on the
-// AppliedProposal / LedgerLog projection caches (e.g. a tampered byte on
-// disk adding a spurious exclusion entry). The checker must surface it so
-// the operator can rebuild the projection from the audit log.
-func TestCompareExclusionProjections_ExtraInStored(t *testing.T) {
-	t.Parallel()
-
-	stored := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}:      {},
-			{Account: "tampered:phantom", Asset: "USD"}: {}, // not in derived
-		},
-	}
-	derived := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
-		},
-	}
-
-	var events []*servicepb.CheckStoreEvent
-	compareExclusionProjections(stored, derived, func(e *servicepb.CheckStoreEvent) {
-		events = append(events, e)
-	})
-
-	require.Len(t, events, 1)
-	err := events[0].GetError()
-	require.NotNil(t, err)
-	require.Equal(t,
-		servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH,
-		err.GetErrorType())
-	require.Equal(t, "L1", err.GetLedger())
-	require.Equal(t, "tampered:phantom", err.GetAccount())
-	require.Equal(t, "USD", err.GetAsset())
-}
-
-// TestCompareExclusionProjections_MissingFromStored covers the symmetric
-// failure mode: the projection is missing a record the replay says should
-// be there (e.g. a partial write). Also a tampering / hardware-fault
-// signal — the index builder will produce a wrong index in this case.
-func TestCompareExclusionProjections_MissingFromStored(t *testing.T) {
-	t.Parallel()
-
-	stored := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
-		},
-	}
-	derived := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
-			{Account: "ephemeral:b", Asset: "EUR"}: {}, // missing from stored
-		},
-	}
-
-	var events []*servicepb.CheckStoreEvent
-	compareExclusionProjections(stored, derived, func(e *servicepb.CheckStoreEvent) {
-		events = append(events, e)
-	})
-
-	require.Len(t, events, 1)
-	err := events[0].GetError()
-	require.NotNil(t, err)
-	require.Equal(t,
-		servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH,
-		err.GetErrorType())
-	require.Equal(t, "L1", err.GetLedger())
-	require.Equal(t, "ephemeral:b", err.GetAccount())
-	require.Equal(t, "EUR", err.GetAsset())
-}
-
-// indexCheckerFor wires a Checker against a fresh store and writes the given
-// Index entries directly so the projection-compare path can be exercised
-// without driving CreateIndex orders through the full pipeline.
 func indexCheckerFor(t *testing.T, stored map[domain.IndexKey]*commonpb.Index) (*Checker, *dal.Store) {
 	t.Helper()
 

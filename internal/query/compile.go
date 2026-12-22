@@ -1045,7 +1045,7 @@ func compileAddressPrefix[D readstore.Direction](ctx *compileCtx, addrPrefix str
 func compileAddressExact[D readstore.Direction](ctx *compileCtx, exactAddr string, role commonpb.AddressRole) (readstore.Iterator[D], error) {
 	if ctx.target == commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS {
 		// Account membership requires a current attribute. Historical transaction
-		// mappings remain searchable after the account's attributes are purged.
+		// mappings alone do not establish current account membership.
 		exists, err := pebbleAccountExists(ctx.pebbleReader, ctx.ledgerName, exactAddr)
 		if err != nil {
 			return nil, fmt.Errorf("checking account existence: %w", err)

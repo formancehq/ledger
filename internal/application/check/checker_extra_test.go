@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	domainreplay "github.com/formancehq/ledger/v3/internal/domain/replay"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -87,143 +86,6 @@ func TestApplyPostingsAccumulatesAcrossCalls(t *testing.T) {
 	pair := readVolume(t, rs, aliceKey.Bytes())
 	require.Equal(t, "300", pair.GetInput().ToBigInt().String())
 }
-
-// --- simulateEphemeralPurge tests ---
-
-func TestSimulateEphemeralPurgeDeletesZeroBalance(t *testing.T) {
-	t.Parallel()
-
-	rs := newTestReplayStore(t)
-
-	// Create an ephemeral account type matching "orders:*"
-	ledgerAccountTypes := map[string][]accounttype.CompiledType{
-		"ledger": accounttype.CompileTypes(map[string]*commonpb.AccountType{
-			"orders": {
-				Name:        "orders",
-				Pattern:     "orders:{id}",
-				Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-			},
-		}),
-	}
-
-	// Fund order account: world -> orders:123  100 USD
-	postings := []*commonpb.Posting{
-		newPosting("world", "orders:123", "USD", 100),
-	}
-	require.NoError(t, domainreplay.ApplyPostings("ledger", postings, rs))
-
-	// Purge should NOT delete (input=100, output=0 => not zero balance)
-	require.NoError(t, domainreplay.SimulateEphemeralPurge("ledger", postings, rs, ledgerAccountTypes, nil))
-
-	orderKey := domain.VolumeKey{
-		AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "orders:123"},
-		Asset:      "USD",
-	}
-	pair, err := rs.GetVolume(orderKey.Bytes())
-	require.NoError(t, err)
-	require.NotNil(t, pair, "volume should still exist (non-zero balance)")
-
-	// Now drain: orders:123 -> world  100 USD
-	drainPostings := []*commonpb.Posting{
-		newPosting("orders:123", "world", "USD", 100),
-	}
-	require.NoError(t, domainreplay.ApplyPostings("ledger", drainPostings, rs))
-
-	// After drain, orders:123/USD has input=100, output=100 => zero balance
-	require.NoError(t, domainreplay.SimulateEphemeralPurge("ledger", drainPostings, rs, ledgerAccountTypes, nil))
-
-	pair, err = rs.GetVolume(orderKey.Bytes())
-	require.NoError(t, err)
-	require.Nil(t, pair, "volume should be purged after zero balance")
-}
-
-func TestSimulateEphemeralPurgeSkipsNonEphemeral(t *testing.T) {
-	t.Parallel()
-
-	rs := newTestReplayStore(t)
-
-	// No ephemeral types
-	ledgerAccountTypes := map[string][]accounttype.CompiledType{
-		"ledger": accounttype.CompileTypes(map[string]*commonpb.AccountType{
-			"users": {
-				Name:    "users",
-				Pattern: "users:{id}",
-				// Ephemeral is false (default)
-			},
-		}),
-	}
-
-	postings := []*commonpb.Posting{
-		newPosting("world", "users:alice", "USD", 100),
-	}
-	require.NoError(t, domainreplay.ApplyPostings("ledger", postings, rs))
-
-	drainPostings := []*commonpb.Posting{
-		newPosting("users:alice", "world", "USD", 100),
-	}
-	require.NoError(t, domainreplay.ApplyPostings("ledger", drainPostings, rs))
-
-	// Purge should NOT delete because account type is not ephemeral
-	require.NoError(t, domainreplay.SimulateEphemeralPurge("ledger", drainPostings, rs, ledgerAccountTypes, nil))
-
-	userKey := domain.VolumeKey{
-		AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "users:alice"},
-		Asset:      "USD",
-	}
-	pair, err := rs.GetVolume(userKey.Bytes())
-	require.NoError(t, err)
-	require.NotNil(t, pair, "non-ephemeral account volume should not be purged")
-}
-
-func TestSimulateEphemeralPurgeNoAccountTypes(t *testing.T) {
-	t.Parallel()
-
-	rs := newTestReplayStore(t)
-
-	// Empty account types — should be a no-op
-	ledgerAccountTypes := map[string][]accounttype.CompiledType{}
-
-	postings := []*commonpb.Posting{
-		newPosting("world", "account", "USD", 100),
-	}
-	require.NoError(t, domainreplay.ApplyPostings("ledger", postings, rs))
-	require.NoError(t, domainreplay.SimulateEphemeralPurge("ledger", postings, rs, ledgerAccountTypes, nil))
-
-	// Volume should still exist
-	key := domain.VolumeKey{
-		AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "account"},
-		Asset:      "USD",
-	}
-	pair, err := rs.GetVolume(key.Bytes())
-	require.NoError(t, err)
-	require.NotNil(t, pair)
-}
-
-func TestSimulateEphemeralPurgeSkipsWorldAccount(t *testing.T) {
-	t.Parallel()
-
-	rs := newTestReplayStore(t)
-
-	ledgerAccountTypes := map[string][]accounttype.CompiledType{
-		"ledger": accounttype.CompileTypes(map[string]*commonpb.AccountType{
-			"world-type": {
-				Name:        "world-type",
-				Pattern:     "world",
-				Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-			},
-		}),
-	}
-
-	postings := []*commonpb.Posting{
-		newPosting("world", "alice", "USD", 100),
-	}
-	require.NoError(t, domainreplay.ApplyPostings("ledger", postings, rs))
-
-	// Should not error — world is explicitly skipped
-	require.NoError(t, domainreplay.SimulateEphemeralPurge("ledger", postings, rs, ledgerAccountTypes, nil))
-}
-
-// --- checkReversionInvariants tests ---
 
 func TestCheckReversionInvariantsValidCreationAndRevert(t *testing.T) {
 	t.Parallel()
@@ -429,55 +291,6 @@ func TestApplyPostingsMultipleAssets(t *testing.T) {
 
 	eurPair := readVolume(t, rs, eurKey.Bytes())
 	require.Equal(t, "200", eurPair.GetInput().ToBigInt().String())
-}
-
-func TestSimulateEphemeralPurgeMultipleAssets(t *testing.T) {
-	t.Parallel()
-
-	rs := newTestReplayStore(t)
-
-	ledgerAccountTypes := map[string][]accounttype.CompiledType{
-		"ledger": accounttype.CompileTypes(map[string]*commonpb.AccountType{
-			"orders": {
-				Name:        "orders",
-				Pattern:     "orders:{id}",
-				Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-			},
-		}),
-	}
-
-	// Fund in two assets
-	fundPostings := []*commonpb.Posting{
-		newPosting("world", "orders:1", "USD", 100),
-		newPosting("world", "orders:1", "EUR", 200),
-	}
-	require.NoError(t, domainreplay.ApplyPostings("ledger", fundPostings, rs))
-
-	// Drain only USD
-	drainPostings := []*commonpb.Posting{
-		newPosting("orders:1", "world", "USD", 100),
-	}
-	require.NoError(t, domainreplay.ApplyPostings("ledger", drainPostings, rs))
-	require.NoError(t, domainreplay.SimulateEphemeralPurge("ledger", drainPostings, rs, ledgerAccountTypes, nil))
-
-	// USD should be purged (input==output==100)
-	usdKey := domain.VolumeKey{
-		AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "orders:1"},
-		Asset:      "USD",
-	}
-	pair, err := rs.GetVolume(usdKey.Bytes())
-	require.NoError(t, err)
-	require.Nil(t, pair, "USD volume should be purged")
-
-	// EUR should remain (input=200, output=0)
-	eurKey := domain.VolumeKey{
-		AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "orders:1"},
-		Asset:      "EUR",
-	}
-	pair, err = rs.GetVolume(eurKey.Bytes())
-	require.NoError(t, err)
-	require.NotNil(t, pair, "EUR volume should still exist")
-	require.Equal(t, "200", pair.GetInput().ToBigInt().String())
 }
 
 func TestApplyPostingsZeroAmount(t *testing.T) {

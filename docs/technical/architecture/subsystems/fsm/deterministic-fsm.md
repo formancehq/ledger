@@ -39,13 +39,13 @@ During in-flight replication/apply:
 
 ### 1.2 Workload patterns
 
-- **Hot accounts:** frequently reused (wallets, clearing accounts)  
+- **Hot accounts:** frequently reused (wallets, clearing accounts)
   → should remain in RAM nearly always.
 
-- **Cold / one-shot accounts:** touched once (or twice) then never again  
+- **Cold / one-shot accounts:** touched once (or twice) then never again
   → often absent from RAM, but must not degrade apply correctness.
 
-- **Mixed:** a few hot accounts + many cold accounts  
+- **Mixed:** a few hot accounts + many cold accounts
   → this is the primary motivation for deterministic cache + Preload to avoid Pebble Get storms and follower divergence.
 
 ---
@@ -343,7 +343,7 @@ defines the checks for posting volumes and account-metadata assignments.
 
 For each account with volume or metadata needs:
 
-- if it is not guaranteed in `Cache(nextIndex)` (i.e., outside `gen0 ∪ gen1` at `nextIndex`)  
+- if it is not guaranteed in `Cache(nextIndex)` (i.e., outside `gen0 ∪ gen1` at `nextIndex`)
   → include the required volumes/metadata in Preload.
 
 This rule is deterministic (index-based) and must not depend on best-effort caches.
@@ -656,19 +656,11 @@ preparation because that change resets the cache. The next sub-batch then uses
 the new threshold. A configuration update that retains the threshold keeps
 the normal pipelined path.
 
-The sentinel's expected-volume reduction follows the durable batch's lifecycle
-order: a successful `WriteSet` deletion cascade invalidates that ledger's
-updates from earlier results and the same result (the cascade is staged after
-projection writes). Account closure invalidates every earlier or same-result
-cell for that account; later re-funding is checked under its new lifetime.
-Ephemeral cell purges invalidate individual keys; surviving keys retain their
-latest expected values. `ApplyResult` owns a copy of the deleted ledger names and closed account keys because the next proposal reuses
-the `WriteSet` backing arrays. Rejected proposals supply no successful deletion
-cascade.
-The post-commit aggregate scan also requires a successfully deleted ledger to
-have no volume rows. This catches a partial cascade whose remaining volumes
-are balanced, including when deletion is the only order in a batch. A residual
-row also emits a dedicated Antithesis safety property before the fatal error.
+The sentinel reduces expected volume updates in durable batch order, keeping the
+latest value per key. A successful ledger deletion invalidates earlier and
+same-result updates; `ApplyResult` owns its deleted-ledger list independently
+of reused WriteSet arrays. Rejected deletions invalidate nothing. After commit,
+a deleted ledger must have no residual rows, even balanced ones.
 
 `PrepareEntries` mutates the in-memory FSM, stages writes and captures these
 expectations. `CommitPreparedBatch` commits first, then verifies the pinned
@@ -689,13 +681,10 @@ have a posting; a balanced but unexplained debit/credit pair fails. Unchanged
 touches and undefined `Old` values (zero baseline) remain valid. These checks
 impose no nonnegative balance requirement on forced transfers or world funding.
 
-`WriteSet.Merge` drains the overlay into the cache before its conservation
-checks. It retains the logical updates before transient cache resets and
-ephemeral purges, so those lifecycle effects cannot masquerade as negative
-posting deltas. The ordinary conservation check covers all updates; the
-sentinel also checks the persisted partition, excluding transient updates.
-Merge failures remain fatal to the applier: the cache may already be mutated,
-while the uncommitted Pebble batch is discarded.
+`WriteSet.Merge` drains the overlay into the cache before conservation checks.
+It retains all logical volume updates for conservation checks and post-commit
+verification. Merge failures remain fatal: the cache may already be
+mutated while the uncommitted Pebble batch is discarded.
 
 After commit, the sentinel compares retained values against its pinned snapshot
 and checks aggregate conservation. Across entries in one apply batch, it keeps

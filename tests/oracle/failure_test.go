@@ -38,18 +38,6 @@ func TestFailure_ReferenceConflictNamesTheExistingTransaction(t *testing.T) {
 	})
 }
 
-func TestFailure_TransientOffendersAreListedAcrossTheBulk(t *testing.T) {
-	t.Parallel()
-
-	g := mustApply(t, NewGlobalState(), oracletest.AddTypeReqP("t", transient))
-	res := g.Apply(bulkOf(
-		oracletest.TxReqColoredL("L", "world", "t:2", "USD", "B", 1),
-		oracletest.TxReq("world", "t:1", "USD", 1),
-		oracletest.TxReq("world", "t:2", "EUR", 1),
-	))
-	requireFailure(t, res, "TRANSIENT_ACCOUNT_NON_ZERO", map[string]string{"accounts": "t:1/USD, t:2/EUR, t:2/USD/B"})
-}
-
 func TestFailure_ScriptMissingFunds(t *testing.T) {
 	t.Parallel()
 

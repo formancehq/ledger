@@ -37,7 +37,6 @@ type OwnedLedgerPrefix string
 const (
 	// Wave-0 specialized drivers: each creates dedicated ledgers and asserts
 	// account-type / balance invariants a foreign write would break.
-	PrefixTransientAccounts OwnedLedgerPrefix = "transient"
 	PrefixInsufficientFunds OwnedLedgerPrefix = "insuf"
 	PrefixDeltest           OwnedLedgerPrefix = "deltest"  // parallel_driver_concurrent_ledger_delete
 	PrefixMaintenance       OwnedLedgerPrefix = "maint"    // parallel_driver_maintenance
@@ -79,7 +78,6 @@ const (
 // invariant so a typo like "lrec" (which does not match "lrecreate-N")
 // is caught at test time, not in a chaos run.
 var ownedLedgerPrefixes = []OwnedLedgerPrefix{
-	PrefixTransientAccounts,
 	PrefixInsufficientFunds,
 	PrefixDeltest,
 	PrefixMaintenance,

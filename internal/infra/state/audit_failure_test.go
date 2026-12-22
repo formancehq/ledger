@@ -401,19 +401,6 @@ func auditFailureCases() []auditFailureCase {
 			wantContext: map[string]string{"account": "user:erin", "asset": "USD/2"},
 		},
 		{
-			// joinedAccounts renders "account/asset" for the uncolored bucket and
-			// "account/asset/color" otherwise (errors.go:1276-1287); one row with
-			// both shapes covers both branches. The producer pre-sorts, so this
-			// rendering is what the audit hash binds.
-			name: "TransientAccountNonZero",
-			err: &domain.ErrTransientAccountNonZero{Accounts: []domain.AccountAssetKey{
-				{Account: "transient:a", Asset: "USD/2"},
-				{Account: "transient:b", Asset: "EUR/2", Color: "RESERVED"},
-			}},
-			wantReason:  domain.ErrReasonTransientAccountNonZero,
-			wantContext: map[string]string{"accounts": "transient:a/USD/2, transient:b/EUR/2/RESERVED"},
-		},
-		{
 			name:        "SinkBatchSizeTooLarge",
 			err:         &domain.ErrSinkBatchSizeTooLarge{Name: "kafka-main", BatchSize: 200000, Max: domain.MaxSinkBatchSize},
 			wantReason:  domain.ErrReasonSinkBatchSizeTooLarge,

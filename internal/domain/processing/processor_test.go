@@ -525,8 +525,7 @@ func TestProcessOrders_SkipOnReferenceConflict(t *testing.T) {
 
 // TestProcessOrders_OrdersResultEmpty asserts the empty-batch sentinel:
 // no orders → empty CreatedLogs, MinLogSequence == MaxLogSequence == 0.
-// The AppliedProposal sync skips entries with MaxLogSequence == 0
-// (cf. appliedProposalSync.advance), so the zero value is load-bearing.
+// Audit success bounds use zero when a proposal produces no logs.
 func TestProcessOrders_OrdersResultEmpty(t *testing.T) {
 	t.Parallel()
 

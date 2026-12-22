@@ -94,9 +94,6 @@ type Builder struct {
 	// Round-robin index for fair scheduling across backfill tasks.
 	nextBackfillIdx int
 
-	// AppliedProposal sync for transient-account filtering.
-	lastAppliedProposalSeq uint64
-
 	// projectionTarget is the fixed main-store snapshot horizon currently being
 	// folded. It survives deadline-driven yields so a busy store cannot turn a
 	// multi-batch fold into a chase of the moving head. The target is local
@@ -106,10 +103,6 @@ type Builder struct {
 	projectionTargetSequence     uint64
 	projectionTargetAppliedIndex uint64
 
-	// pendingCheckpointMaterialization retains a checkpoint action after its
-	// projection batch and cursor have committed but the filesystem snapshot
-	// failed transiently. The next processLogs call retries it before reading
-	// later logs, without replaying the already-committed batch.
 	pendingCheckpointMaterialization pendingCheckpointMaterialization
 
 	// Reusable scratch objects to reduce allocations in the hot loop.
@@ -854,11 +847,6 @@ func (b *Builder) loop(ctx context.Context) {
 	// (same signal, same semantics).
 	stop := ctx.Done()
 
-	// Boot init: rebuild the index-config cache and seed cursors. Any
-	// transient Pebble/read-store failure here must NOT advance the
-	// persisted cursor against an incomplete config, so retry with
-	// backoff until it succeeds or shutdown is requested. Config initialization
-	// resets its own state, so re-running it on retry is idempotent.
 	var (
 		cursor           uint64
 		pebbleLast       uint64
@@ -1044,17 +1032,6 @@ func (b *Builder) failHistoryReplay(err error) {
 	b.readStore.SetReadProjectionFailed()
 }
 
-// bootInit restores the indexed cursor, ledger history and active index versions
-// from one read-store snapshot, then seeds the last-known Pebble sequence. It
-// returns the recovered cursor and pebbleLast, or an error when a required
-// snapshot, cursor, history, config or read-handle operation fails. The caller
-// (loop) retries transient failures with backoff without advancing the cursor
-// against an incomplete config. A main store still behind the read-store cursor
-// after a crash is one of them: the loop waits for WAL replay or follower sync
-// to restore the missing logs. History-replay invariants are terminal: loop
-// calls failHistoryReplay to mark the read projection failed and stops the
-// builder. ReadAppliedProposalProgress and query.ReadLastSequence remain
-// best-effort.
 func (b *Builder) bootInit(ctx context.Context) (cursor uint64, pebbleLast uint64, err error) {
 	snapshot := b.readStore.NewSnapshot()
 	closeSnapshot := func(operationErr error) error {
@@ -1081,15 +1058,6 @@ func (b *Builder) bootInit(ctx context.Context) (cursor uint64, pebbleLast uint6
 	}
 	if err := closeSnapshot(nil); err != nil {
 		return 0, 0, err
-	}
-
-	// Recover AppliedProposal sync progress (best-effort: a corrupt cursor
-	// surfaces loudly and falls back to a full re-sync from 0, since the
-	// projection is rebuildable, rather than aborting the whole builder).
-	if seq, err := b.readStore.ReadAppliedProposalProgress(); err != nil {
-		b.logger.Errorf("read applied-proposal cursor (re-syncing from 0): %v", err)
-	} else {
-		b.lastAppliedProposalSeq = seq
 	}
 
 	// Seed pebble last sequence. The handle is closed immediately after use

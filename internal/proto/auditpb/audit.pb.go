@@ -79,8 +79,7 @@ type AuditEntry struct {
 	// tamper-evident. idempotency is the batch dedup key; signature is the
 	// client's proof over the whole ApplyBatch (nil for unsigned batches).
 	// This is the authoritative, chain-verified home for batch non-repudiation;
-	// the AppliedProposal projection carries a copy of the idempotency key for
-	// event consumers, which the checker verifies against this entry.
+	// event consumers read batch identity from this entry.
 	Idempotency *commonpb.Idempotency         `protobuf:"bytes,12,opt,name=idempotency,proto3" json:"idempotency,omitempty"`
 	Signature   *signaturepb.SignedApplyBatch `protobuf:"bytes,13,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Proposal-level semantic requirements, preserved after Raft WAL compaction.
@@ -320,9 +319,7 @@ func (x *AuditItem) GetLogSequence() uint64 {
 }
 
 // AuditSuccess records the log sequence range created by a successful proposal.
-// Batch-level side effects (transient accounts, purged ephemeral accounts) live
-// in proposalpb.AppliedProposal and on each Log directly — the audit log keeps
-// only the integrity-relevant outcome data.
+// Consumers use these bounds when they need proposal-level grouping.
 type AuditSuccess struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Contiguous log sequence range [min_log_sequence, max_log_sequence] produced
@@ -330,8 +327,10 @@ type AuditSuccess struct {
 	// min == max. When it produces no logs (all idempotent), both are 0.
 	MinLogSequence uint64 `protobuf:"fixed64,1,opt,name=min_log_sequence,json=minLogSequence,proto3" json:"min_log_sequence,omitempty"`
 	MaxLogSequence uint64 `protobuf:"fixed64,2,opt,name=max_log_sequence,json=maxLogSequence,proto3" json:"max_log_sequence,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Newly retained volume cells, counted once per ledger at proposal commit.
+	NewVolumeCounts []*NewVolumeCount `protobuf:"bytes,3,rep,name=new_volume_counts,json=newVolumeCounts,proto3" json:"new_volume_counts,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *AuditSuccess) Reset() {
@@ -378,6 +377,65 @@ func (x *AuditSuccess) GetMaxLogSequence() uint64 {
 	return 0
 }
 
+func (x *AuditSuccess) GetNewVolumeCounts() []*NewVolumeCount {
+	if x != nil {
+		return x.NewVolumeCounts
+	}
+	return nil
+}
+
+type NewVolumeCount struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ledger        string                 `protobuf:"bytes,1,opt,name=ledger,proto3" json:"ledger,omitempty"`
+	Count         uint64                 `protobuf:"fixed64,2,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NewVolumeCount) Reset() {
+	*x = NewVolumeCount{}
+	mi := &file_audit_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NewVolumeCount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NewVolumeCount) ProtoMessage() {}
+
+func (x *NewVolumeCount) ProtoReflect() protoreflect.Message {
+	mi := &file_audit_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NewVolumeCount.ProtoReflect.Descriptor instead.
+func (*NewVolumeCount) Descriptor() ([]byte, []int) {
+	return file_audit_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *NewVolumeCount) GetLedger() string {
+	if x != nil {
+		return x.Ledger
+	}
+	return ""
+}
+
+func (x *NewVolumeCount) GetCount() uint64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
 // AuditFailure records the typed details of a failed proposal. The details arm
 // determines its reason, stable subcode, and structured facts at read time.
 type AuditFailure struct {
@@ -389,7 +447,7 @@ type AuditFailure struct {
 
 func (x *AuditFailure) Reset() {
 	*x = AuditFailure{}
-	mi := &file_audit_proto_msgTypes[3]
+	mi := &file_audit_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -401,7 +459,7 @@ func (x *AuditFailure) String() string {
 func (*AuditFailure) ProtoMessage() {}
 
 func (x *AuditFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_audit_proto_msgTypes[3]
+	mi := &file_audit_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -414,7 +472,7 @@ func (x *AuditFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditFailure.ProtoReflect.Descriptor instead.
 func (*AuditFailure) Descriptor() ([]byte, []int) {
-	return file_audit_proto_rawDescGZIP(), []int{3}
+	return file_audit_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *AuditFailure) GetDetails() *commonpb.FailureDetails {
@@ -453,10 +511,14 @@ const file_audit_proto_rawDesc = "" +
 	"\vorder_index\x18\x01 \x01(\rR\n" +
 	"orderIndex\x12)\n" +
 	"\x10serialized_order\x18\x02 \x01(\fR\x0fserializedOrder\x12!\n" +
-	"\flog_sequence\x18\x03 \x01(\x06R\vlogSequence\"b\n" +
+	"\flog_sequence\x18\x03 \x01(\x06R\vlogSequence\"\xa5\x01\n" +
 	"\fAuditSuccess\x12(\n" +
 	"\x10min_log_sequence\x18\x01 \x01(\x06R\x0eminLogSequence\x12(\n" +
-	"\x10max_log_sequence\x18\x02 \x01(\x06R\x0emaxLogSequence\"@\n" +
+	"\x10max_log_sequence\x18\x02 \x01(\x06R\x0emaxLogSequence\x12A\n" +
+	"\x11new_volume_counts\x18\x03 \x03(\v2\x15.audit.NewVolumeCountR\x0fnewVolumeCounts\">\n" +
+	"\x0eNewVolumeCount\x12\x16\n" +
+	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x06R\x05count\"@\n" +
 	"\fAuditFailure\x120\n" +
 	"\adetails\x18\x01 \x01(\v2\x16.common.FailureDetailsR\adetailsB8Z6github.com/formancehq/ledger/v3/internal/proto/auditpbb\x06proto3"
 
@@ -472,32 +534,34 @@ func file_audit_proto_rawDescGZIP() []byte {
 	return file_audit_proto_rawDescData
 }
 
-var file_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_audit_proto_goTypes = []any{
 	(*AuditEntry)(nil),                   // 0: audit.AuditEntry
 	(*AuditItem)(nil),                    // 1: audit.AuditItem
 	(*AuditSuccess)(nil),                 // 2: audit.AuditSuccess
-	(*AuditFailure)(nil),                 // 3: audit.AuditFailure
-	(*commonpb.Timestamp)(nil),           // 4: common.Timestamp
-	(*commonpb.CallerSnapshot)(nil),      // 5: common.CallerSnapshot
-	(*commonpb.Idempotency)(nil),         // 6: common.Idempotency
-	(*signaturepb.SignedApplyBatch)(nil), // 7: signature.SignedApplyBatch
-	(*commonpb.FailureDetails)(nil),      // 8: common.FailureDetails
+	(*NewVolumeCount)(nil),               // 3: audit.NewVolumeCount
+	(*AuditFailure)(nil),                 // 4: audit.AuditFailure
+	(*commonpb.Timestamp)(nil),           // 5: common.Timestamp
+	(*commonpb.CallerSnapshot)(nil),      // 6: common.CallerSnapshot
+	(*commonpb.Idempotency)(nil),         // 7: common.Idempotency
+	(*signaturepb.SignedApplyBatch)(nil), // 8: signature.SignedApplyBatch
+	(*commonpb.FailureDetails)(nil),      // 9: common.FailureDetails
 }
 var file_audit_proto_depIdxs = []int32{
-	4, // 0: audit.AuditEntry.timestamp:type_name -> common.Timestamp
+	5, // 0: audit.AuditEntry.timestamp:type_name -> common.Timestamp
 	2, // 1: audit.AuditEntry.success:type_name -> audit.AuditSuccess
-	3, // 2: audit.AuditEntry.failure:type_name -> audit.AuditFailure
+	4, // 2: audit.AuditEntry.failure:type_name -> audit.AuditFailure
 	1, // 3: audit.AuditEntry.items:type_name -> audit.AuditItem
-	5, // 4: audit.AuditEntry.caller_snapshot:type_name -> common.CallerSnapshot
-	6, // 5: audit.AuditEntry.idempotency:type_name -> common.Idempotency
-	7, // 6: audit.AuditEntry.signature:type_name -> signature.SignedApplyBatch
-	8, // 7: audit.AuditFailure.details:type_name -> common.FailureDetails
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	6, // 4: audit.AuditEntry.caller_snapshot:type_name -> common.CallerSnapshot
+	7, // 5: audit.AuditEntry.idempotency:type_name -> common.Idempotency
+	8, // 6: audit.AuditEntry.signature:type_name -> signature.SignedApplyBatch
+	3, // 7: audit.AuditSuccess.new_volume_counts:type_name -> audit.NewVolumeCount
+	9, // 8: audit.AuditFailure.details:type_name -> common.FailureDetails
+	9, // [9:9] is the sub-list for method output_type
+	9, // [9:9] is the sub-list for method input_type
+	9, // [9:9] is the sub-list for extension type_name
+	9, // [9:9] is the sub-list for extension extendee
+	0, // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_audit_proto_init() }
@@ -515,7 +579,7 @@ func file_audit_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_audit_proto_rawDesc), len(file_audit_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

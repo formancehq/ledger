@@ -125,8 +125,8 @@ business proposal in this order:
       `OrderSkippedLog`. The order's staged writes are dropped and the batch
       continues. Any other error fails the batch at this order.
 9. A failure is audited and frozen under the key, unless it is an
-    `UncommittedFailure`. Transient-volume validation follows, then the success
-    is committed and frozen.
+    `UncommittedFailure`. On success, account-date bookkeeping follows, then the
+    result is committed and frozen.
 
 Skip matching reacts to the first error the handler raises. Any check the
 handler runs after a skippable one is bypassed when the skip fires. For

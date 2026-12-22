@@ -159,12 +159,12 @@ The global log architecture enables a powerful feature: **atomic bulk operations
 A single Raft proposal can contain multiple orders targeting different
 ledgers. Admission constructs the proposal and its declared preload coverage;
 the FSM executes its accepted orders deterministically. Batch identity belongs
-to the proposal and its persisted `AppliedProposal`/audit records, rather than
+to the proposal and its persisted audit record, rather than
 an idempotency field on each `Log`.
 
 The complete internal schemas are in
 [raft_cmd.proto](../../../../../misc/proto/raft_cmd.proto) and
-[proposal.proto](../../../../../misc/proto/proposal.proto). Technical updates use
+[audit.proto](../../../../../misc/proto/audit.proto). Technical updates use
 `Proposal.technical_updates` and do not produce ordinary ledger logs.
 
 ### Atomic Execution

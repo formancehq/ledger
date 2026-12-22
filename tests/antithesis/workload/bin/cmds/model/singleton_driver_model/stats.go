@@ -24,19 +24,15 @@ type statsUsage struct {
 	references uint64
 	reverts    uint64
 	numscripts uint64
-	evicted    uint64
-	transient  uint64
 }
 
 // modelUsage counts what the usagebuilder counts (usagestore/keys.go): postings
 // summed over every created and revert transaction, creates carrying a
 // reference, revert orders, and script executions — scripted creates and
-// metadata-only executions alike — plus the evicted and transient cell counts.
+// metadata-only executions alike.
 func modelUsage(ls oracle.LedgerState) statsUsage {
 	u := statsUsage{
 		numscripts: ls.MetadataOnlyExecutions(),
-		evicted:    ls.EphemeralEvicted(),
-		transient:  ls.TransientUsed(),
 	}
 
 	txs := ls.Txs()
@@ -162,8 +158,6 @@ func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *co
 		references: stats.GetReferenceCount(),
 		reverts:    stats.GetRevertCount(),
 		numscripts: stats.GetNumscriptExecutionCount(),
-		evicted:    stats.GetEphemeralEvictedCount(),
-		transient:  stats.GetTransientUsedCount(),
 	}
 
 	// The usagestore snapshot is taken after the boundary handle and its builder
@@ -178,9 +172,7 @@ func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *co
 		return served.postings <= m.postings &&
 			served.references <= m.references &&
 			served.reverts <= m.reverts &&
-			served.numscripts <= m.numscripts &&
-			served.evicted <= m.evicted &&
-			served.transient <= m.transient
+			served.numscripts <= m.numscripts
 	}) {
 		modelMax := c.modelUsageCommitted(ledger)
 
@@ -190,14 +182,10 @@ func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *co
 			"serverReferences": served.references,
 			"serverReverts":    served.reverts,
 			"serverNumscripts": served.numscripts,
-			"serverEvicted":    served.evicted,
-			"serverTransient":  served.transient,
 			"modelPostings":    modelMax.postings,
 			"modelReferences":  modelMax.references,
 			"modelReverts":     modelMax.reverts,
 			"modelNumscripts":  modelMax.numscripts,
-			"modelEvicted":     modelMax.evicted,
-			"modelTransient":   modelMax.transient,
 			"foldDiag":         c.foldDiag(maxTicket),
 		})
 

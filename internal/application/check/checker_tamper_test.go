@@ -65,6 +65,9 @@ func TestVerifyAuditHashChain_DetectsTampering(t *testing.T) {
 		}},
 
 		// AuditSuccess sub-fields.
+		{"success_new_volume_counts", "success", func(e *auditpb.AuditEntry, _ []*auditpb.AuditItem) {
+			e.GetSuccess().NewVolumeCounts = []*auditpb.NewVolumeCount{{Ledger: "tampered", Count: 1}}
+		}},
 		{"success_min_log_sequence", "success", func(e *auditpb.AuditEntry, _ []*auditpb.AuditItem) { e.GetSuccess().MinLogSequence++ }},
 		{"success_max_log_sequence", "success", func(e *auditpb.AuditEntry, _ []*auditpb.AuditItem) { e.GetSuccess().MaxLogSequence++ }},
 		// AuditFailure sub-fields.
@@ -212,12 +215,6 @@ func TestVerifyAuditHashChain_InvalidAttributionPreservesHashChain(t *testing.T)
 	require.Contains(t, mismatches[0].GetMessage(), "invalid caller attribution")
 }
 
-// newRichAuditEntry returns a fully-populated AuditEntry (sequence 1,
-// realistic timestamps, two ledgers, caller snapshot with key_id source,
-// either a success outcome with transient + purged maps or a failure
-// outcome with a context map) paired with two AuditItems. Designed so
-// every bound field is non-zero, so a tamper-by-zero is also a real
-// mutation.
 func newRichAuditEntry(outcomeKind string) (*auditpb.AuditEntry, []*auditpb.AuditItem) {
 	entry := &auditpb.AuditEntry{
 		Sequence:    1,

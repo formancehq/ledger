@@ -318,12 +318,8 @@ func requireLedgerLive(mainReader *dal.ReadHandle, ledgerName string) error {
 // after the handle"); a log iff its id resolves through the index snapshot
 // to a sequence at or below mainSeq.
 //
-// ACCOUNTS get no predicate: main-store existence is NOT a horizon signal
-// there — a purged account legitimately lives on in the metadata indexes
-// while absent from the V+M universe, and account enrichment (scanAccount)
-// renders absent accounts as address-only rows. The account leaves trim
-// themselves instead: metadata and has-asset membership resolve through event
-// keys at the pin.
+// ACCOUNTS get no additional predicate: account membership leaves trim
+// themselves through metadata and has-asset event keys at the pin.
 //
 // Returns nil for targets with no trimmable cross-store membership (callers
 // skip wrapping).

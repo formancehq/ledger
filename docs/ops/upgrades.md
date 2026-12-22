@@ -224,6 +224,11 @@ capability activation or mixed-version rehearsal is required or supported at
 this epoch boundary. Historical RC.1–RC.6 capability procedures below are
 retained only to explain those published releases.
 
+Before submitting account-type requests or importing JSON/YAML configuration,
+remove non-null `persistence` settings. RC.7 rejects obsolete retention settings;
+all account volumes, metadata, and dates remain present at zero balance.
+See the [RC.7 changelog](rc7-changelog.md).
+
 #### Maintainer decision and release requirements
 
 The Ledger maintainer approved this one-time storage exception to release RC.7
@@ -274,14 +279,6 @@ outcome covers unresolved library selectors and revert targets. See the
 [ordered preparation reads contract](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
 
 ### Account-by-asset index in RC.7
-
-`has asset` lists accounts with a volume cell for the asset, in any color.
-EPHEMERAL accounts stop matching after their cells are purged; TRANSIENT
-accounts match only while a cell persisted before the type change remains;
-NORMAL accounts retain a zero-balance cell. RC.7 writes one read-index event
-per volume cell in its fresh storage epoch. RC.6 index rows cannot be read or
-converted by RC.7, and no RC.6-to-RC.7 index rebuild is offered. See the
-[read-index format](../technical/architecture/subsystems/read-path/readstore-event-keys.md).
 
 **Maintainer-approved backup artifact exception (PR #2600):** the
 checkpoint-only backup release does not restore incremental export manifests
@@ -1423,12 +1420,9 @@ cutover, use an unprefixed or `UTC` expression. See
 
 ## Repairing historical transaction address indexes
 
-A builder fix can preserve transaction-address history for purged EPHEMERAL
-volume cells without changing primary business data, audit records, Raft entries,
-or the protocol revision. Existing READY address indexes may still omit rows
-written by an older builder. Restarting a server resumes its committed cursor;
-it does not revisit those rows. Repeating `CreateIndex` for an existing index
-returns a conflict and does not repair it.
+An existing READY address index is not rebuilt when a server restarts or when
+`CreateIndex` is repeated. If a builder fix requires replaying retained history,
+use the explicit rebuild procedure below.
 
 After upgrading **every replica** to the fixed binary, explicitly rebuild each
 configured transaction address index affected by the omission. An older replica
@@ -1447,7 +1441,7 @@ Use the same drop/create pair for the other affected configured types; do not
 create indexes that were deliberately absent. The committed drop removes the
 index definition; each replica removes local readiness when its builder folds
 that log, retaining the additive address-role buckets. Recreate allocates a fresh local version above the old high-water and
-replays retained transaction logs together with applied-proposal history to add
+replays retained transaction logs to add
 missing rows. Each replica promotes its rebuilt index only after catch-up.
 Existing valid rows remain; this procedure repairs omissions and does not remove
 incorrect extra mappings.

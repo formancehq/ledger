@@ -5,7 +5,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
 )
@@ -62,30 +61,6 @@ func TestModelAggregateZeroCellsParticipateInOptions(t *testing.T) {
 			require.Len(t, groups, 2)
 			require.Equal(t, tc.want, renderAgg(groups[0].sums))
 			require.Empty(t, groups[1].sums)
-		})
-	}
-}
-
-func TestModelAggregateDoesNotInventPurgedZeroCells(t *testing.T) {
-	t.Parallel()
-
-	for _, persistence := range []commonpb.AccountTypePersistence{
-		commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-		commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
-	} {
-		t.Run(persistence.String(), func(t *testing.T) {
-			t.Parallel()
-			ls := buildLedger(t,
-				oracletest.AddTypeReqP("e", persistence),
-				oracletest.TxReqColoredL("L", "world", "e:1", "COIN", "B", 0),
-			)
-			_, present := ls.Volumes().Get(oracle.VolumeKey{Address: "e:1", Asset: "COIN", Color: "B"})
-			require.False(t, present, "purge deletes the cell rather than retaining a zero pair")
-			opts := aggOptions{useMaxPrecision: true, groupByPrefixes: []string{"e:"}}
-			require.Empty(t, modelAggregate(ls, filterAddrPrefix("e:"), opts))
-			groups := modelAggregateGroups(ls, nil, opts)
-			require.Len(t, groups, 1)
-			require.Empty(t, groups[0].sums)
 		})
 	}
 }
