@@ -44,9 +44,7 @@ idempotency and global state. `finalizeMerge` applies deleted-ledger cleanup and
 FSM counter changes. Merge failures remain fatal after cache mutation while the
 uncommitted Pebble batch is discarded.
 
-The FSM writes canonical attributes first and stages their serialized values
-and cache tombstones in the write session. It appends the cache rows in a
-second pass in the same Pebble batch. The `mergeDrained` slices stay private to this call. The existing `WriteSet` accounting slices are populated before commit for the applier’s later checks, with the same fatal-error semantics as before. The exact zone and sub-prefix order is documented beside `WriteSet.Merge` in `internal/infra/state/write_set.go`.
+The helper boundaries preserve the existing order of cache mutations and Pebble writes. The `mergeDrained` slices stay private to this call. The existing `WriteSet` accounting slices are populated before commit for the applier’s later checks, with the same fatal-error semantics as before. The exact zone and sub-prefix order is documented beside `WriteSet.Merge` in `internal/infra/state/write_set.go`.
 
 ## TechnicalUpdate envelope (per-update coverage on tech-side writes)
 

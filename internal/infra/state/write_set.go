@@ -317,73 +317,83 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 }
 
 func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d mergeDrained) error {
-	// Emit all attribute sub-prefixes before moving to the cache zone.
-	cache := cacheWrites(batch.CacheBuffer[:0])
-	defer func() { batch.CacheBuffer = cache[:0] }()
+	// BucketZoneAttributes (0x01) + BucketZoneCache (0x02), sub-prefix monotone.
 
-	if err := flushAttribute(b.attrs.Volume, batch, &cache, genByte, dal.SubAttrVolume, d.volumeUpdates, nil, &b.bloomUpdates.Volumes, "volume"); err != nil {
+	if err := b.flushVolumes(batch, genByte, d.volumeUpdates); err != nil {
 		return err
 	}
 
 	// SubAttrMetadata (0x02)
-	if err := flushAttribute(b.attrs.Metadata, batch, &cache, genByte, dal.SubAttrMetadata, d.metadataUpdates, d.metadataDeletions, &b.bloomUpdates.Metadata, "account metadata"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Metadata, batch, genByte, dal.SubAttrMetadata, d.metadataUpdates, d.metadataDeletions, &b.bloomUpdates.Metadata, "account metadata"); err != nil {
 		return err
 	}
 
 	// SubAttrTransaction (0x03)
-	if err := flushAttribute(b.attrs.Transaction, batch, &cache, genByte, dal.SubAttrTransaction, d.transactionUpdates, d.transactionDeletions, &b.bloomUpdates.Transactions, "transactions"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Transaction, batch, genByte, dal.SubAttrTransaction, d.transactionUpdates, d.transactionDeletions, &b.bloomUpdates.Transactions, "transactions"); err != nil {
 		return err
 	}
 
 	// SubAttrLedger (0x04)
-	if err := flushAttribute(b.attrs.Ledger, batch, &cache, genByte, dal.SubAttrLedger, d.ledgerUpdates, d.ledgerDeletions, &b.bloomUpdates.Ledgers, "ledgers"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Ledger, batch, genByte, dal.SubAttrLedger, d.ledgerUpdates, d.ledgerDeletions, &b.bloomUpdates.Ledgers, "ledgers"); err != nil {
 		return err
 	}
 
 	// SubAttrBoundary (0x05)
-	if err := flushAttribute(b.attrs.Boundary, batch, &cache, genByte, dal.SubAttrBoundary, d.boundaryUpdates, d.boundaryDeletions, &b.bloomUpdates.Boundaries, "boundaries"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Boundary, batch, genByte, dal.SubAttrBoundary, d.boundaryUpdates, d.boundaryDeletions, &b.bloomUpdates.Boundaries, "boundaries"); err != nil {
 		return err
 	}
 
 	// SubAttrReference (0x06)
-	if err := flushAttribute(b.attrs.References, batch, &cache, genByte, dal.SubAttrReference, d.referenceUpdates, d.referenceDeletions, &b.bloomUpdates.References, "references"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.References, batch, genByte, dal.SubAttrReference, d.referenceUpdates, d.referenceDeletions, &b.bloomUpdates.References, "references"); err != nil {
 		return err
 	}
 
 	// SubAttrLedgerMetadata (0x07)
-	if err := flushAttribute(b.attrs.LedgerMetadata, batch, &cache, genByte, dal.SubAttrLedgerMetadata, d.ledgerMetadataUpdates, d.ledgerMetadataDeletions, &b.bloomUpdates.LedgerMetadata, "ledger metadata"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.LedgerMetadata, batch, genByte, dal.SubAttrLedgerMetadata, d.ledgerMetadataUpdates, d.ledgerMetadataDeletions, &b.bloomUpdates.LedgerMetadata, "ledger metadata"); err != nil {
 		return err
 	}
 
 	// SubAttrSinkConfig (0x08)
-	if err := flushAttribute(b.attrs.SinkConfig, batch, &cache, genByte, dal.SubAttrSinkConfig, d.sinkConfigUpdates, d.sinkConfigDeletions, &b.bloomUpdates.SinkConfigs, "sink configs"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.SinkConfig, batch, genByte, dal.SubAttrSinkConfig, d.sinkConfigUpdates, d.sinkConfigDeletions, &b.bloomUpdates.SinkConfigs, "sink configs"); err != nil {
 		return err
 	}
 
 	// SubAttrNumscriptVersion (0x09)
-	if err := flushAttribute(b.attrs.NumscriptVersion, batch, &cache, genByte, dal.SubAttrNumscriptVersion, d.numscriptVersionUpdates, d.numscriptVersionDeletions, &b.bloomUpdates.NumscriptVersions, "numscript versions"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.NumscriptVersion, batch, genByte, dal.SubAttrNumscriptVersion, d.numscriptVersionUpdates, d.numscriptVersionDeletions, &b.bloomUpdates.NumscriptVersions, "numscript versions"); err != nil {
 		return err
 	}
 
 	// SubAttrNumscriptContent (0x0A)
-	if err := flushAttribute(b.attrs.NumscriptContent, batch, &cache, genByte, dal.SubAttrNumscriptContent, d.numscriptContentUpdates, d.numscriptContentDeletions, &b.bloomUpdates.NumscriptContents, "numscript contents"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.NumscriptContent, batch, genByte, dal.SubAttrNumscriptContent, d.numscriptContentUpdates, d.numscriptContentDeletions, &b.bloomUpdates.NumscriptContents, "numscript contents"); err != nil {
 		return err
 	}
 
 	// SubAttrPreparedQuery (0x0B)
-	if err := flushAttribute(b.attrs.PreparedQuery, batch, &cache, genByte, dal.SubAttrPreparedQuery, d.preparedQueryUpdates, d.preparedQueryDeletions, &b.bloomUpdates.PreparedQueries, "prepared queries"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.PreparedQuery, batch, genByte, dal.SubAttrPreparedQuery, d.preparedQueryUpdates, d.preparedQueryDeletions, &b.bloomUpdates.PreparedQueries, "prepared queries"); err != nil {
 		return err
 	}
 
 	// SubAttrIndex (0x0C) — bucket-scoped index registry (per-ledger or bucket).
-	if err := flushAttribute(b.attrs.Index, batch, &cache, genByte, dal.SubAttrIndex, d.indexUpdates, d.indexDeletions, &b.bloomUpdates.Indexes, "indexes"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Index, batch, genByte, dal.SubAttrIndex, d.indexUpdates, d.indexDeletions, &b.bloomUpdates.Indexes, "indexes"); err != nil {
 		return err
 	}
-	if err := flushAttribute(b.attrs.AccountIncarnation, batch, &cache, genByte, dal.SubAttrAccountIncarnation, d.incarnationUpdates, d.incarnationDeletions, nil, "account incarnations"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.AccountIncarnation, batch, genByte, dal.SubAttrAccountIncarnation, d.incarnationUpdates, d.incarnationDeletions, nil, "account incarnations"); err != nil {
 		return err
 	}
 
-	return cache.flush(batch)
+	return nil
+}
+
+// flushVolumes persists every volume update, including zero-balance cells.
+func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, updates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) error {
+	if err := mergeSimpleWithCache(b.attrs.Volume, batch, genByte, dal.SubAttrVolume, updates); err != nil {
+		return fmt.Errorf("failed merging volume attributes: %w", err)
+	}
+	for _, update := range updates {
+		b.bloomUpdates.Volumes = append(b.bloomUpdates.Volumes, update.ID)
+	}
+
+	return nil
 }
 
 func (b *WriteSet) flushPerLedger(batch *dal.WriteSession, dirtyWords []mergeDirtyWord) error {
