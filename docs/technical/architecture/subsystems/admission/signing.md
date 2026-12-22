@@ -180,14 +180,19 @@ The client batch signature is not copied into each `Log` row. A `Log.response_si
 
 ### Storage
 
-Public keys and signing config live under Pebble zone `Global`:
+RC.7 stores public keys and signing configuration in `BucketZoneSettings`
+(`0x06`) of the default bucket. The physical key starts with
+`[0x09][bucketID BE8]`, where `default` has bucket ID zero.
 
-| Sub | Content |
-|-----|---------|
-| `SubBucketSigningKey` | Versioned algorithm, complete public key and parent per active key ID. |
-| `SubBucketSigningConfig` | Cluster-wide `require_signatures` flag. |
+| Sub-prefix | Content |
+|------------|---------|
+| `SubBucketSigningKey` (`0x04`) | Versioned algorithm, complete public key and parent per active key ID. |
+| `SubBucketSigningConfig` (`0x05`) | The bucket's `require_signatures` flag. |
 
-An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during admission. Recovery reads the single key prefix; checkpoint-only cross-cluster restore carries its rows and audit history.
+An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during
+admission. Recovery reads the bucket settings keys. Checkpoint restore
+preserves the signing rows and audit history. See the [physical signing key
+layouts](../checker/checker.md#signing-keys-and-signing-config).
 
 ### Lifecycle
 
@@ -197,7 +202,7 @@ Keys are managed by Raft-replicated orders (`processor_signing.go`):
 |-------|--------|
 | `RegisterSigningKey` | Register a new public key. Its parent is the **signer of the registration request**. RC.7 rejects an existing ID, including pending additions in the same proposal. |
 | `RevokeSigningKey` | Revoke a key, and with `cascade` every key descended from it (BFS over the parent relation). |
-| `SetSigningConfig` | Cluster-wide flags such as `require_signatures`. |
+| `SetSigningConfig` | Update the default bucket's `require_signatures` flag. |
 
 The **first** `RegisterSigningKey` is the bootstrap: it has no parent because no signing key exists yet to authorise it. `authorizeUnsignedBatch()` in admission allows that single unsigned bootstrap to land. Every subsequent registration must be signed by an existing key.
 

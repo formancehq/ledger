@@ -88,6 +88,7 @@ bucket version always appears inside the bucket envelope. Use
 `DefaultBucketKey` or `PutDefaultBucketZonePrefix` for bucket keys and the
 declared top-level zone for cluster keys. Proto scans take an encoded prefix
 and derive its exclusive upper bound. See the [key declarations](../../../../../internal/storage/dal/keyspace.go).
+The bucket-local layouts below start immediately after the nine-byte envelope.
 
 #### Attributes zone (`0x01`)
 
@@ -157,22 +158,27 @@ History zone data is permanent: it is never purged.
 | `0x01` | `[0x05][0x01][key_hash 16B]` | `IdempotencyKeyValue` protobuf |
 | `0x02` | `[0x05][0x02][expires_at (8B BE)][key_hash 16B]` | Time index for TTL eviction |
 
-#### Global zone (`0x06`)
+#### Cluster-retained zone (`0x06`)
 
-Global sub-prefixes are defined in
-[`dal/store.go`](../../../../../internal/storage/dal/store.go). The same
-`SubGlob*` naming family also includes keys whose owning zone is
-`ZoneClusterPersistent`; the sub-prefix name alone does not determine the zone.
-For example, the last applied index is cluster-persistent, while the HLC and
-audit key are global. Signing rows are algorithm-bound length-framed values,
-not unframed Ed25519 bytes.
+Cluster-retained keys start directly with `[0x06][sub-prefix]`. They store the
+cluster policy, configuration, HLC and ledger ID allocator. The Raft applied
+index lives in the cluster-persistent zone (`0x08`).
+
+#### Bucket settings zone (`0x06`)
+
+Bucket settings keys start with `[0x09][bucketID BE8][0x06][sub-prefix]`.
+The audit key uses `SubBucketAuditKey` (`0x15`), so its physical key is
+`[0x09][bucketID BE8][0x06][0x15]`. The bucket also holds its [signing keys
+and configuration](../admission/signing.md#storage), sink progress and query
+checkpoint settings. See [keyspace.go](../../../../../internal/storage/dal/keyspace.go)
+for the scope of each sub-prefix.
 
 ### Balance Storage Model
 
 Volumes use **last-write-wins** semantics with a single entry per canonical key:
 
 ```
-Key:   [0x01][0x01][ledgerName 64B][account]\x00[color]\x00[asset_base][precision]
+Key:   [0x09][bucketID BE8][0x01][0x01][ledgerName 64B][account]\x00[color]\x00[asset_base][precision]
 Value: VolumePair protobuf (Input + Output as Uint256)
 ```
 
@@ -360,7 +366,7 @@ prepared a backup, avoiding extra reads on nodes that never execute one.
 | Compaction | `internal/storage/dal/compact.go` |
 | Metrics | `internal/storage/dal/metrics.go` |
 | SST prehash | `internal/storage/dal/sst_prehasher.go` |
-| Storage zones and sub-prefixes | `internal/storage/dal/store.go` |
+| Storage zones and sub-prefixes | `internal/storage/dal/keyspace.go` |
 | Key builder | `internal/storage/dal/key_builder.go` |
 
 ---
