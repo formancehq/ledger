@@ -929,15 +929,6 @@ func TestConvertToGRPCError_NotFoundError(t *testing.T) {
 	require.Equal(t, codes.NotFound, st.Code())
 }
 
-func TestConvertToGRPCError_AuditDisabled(t *testing.T) {
-	t.Parallel()
-
-	grpcErr := convertToGRPCError(domain.ErrAuditDisabled, testLogger())
-	st, ok := status.FromError(grpcErr)
-	require.True(t, ok)
-	require.Equal(t, codes.FailedPrecondition, st.Code())
-}
-
 func TestConvertToGRPCError_WritesBlockedDiskFull(t *testing.T) {
 	t.Parallel()
 

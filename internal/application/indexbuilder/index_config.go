@@ -123,8 +123,9 @@ func (b *Builder) initIndexConfigAfterHistory(ctx context.Context, reader dal.Pe
 	// Load persisted backfill progress from Pebble.
 	if len(b.backfillTasks) > 0 {
 		for _, task := range b.backfillTasks {
-			if c, ok := b.readStore.ReadBackfillProgress(task.bbKey); ok {
-				task.cursor = c
+			if logSequence, auditSequence, ok := b.readStore.ReadBackfillProgress(task.bbKey); ok {
+				task.cursor = logSequence
+				task.auditSequence = auditSequence
 			}
 		}
 		for _, task := range b.backfillTasks {

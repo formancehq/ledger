@@ -1327,12 +1327,23 @@ func (ctrl *DefaultController) GetIndexStatus(ctx context.Context, req *servicep
 			continue
 		}
 
-		canonical := indexes.Canonical(idx.GetId())
-		entry := &servicepb.IndexEntry{
-			Ledger: name,
-			Index:  idx,
-			Cursor: cursors[cursorKey{ledger: name, canonical: canonical}],
+		auditStatus, err := readAuditIndexStatus(readSnap, idx.GetId())
+		if err != nil {
+			return nil, err
 		}
+		entry := &servicepb.IndexEntry{
+			Ledger:      name,
+			Index:       idx,
+			AuditStatus: auditStatus,
+		}
+		if auditStatus != nil {
+			entries = append(entries, entry)
+
+			continue
+		}
+
+		canonical := indexes.Canonical(idx.GetId())
+		entry.Cursor = cursors[cursorKey{ledger: name, canonical: canonical}]
 
 		state, ok, stateErr := readstore.ReadIndexVersionStateFrom(readSnap, name, canonical)
 		if stateErr != nil {
@@ -1445,6 +1456,16 @@ func (ctrl *DefaultController) GetIndexEntryStatus(ctx context.Context, req *ser
 
 	readSnap := ctrl.readStore.NewSnapshot()
 	defer func() { _ = readSnap.Close() }()
+
+	auditStatus, err := readAuditIndexStatus(readSnap, req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	if auditStatus != nil {
+		entry.AuditStatus = auditStatus
+
+		return entry, nil
+	}
 
 	backfillEntries, err := ctrl.readStore.ListBackfillProgressFrom(readSnap)
 	if err != nil {
@@ -1696,7 +1717,7 @@ func (ctrl *DefaultController) ListLogs(ctx context.Context, ledgerName string, 
 		return nil, fmt.Errorf("reading ledger logs: %w", err)
 	}
 
-	return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(c, releasingCloser{handle: handle, release: releaseHold}), project: func(log *commonpb.Log) (*commonpb.Log, error) {
+	return &historicalCursor[*commonpb.Log, *commonpb.Log]{inner: cursor.NewClosingCursor(c, releasingCloser{handle: handle, release: releaseHold}), project: func(log *commonpb.Log) (*commonpb.Log, error) {
 		return projectHistoricalLog(ctrl.redactor, log)
 	}}, nil
 }
@@ -1774,7 +1795,7 @@ func (ctrl *DefaultController) paginateLogIDs(handle *dal.ReadHandle, snap *pebb
 // iterates ascending by sequence (oldest first) — this is the audit trail's
 // natural read order and is preserved from the pre-ListOptions behavior.
 // reverse=true iterates descending (newest first).
-func (ctrl *DefaultController) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntry], error) {
+func (ctrl *DefaultController) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
 	return ctrl.ListAuditEntriesFrom(ctx, ctrl.store, ctrl.readStore, pageSize, afterSequence, filter, reverse)
 }
 
@@ -1784,7 +1805,7 @@ func (ctrl *DefaultController) ListAuditEntries(ctx context.Context, pageSize ui
 // readstore snapshot (EN-1339), then trim candidates to the main snapshot's
 // audit horizon. There is no scan-time predicate fallback for unsupported
 // expressions; they are rejected with InvalidArgument.
-func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntry], error) {
+func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
 	ctx, span := tracer.Start(ctx, "ctrl.list_audit_entries",
 		trace.WithAttributes(
 			attribute.Int("page_size", int(pageSize)),
@@ -1825,7 +1846,7 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 	// (a live handle opened before the fold, or a frozen pair whose read index
 	// was cut after the main store). Every candidate is materialized from this
 	// handle, where such a sequence has no entry yet: trim to the head.
-	mainAuditSequence, err := query.ReadLastAuditSequence(handle)
+	mainAuditSequence, err := query.ReadAuditHeadSequence(handle)
 	if err != nil {
 		return nil, fmt.Errorf("reading main-store audit horizon: %w", err)
 	}
@@ -1835,12 +1856,16 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 
 	var auditSnap *pebble.Snapshot
 	indexReader := query.AuditIndexReader(rs)
-	if query.AuditFilterNeedsIndex(filter) {
+	switch {
+	case query.AuditFilterNeedsIndex(filter) && ctrl.readStore.RegisteredAuditIndexes():
+		auditSnap, err = ctrl.openRegisteredAuditProjection(ctx, handle, rs, filter, mainAppliedIndex)
+		if err != nil {
+			return nil, err
+		}
+		indexReader = readstore.NewAuditIndexSnapshot(auditSnap)
+	case query.AuditFilterNeedsIndex(filter):
 		for {
-			disabled, rebuilding, auditGeneration := rs.AuditProjectionStateWithGeneration()
-			if disabled {
-				return nil, &domain.BusinessError{Err: domain.ErrAuditDisabled}
-			}
+			rebuilding, auditGeneration := rs.AuditProjectionStateWithGeneration()
 			if rebuilding {
 				return nil, &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit (rebuilding)"}}
 			}
@@ -1853,12 +1878,7 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 				return nil, fmt.Errorf("reading audit projection progress: %w", err)
 			}
 			if progress >= mainAppliedIndex {
-				disabled, rebuilding, currentGeneration := rs.AuditProjectionStateWithGeneration()
-				if disabled {
-					_ = auditSnap.Close()
-
-					return nil, &domain.BusinessError{Err: domain.ErrAuditDisabled}
-				}
+				rebuilding, currentGeneration := rs.AuditProjectionStateWithGeneration()
 				if rebuilding {
 					_ = auditSnap.Close()
 
@@ -1877,9 +1897,7 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 			if rs.Frozen() {
 				return nil, &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit checkpoint"}}
 			}
-			if err := rs.WaitForAuditRaftProgress(ctx, mainAppliedIndex); errors.Is(err, readstore.ErrAuditProjectionUnavailable) {
-				return nil, &domain.BusinessError{Err: domain.ErrAuditDisabled}
-			} else if errors.Is(err, readstore.ErrAuditProjectionFailed) {
+			if err := rs.WaitForAuditRaftProgress(ctx, mainAppliedIndex); errors.Is(err, readstore.ErrAuditProjectionFailed) {
 				return nil, &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit (rebuilding)"}}
 			} else if err != nil {
 				return nil, fmt.Errorf("waiting for audit projection alignment at Raft index %d: %w", mainAppliedIndex, err)
@@ -1912,13 +1930,13 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 
 	closeHandle = false
 	if auditSnap != nil {
-		return &historicalCursor[*auditpb.AuditEntry]{inner: cursor.NewClosingCursor(c, joinedCloser{auditSnap, handle}), project: func(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
-			return projectHistoricalAudit(ctrl.redactor, entry)
+		return &historicalCursor[*auditpb.AuditEntry, *auditpb.AuditEntryView]{inner: cursor.NewClosingCursor(c, joinedCloser{auditSnap, handle}), project: func(entry *auditpb.AuditEntry) (*auditpb.AuditEntryView, error) {
+			return sensitive.ProjectAuditEntry(ctrl.redactor, entry, nil), nil
 		}}, nil
 	}
 
-	return &historicalCursor[*auditpb.AuditEntry]{inner: cursor.NewClosingCursor(c, handle), project: func(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
-		return projectHistoricalAudit(ctrl.redactor, entry)
+	return &historicalCursor[*auditpb.AuditEntry, *auditpb.AuditEntryView]{inner: cursor.NewClosingCursor(c, handle), project: func(entry *auditpb.AuditEntry) (*auditpb.AuditEntryView, error) {
+		return sensitive.ProjectAuditEntry(ctrl.redactor, entry, nil), nil
 	}}, nil
 }
 
@@ -1944,7 +1962,7 @@ func (ctrl *DefaultController) GetLog(ctx context.Context, sequence uint64) (*co
 }
 
 // GetAuditEntry returns a single audit entry by sequence number, with items populated.
-func (ctrl *DefaultController) GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntry, error) {
+func (ctrl *DefaultController) GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntryView, error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -1961,14 +1979,12 @@ func (ctrl *DefaultController) GetAuditEntry(ctx context.Context, sequence uint6
 		return nil, fmt.Errorf("getting audit entry %d: %w", sequence, err)
 	}
 
-	items, err := query.ReadAuditItems(ctx, handle, sequence)
+	items, err := query.ReadCompleteAuditItems(ctx, handle, entry)
 	if err != nil {
 		return nil, fmt.Errorf("reading audit items for entry %d: %w", sequence, err)
 	}
 
-	entry.Items = items
-
-	return projectHistoricalAudit(ctrl.redactor, entry)
+	return sensitive.ProjectAuditEntry(ctrl.redactor, entry, items), nil
 }
 
 // ListSigningKeys returns a cursor over all registered signing keys.

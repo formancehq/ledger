@@ -26,7 +26,7 @@ func NewAddSinkCommand() *cobra.Command {
 If a sink with the same name already exists, the request fails.
 The sink configuration is replicated via Raft consensus.
 
-Currently supported sink types: NATS JetStream, ClickHouse, Kafka, HTTP.
+Currently supported sink types: NATS JetStream, ClickHouse, Kafka, HTTP, Databricks.
 
 Examples:
   # Add a NATS sink with default settings
@@ -37,7 +37,7 @@ Examples:
     --format protobuf --batch-size 128 --batch-delay-ms 50
 
   # Add a ClickHouse sink
-  ledgerctl events add-sink --name analytics --clickhouse-dsn clickhouse://user:pass@localhost:9000/db --clickhouse-table ledger_events
+  ledgerctl events add-sink --name analytics --clickhouse-dsn clickhouse://user:pass@localhost:9000/db --clickhouse-table ledger_audit_events
 
   # Add a Kafka sink
   ledgerctl events add-sink --name streaming --kafka-brokers localhost:9092 --kafka-topic ledger-events
@@ -76,9 +76,10 @@ Examples:
 	cmd.Flags().String("nats-url", "", "NATS server URL")
 	cmd.Flags().String("nats-topic", "", "NATS topic/subject for events")
 	cmd.Flags().String("clickhouse-dsn", "", "ClickHouse DSN (e.g. clickhouse://user:pass@host:9000/db)")
-	cmd.Flags().String("clickhouse-table", "ledger_events", "ClickHouse table name")
+	cmd.Flags().String("clickhouse-table", "ledger_audit_events", "ClickHouse table name")
 	cmd.Flags().String("kafka-brokers", "", "Kafka broker addresses (comma-separated, e.g. localhost:9092)")
 	cmd.Flags().String("kafka-topic", "", "Kafka topic name")
+	cmd.Flags().Uint32("kafka-max-message-bytes", 0, "Kafka producer record size limit in bytes (0 uses 1 MiB)")
 	cmd.Flags().Bool("kafka-tls", false, "Enable TLS for Kafka connection")
 	cmd.Flags().String("kafka-sasl-mechanism", "", "Kafka SASL mechanism (PLAIN, SCRAM-SHA-256, SCRAM-SHA-512)")
 	cmdutil.RegisterEnumCompletion(cmd, "kafka-sasl-mechanism", "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512")
@@ -93,7 +94,7 @@ Examples:
 	cmd.Flags().String("databricks-client-secret", "", "Databricks OAuth M2M service principal client secret — mutually exclusive with --databricks-token")
 	cmd.Flags().String("databricks-catalog", "", "Databricks Unity Catalog name")
 	cmd.Flags().String("databricks-schema", "", "Databricks schema name")
-	cmd.Flags().String("databricks-table", "ledger_events", "Databricks table name")
+	cmd.Flags().String("databricks-table", "ledger_audit_events", "Databricks table name")
 	cmd.Flags().Int32("databricks-port", 443, "Databricks port number")
 	cmd.Flags().String("format", "json", "Event serialization format (json or protobuf)")
 	cmdutil.RegisterEnumCompletion(cmd, "format", "json", "protobuf")
@@ -121,6 +122,7 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 		chTable, _         = cmd.Flags().GetString("clickhouse-table")
 		kafkaBrokersStr, _ = cmd.Flags().GetString("kafka-brokers")
 		kafkaTopic, _      = cmd.Flags().GetString("kafka-topic")
+		kafkaMaxBytes, _   = cmd.Flags().GetUint32("kafka-max-message-bytes")
 		kafkaTLS, _        = cmd.Flags().GetBool("kafka-tls")
 		kafkaSASL, _       = cmd.Flags().GetString("kafka-sasl-mechanism")
 		kafkaUser, _       = cmd.Flags().GetString("kafka-sasl-username")
@@ -146,7 +148,7 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 
 	hasNATS := natsURL != "" || natsTopic != ""
 	hasCH := chDSN != ""
-	hasKafka := kafkaBrokersStr != "" || kafkaTopic != ""
+	hasKafka := kafkaBrokersStr != "" || kafkaTopic != "" || flagChanged("kafka-max-message-bytes")
 	hasHTTP := httpEndpoint != ""
 	// Detect Databricks intent from any --databricks-* flag the user actually
 	// set. Keying on dbHost alone silently swallows OAuth-only invocations
@@ -251,12 +253,13 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 		brokers := strings.Split(kafkaBrokersStr, ",")
 		config.Type = &commonpb.SinkConfig_Kafka{
 			Kafka: &commonpb.KafkaSinkConfig{
-				Brokers:       brokers,
-				Topic:         kafkaTopic,
-				Tls:           kafkaTLS,
-				SaslMechanism: kafkaSASL,
-				SaslUsername:  kafkaUser,
-				SaslPassword:  kafkaPass,
+				Brokers:         brokers,
+				Topic:           kafkaTopic,
+				Tls:             kafkaTLS,
+				SaslMechanism:   kafkaSASL,
+				SaslUsername:    kafkaUser,
+				SaslPassword:    kafkaPass,
+				MaxMessageBytes: kafkaMaxBytes,
 			},
 		}
 		sinkType = "Kafka"

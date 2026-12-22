@@ -49,6 +49,35 @@ func collectSeqs(t *testing.T, c cursor.Cursor[*auditpb.AuditEntry]) []uint64 {
 	return out
 }
 
+func TestAuditReadersRejectEntryWithoutSequence(t *testing.T) {
+	t.Parallel()
+
+	store := newAuditStore(t, 1)
+	batch := store.OpenWriteSession()
+	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
+	require.NoError(t, batch.SetProto(key, &auditpb.AuditEntry{}))
+	require.NoError(t, batch.Commit())
+
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, handle.Close()) })
+
+	_, err = query.ReadLastAuditEntry(handle)
+	require.ErrorContains(t, err, "has no sequence")
+
+	_, err = query.ReadAuditEntry(t.Context(), handle, 1)
+	require.ErrorContains(t, err, "has no sequence")
+
+	_, err = query.ReadAuditEntriesPage(t.Context(), handle, nil, false, 1, 1, 0, false, 1)
+	require.ErrorContains(t, err, "has no sequence")
+
+	entries, err := query.ReadAuditEntries(t.Context(), handle, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, entries.Close()) })
+	_, err = entries.Next()
+	require.ErrorContains(t, err, "has no sequence")
+}
+
 func TestReadAuditEntriesPage_ZoneScanAscending(t *testing.T) {
 	t.Parallel()
 

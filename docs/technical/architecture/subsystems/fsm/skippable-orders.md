@@ -83,14 +83,14 @@ reason-specific correlators, e.g. `reference` /
 
 ## Observability
 
-`OrderSkippedLog` maps to the `SKIPPED_ORDER` event type
-(`events.LogToEvent`), so skips reach event sinks with `skippedReason`,
-`skippedCode`, and `skippedFacts`. See [../events-mirror/events.md](../events-mirror/events.md).
+The `SKIPPED_ORDER` sink filter selects proposals containing an
+`OrderSkippedLog`. The shipped audit envelope includes the corresponding log
+with `skippedReason`, `skippedCode`, and `skippedFacts`. See [../events-mirror/events.md](../events-mirror/events.md).
 
 ## Checker verification (invariant #8)
 
-`LedgerLog` (and therefore `OrderSkipped`) is a projection, not hash-bound, so
-the checker must re-derive it. `verifySkippedOrder`
+The audit entry binds the persisted `LedgerLog` through the committed-effects
+digest. The checker also re-derives the business result. `verifySkippedOrder`
 (`internal/application/check/checker.go`) reverifies every persisted
 `OrderSkipped` against the audit-bound `Order.skippable_reasons` whitelist and a
 reason-specific correlator (reference, transaction id, metadata target/key,

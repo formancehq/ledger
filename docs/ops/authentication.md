@@ -474,13 +474,12 @@ The injected `LEDGERCTL_SERVER` uses the pod DNS name covered by the TLS
 certificate rather than `localhost` or `127.0.0.1`. For authenticated clusters,
 the operator creates a scoped, operator-owned `Credentials` resource and uses
 its private signing key to mint short-lived tokens for maintenance commands.
-The credential includes `ledger:ReadAudit` to verify index ownership from
-audit entries and `ledger:ReadAccount` to read the metadata schema when
-reconciling metadata indexes.
+Index reconciliation uses `ledger:ReadIndexes` to read ownership from the
+registry and `ledger:ReadAccount` to read the metadata schema.
 The operator builds each invocation with explicit arguments and scopes. It does
 not infer authorization by parsing CLI arguments or user-supplied values.
 Ledger creation adds `ledger:WriteIndexes` only when it includes initial index
-operations; index attribution reads add `ledger:ReadAudit`. An invocation
+operations. An invocation
 without arguments or scopes, or with a scope outside the operator credential
 allowlist, fails before execution.
 

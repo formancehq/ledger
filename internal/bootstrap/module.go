@@ -34,7 +34,6 @@ import (
 	grpcadp "github.com/formancehq/ledger/v3/internal/adapter/grpc"
 	httpcompat "github.com/formancehq/ledger/v3/internal/adapter/http"
 	"github.com/formancehq/ledger/v3/internal/application/admission"
-	"github.com/formancehq/ledger/v3/internal/application/auditindexer"
 	backupapp "github.com/formancehq/ledger/v3/internal/application/backup"
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/application/events"
@@ -586,19 +585,12 @@ func Module() fx.Option {
 
 				return readstore.New(dir, logger, cfg.ReadIndexConfig.PebbleConfig)
 			},
-			// Index builder — tails the Raft log to populate the read index
+			// One builder folds business and audit search indexes together.
 			func(store *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *indexbuilder.Builder {
-				return indexbuilder.NewBuilder(store, rs, attrs, logger, meterProvider.Meter("index.builder"), cfg.ReadIndexConfig.BatchSize)
-			},
-			// Audit indexer — tails the Audit zone to populate the readstore audit index.
-			func(store *dal.Store, rs *readstore.Store, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *auditindexer.Indexer {
-				return auditindexer.New(
-					auditindexer.Config{
-						BatchSize: cfg.AuditIndexConfig.BatchSize,
-						Disabled:  cfg.AuditIndexConfig.Disabled,
-					},
-					store, rs, logger, meterProvider.Meter("audit.index"),
-				)
+				builder := indexbuilder.NewBuilder(store, rs, attrs, logger, meterProvider.Meter("index.builder"), cfg.ReadIndexConfig.BatchSize)
+				builder.ConfigureAuditSearch(cfg.AuditIndexConfig.BatchSize)
+
+				return builder
 			},
 			// Usage store (Pebble) — dedicated secondary store for the
 			// usagebuilder projections. Kept physically separate from the
@@ -1202,10 +1194,6 @@ func Module() fx.Option {
 				indexBuilder.SetNotifications(notifications)
 				lc.Append(worker.FxHook(indexBuilder))
 			}, fx.ParamTags(``, ``, `name:"index"`)),
-			// Start and stop the audit indexer.
-			func(lc fx.Lifecycle, auditIndexer *auditindexer.Indexer) {
-				lc.Append(worker.FxHook(auditIndexer))
-			},
 			// Start and stop the usage builder. Notifications are already
 			// wired at construction time (constructor injection), so this
 			// hook only needs the lifecycle wiring.

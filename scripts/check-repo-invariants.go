@@ -338,7 +338,7 @@ func checkGoSource(path string, source []byte) ([]finding, error) {
 			if !checkSleep && strings.HasPrefix(path, "internal/application/admission/") {
 				switch strings.TrimPrefix(importPath, "github.com/formancehq/ledger/v3/") {
 				case "internal/storage/readstore", "internal/storage/usagestore",
-					"internal/application/indexbuilder", "internal/application/auditindexer", "internal/application/usagebuilder":
+					"internal/application/indexbuilder", "internal/application/usagebuilder":
 					findings = append(findings, goFinding(fileSet, path, spec.Path.Pos(),
 						"admission must not depend on derived stores or their builders"))
 				}

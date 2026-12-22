@@ -401,7 +401,7 @@ The same signature is shared by every log the batch commits. An auditor with the
 
 Signature verification is performed in the **Admission layer** (before Raft consensus), not in the FSM. This is deliberate:
 
-- **Valid signatures**: the cryptographic proof is propagated through Proposal → Log → AuditEntry. The original stored `SignedApplyBatch.payload` and signature remain verifiable; public historical reads of projected credential-bearing entries do not expose that original proof.
+- **Valid signatures**: the original `SignedApplyBatch` remains verifiable in the stored audit entry. The [public audit view](../technical/architecture/subsystems/api/historical-secret-projection.md) exposes the signing key ID.
 - **Invalid/missing signatures**: rejected immediately in Admission. These failures do **not** appear in the replicated audit log because no Proposal is created.
 
 Moving verification into the FSM was considered but rejected for two reasons:

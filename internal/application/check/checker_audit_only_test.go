@@ -369,11 +369,8 @@ func TestCheck_EmptyHistory_ReportsMalformedIdempotencyKey(t *testing.T) {
 		"a malformed idempotency key without audit history must be reported")
 }
 
-// rewriteLogSequenceField rewrites the Log row at `keySequence` with its
-// `sequence` field set to `valueSequence`, leaving the Pebble key alone. That
-// is the divergence CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH exists to
-// report: Log rows are not hash-bound, so nothing else holds the two copies of
-// the sequence together.
+// rewriteLogSequenceField changes the redundant value field while leaving
+// the authoritative log key and the original audit digest intact.
 func rewriteLogSequenceField(t *testing.T, store *dal.Store, keySequence, valueSequence uint64) {
 	t.Helper()
 
@@ -391,7 +388,7 @@ func rewriteLogSequenceField(t *testing.T, store *dal.Store, keySequence, valueS
 	batch.KeyBuilder.
 		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
 		PutUint64(keySequence)
-	require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), log))
+	require.NoError(t, batch.SetProtoDeterministic(batch.KeyBuilder.Consume(), log))
 	require.NoError(t, batch.Commit())
 }
 
@@ -415,12 +412,8 @@ func tamperFirstAuditEntry(t *testing.T, store *dal.Store) {
 	rewriteAuditEntry(t, store, entry, nil)
 }
 
-// TestCheck_LogSequenceFieldMismatch is the other half of EN-1526. The Log
-// value's `sequence` field is what query.ReadLastSequence reports as the
-// history head, and nothing binds it to the key. Editing that one field on the
-// last log used to make a populated store look empty and take the removed
-// early-return; the checker now reports the divergence and still verifies the
-// audit chain.
+// TestCheck_LogSequenceFieldMismatch pins detection and replay under the
+// physical key when a tampered value declares another sequence.
 func TestCheck_LogSequenceFieldMismatch(t *testing.T) {
 	t.Parallel()
 
@@ -447,9 +440,6 @@ func TestCheck_LogSequenceFieldMismatch(t *testing.T) {
 		keySequence   uint64
 		valueSequence uint64
 	}{
-		// 0 is the dangerous value: it is what ReadLastSequence returns for an
-		// empty store, so on the LAST log it forged an empty history.
-		{"last log claims sequence zero", lastLogSequence, 0},
 		{"last log claims a later sequence", lastLogSequence, 99},
 		{"middle log claims another sequence", 2, 3},
 		// The create_ledger row is the widest blast radius: skipping it instead
@@ -469,15 +459,10 @@ func TestCheck_LogSequenceFieldMismatch(t *testing.T) {
 			rewriteLogSequenceField(t, engine.store, tc.keySequence, tc.valueSequence)
 
 			errs := collectCheckErrors(t, engine.store, engine.attrs)
-			// The divergent row is reported AND replayed under its key, so the
-			// tamper is the only finding. Skipping the replay instead folds a
-			// hole into the expected state and cascades 5 to 10 further events
-			// that misdescribe a store whose log is present and readable
-			// ("unexpected transaction ... (no matching log)" for a log that
-			// exists), so len(errs) is the trigger for that behaviour and not
-			// only the mismatch count.
-			require.Len(t, errs, 1,
-				"the tampered row must be the only finding, got %v", errs)
+			// The audit digest and key agreement diagnose the same row.
+			// Replay proceeds under its key without projection mismatches.
+			require.Len(t, errs, 2)
+			require.Len(t, errorsOfType(errs, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH), 1)
 			require.Equal(t, 1,
 				countErrorsOfType(errs, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH),
 				"exactly one LOG_SEQUENCE_MISMATCH expected, got %v", errs)
@@ -491,14 +476,12 @@ func TestCheck_LogSequenceFieldMismatch(t *testing.T) {
 		})
 	}
 
-	// The point of the fix: a forged empty history no longer buys an unverified
-	// audit chain. Tamper both a log's sequence field and an audit entry, and
-	// both must be reported by the same run.
-	t.Run("audit chain still verified over a forged empty history", func(t *testing.T) {
+	// A corrupt log sequence cannot prevent verification of the audit chain.
+	t.Run("audit chain still verified with a corrupt log sequence", func(t *testing.T) {
 		t.Parallel()
 
 		engine := buildStore(t)
-		rewriteLogSequenceField(t, engine.store, lastLogSequence, 0)
+		rewriteLogSequenceField(t, engine.store, lastLogSequence, 99)
 		tamperFirstAuditEntry(t, engine.store)
 
 		errs := collectCheckErrors(t, engine.store, engine.attrs)

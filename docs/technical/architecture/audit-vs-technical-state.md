@@ -363,6 +363,18 @@ recovery path. Extending audit-derived verification to per-replica index content
 belongs to the indexbuilder's rebuild-health effort (`EN-1514` / `EN-1323`), not to
 invariant #8.
 
+A note on what cross-replica identity actually means for main-store projections,
+so the contrast is precise. Raft plus the deterministic FSM guarantee that every
+replica applies the **same logical proposal** and reaches the **same logical
+state** — they do **not** guarantee byte-identical Pebble serialization. Several
+projections are marshalled **non-deterministically** on purpose: any
+map-bearing message serializes in Go's randomized map-iteration order, so the
+same proposal can persist byte-divergent values on different replicas.
+For example, the idempotency projection allows different map marshal orders.
+The FSM serializes the primary `Log` rows and `AuditEntry` deterministically
+for the audit stream. The checker compares other projections by decoding their
+values or replaying the audit.
+
 ## Prepared Queries
 
 Prepared queries are persisted, business-visible state: they are named query

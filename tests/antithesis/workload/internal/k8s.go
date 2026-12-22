@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"sort"
@@ -452,31 +453,40 @@ func WaitForClusterConfigOnNode(ctx context.Context, clusterClient clusterpb.Clu
 	}
 }
 
-// PatchCacheRotationThreshold updates spec.cache.rotationThreshold on the CR.
-// Triggers a rolling restart; convergence verified via WaitForClusterConfig.
-func PatchCacheRotationThreshold(ctx context.Context, lsClient dynamic.ResourceInterface, name string, threshold int32) error {
-	patch := []byte(fmt.Sprintf(`{"spec":{"cache":{"rotationThreshold":%d}}}`, threshold))
-	_, err := lsClient.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+// PatchClusterPolicy merges specPatch into the Cluster CR's spec and raises
+// spec.clusterPolicyRevision by one in the same patch: the CRD rejects a change
+// to a replicated policy field (bloom, cache.rotationThreshold, …) that does not
+// raise the revision, and the leader only proposes a strictly newer revision.
+// The patch carries the resourceVersion it was computed from, so a concurrent
+// CR update fails it with a Conflict instead of reusing a revision. Returns
+// the new revision.
+func PatchClusterPolicy(ctx context.Context, lsClient dynamic.ResourceInterface, name string, specPatch map[string]any) (int64, error) {
+	obj, err := lsClient.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return 0, err
+	}
+	revision, found, err := UnstructuredNestedInt64(obj.Object, "spec", "clusterPolicyRevision")
+	if err != nil {
+		return 0, fmt.Errorf("reading spec.clusterPolicyRevision: %w", err)
+	}
+	if !found {
+		revision = 1
+	}
+	next := revision + 1
 
-	return err
-}
+	spec := make(map[string]any, len(specPatch)+1)
+	maps.Copy(spec, specPatch)
+	spec["clusterPolicyRevision"] = next
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"resourceVersion": obj.GetResourceVersion()},
+		"spec":     spec,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if _, err := lsClient.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return 0, err
+	}
 
-// PatchBloomExpectedKeys updates spec.bloom.<category>.expectedKeys on the CR.
-// Category is the camelCase JSON key (volumes, metadata, references, ledgers,
-// boundaries, transactions, sinkConfigs, numscriptVersions, numscriptContents,
-// ledgerMetadata).
-func PatchBloomExpectedKeys(ctx context.Context, lsClient dynamic.ResourceInterface, name, category string, expectedKeys int64) error {
-	patch := []byte(fmt.Sprintf(`{"spec":{"bloom":{%q:{"expectedKeys":%d}}}}`, category, expectedKeys))
-	_, err := lsClient.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
-
-	return err
-}
-
-// PatchBloomFPRate updates spec.bloom.<category>.fpRate. Rate is a stringified
-// float in (0,1) per the operator validation rules.
-func PatchBloomFPRate(ctx context.Context, lsClient dynamic.ResourceInterface, name, category, rate string) error {
-	patch := []byte(fmt.Sprintf(`{"spec":{"bloom":{%q:{"fpRate":%q}}}}`, category, rate))
-	_, err := lsClient.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
-
-	return err
+	return next, nil
 }

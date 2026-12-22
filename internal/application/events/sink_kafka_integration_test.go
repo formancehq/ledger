@@ -3,8 +3,8 @@
 package events_test
 
 import (
-	"encoding/json"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,10 +15,54 @@ import (
 	libtime "github.com/formancehq/go-libs/v5/pkg/types/time"
 
 	"github.com/formancehq/ledger/v3/internal/application/events"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/eventspb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
+
+func TestKafkaSinkIntegration_ConfigurableMaxMessageBytes(t *testing.T) {
+	t.Parallel()
+
+	brokers := sharedKafkaBrokers
+	topic := uniqueTopic("ledger-large")
+	admin, err := sarama.NewClusterAdmin(brokers, sarama.NewConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, admin.Close()) })
+	topicLimit := "3145728"
+	require.NoError(t, admin.CreateTopic(topic, &sarama.TopicDetail{
+		NumPartitions:     1,
+		ReplicationFactor: 1,
+		ConfigEntries:     map[string]*string{"max.message.bytes": &topicLimit},
+	}, false))
+
+	cfg := events.KafkaSinkConfig{Brokers: brokers, Topic: topic, Format: events.FormatProto}
+	defaultSink, err := events.NewKafkaSink(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, defaultSink.Close()) })
+
+	large := &eventspb.AuditEvent{
+		App: events.EventApp, Version: events.AuditEventVersion,
+		Audit: &auditpb.AuditEntryView{Sequence: 1, Ledgers: []string{strings.Repeat("x", (1<<20)+1)}},
+	}
+	require.ErrorContains(t, defaultSink.Publish(t.Context(), []*eventspb.AuditEvent{large}), "Producer.MaxMessageBytes")
+
+	cfg.MaxMessageBytes = 2 << 20
+	sink, err := events.NewKafkaSink(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sink.Close()) })
+	next := &eventspb.AuditEvent{
+		App: events.EventApp, Version: events.AuditEventVersion,
+		Audit: &auditpb.AuditEntryView{Sequence: 2},
+	}
+	require.NoError(t, sink.Publish(t.Context(), []*eventspb.AuditEvent{large, next}))
+	msgs := consumeKafkaMessages(t, brokers, topic, 2, 10*time.Second)
+	for i, expected := range []*eventspb.AuditEvent{large, next} {
+		got := &eventspb.AuditEvent{}
+		require.NoError(t, got.UnmarshalVT(msgs[i].Value))
+		require.True(t, expected.EqualVT(got))
+	}
+}
 
 // consumeKafkaMessages reads up to expectedCount messages from a Kafka topic within a timeout.
 func consumeKafkaMessages(t *testing.T, brokers []string, topic string, expectedCount int, timeout time.Duration) []*sarama.ConsumerMessage {
@@ -124,30 +168,13 @@ func TestKafkaSinkIntegration_PublishAndConsume(t *testing.T) {
 	// Consume and verify events from Kafka
 	msgs := consumeKafkaMessages(t, brokers, topic, 2, 10*time.Second)
 
-	// Verify CREATED_LEDGER event (JSON)
-	var evt1 map[string]any
-	require.NoError(t, json.Unmarshal(msgs[0].Value, &evt1))
-	require.Equal(t, events.EventApp, evt1["app"])
-	require.Equal(t, events.EventVersion, evt1["version"])
-	require.Equal(t, "CREATED_LEDGER", evt1["type"])
-	require.Equal(t, "orders", evt1["ledger"])
-	require.Equal(t, float64(1), evt1["logSequence"])
-
-	// Verify COMMITTED_TRANSACTION event (JSON)
-	var evt2 map[string]any
-	require.NoError(t, json.Unmarshal(msgs[1].Value, &evt2))
-	require.Equal(t, events.EventApp, evt2["app"])
-	require.Equal(t, events.EventVersion, evt2["version"])
-	require.Equal(t, "COMMITTED_TRANSACTION", evt2["type"])
-	require.Equal(t, "orders", evt2["ledger"])
-	require.Equal(t, float64(2), evt2["logSequence"])
-
-	// Verify event_type header
-	require.Equal(t, "created_ledger", headerValue(msgs[0].Headers, "event_type"))
-	require.Equal(t, "committed_transaction", headerValue(msgs[1].Headers, "event_type"))
+	for i, msg := range msgs {
+		requireAuditJSON(t, msg.Value, uint64(i+1), "orders")
+		require.Equal(t, events.AuditEventVersion, headerValue(msg.Headers, "event_version"))
+	}
 }
 
-func TestKafkaSinkIntegration_MessageKeyIsLedger(t *testing.T) {
+func TestKafkaSinkIntegration_UsesOneBucketStreamKey(t *testing.T) {
 	t.Parallel()
 
 	brokers := sharedKafkaBrokers
@@ -207,8 +234,8 @@ func TestKafkaSinkIntegration_MessageKeyIsLedger(t *testing.T) {
 
 	msgs := consumeKafkaMessages(t, brokers, topic, 1, 10*time.Second)
 
-	// Verify message key is the ledger name
-	require.Equal(t, "payments", string(msgs[0].Key))
+	// The same key keeps a bucket stream in one partition.
+	require.Equal(t, events.EventApp, string(msgs[0].Key))
 }
 
 func TestKafkaSinkIntegration_ProtobufFormat(t *testing.T) {
@@ -272,14 +299,13 @@ func TestKafkaSinkIntegration_ProtobufFormat(t *testing.T) {
 	msgs := consumeKafkaMessages(t, brokers, topic, 1, 10*time.Second)
 
 	// Deserialize protobuf and verify
-	var evt eventspb.Event
+	var evt eventspb.AuditEvent
 	require.NoError(t, evt.UnmarshalVT(msgs[0].Value))
 	require.Equal(t, events.EventApp, evt.GetApp())
-	require.Equal(t, events.EventVersion, evt.GetVersion())
-	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, evt.GetType())
-	require.Equal(t, "payments", evt.GetLedger())
-	require.Equal(t, uint64(1), evt.GetLogSequence())
-	require.NotNil(t, evt.GetLog(), "event should carry the full Log")
+	require.Equal(t, events.AuditEventVersion, evt.GetVersion())
+	require.Equal(t, "payments", evt.GetLogs()[0].GetPayload().GetApply().GetLedgerName())
+	require.Equal(t, uint64(1), evt.GetAudit().GetSequence())
+	require.Len(t, evt.GetLogs(), 1)
 }
 
 // headerValue extracts a header value from Kafka record headers by key.

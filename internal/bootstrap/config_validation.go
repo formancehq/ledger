@@ -19,7 +19,8 @@ import (
 
 // CurrentStorageSchemaVersion is the storage schema version that this binary
 // expects. Schema 4 requires account incarnations, a length-framed signing-key
-// row, and an algorithm-bound audit preimage. It also removes the incremental
+// row, and audit records whose preimage binds the signing algorithm and
+// committed effects. It also removes the incremental
 // backup Raft order. Earlier schemas are rejected because their signing and
 // backup history cannot be replayed under these contracts.
 // The old ZoneGlobal boot anchor is rejected before the current layout is read.

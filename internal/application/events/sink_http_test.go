@@ -73,12 +73,12 @@ func TestHTTPSink_Publish_Success(t *testing.T) {
 		},
 	}
 
-	err = sink.Publish(context.Background(), events)
+	err = sink.Publish(context.Background(), testAuditEvents(events...))
 	require.NoError(t, err)
 	require.NotEmpty(t, receivedBody)
 	require.Equal(t, "application/json", receivedHeaders.Get("Content-Type"))
-	require.Equal(t, "orders", receivedHeaders.Get("X-Ledger"))
-	require.Equal(t, "1", receivedHeaders.Get("X-Log-Sequence"))
+	require.Equal(t, AuditEventVersion, receivedHeaders.Get("X-Event-Version"))
+	require.Equal(t, "1", receivedHeaders.Get("X-Audit-Sequence"))
 }
 
 func TestHTTPSink_Publish_WithSignature(t *testing.T) {
@@ -108,7 +108,7 @@ func TestHTTPSink_Publish_WithSignature(t *testing.T) {
 		},
 	}
 
-	err = sink.Publish(context.Background(), events)
+	err = sink.Publish(context.Background(), testAuditEvents(events...))
 	require.NoError(t, err)
 	require.NotEmpty(t, signature)
 	require.Contains(t, signature, "sha256=")
@@ -140,7 +140,7 @@ func TestHTTPSink_Publish_ProtoFormat(t *testing.T) {
 		},
 	}
 
-	err = sink.Publish(context.Background(), events)
+	err = sink.Publish(context.Background(), testAuditEvents(events...))
 	require.NoError(t, err)
 	require.Equal(t, "application/protobuf", contentType)
 }
@@ -167,7 +167,7 @@ func TestHTTPSink_Publish_ErrorStatus(t *testing.T) {
 		},
 	}
 
-	err = sink.Publish(context.Background(), events)
+	err = sink.Publish(context.Background(), testAuditEvents(events...))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unexpected status code")
 }
@@ -202,14 +202,14 @@ func TestHTTPSink_CloseDoesNotAffectOtherSinks(t *testing.T) {
 	require.NoError(t, err)
 
 	events := []*eventspb.Event{{LogSequence: 1}}
-	require.NoError(t, active.Publish(context.Background(), events))
+	require.NoError(t, active.Publish(context.Background(), testAuditEvents(events...)))
 	require.NoError(t, closed.Close())
 
 	var reused bool
 	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused },
 	})
-	require.NoError(t, active.Publish(ctx, events))
+	require.NoError(t, active.Publish(ctx, testAuditEvents(events...)))
 	require.True(t, reused, "the active sink's idle connection must survive another sink's Close")
 }
 
@@ -247,7 +247,7 @@ func TestHTTPSinkTransportErrorIsPublishable(t *testing.T) {
 	})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, sink.Close()) }()
-	err = sink.Publish(context.Background(), []*eventspb.Event{{LogSequence: 1}})
+	err = sink.Publish(context.Background(), testAuditEvents(&eventspb.Event{LogSequence: 1}))
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "EXAMPLE_PASSWORD")
 	require.NotContains(t, err.Error(), "EXAMPLE_API_KEY")
@@ -271,7 +271,7 @@ func TestHTTPSinkRedirectFailureSanitizesActualURL(t *testing.T) {
 	sink, err := NewHTTPSink(HTTPSinkConfig{Endpoint: server.URL + "/events?credential=EXAMPLE_CREDENTIAL", Format: FormatProto})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, sink.Close()) }()
-	err = sink.Publish(t.Context(), []*eventspb.Event{{LogSequence: 1}})
+	err = sink.Publish(t.Context(), testAuditEvents(&eventspb.Event{LogSequence: 1}))
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "EXAMPLE_CREDENTIAL")
 	// The redirect is not followed: the failing /next handler is never reached.
@@ -286,7 +286,7 @@ func TestHTTPSinkMalformedURLDiagnosticIsSafe(t *testing.T) {
 	sink, err := NewHTTPSink(HTTPSinkConfig{Endpoint: "https://alice:EXAMPLE_PASSWORD@example.com/\n", Format: FormatProto}) // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	require.NoError(t, err)
 	defer func() { require.NoError(t, sink.Close()) }()
-	err = sink.Publish(t.Context(), []*eventspb.Event{{LogSequence: 1}})
+	err = sink.Publish(t.Context(), testAuditEvents(&eventspb.Event{LogSequence: 1}))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invalid control character")
 	require.NotContains(t, err.Error(), "EXAMPLE_PASSWORD")

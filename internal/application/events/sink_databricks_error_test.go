@@ -36,7 +36,7 @@ func TestDatabricksSinkPublishSanitizesDriverError(t *testing.T) {
 		qualifiedTable: "main.default.events",
 		errors:         newSinkErrorSanitizer(nil, "databricks-secret"),
 	}
-	err := sink.Publish(t.Context(), []*eventspb.Event{{LogSequence: 42}})
+	err := sink.Publish(t.Context(), testAuditEvents(&eventspb.Event{LogSequence: 42}))
 	require.ErrorIs(t, err, cause)
 	require.Contains(t, err.Error(), "inserting events into Databricks")
 	require.Contains(t, err.Error(), "warehouse.example rejected token")

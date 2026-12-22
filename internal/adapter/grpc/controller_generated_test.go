@@ -319,10 +319,10 @@ func (c *MockControllerGetAccountCall) DoAndReturn(f func(context.Context, strin
 }
 
 // GetAuditEntry mocks base method.
-func (m *MockController) GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntry, error) {
+func (m *MockController) GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntryView, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetAuditEntry", ctx, sequence)
-	ret0, _ := ret[0].(*auditpb.AuditEntry)
+	ret0, _ := ret[0].(*auditpb.AuditEntryView)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -340,19 +340,19 @@ type MockControllerGetAuditEntryCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockControllerGetAuditEntryCall) Return(arg0 *auditpb.AuditEntry, arg1 error) *MockControllerGetAuditEntryCall {
+func (c *MockControllerGetAuditEntryCall) Return(arg0 *auditpb.AuditEntryView, arg1 error) *MockControllerGetAuditEntryCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockControllerGetAuditEntryCall) Do(f func(context.Context, uint64) (*auditpb.AuditEntry, error)) *MockControllerGetAuditEntryCall {
+func (c *MockControllerGetAuditEntryCall) Do(f func(context.Context, uint64) (*auditpb.AuditEntryView, error)) *MockControllerGetAuditEntryCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockControllerGetAuditEntryCall) DoAndReturn(f func(context.Context, uint64) (*auditpb.AuditEntry, error)) *MockControllerGetAuditEntryCall {
+func (c *MockControllerGetAuditEntryCall) DoAndReturn(f func(context.Context, uint64) (*auditpb.AuditEntryView, error)) *MockControllerGetAuditEntryCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -905,10 +905,10 @@ func (c *MockControllerListAccountsCall) DoAndReturn(f func(context.Context, str
 }
 
 // ListAuditEntries mocks base method.
-func (m *MockController) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntry], error) {
+func (m *MockController) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListAuditEntries", ctx, pageSize, afterSequence, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*auditpb.AuditEntry])
+	ret0, _ := ret[0].(cursor.Cursor[*auditpb.AuditEntryView])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -926,19 +926,19 @@ type MockControllerListAuditEntriesCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockControllerListAuditEntriesCall) Return(arg0 cursor.Cursor[*auditpb.AuditEntry], arg1 error) *MockControllerListAuditEntriesCall {
+func (c *MockControllerListAuditEntriesCall) Return(arg0 cursor.Cursor[*auditpb.AuditEntryView], arg1 error) *MockControllerListAuditEntriesCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockControllerListAuditEntriesCall) Do(f func(context.Context, uint32, uint64, *commonpb.QueryFilter, bool) (cursor.Cursor[*auditpb.AuditEntry], error)) *MockControllerListAuditEntriesCall {
+func (c *MockControllerListAuditEntriesCall) Do(f func(context.Context, uint32, uint64, *commonpb.QueryFilter, bool) (cursor.Cursor[*auditpb.AuditEntryView], error)) *MockControllerListAuditEntriesCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockControllerListAuditEntriesCall) DoAndReturn(f func(context.Context, uint32, uint64, *commonpb.QueryFilter, bool) (cursor.Cursor[*auditpb.AuditEntry], error)) *MockControllerListAuditEntriesCall {
+func (c *MockControllerListAuditEntriesCall) DoAndReturn(f func(context.Context, uint32, uint64, *commonpb.QueryFilter, bool) (cursor.Cursor[*auditpb.AuditEntryView], error)) *MockControllerListAuditEntriesCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

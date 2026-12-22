@@ -5,6 +5,10 @@ only across a real process start, termination, death, and re-execution. An
 in-process restart or a healthy peer response cannot prove that the new Ledger
 process reopened its own state.
 
+The index builder recovers both business and audit-search keyspaces from a
+single audit cursor. If a durable checkpoint action remains after the fold,
+restart retries the filesystem work before later projection mutations.
+
 ## Evidence contract
 
 Record the exact binary, configuration, PID, endpoints, node identity, local

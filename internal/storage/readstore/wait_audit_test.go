@@ -51,7 +51,7 @@ func TestWaitForAuditSequenceFastPath(t *testing.T) {
 
 // TestWaitForAuditSequenceBlocksUntilProgress verifies a waiter blocks while the
 // audit cursor lags and unblocks once the cursor reaches the target and
-// NotifyProgress fires — the wakeup path the audit indexer drives.
+// NotifyProgress fires — the wakeup path the shared index builder drives.
 func TestWaitForAuditSequenceBlocksUntilProgress(t *testing.T) {
 	t.Parallel()
 

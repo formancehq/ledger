@@ -92,7 +92,7 @@ func TestCanonicalIDRoutingSingleDecode(t *testing.T) {
 					return &commonpb.Index{Ledger: req.GetLedger()}, nil
 				})
 				handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
-				req := httptest.NewRequest(http.MethodGet, "/v3/"+scope+"/indexes/metadata:TARGET_TYPE_ACCOUNT:"+key.encoded, nil)
+				req := httptest.NewRequest(http.MethodGet, "/v3/"+scope+"/indexes/account:metadata:"+key.encoded, nil)
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, req)
 				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

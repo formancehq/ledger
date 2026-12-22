@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/scenario"
-	"github.com/stretchr/testify/require"
-
 	"github.com/formancehq/ledger/v3/tests/scenarios/scenariotest"
 )
 
@@ -77,6 +77,8 @@ func TestOperationsLifecycle(t *testing.T) {
 
 	// --- Phase 3: Audit ---
 	t.Run("Audit", func(t *testing.T) {
+		scenariotest.ApplyActions(t, ctx, client, actions.CreateAuditIndexAction(commonpb.AuditField_AUDIT_FIELD_OUTCOME))
+
 		// 3 successful transactions
 		for i := 1; i <= 3; i++ {
 			scenariotest.ApplyActions(t, ctx, client,

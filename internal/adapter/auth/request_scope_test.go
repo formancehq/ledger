@@ -57,6 +57,12 @@ func TestIndexRequestsRequireWriteIndexes(t *testing.T) {
 	for _, req := range []*servicepb.Request{
 		{Type: &servicepb.Request_CreateIndex{}},
 		{Type: &servicepb.Request_DropIndex{}},
+		{Type: &servicepb.Request_CreateIndex{CreateIndex: &servicepb.CreateIndexRequest{
+			Id: &commonpb.IndexID{Kind: &commonpb.IndexID_Audit{Audit: commonpb.AuditField_AUDIT_FIELD_TIMESTAMP}},
+		}}},
+		{Type: &servicepb.Request_DropIndex{DropIndex: &servicepb.DropIndexRequest{
+			Id: &commonpb.IndexID{Kind: &commonpb.IndexID_Audit{Audit: commonpb.AuditField_AUDIT_FIELD_TIMESTAMP}},
+		}}},
 	} {
 		assert.False(t, HasScope(ledgerWrite, RequiredScopeForRequest(req)))
 		assert.True(t, HasScope(indexWrite, RequiredScopeForRequest(req)))

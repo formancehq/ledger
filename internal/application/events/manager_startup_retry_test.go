@@ -34,7 +34,7 @@ type startupGateTestSink struct {
 	allowSuccess atomic.Bool
 }
 
-func (s *startupGateTestSink) Publish(context.Context, []*eventspb.Event) error {
+func (s *startupGateTestSink) Publish(context.Context, []*eventspb.AuditEvent) error {
 	s.called.Add(1)
 	if !s.allowSuccess.Load() {
 		return errors.New("delivery blocked")
@@ -195,8 +195,8 @@ func startupStatusView(store *dal.Store, config *commonpb.SinkConfig) (*commonpb
 	return statuses[0], nil
 }
 
-func (startupRetryTestSink) Publish(context.Context, []*eventspb.Event) error { return nil }
-func (startupRetryTestSink) Close() error                                     { return nil }
+func (startupRetryTestSink) Publish(context.Context, []*eventspb.AuditEvent) error { return nil }
+func (startupRetryTestSink) Close() error                                          { return nil }
 
 func pendingStartupRetry(m *Manager, name string) bool {
 	m.mu.Lock()
@@ -408,7 +408,7 @@ func TestManager_UncertainStartupReportClearedAfterRecovery(t *testing.T) {
 		}}
 		saveManagedSinkConfig(t, attrs, store, config)
 		batch := store.OpenWriteSession()
-		require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{
+		require.NoError(t, appendTestAuditLogs(t, batch, []*commonpb.Log{{
 			Sequence: 1,
 			Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
 				CreateLedger: &commonpb.CreatedLedgerLog{Name: "orders", CreatedAt: commonpb.NewTimestamp(libtime.Now())},
@@ -518,7 +518,7 @@ func TestManager_PreservesDeliveryErrorAcrossStartupFailure(t *testing.T) {
 		require.Zero(t, proposer.updates.Load())
 
 		batch = store.OpenWriteSession()
-		require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{
+		require.NoError(t, appendTestAuditLogs(t, batch, []*commonpb.Log{{
 			Sequence: 1,
 			Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
 				CreateLedger: &commonpb.CreatedLedgerLog{

@@ -6,16 +6,17 @@ import (
 	"context"
 	"time"
 
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/pkg/actions"
-	"github.com/formancehq/ledger/v3/pkg/testserver"
-	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/testserver"
+	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 )
 
 var _ = Describe("Strict index creation", func() {
@@ -94,7 +95,8 @@ var _ = Describe("Strict index creation", func() {
 			Expect(err).To(Succeed())
 			Expect(full.GetItems()).To(HaveLen(1))
 			Expect(full.GetItems()[0].GetLogSequence()).To(BeZero(), "failure must not emit a created or skipped log")
-			Expect(decodeOrder(full.GetItems()[0]).GetLedgerScoped().GetApply().GetCreateIndex()).NotTo(BeNil())
+			Expect(full.GetItems()[0].GetOrderIndex()).To(BeZero())
+			Expect(full.GetLedgers()).To(Equal([]string{ledger}))
 		}
 		logs, err := actions.ListAllLogs(ctx, client, ledger)
 		Expect(err).To(Succeed())
