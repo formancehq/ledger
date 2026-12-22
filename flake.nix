@@ -230,9 +230,10 @@
             ];
           };
 
-          formal = pkgs.mkShellNoCC {
+          formal = pkgs.mkShell {
             packages = [
               go
+              pkgs-unstable.just
               pkgs.tlaplus
               (mkGobra pkgs)
             ];

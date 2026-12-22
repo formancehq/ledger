@@ -86,11 +86,11 @@ layer and does not perform active fuzzing.
 
 ### Formal Verification Tests (TLA+ & Gobra)
 
-**Location**: `tests/formal/` (`//go:build formal`) and annotated rule files under `internal/domain/processing/`, `internal/domain/seqcheck/`, and `internal/infra/state/`
+**Location**: `tests/formal/` (`//go:build formal`)
 
-**Objective**: Prove critical pure decision rules across the full `uint64`/`uint256` domain with Gobra (`--overflow`) and exhaustively model-check bounded concurrency/interleaving designs with TLA+ / TLC.
+**Objective**: Exhaustively model-check bounded concurrency and interleaving designs with TLA+ / TLC, with Gobra (`--overflow`) toolchain support pinned in `flake.nix` for direct production Go proofs and composition models introduced in follow-up PRs.
 
-Run the suite inside the pinned `.#formal` Nix shell via `just` (always uses `-count=1 -timeout 10m` and isolates verifier temporary files inside `t.TempDir()`):
+Run the suite inside the pinned `.#formal` Nix shell via `just` (always uses `-race -count=1 -timeout 10m` and isolates verifier temporary files inside `t.TempDir()`):
 
 ```bash
 bash scripts/agent-validation-env --ephemeral nix develop --command just test-formal
@@ -99,11 +99,10 @@ bash scripts/agent-validation-env --ephemeral nix develop --command just test-fo
 Filter to a single proof suite with standard `go test` arguments:
 
 ```bash
-bash scripts/agent-validation-env --ephemeral nix develop --command just test-formal -run TestGobra/Posting
 bash scripts/agent-validation-env --ephemeral nix develop --command just test-formal -run TestTLA/Idempotency
 ```
 
-See [`tests/formal/README.md`](../../../tests/formal/README.md) for the three verification layers (direct Gobra proofs on production Go files, standalone `.gobra` composition/design models ignored by `go build`, and bounded TLA+ design models), AST-scoped negative controls, and explicit trust boundaries (call-site preconditions outside `-i` files, protobuf aliasing, the separate Numscript VM volume path, Pebble persistence, and Raft consensus remain covered by Go tests and Antithesis). CI runs the suite in `.github/workflows/formal.yml`.
+See [`tests/formal/README.md`](../../../tests/formal/README.md) for the bounded TLA+ design models, configuration-based negative controls, forthcoming Gobra layers, and explicit trust boundaries (bounded TLA+ models do not execute Go code; Pebble persistence and Raft consensus remain covered by Go tests and Antithesis). CI runs the suite in the `Tests-Formal` job of `.github/workflows/main.yml`, gated by the required `Tests` aggregator job.
 
 ### Integration Tests
 

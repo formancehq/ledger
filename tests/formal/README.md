@@ -1,7 +1,7 @@
 # Formal verification suite (TLA+ / TLC + Gobra)
 
 Run the entire suite from the repository root with `just` (which always enters
-the pinned `nix develop .#formal` environment and passes `-count=1 -timeout 10m`):
+the pinned `nix develop .#formal` environment and passes `-race -count=1 -timeout 10m`):
 
 ```sh
 just test-formal
@@ -31,10 +31,9 @@ toggle fault constants in `.cfg`.
 
 ## CI note
 
-`.github/workflows/formal.yml` runs `nix develop .#formal --command go test -tags formal -count=1 -timeout 10m -v ./tests/formal/...`
-on `merge_group`, `workflow_dispatch`, and `pull_request` events matching the
-formal/domain/state paths (do not mark the path-filtered PR job as a required
-branch-protection check without a gate job).
+The `Tests-Formal` job in `.github/workflows/main.yml` runs
+`nix develop .#formal --command just test-formal` alongside the other test
+suites and is required by the `Tests` aggregator job.
 
 ## Test matrix
 
