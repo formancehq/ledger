@@ -251,7 +251,7 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
-      - name: Check TLA+ models and Gobra idempotency proofs
+      - name: Run formal verification
         run: >
           nix develop .#formal --command just test-formal
 
