@@ -1151,12 +1151,29 @@ func (fsm *Machine) restorePlanIdempotency(executionPlan *raftcmdpb.ExecutionPla
 		// apply HLC, strictly monotonic, so a newer outcome always has a strictly
 		// higher created_at.
 		v := ik.GetValue()
-		if v == nil || (v.GetFirstLogSequence() == 0 && v.GetFailure() == nil) ||
-			IdempotencyEvicted(v.GetExpiresAt(), fsm.State.LastIdempotencyEvictionCutoff) {
+		if v == nil {
 			continue
 		}
 
-		if existing, ok := fsm.Registry.Idempotency.Get(ik.GetKey()); !ok || v.GetCreatedAt() >= existing.GetCreatedAt() {
+		hasOutcome := v.GetFirstLogSequence() != 0 || v.GetFailure() != nil
+		if !IdempotencyPreloadCandidateValid(hasOutcome, v.GetExpiresAt(), fsm.State.LastIdempotencyEvictionCutoff) {
+			continue
+		}
+
+		existing, hasExisting := fsm.Registry.Idempotency.Get(ik.GetKey())
+		var existingCreatedAt uint64
+		if hasExisting {
+			existingCreatedAt = existing.GetCreatedAt()
+		}
+
+		if IdempotencyShouldPreload(
+			hasOutcome,
+			v.GetCreatedAt(),
+			v.GetExpiresAt(),
+			fsm.State.LastIdempotencyEvictionCutoff,
+			hasExisting,
+			existingCreatedAt,
+		) {
 			fsm.Registry.Idempotency.Put(ik.GetKey(), v)
 		}
 	}
@@ -1559,41 +1576,62 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	if idempotencyKey != "" {
 		proposalHash = fsm.processor.HashProposal(proposal)
 
-		if stored, ok := fsm.Registry.Idempotency.Get(idempotencyKey); ok &&
-			!fsm.Registry.Idempotency.IsExpired(stored, effectiveDate.GetData()) {
-			matchingHash := bytes.Equal(proposalHash, stored.GetHash())
-			if assert.Enabled {
-				details := map[string]any{"proposalId": proposal.GetId(), "raftIndex": raftIndex}
-				assert.Sometimes(!matchingHash, "idempotency body conflict rejected", details)
-				assert.Sometimes(matchingHash && stored.GetFailure() == nil, "successful idempotency outcome replayed", details)
+		stored, hasStored := fsm.Registry.Idempotency.Get(idempotencyKey)
+		var storedExpiresAt uint64
+		var hashMatches, storedHasFailure bool
+		if hasStored {
+			storedExpiresAt = stored.GetExpiresAt()
+			if !IdempotencyExpired(storedExpiresAt, effectiveDate.GetData()) {
+				hashMatches = bytes.Equal(proposalHash, stored.GetHash())
+				storedHasFailure = stored.GetFailure() != nil
 			}
-			switch {
-			case !matchingHash:
-				err = &domain.ErrIdempotencyKeyConflict{Key: idempotencyKey}
-			case stored.GetFailure() != nil:
-				replayed = true
-				fr := stored.GetFailure()
-				failure, validationErr := domain.FailureFactsFromDetails(fr.GetDetails())
-				if validationErr != nil {
-					return nil, fmt.Errorf("invalid stored idempotency failure: %w", validationErr)
-				}
-				message, _ := domain.RenderFailureFacts(failure)
-				err = &domain.ReplayedFailure{
-					ErrReason: domain.ReasonString(fr.GetReason()),
-					Msg:       message,
-					Details:   fr.GetDetails(),
-				}
-			default:
-				replayed = true
-				replayedLogs = make([]*raftcmdpb.CreatedLogOrReference, stored.GetLogCount())
-				for i := range replayedLogs {
-					replayedLogs[i] = &raftcmdpb.CreatedLogOrReference{
-						Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{
-							ReferenceSequence: stored.GetFirstLogSequence() + uint64(i),
-						},
-					}
+		}
+
+		decision := IdempotencyClassify(
+			hasStored,
+			storedExpiresAt,
+			effectiveDate.GetData(),
+			hashMatches,
+			storedHasFailure,
+		)
+
+		if decision != IdempotencyDecisionFresh && assert.Enabled {
+			details := map[string]any{"proposalId": proposal.GetId(), "raftIndex": raftIndex}
+			assert.Sometimes(decision == IdempotencyDecisionConflict, "idempotency body conflict rejected", details)
+			assert.Sometimes(decision == IdempotencyDecisionReplaySuccess, "successful idempotency outcome replayed", details)
+		}
+
+		switch decision {
+		case IdempotencyDecisionFresh:
+			// Fresh execution proceeds to the order handlers below.
+		case IdempotencyDecisionConflict:
+			err = &domain.ErrIdempotencyKeyConflict{Key: idempotencyKey}
+		case IdempotencyDecisionReplayFailure:
+			replayed = true
+			fr := stored.GetFailure()
+			failure, validationErr := domain.FailureFactsFromDetails(fr.GetDetails())
+			if validationErr != nil {
+				return nil, fmt.Errorf("invalid stored idempotency failure: %w", validationErr)
+			}
+			message, _ := domain.RenderFailureFacts(failure)
+			err = &domain.ReplayedFailure{
+				ErrReason: domain.ReasonString(fr.GetReason()),
+				Msg:       message,
+				Details:   fr.GetDetails(),
+			}
+		case IdempotencyDecisionReplaySuccess:
+			replayed = true
+			replayedLogs = make([]*raftcmdpb.CreatedLogOrReference, stored.GetLogCount())
+			for i := range replayedLogs {
+				replayedLogs[i] = &raftcmdpb.CreatedLogOrReference{
+					Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{
+						ReferenceSequence: stored.GetFirstLogSequence() + uint64(i),
+					},
 				}
 			}
+		default:
+			return nil, fmt.Errorf("invariant: unexpected idempotency decision %d (raft index %d, proposal %d)",
+				decision, raftIndex, proposal.GetId())
 		}
 	}
 
@@ -1902,7 +1940,7 @@ func (fsm *Machine) recordIdempotencyFailure(batch *dal.WriteSession, key string
 		return nil
 	}
 
-	if _, ok := errors.AsType[*domain.ReplayedFailure](bizErr); ok {
+	if _, isReplayedFailure := errors.AsType[*domain.ReplayedFailure](bizErr); isReplayedFailure {
 		return nil
 	}
 
@@ -1911,12 +1949,27 @@ func (fsm *Machine) recordIdempotencyFailure(batch *dal.WriteSession, key string
 		return nil
 	}
 
-	// Skip only when a live (non-expired) outcome already exists — never
-	// overwrite a real result (a conflict holds the real outcome). An expired
-	// entry not yet reclaimed by eviction counts as absent here, matching the
-	// dedup gate, so a post-expiration failure still freezes.
-	if existing, exists := fsm.Registry.Idempotency.Get(key); exists &&
-		!fsm.Registry.Idempotency.IsExpired(existing, createdAt) {
+	var (
+		hasExisting       bool
+		existingExpiresAt uint64
+	)
+	if existing, exists := fsm.Registry.Idempotency.Get(key); exists {
+		hasExisting = true
+		existingExpiresAt = existing.GetExpiresAt()
+	}
+
+	// Skip when a live (non-expired) outcome already exists — never overwrite
+	// a real result (a conflict holds the real outcome). An expired entry not
+	// yet reclaimed by eviction counts as absent here, matching the dedup gate,
+	// so a post-expiration failure still freezes.
+	if !ShouldFreezeIdempotencyFailure(
+		true,
+		false,
+		true,
+		hasExisting,
+		existingExpiresAt,
+		createdAt,
+	) {
 		return nil
 	}
 

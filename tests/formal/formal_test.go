@@ -4,9 +4,13 @@ package formal_test
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -17,7 +21,7 @@ import (
 
 const verifierTimeout = 3 * time.Minute
 
-// formalSem bounds concurrent JVM/solver processes across formal verifiers so
+// formalSem bounds concurrent JVM+Z3 processes across BOTH Gobra and TLC so
 // parallel subtests stay fast without exhausting memory on laptops or CI.
 var formalSem = make(chan struct{}, min(max(runtime.GOMAXPROCS(0)/2, 2), 4))
 
@@ -33,6 +37,21 @@ type tlaCase struct {
 	module    string
 	cfgFile   string
 	negatives []tlaNegative
+}
+
+type gobraMutation struct {
+	name            string
+	targetFile      string
+	targetFunc      string // exact Go/Gobra function name whose executable body is mutated
+	oldText         string
+	newText         string
+	expectedPattern string
+}
+
+type gobraCase struct {
+	name      string
+	files     []string // repo-relative paths passed together to Gobra
+	mutations []gobraMutation
 }
 
 func repoRoot(t *testing.T) string {
@@ -74,6 +93,86 @@ func copyToTempDir(t *testing.T, src, workDir, name string) string {
 	return writeTempFile(t, workDir, name, data)
 }
 
+// mutateFuncBody applies mut.oldText -> mut.newText strictly inside the
+// executable body of mut.targetFunc. For Go files, it parses the AST with
+// go/parser so annotations and doc comments outside the function body are
+// guaranteed byte-identical before and after mutation. For `.gobra` files, it
+// locates the function body after `func <name>(` and enforces a unique match
+// outside specification clauses.
+func mutateFuncBody(t *testing.T, relPath, content string, mut gobraMutation) string {
+	t.Helper()
+
+	if strings.HasSuffix(relPath, ".go") {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, relPath, content, parser.ParseComments)
+		require.NoError(t, err, "parsing %s for AST mutation", relPath)
+
+		var targetBody *ast.BlockStmt
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if ok && fn.Name.Name == mut.targetFunc {
+				targetBody = fn.Body
+
+				break
+			}
+		}
+		require.NotNil(t, targetBody, "function %q not found in %s", mut.targetFunc, relPath)
+
+		start := fset.Position(targetBody.Lbrace).Offset
+		end := fset.Position(targetBody.Rbrace).Offset + 1
+		require.True(t, start >= 0 && end <= len(content) && start < end, "invalid body bounds for %s in %s", mut.targetFunc, relPath)
+
+		body := content[start:end]
+		require.Equal(t, 1, strings.Count(body, mut.oldText),
+			"mutation %q must match exactly once inside %s body in %s", mut.name, mut.targetFunc, relPath)
+
+		mutatedBody := strings.Replace(body, mut.oldText, mut.newText, 1)
+		mutated := content[:start] + mutatedBody + content[end:]
+
+		// Verify annotations outside the function body are byte-identical.
+		require.Equal(t, content[:start], mutated[:start])
+		require.Equal(t, content[end:], mutated[start+len(mutatedBody):])
+
+		return mutated
+	}
+
+	// `.gobra` file: locate `func [receiver] <targetFunc>(` at line start, then opening `{` and matching `}`.
+	fnPattern := regexp.MustCompile(`(?m)^func\s+(?:\([^)]*\)\s+)?` + regexp.QuoteMeta(mut.targetFunc) + `\(`)
+	loc := fnPattern.FindStringIndex(content)
+	require.NotNil(t, loc, "function %q not found in %s", mut.targetFunc, relPath)
+	fnIdx := loc[0]
+
+	braceStart := strings.IndexByte(content[fnIdx:], '{')
+	require.NotEqual(t, -1, braceStart, "opening brace not found for %q in %s", mut.targetFunc, relPath)
+	start := fnIdx + braceStart
+
+	depth := 0
+	end := -1
+	for i := start; i < len(content); i++ {
+		switch content[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				end = i + 1
+			}
+		}
+		if end != -1 {
+			break
+		}
+	}
+	require.NotEqual(t, -1, end, "closing brace not found for %q in %s", mut.targetFunc, relPath)
+
+	body := content[start:end]
+	require.Equal(t, 1, strings.Count(body, mut.oldText),
+		"mutation %q must match exactly once inside %s body in %s", mut.name, mut.targetFunc, relPath)
+
+	mutatedBody := strings.Replace(body, mut.oldText, mut.newText, 1)
+
+	return content[:start] + mutatedBody + content[end:]
+}
+
 func runTLC(t *testing.T, tlcPath, workDir string, args ...string) (string, int) {
 	t.Helper()
 
@@ -97,6 +196,39 @@ func runTLC(t *testing.T, tlcPath, workDir string, args ...string) (string, int)
 	if err != nil {
 		var exitErr *exec.ExitError
 		require.ErrorAs(t, err, &exitErr, "unexpected error launching tlc: %v\n%s", err, string(out))
+		exitCode = exitErr.ExitCode()
+	}
+
+	return string(out), exitCode
+}
+
+func runGobra(t *testing.T, gobraPath, workDir string, inputFiles []string) (string, int) {
+	t.Helper()
+
+	formalSem <- struct{}{}
+	defer func() { <-formalSem }()
+
+	gobraDir := filepath.Join(workDir, ".gobra")
+	require.NoError(t, os.MkdirAll(gobraDir, 0o700))
+
+	args := make([]string, 0, 4+len(inputFiles))
+	args = append(args, "--overflow", "--gobraDirectory", gobraDir, "-i")
+	args = append(args, inputFiles...)
+
+	ctx, cancel := context.WithTimeout(t.Context(), verifierTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, gobraPath, args...) //nolint:gosec // Tool path comes from exec.LookPath("gobra").
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(), "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir="+workDir)
+	out, err := cmd.CombinedOutput()
+
+	require.NoError(t, ctx.Err(), "gobra timed out after %s:\n%s", verifierTimeout, string(out))
+
+	exitCode := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr, "unexpected error launching gobra: %v\n%s", err, string(out))
 		exitCode = exitErr.ExitCode()
 	}
 
@@ -287,6 +419,118 @@ func TestTLA(t *testing.T) {
 					out, code := runTLC(t, tlcPath, workDir, "-workers", "1", "-config", faultCFG, tc.module)
 					require.Equal(t, 12, code, "TLC negative control %s must report invariant violation (exit 12):\n%s", neg.name, out)
 					require.Contains(t, out, neg.expectedFailure, "expected TLC failure message missing:\n%s", out)
+				})
+			}
+		})
+	}
+}
+
+// TestGobra verifies the annotated production Go rule files and Gobra
+// composition models with Gobra --overflow, and confirms every AST-scoped
+// negative mutation in executable function bodies is caught.
+func TestGobra(t *testing.T) {
+	t.Parallel()
+
+	gobraPath := requireTool(t, "gobra")
+	root := repoRoot(t)
+
+	versionDir := t.TempDir()
+	versionCmd := exec.CommandContext(t.Context(), gobraPath, "--version") //nolint:gosec // Tool path from exec.LookPath.
+	versionCmd.Dir = versionDir
+	versionCmd.Env = append(os.Environ(), "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir="+versionDir)
+	verOut, verErr := versionCmd.CombinedOutput()
+	require.NoError(t, verErr, "gobra --version failed:\n%s", string(verOut))
+	t.Logf("Gobra toolchain:\n%s", strings.TrimSpace(string(verOut)))
+
+	cases := []gobraCase{
+		{
+			name: "Idempotency",
+			files: []string{
+				"internal/infra/state/idempotency_rules.go",
+				"tests/formal/gobra/lemmas.gobra",
+			},
+			mutations: []gobraMutation{
+				{
+					name:            "missing_overflow_guard",
+					targetFile:      "internal/infra/state/idempotency_rules.go",
+					targetFunc:      "IdempotencyExpiresAt",
+					oldText:         "if createdAt > maxIdempotencyUint64-ttlMicros {",
+					newText:         "if false {",
+					expectedPattern: "Expression may cause integer overflow.",
+				},
+				{
+					name:            "stale_preload_overwrite",
+					targetFile:      "internal/infra/state/idempotency_rules.go",
+					targetFunc:      "IdempotencyShouldPreload",
+					oldText:         "(!hasExisting || createdAt >= existingCreatedAt)",
+					newText:         "true",
+					expectedPattern: "Postcondition might not hold.",
+				},
+				{
+					name:            "off_by_one_expiry",
+					targetFile:      "internal/infra/state/idempotency_rules.go",
+					targetFunc:      "IdempotencyExpired",
+					oldText:         "return expiresAt != 0 && nowMicros >= expiresAt",
+					newText:         "return expiresAt != 0 && nowMicros > expiresAt",
+					expectedPattern: "Postcondition might not hold.",
+				},
+				{
+					name:            "conflict_overwrites_idempotency",
+					targetFile:      "internal/infra/state/idempotency_rules.go",
+					targetFunc:      "ShouldFreezeIdempotencyFailure",
+					oldText:         "(!hasExisting || IdempotencyExpired(existingExpiresAt, nowMicros))",
+					newText:         "true",
+					expectedPattern: "Postcondition might not hold.",
+				},
+			},
+		},
+	}
+
+	for _, gc := range cases {
+		t.Run(gc.name, func(t *testing.T) {
+			t.Parallel()
+
+			absFiles := make([]string, len(gc.files))
+			for i, rel := range gc.files {
+				absFiles[i] = filepath.Join(root, rel)
+			}
+
+			t.Run("Positive", func(t *testing.T) {
+				t.Parallel()
+
+				out, code := runGobra(t, gobraPath, t.TempDir(), absFiles)
+				require.Equal(t, 0, code, "Gobra verification failed:\n%s", out)
+				require.Contains(t, out, "Gobra found 0 errors.", "unexpected Gobra output:\n%s", out)
+			})
+
+			for _, mut := range gc.mutations {
+				t.Run("Negative/"+mut.name, func(t *testing.T) {
+					t.Parallel()
+
+					workDir := t.TempDir()
+					mutInputs := make([]string, len(gc.files))
+					applied := false
+
+					for i, rel := range gc.files {
+						src := filepath.Join(root, rel)
+						data, err := os.ReadFile(src) //nolint:gosec // Repository-owned Go/Gobra source file.
+						require.NoError(t, err)
+
+						content := string(data)
+						if rel == mut.targetFile {
+							content = mutateFuncBody(t, rel, content, mut)
+							applied = true
+						}
+
+						mutInputs[i] = writeTempFile(t, workDir, filepath.Base(rel), []byte(content))
+					}
+
+					require.True(t, applied, "mutation target %s not found in case files", mut.targetFile)
+
+					out, code := runGobra(t, gobraPath, workDir, mutInputs)
+					require.NotEqual(t, 0, code, "Gobra failed to reject injected bug %s:\n%s", mut.name, out)
+					require.Contains(t, out, mut.expectedPattern, "expected Gobra diagnostic missing for %s:\n%s", mut.name, out)
+					require.Contains(t, out, filepath.Base(mut.targetFile), "diagnostic must reference mutated file %s:\n%s", mut.targetFile, out)
 				})
 			}
 		})

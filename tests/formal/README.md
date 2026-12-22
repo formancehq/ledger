@@ -10,24 +10,32 @@ just test-formal
 Or pass standard `go test` filters to run a specific proof:
 
 ```sh
+just test-formal -run TestGobra/Idempotency
 just test-formal -run TestTLA/FsmCacheRecovery
 ```
 
 All tests live in [formal_test.go](./formal_test.go) (`//go:build formal`), run
 in parallel behind a shared concurrency cap, and isolate temporary files (and
-`java.io.tmpdir` / `logger.log`) inside `t.TempDir()`. TLC negative controls
-toggle fault constants in `.cfg`.
+`java.io.tmpdir` / `logger.log`) inside `t.TempDir()`. Every Gobra negative
+control parses Go files with `go/parser` (and anchors `.gobra` files on `^func`)
+to mutate **only** the target executable function body, asserting annotations
+remain byte-identical; TLC negative controls toggle fault constants in `.cfg`.
 
 ## Verification layers (honest scope boundaries)
 
-- **Bounded TLA+ / TLC design models (`tests/formal/**/*.tla`)** —
-  exhaustively explore finite-state interleavings across nodes, cache
-  generations, pipelined preloads, wall-clock eviction, crashes, rollbacks,
-  and double checkpoints against independent mathematical oracles. They do not
-  execute Go code; Go tests and Antithesis bridge the gap to production.
-- **Gobra (`--overflow`) toolchain** — pinned in `flake.nix` (`devShells.formal`,
-  with `z3` and `jre_headless`) for direct production Go proofs and composition
-  models added in follow-up PRs.
+1. **Direct Gobra (`--overflow`) proofs on production Go files (`internal/`)** —
+   every exported function in these files has a direct production caller. Gobra
+   proves its contract across the full `uint64` domain with zero intermediate
+   overflow.
+   *What is NOT proven by this layer:* call-site preconditions outside the `-i`
+   files (including callers that pass constant guard booleans after earlier
+   short-circuits such as `ShouldFreezeIdempotencyFailure`), protobuf aliasing (Invariant #10),
+   Pebble persistence, and Raft consensus.
+2. **Bounded TLA+ / TLC design models (`tests/formal/**/*.tla`)** —
+   exhaustively explore finite-state interleavings across nodes, cache
+   generations, pipelined preloads, wall-clock eviction, crashes, rollbacks,
+   and double checkpoints against independent mathematical oracles. They do not
+   execute Go code; Go tests and Antithesis bridge the gap to production.
 
 ## CI note
 
@@ -36,6 +44,12 @@ The `Tests-Formal` job in `.github/workflows/main.yml` runs
 suites and is required by the `Tests` aggregator job.
 
 ## Test matrix
+
+### Direct Gobra proofs on production Go code (+ companion relational lemmas)
+
+| Go Test | Production File (direct callers) | Companion Lemma File | Verified Properties | Negative Controls (AST-scoped) |
+|---|---|---|---|---|
+| `TestGobra/Idempotency` | [idempotency_rules.go](../../internal/infra/state/idempotency_rules.go) | [lemmas.gobra](./gobra/lemmas.gobra) | Expiry/eviction frontier, overflow-free `MaxUint64` saturation, preload candidate & freshness gate, exhaustive replay/conflict classification, conflict non-overwrite (lemma) | `missing_overflow_guard`, `stale_preload_overwrite`, `off_by_one_expiry`, `conflict_overwrites_idempotency` |
 
 ### Bounded TLA+ / TLC design models
 

@@ -315,7 +315,8 @@ never succeed. Error presentation remains owned by `api-boundary-contracts`;
 signing authority by `authentication-authorization-boundaries`; node-local gates
 by `runtime-health-admission-contracts`. Deduplicate findings by root cause.
 
-Bounded design models under `tests/formal/` (such as
-`tests/formal/idempotency/Idempotency.tla`) provide supplementary interleaving
-checks; a passing model is not independent runtime proof of Go production
-callers, wall-clock skew across leaders, persistence, or Raft.
+Formal proofs and bounded design models under `tests/formal/` (Gobra contracts
+on `internal/infra/state/idempotency_rules.go` and the bounded TLA+ model in
+`tests/formal/idempotency/Idempotency.tla`) provide supplementary rule and
+interleaving checks; a passing model is not independent runtime proof of Go
+production callers, wall-clock skew across leaders, persistence, or Raft.

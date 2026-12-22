@@ -86,9 +86,9 @@ layer and does not perform active fuzzing.
 
 ### Formal Verification Tests (TLA+ & Gobra)
 
-**Location**: `tests/formal/` (`//go:build formal`)
+**Location**: `tests/formal/` (`//go:build formal`) and annotated rule files under `internal/infra/state/`
 
-**Objective**: Exhaustively model-check bounded concurrency and interleaving designs with TLA+ / TLC, with Gobra (`--overflow`) toolchain support pinned in `flake.nix` for direct production Go proofs and composition models introduced in follow-up PRs.
+**Objective**: Prove critical pure state decision rules across the full `uint64` domain with Gobra (`--overflow`) and exhaustively model-check bounded concurrency and interleaving designs with TLA+ / TLC.
 
 Run the suite inside the pinned `.#formal` Nix shell via `just` (always uses `-race -count=1 -timeout 10m` and isolates verifier temporary files inside `t.TempDir()`):
 
@@ -99,10 +99,11 @@ bash scripts/agent-validation-env --ephemeral nix develop --command just test-fo
 Filter to a single proof suite with standard `go test` arguments:
 
 ```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-formal -run TestGobra/Idempotency
 bash scripts/agent-validation-env --ephemeral nix develop --command just test-formal -run TestTLA/Idempotency
 ```
 
-See [`tests/formal/README.md`](../../../tests/formal/README.md) for the bounded TLA+ design models, configuration-based negative controls, forthcoming Gobra layers, and explicit trust boundaries (bounded TLA+ models do not execute Go code; Pebble persistence and Raft consensus remain covered by Go tests and Antithesis). CI runs the suite in the `Tests-Formal` job of `.github/workflows/main.yml`, gated by the required `Tests` aggregator job.
+See [`tests/formal/README.md`](../../../tests/formal/README.md) for direct Gobra proofs on production Go files, bounded TLA+ design models, AST-scoped and configuration-based negative controls, and explicit trust boundaries (call-site preconditions outside `-i` files, protobuf aliasing, Pebble persistence, and Raft consensus remain covered by Go tests and Antithesis). CI runs the suite in the `Tests-Formal` job of `.github/workflows/main.yml`, gated by the required `Tests` aggregator job.
 
 ### Integration Tests
 

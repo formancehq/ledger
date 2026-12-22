@@ -1,0 +1,153 @@
+// +gobra
+
+package state
+
+// Relational proofs linking the production idempotency rules in
+// internal/infra/state/idempotency_rules.go across the full uint64 domain.
+// Verified by Gobra together with idempotency_rules.go and ignored by go build.
+
+// proofIdempotencyExpiryMonotonic proves that once an outcome has expired at t1,
+// it stays expired at any later monotonic HLC timestamp t2 >= t1.
+requires t1 <= t2
+requires IdempotencyExpired(expiresAt, t1)
+ensures IdempotencyExpired(expiresAt, t2)
+decreases
+func proofIdempotencyExpiryMonotonic(expiresAt, t1, t2 uint64) {
+}
+
+// proofNeverExpireImmuneToEvictionAndClock proves that a zero-TTL policy
+// produces an outcome that never expires and is never evicted for any clock or
+// eviction cutoff up to math.MaxUint64.
+requires 0 <= createdAt && createdAt <= maxIdempotencyUint64
+requires 0 <= nowMicros && nowMicros <= maxIdempotencyUint64
+requires 0 <= cutoffMicros && cutoffMicros <= maxIdempotencyUint64
+ensures !IdempotencyExpired(expiresAt, nowMicros)
+ensures !IdempotencyEvicted(expiresAt, cutoffMicros)
+decreases
+func proofNeverExpireImmuneToEvictionAndClock(createdAt, nowMicros, cutoffMicros uint64) (expiresAt uint64) {
+	expiresAt = IdempotencyExpiresAt(createdAt, 0)
+	return expiresAt
+}
+
+// proofFreshOutcomeLiveAtCreation proves that any freshly frozen outcome with
+// zero TTL or createdAt < math.MaxUint64 is live at its creation timestamp and
+// cannot immediately be re-executed as fresh.
+requires 0 <= createdAt && createdAt <= maxIdempotencyUint64
+requires 0 <= ttlMicros && ttlMicros <= maxIdempotencyUint64
+requires ttlMicros == 0 || createdAt < maxIdempotencyUint64
+ensures !IdempotencyExpired(expiresAt, createdAt)
+ensures decision != IdempotencyDecisionFresh
+ensures hashMatches && !hasFailure ==> decision == IdempotencyDecisionReplaySuccess
+ensures hashMatches && hasFailure ==> decision == IdempotencyDecisionReplayFailure
+ensures !hashMatches ==> decision == IdempotencyDecisionConflict
+decreases
+func proofFreshOutcomeLiveAtCreation(
+	createdAt, ttlMicros uint64,
+	hashMatches, hasFailure bool,
+) (expiresAt uint64, decision IdempotencyDecision) {
+	expiresAt = IdempotencyExpiresAt(createdAt, ttlMicros)
+	decision = IdempotencyClassify(true, expiresAt, createdAt, hashMatches, hasFailure)
+	return expiresAt, decision
+}
+
+// proofStalePreloadPreservesAtMostOnce proves the core T1..T6 interleaving
+// directly on the production Go functions:
+//   - Outcome A was created at createdA with ttlA and later expired by createdB.
+//   - Outcome B superseded A at createdB > createdA with ttlB and is still live at nowMicros.
+//   - A delayed preload carrying A arrives after B is already in the bridge map.
+//   - IdempotencyShouldPreload rejects A, so the visible entry remains B.
+//   - A subsequent retry at nowMicros with B's hash replays B (never executes fresh),
+//     and a conflicting payload is rejected as IdempotencyDecisionConflict.
+requires 0 <= createdA && createdA <= maxIdempotencyUint64
+requires 0 <= ttlA && ttlA <= maxIdempotencyUint64
+requires 0 <= createdB && createdB <= maxIdempotencyUint64
+requires 0 <= ttlB && ttlB <= maxIdempotencyUint64
+requires 0 <= evictionCutoff && evictionCutoff <= maxIdempotencyUint64
+requires 0 <= nowMicros && nowMicros <= maxIdempotencyUint64
+requires createdA < createdB
+requires createdB <= nowMicros
+requires ttlB == 0 || createdB < maxIdempotencyUint64
+requires ttlB == 0 || (createdB <= maxIdempotencyUint64-ttlB ? nowMicros < createdB+ttlB : nowMicros < maxIdempotencyUint64)
+ensures !installedStale
+ensures retryDecision != IdempotencyDecisionFresh
+ensures hashMatchesB && !bHasFailure ==> retryDecision == IdempotencyDecisionReplaySuccess
+ensures hashMatchesB && bHasFailure ==> retryDecision == IdempotencyDecisionReplayFailure
+ensures !hashMatchesB ==> retryDecision == IdempotencyDecisionConflict
+decreases
+func proofStalePreloadPreservesAtMostOnce(
+	createdA, ttlA uint64,
+	createdB, ttlB uint64,
+	evictionCutoff, nowMicros uint64,
+	staleHasOutcome, bHasFailure, hashMatchesB bool,
+) (installedStale bool, retryDecision IdempotencyDecision) {
+	expiresA := IdempotencyExpiresAt(createdA, ttlA)
+	expiresB := IdempotencyExpiresAt(createdB, ttlB)
+
+	installedStale = IdempotencyShouldPreload(
+		staleHasOutcome,
+		createdA,
+		expiresA,
+		evictionCutoff,
+		true,
+		createdB,
+	)
+
+	// Because installedStale is false, the bridge map keeps B's expiry.
+	visibleExpiresAt := expiresB
+	if installedStale {
+		visibleExpiresAt = expiresA
+	}
+
+	retryDecision = IdempotencyClassify(
+		true,
+		visibleExpiresAt,
+		nowMicros,
+		hashMatchesB,
+		bHasFailure,
+	)
+	return installedStale, retryDecision
+}
+
+// proofEvictedPreloadNeverResurrects proves that once a committed eviction
+// advances evictionCutoff to at least expiresAt (for any finite expiry), a
+// stale preload carrying that record is rejected even when the bridge map has
+// no existing entry for the key.
+requires 0 <= createdAt && createdAt <= maxIdempotencyUint64
+requires 0 <= expiresAt && expiresAt <= maxIdempotencyUint64
+requires 0 <= evictionCutoff && evictionCutoff <= maxIdempotencyUint64
+requires 0 <= existingCreatedAt && existingCreatedAt <= maxIdempotencyUint64
+requires expiresAt != 0 && evictionCutoff >= expiresAt
+ensures !installed
+decreases
+func proofEvictedPreloadNeverResurrects(
+	hasOutcome bool,
+	createdAt, expiresAt, evictionCutoff uint64,
+	hasExisting bool,
+	existingCreatedAt uint64,
+) (installed bool) {
+	installed = IdempotencyShouldPreload(
+		hasOutcome,
+		createdAt,
+		expiresAt,
+		evictionCutoff,
+		hasExisting,
+		existingCreatedAt,
+	)
+	return installed
+}
+
+// proofConflictNeverOverwritesLiveIdempotency proves that when IdempotencyClassify
+// reports a conflict against a live prior outcome, ShouldFreezeIdempotencyFailure
+// refuses to overwrite the prior live outcome.
+requires hasStored && !IdempotencyExpired(storedExpiresAt, nowMicros) && !hashMatches
+ensures decision == IdempotencyDecisionConflict
+ensures !freezeAllowed
+decreases
+func proofConflictNeverOverwritesLiveIdempotency(
+	hasStored, hashMatches, storedHasFailure, isFreezable bool,
+	storedExpiresAt, nowMicros uint64,
+) (decision IdempotencyDecision, freezeAllowed bool) {
+	decision = IdempotencyClassify(hasStored, storedExpiresAt, nowMicros, hashMatches, storedHasFailure)
+	freezeAllowed = ShouldFreezeIdempotencyFailure(true, false, isFreezable, true, storedExpiresAt, nowMicros)
+	return decision, freezeAllowed
+}

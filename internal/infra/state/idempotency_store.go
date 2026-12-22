@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/zeebo/blake3"
@@ -59,45 +58,6 @@ func (s *IdempotencyStore) Put(key string, value *commonpb.IdempotencyKeyValue) 
 // nowMicros. expires_at == 0 means never expires.
 func (s *IdempotencyStore) IsExpired(value *commonpb.IdempotencyKeyValue, nowMicros uint64) bool {
 	return IdempotencyExpired(value.GetExpiresAt(), nowMicros)
-}
-
-// IdempotencyExpired reports whether a frozen outcome with the given absolute
-// expires_at has expired as of nowMicros. expires_at == 0 means never expire.
-// The expiry is stored per outcome — frozen from the committed policy TTL at
-// write time — so this decision reads no node-local configuration and is
-// identical on every node. Shared with the backup restore path so its overwrite
-// guard uses the same rule as the FSM.
-func IdempotencyExpired(expiresAt, nowMicros uint64) bool {
-	return expiresAt != 0 && nowMicros >= expiresAt
-}
-
-// IdempotencyEvicted reports whether an outcome with the given expires_at has
-// been removed by a committed IdempotencyEviction whose high-water cutoff is
-// cutoffMicros. It is the same frontier test as IdempotencyExpired but against
-// the replicated eviction cutoff (committed FSM state) rather than the HLC —
-// which an eviction, being a technical-only proposal, never advances. The
-// preload re-injection gate uses this so it identifies an evicted outcome from
-// the eviction that removed it, not by inferring expiry from the order clock.
-// expires_at == 0 (never-expire) is never evicted.
-func IdempotencyEvicted(expiresAt, cutoffMicros uint64) bool {
-	return IdempotencyExpired(expiresAt, cutoffMicros)
-}
-
-// IdempotencyExpiresAt returns the absolute expiry (HLC micros) an outcome frozen
-// at createdAt receives under a policy TTL of ttlMicros. ttlMicros == 0 yields 0
-// (never expires); an addition that would overflow uint64 saturates to the
-// maximum, keeping the value finite and deterministic on every node.
-func IdempotencyExpiresAt(createdAt, ttlMicros uint64) uint64 {
-	if ttlMicros == 0 {
-		return 0
-	}
-
-	expiresAt := createdAt + ttlMicros
-	if expiresAt < createdAt {
-		return math.MaxUint64
-	}
-
-	return expiresAt
 }
 
 // Reset clears the in-memory map (used during snapshot restore).
