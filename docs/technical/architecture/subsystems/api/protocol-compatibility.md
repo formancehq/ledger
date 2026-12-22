@@ -77,6 +77,13 @@ The nested `cluster_policy` message no longer exposes
 
 ## Wire contract and failure behavior
 
+The additive `CreateIndexRequest.controller_id` and `Index.controller_id`
+fields retain revision 40. An omitted controller ID preserves the previous
+ownerless behavior. Use the field after the RC.7 fresh-volume cutover. An older
+voter would discard it and produce a different registry row and creation log.
+The operator sets the Ledger CR UID for initial and later indexes and recovers
+ownership from current rows. The field serves as an attribution marker.
+
 `pkg/grpcprotocol.Version` is the compiled service protocol revision, currently
 `"40"`. `pkg/grpcprotocol.MetadataKey` is `ledger-protocol-version`. Clients send
 exactly one value for this metadata key on every RPC. The Go
@@ -981,3 +988,10 @@ Historical policy orders retain their audit fields and exact hash preimages.
 `AuditItem` and service revision 40 are unchanged. Discovery exposes the current
 policy. See [proposal payloads](../consensus/proposal-payloads.md) for the full-stop
 cutover and backup preservation contract.
+
+## Public audit responses (RC.7)
+
+`BucketService.GetAuditEntry`, `ListAuditEntries` and `events.AuditEvent.audit`
+use `AuditEntryView`. Regenerate the gRPC and sink bindings for RC.7.
+The service protocol revision remains 40. See the
+[public audit view](historical-secret-projection.md) for the response fields.

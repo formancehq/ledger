@@ -4,7 +4,6 @@ package events_test
 
 import (
 	"context"
-	"encoding/json"
 	"math/big"
 	"os"
 	"strings"
@@ -192,27 +191,10 @@ func TestNATSSinkIntegration_PublishAndConsume(t *testing.T) {
 	// Consume and verify events from NATS
 	msgs := consumeEvents(t, cons, 2, 5*time.Second)
 
-	// Verify CREATED_LEDGER event (JSON)
-	var evt1 map[string]any
-	require.NoError(t, json.Unmarshal(msgs[0].Data(), &evt1))
-	require.Equal(t, events.EventApp, evt1["app"])
-	require.Equal(t, events.EventVersion, evt1["version"])
-	require.Equal(t, "CREATED_LEDGER", evt1["type"])
-	require.Equal(t, "orders", evt1["ledger"])
-	require.Equal(t, float64(1), evt1["logSequence"])
-
-	// Verify COMMITTED_TRANSACTION event (JSON)
-	var evt2 map[string]any
-	require.NoError(t, json.Unmarshal(msgs[1].Data(), &evt2))
-	require.Equal(t, events.EventApp, evt2["app"])
-	require.Equal(t, events.EventVersion, evt2["version"])
-	require.Equal(t, "COMMITTED_TRANSACTION", evt2["type"])
-	require.Equal(t, "orders", evt2["ledger"])
-	require.Equal(t, float64(2), evt2["logSequence"])
-
-	// Verify NATS subject routing
-	require.Equal(t, topic+".orders.created_ledger", msgs[0].Subject())
-	require.Equal(t, topic+".orders.committed_transaction", msgs[1].Subject())
+	for i, msg := range msgs {
+		requireAuditJSON(t, msg.Data(), uint64(i+1), "orders")
+		require.Equal(t, topic+".audit", msg.Subject())
+	}
 }
 
 func TestNATSSinkIntegration_ProtobufFormat(t *testing.T) {
@@ -293,14 +275,13 @@ func TestNATSSinkIntegration_ProtobufFormat(t *testing.T) {
 	msgs := consumeEvents(t, cons, 1, 5*time.Second)
 
 	// Deserialize protobuf and verify
-	var evt eventspb.Event
+	var evt eventspb.AuditEvent
 	require.NoError(t, evt.UnmarshalVT(msgs[0].Data()))
 	require.Equal(t, events.EventApp, evt.GetApp())
-	require.Equal(t, events.EventVersion, evt.GetVersion())
-	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, evt.GetType())
-	require.Equal(t, "payments", evt.GetLedger())
-	require.Equal(t, uint64(1), evt.GetLogSequence())
-	require.NotNil(t, evt.GetLog(), "event should carry the full Log")
+	require.Equal(t, events.AuditEventVersion, evt.GetVersion())
+	require.Equal(t, "payments", evt.GetLogs()[0].GetPayload().GetApply().GetLedgerName())
+	require.Equal(t, uint64(1), evt.GetAudit().GetSequence())
+	require.Len(t, evt.GetLogs(), 1)
 }
 
 func TestNATSSinkIntegration_SubjectRouting(t *testing.T) {
@@ -319,18 +300,8 @@ func TestNATSSinkIntegration_SubjectRouting(t *testing.T) {
 	const topic = "ledger-routing"
 	createTestStream(t, js, "ROUTING", topic)
 
-	// Create two filtered consumers: one for "orders", one for "payments"
-	ordersConsumer, err := js.CreateConsumer(context.Background(), "ROUTING", jetstream.ConsumerConfig{
-		Name:          "orders-consumer",
-		FilterSubject: topic + ".orders.>",
-		AckPolicy:     jetstream.AckExplicitPolicy,
-	})
-	require.NoError(t, err)
-
-	paymentsConsumer, err := js.CreateConsumer(context.Background(), "ROUTING", jetstream.ConsumerConfig{
-		Name:          "payments-consumer",
-		FilterSubject: topic + ".payments.>",
-		AckPolicy:     jetstream.AckExplicitPolicy,
+	consumer, err := js.CreateConsumer(context.Background(), "ROUTING", jetstream.ConsumerConfig{
+		Name: "audit-consumer", FilterSubject: topic + ".audit", AckPolicy: jetstream.AckExplicitPolicy,
 	})
 	require.NoError(t, err)
 
@@ -430,27 +401,9 @@ func TestNATSSinkIntegration_SubjectRouting(t *testing.T) {
 
 	emitter.Stop()
 
-	// Verify "orders" consumer gets exactly 2 events (CREATED_LEDGER + COMMITTED_TRANSACTION)
-	ordersMsgs := consumeEvents(t, ordersConsumer, 2, 5*time.Second)
-
-	var ordEvt1, ordEvt2 map[string]any
-	require.NoError(t, json.Unmarshal(ordersMsgs[0].Data(), &ordEvt1))
-	require.NoError(t, json.Unmarshal(ordersMsgs[1].Data(), &ordEvt2))
-
-	require.Equal(t, "CREATED_LEDGER", ordEvt1["type"])
-	require.Equal(t, "orders", ordEvt1["ledger"])
-	require.Equal(t, "COMMITTED_TRANSACTION", ordEvt2["type"])
-	require.Equal(t, "orders", ordEvt2["ledger"])
-
-	// Verify "payments" consumer gets exactly 2 events
-	paymentsMsgs := consumeEvents(t, paymentsConsumer, 2, 5*time.Second)
-
-	var payEvt1, payEvt2 map[string]any
-	require.NoError(t, json.Unmarshal(paymentsMsgs[0].Data(), &payEvt1))
-	require.NoError(t, json.Unmarshal(paymentsMsgs[1].Data(), &payEvt2))
-
-	require.Equal(t, "CREATED_LEDGER", payEvt1["type"])
-	require.Equal(t, "payments", payEvt1["ledger"])
-	require.Equal(t, "COMMITTED_TRANSACTION", payEvt2["type"])
-	require.Equal(t, "payments", payEvt2["ledger"])
+	messages := consumeEvents(t, consumer, 4, 5*time.Second)
+	for i, name := range []string{"orders", "payments", "orders", "payments"} {
+		require.Equal(t, topic+".audit", messages[i].Subject())
+		requireAuditJSON(t, messages[i].Data(), uint64(i+1), name)
+	}
 }

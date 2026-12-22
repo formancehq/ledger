@@ -4,12 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
-	"strconv"
-	"strings"
 
-	"github.com/holiman/uint256"
-
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
@@ -176,31 +171,6 @@ func generateBulk(src *generation.Source, g oracle.GlobalState, ledgers []string
 	}
 	picks := pickLedgers(src, active)
 
-	// Whole-bulk fund/drain shapes target one cell, so they only make sense
-	// single-ledger. Gate them by the same back-pressure as
-	// generateTransaction so their unreferenced fund/drain records don't grow the
-	// log past the cap.
-	if len(picks) == 1 {
-		ledger := picks[0]
-		ls := g.Ledger(ledger)
-		if rollTransaction(src, ls) {
-			switch generation.Choice(src, []uint8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}) {
-			case 0:
-				if reqs := generateBalancedBulk(src, ledger, ls, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT); reqs != nil {
-					return oracle.Bulk{Requests: reqs}
-				}
-			case 1:
-				if reqs := generateTransientUnbalancedBulk(src, ledger, ls); reqs != nil {
-					return oracle.Bulk{Requests: reqs}
-				}
-			case 2:
-				if reqs := generateBalancedBulk(src, ledger, ls, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL); reqs != nil {
-					return oracle.Bulk{Requests: reqs}
-				}
-			}
-		}
-	}
-
 	// An index create/drop is its own single-request bulk (single-ledger, since
 	// the index is ledger-scoped). Emitting it alone keeps the model's index
 	// lifecycle a clean sequence of committed CreateIndex/DropIndex orders.
@@ -314,23 +284,14 @@ func mirrorLedgers(g oracle.GlobalState, ledgers []string) []string {
 	return out
 }
 
-// generateMirrorWrite sends one client write to a mirror ledger: local
-// configuration the mirror accepts (chart ops including EPHEMERAL types,
-// enforcement mode, field types, ledger metadata, indexes, prepared queries,
-// Numscript saves) or a write it refuses (a TRANSIENT type, transactions,
-// reverts, account metadata). It carries no skippable reasons, so a refusal
-// fails the bulk.
+// generateMirrorWrite exercises accepted mirror configuration and refused business writes.
 func generateMirrorWrite(src *generation.Source, g oracle.GlobalState, ledger string) *servicepb.Request {
 	ls := g.Ledger(ledger)
 	switch generation.Choice(src, indexPool(10)) {
 	case 0:
 		return generateChartOp(src, ledger)
 	case 1:
-		return actions.AddAccountTypeWithPersistenceAction(ledger, poolName(src), poolName(src)+":{id}",
-			generation.Choice(src, []commonpb.AccountTypePersistence{
-				commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
-				commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-			}))
+		return actions.AddAccountTypeAction(ledger, poolName(src), poolName(src)+":{id}")
 	case 2:
 		return generateEnforcementMode(src, ledger)
 	case 3:
@@ -385,11 +346,11 @@ func generateLifecycle(src *generation.Source, g oracle.GlobalState, ledgers []s
 				Metadata:     randomMetaMap(src),
 				MirrorSource: &commonpb.MirrorSourceConfig{LedgerName: "unused"},
 			}}}
-			// An initial chart exercises the TRANSIENT refusal at creation.
+			// An initial chart exercises mirror-local account configuration.
 			if oneIn(src, 4) {
 				name := poolName(src)
 				request.GetCreateLedger().AccountTypes = map[string]*commonpb.AccountType{
-					name: {Pattern: name + ":{id}", Persistence: pickPersistence(src)},
+					name: {Pattern: name + ":{id}"},
 				}
 			}
 
@@ -442,7 +403,7 @@ func generateLifecycle(src *generation.Source, g oracle.GlobalState, ledgers []s
 // ledger's full transaction-log size (see the txEmit* knobs) so the log — every
 // entry of which candidateBases clones and hashes on each fold — doesn't grow
 // without bound. Counting only referenced transactions would miss the
-// unreferenced records (reverts, drains, transient helpers) that also accumulate.
+// unreferenced records such as reverts that also accumulate.
 func rollTransaction(src *generation.Source, ls oracle.LedgerState) bool {
 	switch n := ls.Txs().Len(); {
 	case n < txEmitFull:
@@ -533,41 +494,7 @@ func bulkSize(src *generation.Source) int {
 	}
 }
 
-// randomTypeOf returns a random type of the given persistence from ls's chart,
-// or nil.
-func randomTypeOf(src *generation.Source, ls oracle.LedgerState, persistence commonpb.AccountTypePersistence) *oracle.TypeState {
-	// Types().All() iterates in key order, so names is already sorted —
-	// replayable / steerable via the Antithesis RNG.
-	var names []string
-	for name, t := range ls.Types().All() {
-		if t.Persistence == persistence {
-			names = append(names, name)
-		}
-	}
-
-	if len(names) == 0 {
-		return nil
-	}
-
-	t, _ := ls.Types().Get(generation.Choice(src, names))
-
-	return &t
-}
-
-// --- Per-action generators ------------------------------------------------
-
-// A chaos transaction of 1–4 postings between blindly-picked pool addresses
-// (source may be "world"), amounts and force rolled at random so the server
-// resolves typing, the balance floor, intra-transaction posting composition,
-// and — with force — overdrafts; or, with nominal weight 1/4, a deliberate
-// drain of an EPHEMERAL cell to exercise the purge sweep.
 func generateTransaction(src *generation.Source, ledger string, ls oracle.LedgerState) *servicepb.Request {
-	if generation.Choice(src, []uint8{0, 1, 2, 3}) == 0 {
-		if req := generateDrainTransaction(src, ledger, ls); req != nil {
-			return req
-		}
-	}
-
 	// Keep the bounded CI run deterministic enough to exercise the reference-
 	// conflict skip path even after lifecycle operations consume generation
 	// slots. The ordinary malformed branch below still emits unskipped conflicts.
@@ -706,14 +633,11 @@ func overflowTransaction(src *generation.Source, ledger string) *servicepb.Reque
 	})
 }
 
-// AddAccountType at a random pool prefix with a freshly-rolled
-// persistence. Collisions and remove-races are expected; the new
-// persistence wins when the add succeeds, and both sides stay in
-// lockstep.
+// AddAccountType at a random pool prefix. Collisions and remove-races
+// are expected; the chart changes only when the add succeeds.
 func generateAddAccountType(src *generation.Source, ledger string) *servicepb.Request {
 	name := poolName(src)
 	pattern := name + ":{id}"
-	persistence := pickPersistence(src)
 
 	return &servicepb.Request{
 		Type: &servicepb.Request_AddAccountType{
@@ -722,7 +646,6 @@ func generateAddAccountType(src *generation.Source, ledger string) *servicepb.Re
 				AccountType: &commonpb.AccountType{
 					Name:         name,
 					Pattern:      pattern,
-					Persistence:  persistence,
 					SegmentTypes: pickSegmentTypes(src),
 				},
 			},
@@ -761,108 +684,6 @@ func pickSegmentTypes(src *generation.Source) map[string]*commonpb.SegmentType {
 		return map[string]*commonpb.SegmentType{"nope": {Constraint: &commonpb.SegmentType_Uint64{Uint64: &commonpb.Uint64Constraint{}}}}
 	default:
 		return map[string]*commonpb.SegmentType{"id": {}}
-	}
-}
-
-// NORMAL nominally 1/2, EPHEMERAL nominally 1/3, TRANSIENT nominally 1/6 — both non-NORMAL kinds
-// exercise distinct end-of-bulk machinery.
-func pickPersistence(src *generation.Source) commonpb.AccountTypePersistence {
-	switch generation.Choice(src, []uint8{0, 1, 2, 3, 4, 5}) {
-	case 0, 1:
-		return commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
-	case 2:
-		return commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
-	default:
-		return commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-	}
-}
-
-// Single-posting transaction with a fresh idempotency key. Transient
-// bulk generators build fund/drain pairs sharing address+asset+color+amount.
-func txRequest(ledger, src, dest, asset, color string, amount *big.Int, force bool) *servicepb.Request {
-	return &servicepb.Request{
-		Type: &servicepb.Request_Apply{
-			Apply: &servicepb.LedgerApplyRequest{
-				Ledger: ledger,
-				Action: &servicepb.LedgerAction{
-					Data: &servicepb.LedgerAction_CreateTransaction{
-						CreateTransaction: &servicepb.CreateTransactionPayload{
-							Postings: []*commonpb.Posting{
-								commonpb.NewColoredPosting(src, dest, asset, color, amount),
-							},
-							Force: force,
-						},
-					},
-				},
-			},
-		},
-	}
-}
-
-// Drains the exact balance of some EPHEMERAL cell to "world" with
-// Force=true so the cell lands at input==output and gets purged.
-// Seeks to a random pool cell and scans forward (wrapping once) for a
-// drainable one — a positive balance (input > output) on an EPHEMERAL-matched
-// address — so the pick costs O(scan window), not a volume-table walk.
-// Returns nil if the window holds no eligible cell.
-func generateDrainTransaction(src *generation.Source, ledger string, ls oracle.LedgerState) *servicepb.Request {
-	const scanCap = 64
-
-	probe := oracle.VolumeKey{Address: poolAddress(src), Asset: generation.Choice(src, assets)}
-
-	var (
-		srcKey  oracle.VolumeKey
-		balance uint256.Int
-		found   bool
-	)
-
-	scanned := 0
-	consider := func(key oracle.VolumeKey, vp oracle.VolumePair) bool {
-		scanned++
-		if vp.Input.Cmp(&vp.Output) > 0 {
-			if t := ls.MatchAddress(key.Address); t != nil && t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-				srcKey = key
-				balance.Sub(&vp.Input, &vp.Output)
-				found = true
-			}
-		}
-
-		return !found && scanned < scanCap
-	}
-
-	for key, vp := range ls.Volumes().From(probe) {
-		if !consider(key, vp) {
-			break
-		}
-	}
-	if !found && scanned < scanCap {
-		for key, vp := range ls.Volumes().All() {
-			if !consider(key, vp) {
-				break
-			}
-		}
-	}
-
-	if !found {
-		return nil
-	}
-
-	return &servicepb.Request{
-		Type: &servicepb.Request_Apply{
-			Apply: &servicepb.LedgerApplyRequest{
-				Ledger: ledger,
-				Action: &servicepb.LedgerAction{
-					Data: &servicepb.LedgerAction_CreateTransaction{
-						CreateTransaction: &servicepb.CreateTransactionPayload{
-							Postings: []*commonpb.Posting{
-								commonpb.NewColoredPosting(srcKey.Address, "world", srcKey.Asset, srcKey.Color, balance.ToBig()),
-							},
-							Force: true,
-						},
-					},
-				},
-			},
-		},
 	}
 }
 
@@ -1297,52 +1118,6 @@ func generateRemoveMetadataFieldType(src *generation.Source, ledger string, ls o
 	}
 }
 
-// 2-request fund+drain pair against a cell of the given persistence. On a
-// TRANSIENT type it exercises the end-of-batch transient zero check; on an
-// EPHEMERAL type, a cell created and purged by the same bulk. Returns nil if no
-// such type exists (other generators still cover other surfaces).
-func generateBalancedBulk(src *generation.Source, ledger string, ls oracle.LedgerState, persistence commonpb.AccountTypePersistence) []*servicepb.Request {
-	t := randomTypeOf(src, ls, persistence)
-	if t == nil {
-		return nil
-	}
-
-	dest, err := sampleAddress(src, t.Pattern)
-	if err != nil {
-		return nil
-	}
-
-	asset := assets[int(generation.Choice(src, []uint8{0, 1, 2}))]
-	color := randomColor(src)
-	amount := internal.GeneratedBigInt(src)
-
-	return []*servicepb.Request{
-		txRequest(ledger, "world", dest, asset, color, amount, true),
-		txRequest(ledger, dest, "world", asset, color, amount, true),
-	}
-}
-
-// Single fund of a TRANSIENT cell, no drain — server is expected to
-// reject the bulk with ErrTransientAccountNonZero.
-func generateTransientUnbalancedBulk(src *generation.Source, ledger string, ls oracle.LedgerState) []*servicepb.Request {
-	t := randomTypeOf(src, ls, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT)
-	if t == nil {
-		return nil
-	}
-
-	dest, err := sampleAddress(src, t.Pattern)
-	if err != nil {
-		return nil
-	}
-
-	asset := assets[int(generation.Choice(src, []uint8{0, 1, 2}))]
-	amount := internal.GeneratedBigInt(src)
-
-	return []*servicepb.Request{
-		txRequest(ledger, "world", dest, asset, randomColor(src), amount, true),
-	}
-}
-
 func removeRequest(ledger, name string) *servicepb.Request {
 	return &servicepb.Request{
 		Type: &servicepb.Request_RemoveAccountType{
@@ -1362,27 +1137,4 @@ const idempotencyKeyNamespace = "model-"
 // (key, order), making gRPC retries of non-idempotent actions safe.
 func idempotencyKey() string {
 	return fmt.Sprintf("%s%016x%016x", idempotencyKeyNamespace, internal.Rand().Uint64(), internal.Rand().Uint64())
-}
-
-// Concrete address matching pattern; variable segments get random
-// numeric ids.
-func sampleAddress(src *generation.Source, pattern string) (string, error) {
-	segs, err := accounttype.ParsePattern(pattern)
-	if err != nil {
-		return "", err
-	}
-
-	parts := make([]string, len(segs))
-
-	for i, seg := range segs {
-		switch seg.Kind {
-		case accounttype.SegmentFixed:
-			parts[i] = seg.Value
-		case accounttype.SegmentVariable:
-			// Small range so addresses recur and volumes accumulate.
-			parts[i] = strconv.FormatUint(src.Uint64Range(0, 1000-1), 10)
-		}
-	}
-
-	return strings.Join(parts, ":"), nil
 }

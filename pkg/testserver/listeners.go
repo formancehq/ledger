@@ -1,9 +1,14 @@
 package testserver
 
 import (
+	"errors"
+	"flag"
 	"fmt"
+	"math/rand/v2"
 	"net"
+	"strconv"
 	"sync"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -17,10 +22,12 @@ import (
 // 127.0.0.1 or localhost.
 const loopbackHost = "127.0.0.1"
 
-// freshBindAttempts bounds the search for a port this process has not already
-// claimed. The kernel picks the port, and it only has to avoid the handful this
-// process has released (see AllocateDeadAddress), so one attempt is the norm.
-const freshBindAttempts = 32
+// portWindowStart is the lowest port a test fixture binds, clear of the
+// service ports developers commonly run locally.
+const portWindowStart = 10000
+
+// minSlicePorts is the fewest ports one test process may allocate from.
+const minSlicePorts = 256
 
 // claimedPorts records every port this process has handed to a test fixture.
 //
@@ -50,53 +57,153 @@ func (s *portSet) claim(port int) bool {
 	return true
 }
 
-// bindLoopbackZero binds a loopback port of the kernel's choosing.
-func bindLoopbackZero() (net.Listener, error) {
-	return net.Listen("tcp4", loopbackHost+":0")
+func (s *portSet) claimed(port int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_, taken := s.ports[port]
+
+	return taken
 }
 
-// bindFresh binds a loopback port the kernel chooses and this process has never
-// claimed, and returns the listener still open.
-func bindFresh() (net.Listener, error) {
-	return claimedPorts.bindFresh(bindLoopbackZero)
+// portRange is the half-open port interval [first, end).
+type portRange struct {
+	first int
+	end   int
 }
 
-// bindFresh takes the first port bind offers that this set has not claimed yet.
+func (r portRange) size() int { return r.end - r.first }
+
+// allocationRange is the slice of ports this process allocates from.
 //
-// A candidate that is already claimed is held open until the search ends, so the
-// same number cannot come back on the next attempt. bind is a parameter so the
-// skip can be tested against a chosen sequence of ports.
-func (s *portSet) bindFresh(bind func() (net.Listener, error)) (net.Listener, error) {
-	var quarantine []net.Listener
+// Every port lies below the kernel's ephemeral range, which is where the
+// kernel picks the local port of an outgoing connection. A released port —
+// a stopped node's, a dead address — can therefore only be taken by an
+// explicit bind, never by a client dialing in the meantime.
+//
+// The window [portWindowStart, ephemeral start) is split evenly between the
+// Ginkgo parallel processes, so sibling processes of one suite never allocate
+// the same number. Other test binaries on the machine share the window; bind
+// success keeps them apart while a port is held.
+var allocationRange = sync.OnceValues(func() (portRange, error) {
+	ephemeralStart, err := ephemeralPortStart()
+	if err != nil {
+		return portRange{}, err
+	}
 
-	defer func() {
-		for _, listener := range quarantine {
-			// Never handed out, and the port stays claimed, so closing it
-			// cannot hand the number to a node.
-			_ = listener.Close()
+	process, total, err := ginkgoParallelism(flag.Lookup)
+	if err != nil {
+		return portRange{}, err
+	}
+
+	return processSlice(portWindowStart, ephemeralStart, process, total)
+})
+
+// ginkgoParallelism returns this process's 1-based Ginkgo parallel index and
+// the process count: 1 of 1 in a binary that does not link Ginkgo. Ginkgo
+// registers these flags on the standard flag set, so reading them needs no
+// Ginkgo import.
+func ginkgoParallelism(lookup func(name string) *flag.Flag) (process, total int, err error) {
+	read := func(name string) (int, error) {
+		registered := lookup(name)
+		if registered == nil {
+			return 1, nil
 		}
-	}()
 
-	for range freshBindAttempts {
-		listener, err := bind()
+		value, err := strconv.Atoi(registered.Value.String())
+		if err != nil {
+			return 0, fmt.Errorf("reading -%s: %w", name, err)
+		}
+
+		return value, nil
+	}
+
+	if process, err = read("ginkgo.parallel.process"); err != nil {
+		return 0, 0, err
+	}
+
+	if total, err = read("ginkgo.parallel.total"); err != nil {
+		return 0, 0, err
+	}
+
+	return process, total, nil
+}
+
+// processSlice returns the 1-based process's share of [windowStart, windowEnd).
+func processSlice(windowStart, windowEnd, process, total int) (portRange, error) {
+	if total < 1 || process < 1 || process > total {
+		return portRange{}, fmt.Errorf("parallel process %d of %d is out of range", process, total)
+	}
+
+	size := (windowEnd - windowStart) / total
+	if size < minSlicePorts {
+		return portRange{}, fmt.Errorf(
+			"ports [%d, %d) split between %d processes leave %d each, fewer than %d; "+
+				"the kernel's ephemeral port range starts too low",
+			windowStart, windowEnd, total, size, minSlicePorts)
+	}
+
+	first := windowStart + (process-1)*size
+
+	return portRange{first: first, end: first + size}, nil
+}
+
+// bindLoopback binds one explicit loopback port.
+func bindLoopback(port int) (net.Listener, error) {
+	return net.Listen("tcp4", net.JoinHostPort(loopbackHost, strconv.Itoa(port)))
+}
+
+// bindFresh binds a port of this process's allocation range that this process
+// has never claimed, and returns the listener still open.
+func bindFresh() (net.Listener, error) {
+	candidates, err := allocationRange()
+	if err != nil {
+		return nil, fmt.Errorf("choosing the test port range: %w", err)
+	}
+
+	return claimedPorts.bindFresh(candidates, rand.IntN(candidates.size()), bindLoopback)
+}
+
+// bindFresh scans candidates once, starting offset ports in and wrapping
+// around, and claims the first port that is unclaimed and binds.
+//
+// bind is a parameter so tests can choose which ports are busy.
+func (s *portSet) bindFresh(
+	candidates portRange,
+	offset int,
+	bind func(port int) (net.Listener, error),
+) (net.Listener, error) {
+	for i := range candidates.size() {
+		port := candidates.first + (offset+i)%candidates.size()
+		if s.claimed(port) {
+			continue
+		}
+
+		listener, err := bind(port)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			continue
+		}
+
 		if err != nil {
 			return nil, fmt.Errorf("binding a loopback port: %w", err)
 		}
 
-		if s.claim(listenerPort(listener)) {
+		if s.claim(port) {
 			return listener, nil
 		}
 
-		quarantine = append(quarantine, listener)
+		// Another fixture claimed the port and released it between the check
+		// and the bind. It stays claimed, so closing cannot hand it to a node.
+		_ = listener.Close()
 	}
 
-	return nil, fmt.Errorf("the kernel offered %d already-claimed ports in a row", freshBindAttempts)
+	return nil, fmt.Errorf("no unclaimed loopback port is free in [%d, %d)", candidates.first, candidates.end)
 }
 
 // bindClaimed binds a port this process already owns. Used to rebind a node's
 // advertised port for a restart.
 func bindClaimed(port int) (net.Listener, error) {
-	listener, err := net.Listen("tcp4", fmt.Sprintf("%s:%d", loopbackHost, port))
+	listener, err := bindLoopback(port)
 	if err != nil {
 		return nil, fmt.Errorf("rebinding %s:%d: %w", loopbackHost, port, err)
 	}
@@ -155,11 +262,11 @@ type CommandFactory func(network.Bindings) *cobra.Command
 //
 // A generation is one-shot: the lifecycle releases every listener it was given,
 // including the ones it never served. NextGeneration therefore rebinds the same
-// ports for a restart, which is the one moment the ports are briefly unheld —
-// the lease still owns the numbers, so no other fixture in this process competes
-// for them, and only an unrelated process could interpose. Removing even that
-// window would need a proxy in front of every node, which is more machinery than
-// these suites justify.
+// ports for a restart, and the ports are unheld while the node is down. The
+// lease still owns the numbers, so no fixture in this process takes them; they
+// lie below the kernel's ephemeral range, so no outgoing connection takes them
+// as its local port; and each Ginkgo process allocates from its own slice, so
+// no sibling process binds them (see allocationRange).
 type NodeLease struct {
 	mu       sync.Mutex
 	ports    NodePorts

@@ -15,7 +15,7 @@ func (s *Server) handleGetBucketIndexEntryStatus(w http.ResponseWriter, r *http.
 		return
 	}
 
-	id, err := indexes.ParseCanonical(canonical)
+	id, err := indexes.ParseName(canonical)
 	if err != nil {
 		writeBadRequest(w, "INVALID_REQUEST", err)
 

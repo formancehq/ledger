@@ -51,8 +51,7 @@ func TestAntithesisStateEmission(t *testing.T) {
 		{"valid deltas match", "TestVerifyVolumeDeltasMatchPostingsValidScenarios", "volume delta matches posting quantities", false, false},
 		{"valid deltas explained", "TestVerifyVolumeDeltasMatchPostingsValidScenarios", "nonzero volume delta is explained by postings", false, false},
 		{"all updates unbalanced", "TestWriteSetMergeRejectsUnbalancedVolumeUpdate", "all volume updates conserve double entry", false, true},
-		{"persisted updates unbalanced", "TestWriteSetMergeRejectsUnbalancedPersistedVolumeUpdate", "persisted volume updates conserve double entry", false, true},
-		{"logical updates balanced", "TestWriteSetMergeRejectsUnbalancedPersistedVolumeUpdate", "all volume updates conserve double entry", false, false},
+		{"volume updates balanced", "TestWriteSetMergePersistsEveryBalancedVolumeUpdate", "all volume updates conserve double entry", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

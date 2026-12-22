@@ -9,17 +9,6 @@ import (
 
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source=store.go -destination=store_generated_test.go -typed -package=processing -mock_names=Scope=MockScope
 
-// OrderTagger is an optional capability a Scope implementation may expose to
-// receive the zero-based order index before its handler runs. ProcessOrders
-// invokes BeginOrder when the scope supports it so the underlying WriteSet
-// can attribute volume touches to the order that produced them (used to
-// build the per-log purged_volumes list at Merge time). Recovery scopes,
-// technical-update scopes, and test mocks intentionally skip this — they
-// don't need the per-log accounting.
-type OrderTagger interface {
-	BeginOrder(orderIndex int)
-}
-
 // Scope is the FSM-apply read/write facade — the only surface order
 // handlers and technical-update handlers should touch. Two
 // implementations:
@@ -119,9 +108,8 @@ type Scope interface {
 
 	// CheckCoverage exposes the gate for paths that read state directly
 	// (bypassing the engine overlay) and still want the coverage
-	// invariant enforced. Used by ValidateTransientVolumes which reads
-	// Derived.Volumes.Parent() directly to fetch the pre-batch base
-	// volume. No-op on the bare *WriteSet implementation.
+	// invariant enforced. Account-date maintenance uses this to authorize
+	// direct incarnation reads. No-op on the bare *WriteSet implementation.
 	//
 	// The key is passed as a CoverageKey (something that knows how to
 	// append its canonical bytes to a scratch buffer) rather than a
@@ -164,7 +152,7 @@ type ScopeFactory interface {
 	// caller's coverage_bits. nil or empty bits admits no plan —
 	// every CheckCoverage call will miss. Callers that need a
 	// proposal-wide scope (admit every declared AttributeCoverage, e.g.
-	// for ValidateTransientVolumes) must use NewProposalScope.
+	// for account-date maintenance) must use NewProposalScope.
 	NewScope(coverageBits []byte) (Scope, error)
 
 	// NewProposalScope returns a scope that admits every AttributeCoverage

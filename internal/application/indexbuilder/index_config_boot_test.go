@@ -2,7 +2,8 @@ package indexbuilder
 
 import (
 	"context"
-	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -18,7 +19,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -151,41 +151,21 @@ func TestBootInitPreservesAddressQueryPinnedBeforeDrop(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, bootCursor)
 
-	// Audit deliberately lags the checkpoint. Real processLogs publishes its
-	// intermediate certificate and then waits before reaching the later drop.
-	b.readStore.SetAuditProjectionState(false, false)
-	foldCtx, stopFold := context.WithCancel(ctx)
-	foldDone := make(chan error, 1)
-	go func() { _, err := b.processLogs(foldCtx, bootCursor, time.Time{}); foldDone <- err }()
-	t.Cleanup(func() {
-		stopFold()
-		select {
-		case err := <-foldDone:
-			if !errors.Is(err, context.Canceled) {
-				t.Errorf("checkpoint wait stopped with %v, want context.Canceled", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("index fold did not stop after cancellation")
-		}
-	})
-	require.Eventually(t, func() bool {
-		h, err := b.readStore.ReadRaftProgress()
-
-		return err == nil && h == 4
-	}, 5*time.Second, time.Millisecond, "checkpoint must publish its certificate before audit catches up")
-	indexed, err := b.readStore.LastIndexedSequence()
+	// Pause before the drop by failing the checkpoint filesystem action.
+	// The common projection commit at H=4 must still release the pinned read.
+	directory := filepath.Dir(b.pebbleStore.QueryCheckpointReadIndexDir(1))
+	require.NoError(t, os.MkdirAll(filepath.Dir(directory), 0o750))
+	require.NoError(t, os.WriteFile(directory, nil, 0o600))
+	indexed, err := b.processLogs(ctx, bootCursor, time.Time{})
+	require.ErrorContains(t, err, "clearing stale read index checkpoint")
+	require.Equal(t, uint64(4), indexed, "transaction and checkpoint log folded, checkpoint action and later drop still pending")
+	h, err := b.readStore.ReadRaftProgress()
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), indexed, "transaction folded, checkpoint action and later drop still pending")
-	// A partial audit batch commits its native progress and notifies waiters
-	// without certifying its full source horizon, as auditindexer.processBatch
-	// does while still behind. The checkpoint and later drop remain pending.
-	auditBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteAuditProgress(auditBatch, 1))
-	require.NoError(t, auditBatch.Commit())
+	require.Equal(t, uint64(4), h)
 	auditHorizon, err := b.readStore.ReadAuditRaftProgress()
 	require.NoError(t, err)
-	require.Zero(t, auditHorizon)
-	b.readStore.NotifyProgress()
+	require.Equal(t, h, auditHorizon)
+
 	select {
 	case got := <-results:
 		require.NoError(t, got.err)
@@ -212,7 +192,7 @@ func (c *bootQueryWaitContext) Done() <-chan struct{} {
 }
 
 // commitBootQueryState installs synthetic committed output atomically,
-// including the AppliedProposal coverage required by the real posting fold.
+// including the audit records required by the real posting fold.
 func commitBootQueryState(t *testing.T, b *Builder, horizon uint64, logs []*commonpb.Log, mutate func(*dal.WriteSession)) {
 	t.Helper()
 	batch := b.pebbleStore.OpenWriteSession()
@@ -220,11 +200,7 @@ func commitBootQueryState(t *testing.T, b *Builder, horizon uint64, logs []*comm
 		mutate(batch)
 	}
 	if len(logs) > 0 {
-		require.NoError(t, state.AppendLogs(batch, logs))
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).PutUint64(horizon).Build()
-		require.NoError(t, batch.SetProto(key, &proposalpb.AppliedProposal{
-			Sequence: horizon, MinLogSequence: logs[0].GetSequence(), MaxLogSequence: logs[len(logs)-1].GetSequence(),
-		}))
+		require.NoError(t, appendAuditedTestLogs(batch, logs))
 	}
 	require.NoError(t, state.SetAppliedIndex(batch, horizon))
 	require.NoError(t, batch.Commit())
@@ -315,7 +291,7 @@ func TestBootInitRestoresIndexStateWithoutMainRegistry(t *testing.T) {
 				require.NoError(t, b.readStore.WriteRaftProgress(batch, folded))
 				require.NoError(t, b.readStore.WriteIndexVersionState(batch, ledger, canonical, test.version))
 				if test.backfill {
-					require.NoError(t, b.readStore.WriteBackfillProgress(batch, backfillBBKey(ledger, index.id), 2))
+					require.NoError(t, b.readStore.WriteBackfillProgress(batch, backfillBBKey(ledger, index.id), 2, 2))
 				}
 				if test.rewrite {
 					encodedCursor := append([]byte{byte(test.version.PendingType)}, []byte("saved-rmap-cursor")...)

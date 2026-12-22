@@ -19,23 +19,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// TestIdempotencyEviction_SameTimestampSiblingsNeverOrphaned is the
-// regression coverage for the batch-boundary bug flagged on PR #208.
-//
-// The time index key is [zone(1)][sub(1)][expires_at(8)][hash(16)].
-// Multiple entries can share the same expires_at. Before the fix, the
-// FSM's DeleteRange upper bound was derived from the timestamp alone:
-// rangeEnd = [zone][sub][expires_at+1]. If the leader scan stopped at
-// maxKeys in the middle of a group of siblings sharing a timestamp,
-// the range delete would purge their time-index entries even though
-// only the first N hashes were in the proposal. The unscanned main
-// keys would stay in Pebble, with no time-index entry to find them
-// again — orphaned forever.
-//
-// The fix carries the full 26-byte time-index key of the last scanned
-// entry in the proposal and uses lex-next(key) (append 0x00) as the
-// DeleteRange upper bound. That bound is strictly less than any
-// unscanned sibling, so the range never touches them.
 func TestIdempotencyEviction_SameTimestampSiblingsNeverOrphaned(t *testing.T) {
 	t.Parallel()
 

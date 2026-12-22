@@ -298,16 +298,6 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			return nil, invalid
 		}
 
-		// Tag subsequent volume touches with this order's index so the
-		// WriteSet can compute per-log purged volumes at Merge time
-		// (see Log.purged_volumes). Scopes that don't implement
-		// OrderTagger (mocks, recovery, technical-only flows) skip the
-		// tagging silently — those code paths don't need the per-log
-		// accounting.
-		if tagger, ok := orderScope.(OrderTagger); ok {
-			tagger.BeginOrder(i)
-		}
-
 		// Per-order rollback for orders that opt in via skippable_reasons:
 		// every Scope mutation made by the sub-processor goes through an
 		// orderOverlayScope that buffers writes locally. If ProcessOrders
@@ -628,6 +618,10 @@ func processSystemScoped(ss *raftcmdpb.SystemScopedOrder, ctx *Context) (*common
 		return processSetQueryCheckpointSchedule(payload.SetQueryCheckpointSchedule, ctx)
 	case *raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule:
 		return processDeleteQueryCheckpointSchedule(ctx)
+	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
+		return processCreateBucketIndex(payload.CreateBucketIndex, ctx.Scope)
+	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
+		return processDropBucketIndex(payload.DropBucketIndex, ctx.Scope)
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", ss.GetPayload())}
 	}

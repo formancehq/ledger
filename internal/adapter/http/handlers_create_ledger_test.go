@@ -77,7 +77,6 @@ func TestHandleCreateLedger_InitialSchemaAndAccountTypes(t *testing.T) {
 			"user-checking": {
 				"name": "user-checking",
 				"pattern": "users:{id}:checking",
-				"persistence": "EPHEMERAL",
 				"segmentTypes": {"id": {"type": "uint64"}}
 			}
 		}
@@ -102,7 +101,6 @@ func TestHandleCreateLedger_InitialSchemaAndAccountTypes(t *testing.T) {
 	at, ok := captured.GetAccountTypes()["user-checking"]
 	require.True(t, ok)
 	require.Equal(t, "users:{id}:checking", at.GetPattern())
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, at.GetPersistence())
 	require.IsType(t, &commonpb.SegmentType_Uint64{}, at.GetSegmentTypes()["id"].GetConstraint())
 }
 
@@ -114,22 +112,6 @@ func TestHandleCreateLedger_InvalidInitialSchema(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := newRequest(t, http.MethodPost, "/test-ledger",
 		strings.NewReader(`{"initialSchema":[{"targetType":"bogus","key":"x","type":"string"}]}`), map[string]string{
-			"ledgerName": "test-ledger",
-		})
-
-	srv.handleCreateLedger(w, r)
-
-	require.Equal(t, http.StatusBadRequest, w.Code)
-}
-
-func TestHandleCreateLedger_InvalidAccountTypePersistence(t *testing.T) {
-	t.Parallel()
-
-	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
-
-	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodPost, "/test-ledger",
-		strings.NewReader(`{"accountTypes":{"x":{"name":"x","pattern":"x","persistence":"WRONG"}}}`), map[string]string{
 			"ledgerName": "test-ledger",
 		})
 

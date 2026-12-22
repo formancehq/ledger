@@ -143,6 +143,19 @@ func main() {
 		return
 	}
 
+	if err := internal.EnsureAuditIndexes(ctx, client,
+		commonpb.AuditField_AUDIT_FIELD_PROPOSAL_ID,
+		commonpb.AuditField_AUDIT_FIELD_TIMESTAMP,
+		commonpb.AuditField_AUDIT_FIELD_LOG_SEQUENCE,
+		commonpb.AuditField_AUDIT_FIELD_OUTCOME,
+		commonpb.AuditField_AUDIT_FIELD_LEDGER,
+		commonpb.AuditField_AUDIT_FIELD_CALLER_SUBJECT,
+		commonpb.AuditField_AUDIT_FIELD_ORDER_TYPE,
+		commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY,
+	); err != nil {
+		return
+	}
+
 	// Unique per-run prefix so a fresh invocation never reattaches to a
 	// previous run's ledgers (the model starts empty; inherited committed
 	// state would diverge). The Antithesis source varies per invocation and
@@ -216,6 +229,12 @@ func main() {
 		})
 		log.Printf("restore cycle enabled (interval ~%s)", restoreInterval())
 	}
+	if trigger := selectBloomTrigger(); trigger != nil {
+		restore.Go(func() {
+			runBloomCycle(ctx, client, trigger, bloomInterval())
+		})
+		log.Printf("bloom cycle enabled (interval ~%s)", bloomInterval())
+	}
 
 	// Index readiness poller: reconciles each created index's active flag against
 	// per-replica CurrentVersion, so has-asset queries validate results once the
@@ -226,7 +245,7 @@ func main() {
 		runIndexReadinessPoller(ctx, checker, checkpointNodes, indexPollInterval)
 	})
 
-	// Workers stop on ctx.Done. Wait for the restore cycle and poller too before
+	// Workers stop on ctx.Done. Wait for the restore and Bloom cycles and the poller before
 	// closing the processor's channel, so nothing touches the checker during
 	// teardown.
 	workers.Wait()

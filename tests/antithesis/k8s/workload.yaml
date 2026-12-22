@@ -126,6 +126,17 @@ spec:
           value: "180"
         - name: MODEL_RESTORE_TIMEOUT
           value: "900"
+        # Bloom-change rendezvous with the same sidecar: each change rolls the
+        # cluster onto a new Bloom setting and policy revision while the
+        # model driver keeps writing.
+        - name: MODEL_BLOOM_REQ
+          value: /var/run/restore/bloom-req
+        - name: MODEL_BLOOM_RESP
+          value: /var/run/restore/bloom-resp
+        - name: MODEL_BLOOM_INTERVAL
+          value: "240"
+        - name: MODEL_BLOOM_TIMEOUT
+          value: "900"
         volumeMounts:
         - name: restore-rendezvous
           mountPath: /var/run/restore
@@ -164,6 +175,10 @@ spec:
           value: /var/run/restore/req
         - name: MODEL_RESTORE_RESP
           value: /var/run/restore/resp
+        - name: MODEL_BLOOM_REQ
+          value: /var/run/restore/bloom-req
+        - name: MODEL_BLOOM_RESP
+          value: /var/run/restore/bloom-resp
         volumeMounts:
         - name: restore-rendezvous
           mountPath: /var/run/restore

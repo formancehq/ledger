@@ -363,12 +363,6 @@ func (e *ErrNumscriptParse) FailureDetails() *commonpb.FailureDetails {
 	return &commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptParseError{NumscriptParseError: &commonpb.NumscriptParseErrorDetails{}}}
 }
 
-func (e *ErrTransientAccountNonZero) FailureDetails() *commonpb.FailureDetails {
-	return &commonpb.FailureDetails{Kind: &commonpb.FailureDetails_TransientAccountNonZero{TransientAccountNonZero: &commonpb.TransientAccountNonZeroDetails{
-		Accounts: new(e.joinedAccounts()),
-	}}}
-}
-
 func (errCheckpointIDRequired) FailureDetails() *commonpb.FailureDetails {
 	return &commonpb.FailureDetails{Kind: &commonpb.FailureDetails_CheckpointIdRequired{CheckpointIdRequired: &commonpb.CheckpointIdRequiredDetails{}}}
 }

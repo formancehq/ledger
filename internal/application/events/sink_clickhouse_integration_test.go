@@ -4,7 +4,6 @@ package events_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math/big"
 	"testing"
@@ -173,54 +172,16 @@ func TestClickHouseSinkIntegration_PublishAndConsume(t *testing.T) {
 	require.Equal(t, uint64(2), statuses[0].GetCursor())
 	require.Nil(t, statuses[0].GetError(), "successful delivery must clear any publish error")
 
-	// Query ClickHouse and verify rows
-	rows := queryClickHouseEvents(t, dsn, table)
+	rows := queryClickHouseAuditEvents(t, dsn, table)
 	require.Len(t, rows, 2)
-
-	// Verify CREATED_LEDGER event
-	require.Equal(t, uint64(1), rows[0].LogSequence)
-	require.Equal(t, "created_ledger", rows[0].Type)
-	require.Equal(t, "orders", rows[0].Ledger)
-
-	// Verify JSON data contains structured fields
-	var evt1 map[string]any
-	require.NoError(t, json.Unmarshal([]byte(rows[0].Data), &evt1))
-	require.Equal(t, "orders", evt1["ledgerName"])
-
-	// Verify COMMITTED_TRANSACTION event
-	require.Equal(t, uint64(2), rows[1].LogSequence)
-	require.Equal(t, "committed_transaction", rows[1].Type)
-	require.Equal(t, "orders", rows[1].Ledger)
-
-	var evt2 map[string]any
-	require.NoError(t, json.Unmarshal([]byte(rows[1].Data), &evt2))
-	require.Equal(t, map[string]any{
-		"users:001": map[string]any{"name": "Alice"},
-	}, evt2["accountMetadata"], "account metadata objects must not be flattened or JSON-encoded strings")
-	tx, ok := evt2["transaction"].(map[string]any)
-	require.True(t, ok, "data should contain transaction object")
-	require.EqualValues(t, 1, tx["id"])
-
-	postings, ok := tx["postings"].([]any)
-	require.True(t, ok, "transaction should contain postings array")
-	require.Len(t, postings, 1)
-
-	posting := postings[0].(map[string]any)
-	require.Equal(t, "world", posting["source"])
-	require.Equal(t, "bank", posting["destination"])
-	require.Equal(t, "USD", posting["asset"])
-
-	conn := openTestClickHouseConn(t, dsn)
-	var metadataType, name string
-	require.NoError(t, conn.QueryRow(t.Context(), fmt.Sprintf(
-		"SELECT toTypeName(data.accountMetadata), data.accountMetadata['users:001']['name'] FROM %s WHERE log_sequence = 2", table)).
-		Scan(&metadataType, &name))
-	//nolint:dupword // Nested map syntax is the expected ClickHouse type, not repeated prose.
-	require.Equal(t, "Map(String, Map(String, String))", metadataType)
-	require.Equal(t, "Alice", name)
+	requireAuditJSON(t, []byte(rows[0]), 1, "orders")
+	requireAuditJSON(t, []byte(rows[1]), 2, "orders")
+	require.Contains(t, rows[1], "Alice")
+	require.Contains(t, rows[1], "users:001")
+	require.Contains(t, rows[1], "postings")
 }
 
-func TestClickHouseSinkIntegration_TypedSubColumnQueries(t *testing.T) {
+func TestClickHouseSinkIntegration_QueriesAuditEnvelope(t *testing.T) {
 	t.Parallel()
 
 	dsn := sharedClickHouseDSN
@@ -290,37 +251,16 @@ func TestClickHouseSinkIntegration_TypedSubColumnQueries(t *testing.T) {
 	ctx := context.Background()
 	conn := openTestClickHouseConn(t, dsn)
 
-	// Query typed sub-columns: ledgerName for CREATED_LEDGER event
 	var ledgerName string
-
 	row := conn.QueryRow(ctx, fmt.Sprintf(
-		"SELECT data.ledgerName FROM %s WHERE type = 'created_ledger' LIMIT 1", table))
+		"SELECT JSONExtractString(data, 'logs', 1, 'payload', 'createLedger', 'name') FROM %s WHERE audit_sequence = 1", table))
 	require.NoError(t, row.Scan(&ledgerName))
 	require.Equal(t, "analytics", ledgerName)
-
-	// Query transaction sub-columns: transaction.id (UInt64) and posting details
-	var txID uint64
-
-	row = conn.QueryRow(ctx, fmt.Sprintf(
-		"SELECT data.transaction.id FROM %s WHERE type = 'committed_transaction' LIMIT 1", table))
-	require.NoError(t, row.Scan(&txID))
-	require.EqualValues(t, 1, txID)
-
-	// Query posting source/destination via array sub-column access
-	// ClickHouse JSON array syntax: data.transaction.postings.source[1]
-	// (access sub-column first, then index into the array)
-	var (
-		postingSource string
-		postingDest   string
-		postingAsset  string
-	)
-
-	row = conn.QueryRow(ctx, fmt.Sprintf(
-		"SELECT data.transaction.postings.source[1], data.transaction.postings.destination[1], data.transaction.postings.asset[1] FROM %s WHERE type = 'committed_transaction' LIMIT 1", table))
-	require.NoError(t, row.Scan(&postingSource, &postingDest, &postingAsset))
-	require.Equal(t, "world", postingSource)
-	require.Equal(t, "merchant", postingDest)
-	require.Equal(t, "EUR", postingAsset)
+	rows := queryClickHouseAuditEvents(t, dsn, table)
+	require.Len(t, rows, 2)
+	requireAuditJSON(t, []byte(rows[1]), 2, "analytics")
+	require.Contains(t, rows[1], "merchant")
+	require.Contains(t, rows[1], "EUR")
 }
 
 // dedupedRowCount returns the row count of the table as seen through
@@ -369,7 +309,7 @@ func TestClickHouseSinkIntegration_RedeliveryIsIdempotent(t *testing.T) {
 			Ledger:      "orders",
 			LogSequence: 2,
 			Date:        commonpb.NewTimestamp(now),
-			Log:         &commonpb.Log{Sequence: 2},
+			Log:         &commonpb.Log{Sequence: 2, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeleteLedger{DeleteLedger: &commonpb.DeletedLedgerLog{Name: "orders"}}}},
 		},
 	}
 
@@ -383,11 +323,11 @@ func TestClickHouseSinkIntegration_RedeliveryIsIdempotent(t *testing.T) {
 
 	ctx := context.Background()
 
-	require.NoError(t, sink.Publish(ctx, batch))
+	require.NoError(t, sink.Publish(ctx, testAuditEvents(batch...)))
 	require.Equal(t, uint64(len(batch)), dedupedRowCount(t, dsn, table))
 
 	// Re-delivering the identical batch must not grow the deduplicated table.
-	require.NoError(t, sink.Publish(ctx, batch))
+	require.NoError(t, sink.Publish(ctx, testAuditEvents(batch...)))
 	require.Equal(t, uint64(len(batch)), dedupedRowCount(t, dsn, table))
 }
 
@@ -406,6 +346,23 @@ func TestClickHouseSinkIntegration_AutoCreateTable(t *testing.T) {
 	defer func() { _ = sink.Close() }()
 
 	// Verify the table exists and is empty
-	rows := queryClickHouseEvents(t, dsn, table)
+	rows := queryClickHouseAuditEvents(t, dsn, table)
 	require.Empty(t, rows)
+}
+
+func queryClickHouseAuditEvents(t *testing.T, dsn, table string) []string {
+	t.Helper()
+	conn := openTestClickHouseConn(t, dsn)
+	rows, err := conn.Query(t.Context(), "SELECT data FROM "+table+" ORDER BY audit_sequence")
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var result []string
+	for rows.Next() {
+		var data string
+		require.NoError(t, rows.Scan(&data))
+		result = append(result, data)
+	}
+	require.NoError(t, rows.Err())
+
+	return result
 }

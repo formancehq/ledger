@@ -28,7 +28,7 @@ func TestHandleInspectIndex_InvalidModeRouting(t *testing.T) {
 			backend := NewMockBackend(gomock.NewController(t))
 			handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v3/ledger1/indexes/metadata:TARGET_TYPE_ACCOUNT:color/inspect?mode="+mode, nil)
+			r := httptest.NewRequest(http.MethodGet, "/v3/ledger1/indexes/account:metadata:color/inspect?mode="+mode, nil)
 
 			handler.ServeHTTP(w, r)
 
@@ -53,7 +53,7 @@ func TestHandleInspectIndex_InvalidPageSizeRouting(t *testing.T) {
 				backend := NewMockBackend(gomock.NewController(t))
 				handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
 				w := httptest.NewRecorder()
-				r := httptest.NewRequest(http.MethodGet, "/v3/ledger1/indexes/metadata:TARGET_TYPE_ACCOUNT:color/inspect?mode="+mode+"&pageSize="+size, nil)
+				r := httptest.NewRequest(http.MethodGet, "/v3/ledger1/indexes/account:metadata:color/inspect?mode="+mode+"&pageSize="+size, nil)
 
 				handler.ServeHTTP(w, r)
 
@@ -113,7 +113,7 @@ func TestHandleInspectIndex_QueryOptionsRouting(t *testing.T) {
 				backend.EXPECT().GetLedgerByName(gomock.Any(), "ledger1").Return(&commonpb.LedgerInfo{Name: "ledger1"}, nil)
 				handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
 				w := httptest.NewRecorder()
-				r := httptest.NewRequest(http.MethodGet, "/v3/ledger1/indexes/metadata:TARGET_TYPE_ACCOUNT:color/inspect?"+mode.query+size.query+"cursor=page-token", nil)
+				r := httptest.NewRequest(http.MethodGet, "/v3/ledger1/indexes/account:metadata:color/inspect?"+mode.query+size.query+"cursor=page-token", nil)
 
 				handler.ServeHTTP(w, r)
 
@@ -146,9 +146,9 @@ func TestHandleInspectIndex_Success(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/indexes/metadata:TARGET_TYPE_ACCOUNT:color/inspect", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/indexes/account:metadata:color/inspect", nil, map[string]string{
 		"ledgerName":  "ledger1",
-		"canonicalId": "metadata:TARGET_TYPE_ACCOUNT:color",
+		"canonicalId": "account:metadata:color",
 	})
 
 	srv.handleInspectIndex(w, r)
@@ -181,9 +181,9 @@ func TestHandleInspectIndex_TransactionTarget(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/indexes/metadata:TARGET_TYPE_TRANSACTION:category/inspect", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/indexes/transaction:metadata:category/inspect", nil, map[string]string{
 		"ledgerName":  "ledger1",
-		"canonicalId": "metadata:TARGET_TYPE_TRANSACTION:category",
+		"canonicalId": "transaction:metadata:category",
 	})
 
 	srv.handleInspectIndex(w, r)
@@ -198,9 +198,9 @@ func TestHandleInspectIndex_RejectsBuiltinIndex(t *testing.T) {
 	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/indexes/tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP/inspect", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/indexes/transaction:timestamp/inspect", nil, map[string]string{
 		"ledgerName":  "ledger1",
-		"canonicalId": "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP",
+		"canonicalId": "transaction:timestamp",
 	})
 
 	srv.handleInspectIndex(w, r)
@@ -231,9 +231,9 @@ func TestHandleInspectIndex_MissingLedgerName(t *testing.T) {
 	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/indexes/metadata:TARGET_TYPE_ACCOUNT:color/inspect", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/indexes/account:metadata:color/inspect", nil, map[string]string{
 		"ledgerName":  "",
-		"canonicalId": "metadata:TARGET_TYPE_ACCOUNT:color",
+		"canonicalId": "account:metadata:color",
 	})
 
 	srv.handleInspectIndex(w, r)

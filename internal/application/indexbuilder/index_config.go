@@ -21,8 +21,6 @@ import (
 // without importing newer audit metadata from the main-store registry.
 type ledgerIndexConfig struct {
 	byCanonical map[string]*commonpb.Index
-	// initialBackfill identifies the ordered owner of reverse bookkeeping during an initial build.
-	initialBackfill bool
 }
 
 // newLedgerIndexConfig creates a new ledgerIndexConfig with the map initialized.
@@ -125,8 +123,9 @@ func (b *Builder) initIndexConfigAfterHistory(ctx context.Context, reader dal.Pe
 	// Load persisted backfill progress from Pebble.
 	if len(b.backfillTasks) > 0 {
 		for _, task := range b.backfillTasks {
-			if c, ok := b.readStore.ReadBackfillProgress(task.bbKey); ok {
-				task.cursor = c
+			if logSequence, auditSequence, ok := b.readStore.ReadBackfillProgress(task.bbKey); ok {
+				task.cursor = logSequence
+				task.auditSequence = auditSequence
 			}
 		}
 		for _, task := range b.backfillTasks {
@@ -423,23 +422,6 @@ func (c *ledgerIndexConfig) isMetadataIndexed(target commonpb.TargetType, key st
 // Returns false if the receiver is nil (unknown ledger).
 func (c *ledgerIndexConfig) isBuiltinIndexed(index commonpb.TransactionBuiltinIndex) bool {
 	return c.isIndexed(indexes.TxBuiltinID(index))
-}
-
-func (c *ledgerIndexConfig) indexesPostingAddressMappings() bool {
-	return c.isBuiltinIndexed(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS) ||
-		c.isBuiltinIndexed(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_SOURCE_ADDRESS) ||
-		c.isBuiltinIndexed(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_DESTINATION_ADDRESS)
-}
-
-// indexesPostingDerived reports whether any enabled index is derived from
-// transaction postings and therefore needs the per-log excluded-volume set
-// (transient/purged volumes) to skip ephemeral accounts. Covers the tx address
-// mappings and the account has-asset index — the account-asset index alone is
-// enough to require exclusion, otherwise asset-presence rows would be written
-// for transient/purged volumes on ledgers that enable only that index.
-func (c *ledgerIndexConfig) indexesPostingDerived() bool {
-	return c.indexesPostingAddressMappings() ||
-		c.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
 }
 
 // isLogDateIndex reports whether id is the log date builtin — the one index

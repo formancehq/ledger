@@ -37,7 +37,8 @@ func TestCheck_SavedMetadataUsesAuditedOrderAsAuthority(t *testing.T) {
 
 		errors, terminalErr := runMetadataAuditCheck(engine)
 		require.NoError(t, terminalErr)
-		require.Len(t, errors, 2)
+		require.Len(t, errors, 3)
+		require.Len(t, errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH), 1)
 		logErrors := errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH)
 		require.Len(t, logErrors, 1)
 		metadataErrors := errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH)
@@ -77,7 +78,8 @@ func TestCheck_SavedMetadataUsesAuditedOrderAsAuthority(t *testing.T) {
 
 			errors, terminalErr := runMetadataAuditCheck(engine)
 			require.NoError(t, terminalErr)
-			require.Len(t, errors, 2)
+			require.Len(t, errors, 3)
+			require.Len(t, errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH), 1)
 			logErrors := errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH)
 			require.Len(t, logErrors, 1)
 			metadataErrors := errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH)

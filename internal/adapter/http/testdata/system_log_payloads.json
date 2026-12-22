@@ -138,6 +138,8 @@
       }
     }
   },
+  "createBucketIndex": {"createBucketIndex": {}},
+  "dropBucketIndex": {"dropBucketIndex": {}},
   "futureVariant": {
     "futureVariant": {
       "nested": {

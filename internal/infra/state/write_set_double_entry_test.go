@@ -24,9 +24,6 @@ func TestWriteSetMergeRejectsUnbalancedVolumeUpdate(t *testing.T) {
 		Input:  commonpb.NewUint256FromUint64(100),
 		Output: commonpb.NewUint256FromUint64(0),
 	})
-	buf.gatedLedgerTypes = map[string]gatedLedgerType{
-		"test": {found: true},
-	}
 
 	batch := dataStore.OpenWriteSession()
 	err := buf.Merge(batch, nil)
@@ -46,25 +43,24 @@ func TestWriteSetMergeRejectsUnbalancedVolumeUpdate(t *testing.T) {
 	require.Nil(t, persisted)
 }
 
-// The all-update check passes here; the inconsistent transient partition must
-// be rejected specifically by the persisted-update check.
-func TestWriteSetMergeRejectsUnbalancedPersistedVolumeUpdate(t *testing.T) {
+// Every balanced volume update must reach the persisted store.
+func TestWriteSetMergePersistsEveryBalancedVolumeUpdate(t *testing.T) {
 	t.Parallel()
-	buf, machine, dataStore := newTestBuffer(t)
+	buf, machine, store := newTestBuffer(t)
 	machine.sentinelMode = true
 	machine.sentinelTracer = NewSentinelTracer(machine.logger)
-	buf.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: "test", AccountTypes: map[string]*commonpb.AccountType{"transient": {Name: "transient", Pattern: "transient:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT}}})
-	updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{sentinelVolume("transient:source", "USD", "", 0, 0, 0, 10), sentinelVolume("destination", "USD", "", 0, 0, 10, 0)}
+	updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{sentinelVolume("source", "USD", "", 0, 0, 0, 10), sentinelVolume("destination", "USD", "", 0, 0, 10, 0)}
 	require.NoError(t, checkDoubleEntryInvariant(updates))
 	for _, update := range updates {
 		buf.Volumes().Put(update.Key, update.New)
 	}
-	batch := dataStore.OpenWriteSession()
-	err := buf.Merge(batch, nil)
-	require.NoError(t, batch.Cancel())
-	require.ErrorContains(t, err, "persisted double-entry invariant violated (transient excluded)")
-	var violation *ErrDoubleEntryInvariantViolated
-	require.ErrorAs(t, err, &violation)
-	require.Equal(t, "10", violation.InputSum)
-	require.Equal(t, "0", violation.OutputSum)
+	batch := store.OpenWriteSession()
+	defer func() { _ = batch.Cancel() }()
+	require.NoError(t, buf.Merge(batch, nil))
+	require.NoError(t, batch.Commit())
+	for _, update := range updates {
+		actual, err := buf.attrs.Volume.Get(store, update.Key.Bytes())
+		require.NoError(t, err)
+		require.Equal(t, update.New, actual)
+	}
 }

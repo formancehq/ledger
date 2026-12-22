@@ -135,8 +135,10 @@ caller context owns the deadline, and the wait targets fixed `H`, never the
 moving store head.
 
 The native log sequence remains the query's **pin** for event resolution,
-reclamation leases and ahead-of-main trimming. It is deliberately not used as
-the causal cross-projection certificate:
+reclamation leases and ahead-of-main trimming. The pin comes from the last
+log key in the main snapshot. Reading it does not resolve the payload or load
+its owning audit record. The Raft applied index remains the causal
+cross-projection certificate.
 
 - main-store leaves and enrichment reflect the pin exactly;
 - metadata, exists, and has-asset index leaves resolve their append-only event groups at
@@ -146,11 +148,9 @@ the causal cross-projection certificate:
 - add-only index leaves (timestamp, inserted_at, address→tx, reference,
   reverted_at) keep plain keys and can only *exceed* the handle
   (entities committed after it); the `MainHorizonKeep` filter trims those
-  back for TRANSACTIONS and LOGS. ACCOUNTS get no trim: main-store existence
-  is not a horizon signal there (purged accounts legitimately keep their
-  metadata index rows), and account enrichment renders
-  absent accounts as address-only rows. The has-asset event leaf still resolves
-  membership at the pin, so fold-ahead touches do not leak into account results.
+  back for TRANSACTIONS and LOGS. ACCOUNTS get no additional trim: account metadata and has-asset event leaves
+  already resolve membership at the pin, so fold-ahead touches do not leak into
+  account results.
 
 Consumers: `listEntities` (ListTransactions/ListAccounts/ListLogs — including
 the reverse LOGS arm, whose unfiltered scan also iterates the read index),
@@ -171,8 +171,8 @@ load `AuditEntry` values from the original main snapshot. Candidates ahead of
 the main audit sequence are trimmed. The audit lifecycle generation is captured
 before opening the projection snapshot and rechecked before accepting its
 certificate, so a concurrent rebuild cannot expose the previous generation.
-A disabled/rebuilding audit index fails a dependent query explicitly; it does
-not affect independent audit reads.
+A filter that requires an absent or rebuilding index fails explicitly.
+Unfiltered and sequence-only reads continue to use the main snapshot.
 
 **Version activation**: a rewrite stamps every event it writes with the one
 FSM sequence it read from, so a promoted version resolves as EMPTY at any pin

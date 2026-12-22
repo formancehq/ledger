@@ -137,12 +137,6 @@ Idempotency coverage uses its documented dedicated channel rather than an
 attribute slot. Non-cache committed state can have another scoped contract; do
 not force it into this matrix, but verify that its access remains deterministic.
 
-Incarnation validation derives the affected accounts from the staged write
-set after transient-volume validation. An empty set of incarnation
-declarations must still reject a proposal with account writes when those
-writes require incarnation coverage. Compare this case with a fully covered
-proposal and verify that rejection leaves no business effects or audit entry.
-
 ### Declarations derived from a read, not from the request
 
 Step 1 is correct by construction only when the producer declares keys it can
@@ -218,14 +212,9 @@ normalize or safely tolerate an otherwise valid local history.
 
 ### Bloom projection provenance and commit boundary
 
-Volume and account-metadata Bloom identities stay canonical while cache IDs
-include incarnation births. Canonical account blocks selected by successful proposal writes must commit
-before the ready batch seal advances; salted cache IDs cannot reconstruct
-canonical membership. Write after a rotation, restart before the next rotation,
-evict both cache generations and admit a later credit/metadata read. Compare
-the original totals and metadata, not just readiness or salted cache hits.
-The added persistence work is bounded by proposal keys and their distinct
-blocks, without scanning filter capacity or all attributes on a sealed restart.
+Canonical cache IDs must reconstruct canonical Bloom membership at recovery.
+Compare restored values after rotation and restart against original totals and
+metadata, rather than treating readiness alone as proof of coverage.
 
 Treat persisted Bloom blocks as a complete projection only when the projection
 seal matches the durable applied index and the committed filter shape. A missing
@@ -251,22 +240,15 @@ for bounded batch growth and pipelined replacement. These are focused entry
 points; compare the actual projection bytes and restore behavior when claiming
 a broader cache convergence result.
 
-## Post-commit lifecycle expectations
+The model test's Bloom policy cycle is the end-to-end check for rebuilds under
+live writes: it commits a new Bloom setting and policy revision while the driver
+keeps writing, so a rebuilt filter that misses an account write still awaiting
+commit surfaces as a volume or metadata read the oracle refutes. Its coverage
+probe proves the committed policy changed; it does not prove the race window
+between a write and the rebuild was hit, which stays an Antithesis
+exploration result.
 
-The volume sentinel must reduce successful effects in commit order. A ledger
-deletion invalidates earlier and same-proposal updates because its cascade is
-staged after projection writes. Account closure invalidates all earlier and
-same-result cells for its address, including a NORMAL drain followed by type
-addition and a metadata-only closure. Later re-funding remains checked under
-its new lifetime. Capture closed accounts independently of the reused WriteSet
-slice. Exercise `TestAccountClosureSentinelLifecycle` and corrupt a surviving
-re-funded value to prove the exact-value sentinel still detects it.
-Ephemeral purges invalidate individual keys;
-unrelated ledgers and later surviving updates retain their exact expected
-values. Captured deletion names must not alias the next proposal's reused
-`WriteSet` slice, and rejected orders must not be treated as deletion effects.
-The aggregate scan must reject any volume rows left by a successful deletion,
-even when those rows balance or the deletion is the only order in its batch.
+## Post-commit lifecycle expectations
 
 Use `TestDeleteLedgerSentinel*` in state and node as focused entry points:
 require successful same-proposal, multi-entry and separate-batch deletion,
@@ -693,36 +675,11 @@ selected nil constraints, empty regex versus unset, and sorted error selection.
 These facade changes must not alter wire encoding, persisted state, raw FSM
 dispatch, coverage, or the existing proposal cutover boundary.
 
-## Account lifetime and purge evidence
-
-Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
-for the incarnation boundary. The canonical volume and metadata keys still
-identify coverage and primary rows. The cache slot combines the attribute ID
-and tag with the incarnation birth. Coverage-only declarations use the owner
-at apply. Disk-loaded seeds carry the birth read from the same snapshot as the
-value. Check that apply rejects incarnation and attribute seeds at or beyond
-the next log sequence before mutating the cache. Withhold the purge commit
-while a re-fund is prepared and verify that an old seed can fill its original
-slot without becoming visible to the new birth. Concurrent NORMAL first
-funding must succeed. A steady TRANSIENT account can store metadata under an
-undated owner.
-
-For terminal `EPHEMERAL` closure, compare the live volume-cell count across all
-assets and colors with the final proposal write set. Include metadata-only
-writes, same-proposal birth and closure, partial drains, rejected/skipped
-orders, and re-funding after closure. The cache and primary-store deletion must
-be one deterministic transition; FSM apply may not scan Pebble to discover
-metadata or volume keys. Add an EPHEMERAL type or remove a more-specific NORMAL
-type to expose an EPHEMERAL fallback. Require existing incarnations to remain
-unchanged until an account write touches them. Later funding, draining or
-metadata writes use the final chart, including conversion to EPHEMERAL and
-closure at zero live cells. A newly opened matching account must still close
-at zero live cells. Account-type admission must not enumerate
-stored incarnations or grow its plan with matching account cardinality.
-Checker detection and checkpoint retention belong to their own audit domains.
+## Account retention evidence
 
 The model oracle in `tests/oracle/` applies the final chart only to accounts
 written by the successful proposal. Its state forks must preserve untouched
-current state while later writes can convert and close older accounts. The
-deterministic account-lifetime tests cover type-only preservation, final-chart
-selection and terminal metadata cleanup independently of a stochastic run.
+current state while later writes apply the current account type without deleting
+volumes or unrelated metadata. Deterministic account-retention tests cover
+type-only preservation, final-chart selection and metadata retention independently
+of a stochastic run.

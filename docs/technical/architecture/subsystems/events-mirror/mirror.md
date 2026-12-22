@@ -524,26 +524,12 @@ cluster metadata limits. Promotion lifts these restrictions.
 | Request | On a mirror ledger | Why |
 |---------|--------------------|-----|
 | CreateTransaction, ExecuteNumscript, RevertTransaction, SaveMetadata, DeleteMetadata (account or transaction) | Refused with `LEDGER_IN_MIRROR_MODE` | Business data would diverge from the source. |
-| AddAccountType with TRANSIENT persistence | Refused with `LEDGER_IN_MIRROR_MODE` | Ingestion would stall (below). |
-| AddAccountType with NORMAL or EPHEMERAL persistence, RemoveAccountType | Accepted | Ingestion skips chart validation. The end-of-batch persistence handling reads the types: EPHEMERAL changes only local persistence. |
+| AddAccountType, RemoveAccountType | Accepted | Ingestion bypasses chart validation. |
 | SetDefaultEnforcementMode | Accepted | Ingestion bypasses chart enforcement. |
 | SetMetadataFieldType, RemoveMetadataFieldType, CreateIndex, DropIndex | Accepted | They affect local reads and indexes only. |
 | SaveLedgerMetadata, DeleteLedgerMetadata | Accepted | Ingestion never reads ledger metadata. |
 | SaveNumscript | Accepted | Ingestion never executes library scripts. Executing one is a refused business write. |
 | CreatePreparedQuery, UpdatePreparedQuery, DeletePreparedQuery | Accepted | Prepared queries are read definitions. |
-
-`CreateLedger` in `MIRROR` mode with a TRANSIENT initial account type is
-rejected at admission with a `VALIDATION` error. This applies to fresh
-submissions and to retries of a formerly accepted creation; already committed
-entries still replay.
-
-Ingestion applies source postings with force, so chart validation never runs:
-an unmatched account, a pattern mismatch or a STRICT enforcement mode cannot
-reject a batch. Account types are still read at the end of each proposal, for
-persistence. EPHEMERAL purges zero volumes, and the TRANSIENT zero-balance
-check runs on every proposal, including mirror ingestion. A TRANSIENT type on a
-mirror would therefore reject every ingest batch that leaves a matching account
-non-zero, and the worker would retry that batch from the same position forever.
 
 ## Declaring indexes on a mirror ledger (operator)
 
@@ -570,11 +556,11 @@ Separate ledger and index creation calls allow the mirror worker to ingest histo
 
 For initial provisioning, the operator calls `ledgerctl ledgers create` with all desired indexes (`--index`) and their metadata schema (`--schema`). The CLI sends one existing `ApplyBatch`: `CreateLedger(initialSchema, mirrorSource)` followed by every `CreateIndex`. The mirror manager can discover the ledger after apply, but no ingestion can commit between these orders. The indexbuilder therefore sees EMPTY when folding each initial index, on leaders and followers alike, and activates it without historical backfill (EN-2070). Invalid initial declarations reject the whole batch.
 
-The creation batch uses an idempotency key derived from the Kubernetes object UID and generation. After an exec timeout or failed status write, an identical retry recovers the original success within the server's retention window. Only a successful creation response records initial index ownership. `AlreadyExists` alone never adopts external indexes; after a generation change or retention expiry, ambiguous ownership remains conservative.
+The creation batch uses an idempotency key derived from the Kubernetes object UID and generation; batches with initial owner-stamped indexes append an owner-version suffix. After an exec timeout or failed status write, an identical retry can recover the original success within the server retention window. New initial indexes carry the Ledger CR UID in `controller_id`; the RC.7 fresh-volume cutover does not carry older ownerless rows forward. `AlreadyExists` alone never adopts external indexes.
 
 Later index changes still use `indexes create` / `indexes drop` / `ledgers set-metadata-type` over pod-exec. An index added after ingestion may legitimately need a backfill. Key semantics (see `misc/operator/internal/controller/ledger_index_reconcile.go`):
 
-- **Audit attribution.** The operator reconstructs `status.appliedIndexes` from singleton creations identified by the CR UID in audit idempotency keys and matched to the current index creation date. Existing external indexes and unrepresentable index kinds are not adopted. Manage operator-created indexes through the spec: manual replacement after verification but before an unconditional drop is an accepted race. See [the attribution contract](../indexer/operator-ownership.md).
+- **Ownership attribution.** The operator reconstructs `status.appliedIndexes` from current registry rows stamped with its Ledger CR UID. Existing external indexes and unrepresentable index kinds are not adopted. Manage operator-created indexes through the spec: manual replacement after verification but before an unconditional drop is an accepted race. See [the attribution contract](../indexer/operator-ownership.md).
 - **Unmanaged by default.** Omitting `spec.indexes` (nil) means the operator never lists, creates, or drops indexes on the ledger. A present-but-empty `indexes: {}` means "managed with zero indexes" — it drops only the indexes the operator previously created.
 - **Mutable, unlike the ledger itself.** `spec.indexes` is excluded from the immutability spec-hash, so editing it reconciles instead of raising `SpecDrifted`. Convergence is reported via the `IndexesSynced` status condition.
 - **Metadata schema is reconciled too.** A metadata index requires its field to be declared in the schema first, so initial provisioning passes it in `--schema`; for later additions the operator issues `ledgers set-metadata-type` before creating the index — and re-issues it when the declared `type` changes (which the server treats as a schema change that bumps the index forward-encoding version).

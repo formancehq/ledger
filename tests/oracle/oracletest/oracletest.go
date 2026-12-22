@@ -10,23 +10,18 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
-func AddTypeReqP(name string, p commonpb.AccountTypePersistence) *servicepb.Request {
+func AddTypeReq(name string) *servicepb.Request {
 	return &servicepb.Request{
 		Type: &servicepb.Request_AddAccountType{
 			AddAccountType: &servicepb.AddAccountTypeLedgerRequest{
 				Ledger: "L",
 				AccountType: &commonpb.AccountType{
-					Name:        name,
-					Pattern:     name + ":{id}",
-					Persistence: p,
+					Name:    name,
+					Pattern: name + ":{id}",
 				},
 			},
 		},
 	}
-}
-
-func AddTypeReq(name string) *servicepb.Request {
-	return AddTypeReqP(name, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL)
 }
 
 func RemoveReqL(ledger, name string) *servicepb.Request {

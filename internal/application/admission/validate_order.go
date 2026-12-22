@@ -183,13 +183,6 @@ func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
 				return domain.ErrAccountTypePatternTooLong
 			}
 		}
-		if create.CreateLedger.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
-			for _, accountType := range create.CreateLedger.GetAccountTypes() {
-				if accountType.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-					return ErrMirrorTransientAccountType
-				}
-			}
-		}
 
 		return nil
 	}
@@ -391,17 +384,28 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 // account_builtin:ACCT_BUILTIN_INDEX_UNSPECIFIED, log_builtin:...UNSPECIFIED),
 // so this gate covers every index kind via indexes.Supported.
 func validateOrderCreateIndex(order *raftcmdpb.Order) domain.Describable {
+	switch op := order.GetSystemScoped().GetPayload().(type) {
+	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
+		if !indexes.SupportsAuditField(op.CreateBucketIndex.GetId().GetAudit()) {
+			return ErrIndexTargetUnsupported
+		}
+	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
+		if !indexes.SupportsAuditField(op.DropBucketIndex.GetId().GetAudit()) {
+			return ErrIndexTargetUnsupported
+		}
+	}
+
 	apply, ok := order.GetLedgerScoped().GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
 	if !ok {
 		return nil
 	}
 
 	ci, ok := apply.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_CreateIndex)
-	if !ok {
-		return nil
+	if ok && (!indexes.Supported(ci.CreateIndex.GetId()) ||
+		indexes.SupportsAuditField(ci.CreateIndex.GetId().GetAudit())) {
+		return ErrIndexTargetUnsupported
 	}
-
-	if !indexes.Supported(ci.CreateIndex.GetId()) {
+	if _, audit := apply.Apply.GetDropIndex().GetId().GetKind().(*commonpb.IndexID_Audit); audit {
 		return ErrIndexTargetUnsupported
 	}
 

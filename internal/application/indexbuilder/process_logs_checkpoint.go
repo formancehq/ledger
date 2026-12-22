@@ -13,10 +13,12 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
+var errCheckpointAuditCertification = errors.New("checkpoint audit indexes could not be certified")
+
 // checkpointHorizon distinguishes a live checkpoint's source Raft horizon
 // from a restored checkpoint, whose source number is unordered here. A
-// checkpoint already deleted in the fixed snapshot also waits for the full
-// destination target before any certificate is published.
+// checkpoint already deleted in the fixed snapshot also has no local capture
+// obligation. The returned target is in the destination Raft domain.
 func checkpointHorizon(handle *dal.ReadHandle, id, appliedIndex, targetAppliedIndex uint64) (uint64, bool, error) {
 	checkpointState, err := query.ReadQueryCheckpoint(handle, id)
 	if err != nil {
@@ -30,72 +32,127 @@ func checkpointHorizon(handle *dal.ReadHandle, id, appliedIndex, targetAppliedIn
 	return appliedIndex, false, nil
 }
 
-// Allow the audit worker to catch up across several of its normal ticks.
-// The business fold can only hold the exact checkpoint boundary for this
-// long when the audit projection is lagging or rebuilding.
-const checkpointAuditWait = time.Second
-
-func (b *Builder) materializePendingCheckpoint(ctx context.Context) error {
-	pending := b.pendingCheckpointMaterialization
-	if pending.id == 0 {
+// materializePendingCheckpoint publishes from the common fold's completed
+// certificate. Waiting here for audit progress would block the sole writer.
+func (b *Builder) materializePendingCheckpoint(ctx context.Context, handle *dal.ReadHandle, id, horizon uint64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(id)) {
 		return nil
 	}
-
-	if dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(pending.id)) {
-		b.pendingCheckpointMaterialization = pendingCheckpointMaterialization{}
-
+	rebuilding, generation := b.readStore.AuditProjectionStateWithGeneration()
+	if rebuilding {
 		return nil
 	}
-
-	certifyCtx, cancel := context.WithTimeout(ctx, checkpointAuditWait)
-	defer cancel()
-	for {
-		auditGeneration, err := b.readStore.WaitForAuditRaftProgressGeneration(certifyCtx, pending.horizon)
-		if ctx.Err() != nil {
-			return ctx.Err()
+	progress, err := b.readStore.ReadRaftProgress()
+	if err != nil {
+		return err
+	}
+	if progress < horizon {
+		return historyReplayInvariantf("checkpoint %d requires business certificate %d, projection has %d", id, horizon, progress)
+	}
+	if !b.readStore.RegisteredAuditIndexes() {
+		auditProgress, err := b.readStore.ReadAuditRaftProgress()
+		if err != nil {
+			return err
 		}
-		if errors.Is(err, readstore.ErrAuditProjectionUnavailable) ||
-			errors.Is(err, readstore.ErrAuditProjectionFailed) ||
-			errors.Is(err, context.DeadlineExceeded) {
-			b.logger.WithFields(map[string]any{
-				"checkpointID": pending.id,
-				"horizon":      pending.horizon,
-				"error":        err,
-			}).Infof("Query checkpoint remains unavailable because the audit projection cannot certify it")
-			b.pendingCheckpointMaterialization = pendingCheckpointMaterialization{}
+		if auditProgress < horizon {
+			return nil
+		}
+	}
+
+	if b.readStore.RegisteredAuditIndexes() {
+		mainDir := b.pebbleStore.QueryCheckpointMainDir(id)
+		// The fold's pinned horizon can outlive a capture or a deletion.
+		// Sample live progress before the marker so a capture completed
+		// before the applier advanced is visible to this check.
+		applied, err := query.ReadLastAppliedIndex(handle.Live())
+		if err != nil {
+			return fmt.Errorf("reading live applied index for checkpoint %d: %w", id, err)
+		}
+		if !dal.CheckpointDirReady(mainDir) {
+			if applied <= horizon {
+				return fmt.Errorf("primary query checkpoint %d is unavailable", id)
+			}
+			b.logger.WithFields(map[string]any{"checkpointID": id, "horizon": horizon, "appliedIndex": applied}).
+				Infof("Cannot certify query checkpoint after the primary capture boundary")
 
 			return nil
 		}
-		if err != nil {
-			return fmt.Errorf("waiting for audit projection before query checkpoint %d: %w", pending.id, err)
-		}
+	}
 
-		if err := b.createReadIndexCheckpoint(pending.id, auditGeneration); errors.Is(err, readstore.ErrAuditProjectionUnavailable) {
-			b.logger.WithFields(map[string]any{
-				"checkpointID": pending.id,
-				"horizon":      pending.horizon,
-			}).Infof("Audit projection changed during query checkpoint materialization; retrying")
-
-			continue
-		} else if err != nil {
-			return err
-		}
-
-		b.pendingCheckpointMaterialization = pendingCheckpointMaterialization{}
+	err = b.createReadIndexCheckpoint(ctx, id, generation)
+	if errors.Is(err, errCheckpointAuditCertification) && ctx.Err() == nil {
+		b.logger.WithFields(map[string]any{"checkpointID": id, "horizon": horizon}).
+			Errorf("Query checkpoint remains unavailable: %v", err)
 
 		return nil
 	}
+
+	return err
 }
 
-// checkpointLogFields is a CreatedQueryCheckpoint or DeletedQueryCheckpoint log
-// reduced to what the builder acts on. Exactly one of createID/deleteID is set.
-// The log cursor reuses a single message, so a log met ahead of its turn is kept
-// as these fields rather than as the message itself.
-type checkpointLogFields struct {
-	sequence     uint64
-	createID     uint64
-	deleteID     uint64
-	appliedIndex uint64
+// finishCheckpointActions replays only the filesystem actions of the last
+// committed fold, including after a restart. No later business fold or
+// background mutation can pass this boundary while it remains pending.
+func (b *Builder) finishCheckpointActions(ctx context.Context, handle *dal.ReadHandle, watermark uint64) error {
+	if b.pendingCheckpointLog == 0 {
+		return nil
+	}
+
+	record, err := query.ReadAuditEntry(ctx, handle, b.lastAuditSequence.Load())
+	if err != nil {
+		return err
+	}
+	auditLogs := query.NewAuditLogReader(handle)
+	defer func() { _ = auditLogs.Close() }()
+	logs, err := readCommittedAuditLogs(ctx, auditLogs, record)
+	if err != nil {
+		return err
+	}
+	for _, log := range logs {
+		sequence := log.GetSequence()
+		if sequence < b.pendingCheckpointLog {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if sequence > watermark {
+			return historyReplayInvariantf("pending checkpoint log %d exceeds folded watermark %d", sequence, watermark)
+		}
+		payload := log.GetPayload()
+		if deletion := payload.GetDeletedQueryCheckpoint(); deletion != nil {
+			if err := b.deleteReadIndexCheckpoint(deletion.GetCheckpointId()); err != nil {
+				return err
+			}
+		}
+		if creation := payload.GetCreatedQueryCheckpoint(); creation != nil {
+			horizon, restored, err := checkpointHorizon(handle, creation.GetCheckpointId(), creation.GetAppliedIndex(), b.projectionTargetAppliedIndex)
+			if err != nil {
+				return err
+			}
+			if !restored {
+				if err := b.materializePendingCheckpoint(ctx, handle, creation.GetCheckpointId(), horizon); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	batch := b.readStore.NewBatch()
+	defer func() { _ = batch.Cancel() }()
+	if err := b.readStore.WritePendingCheckpointLog(batch, 0); err != nil {
+		return err
+	}
+	if err := batch.Commit(); err != nil {
+		return fmt.Errorf("clearing pending checkpoint work: %w", err)
+	}
+	b.pendingCheckpointLog = 0
+	b.readStore.NotifyProgress()
+
+	return nil
 }
 
 // checkpointLinkRetries bounds the retries of a read-index checkpoint whose
@@ -104,6 +161,9 @@ type checkpointLogFields struct {
 // between the manifest snapshot and the link, the whole checkpoint call fails.
 // Recreating the checkpoint re-snapshots the (now stable) LSM and succeeds.
 const checkpointLinkRetries = 5
+
+// The live fold holds the checkpoint boundary while certifying the copy.
+const checkpointAuditWait = time.Second
 
 // createReadIndexCheckpoint materializes a physical Pebble checkpoint of the read
 // index for the given query checkpoint ID, atomically and crash-safely:
@@ -118,15 +178,28 @@ const checkpointLinkRetries = 5
 // readers (openCheckpointStores). A half-written temp directory is never visible
 // under the final path. Called only from the inline indexing path, at the moment
 // the builder crosses the CreatedQueryCheckpoint log (so the snapshot is exactly
-// MaxSequence). The indexed cursor passes that log after publication or after abandoning certification.
-// If the builder stopped before either outcome, it crosses the log again: an unmarked residue is
-// discarded and rebuilt, a marked directory is left as is.
-func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64) (err error) {
+// MaxSequence). The action remains pending until publication or until the builder
+// abandons certification. Retry discards unmarked residue and keeps a marked directory.
+func (b *Builder) createReadIndexCheckpoint(ctx context.Context, checkpointID, auditGeneration uint64) (err error) {
+	// Pebble may open frozen SSTs lazily during certification. Use the same
+	// lease as checkpoint readers until the read-index copy is published.
+	release, acquired := b.pebbleStore.AcquireQueryCheckpoint(checkpointID)
+	if !acquired {
+		return nil
+	}
+	defer release()
+
 	finalDir := b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)
 
 	// Already materialized on this replica (redundant call). Nothing to do.
 	if dal.CheckpointDirReady(finalDir) {
 		return nil
+	}
+
+	registeredAudit := b.readStore.RegisteredAuditIndexes()
+	mainDir := b.pebbleStore.QueryCheckpointMainDir(checkpointID)
+	if registeredAudit && !dal.CheckpointDirReady(mainDir) {
+		return fmt.Errorf("primary query checkpoint %d is unavailable", checkpointID)
 	}
 
 	// Any leftover final directory here is a prior attempt that crashed before
@@ -158,10 +231,6 @@ func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64
 			break
 		}
 
-		// A concurrent compaction can delete an SST between the manifest
-		// snapshot and the hard-link, surfacing as ErrNotExist. This is
-		// transient — retry after clearing the partial temp directory so the
-		// next CreateCheckpoint starts from a clean slate.
 		if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("creating read index checkpoint %d: %w", checkpointID, err)
 		}
@@ -183,6 +252,12 @@ func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64
 
 	if err != nil {
 		return fmt.Errorf("creating read index checkpoint %d after %d attempts: %w", checkpointID, checkpointLinkRetries, err)
+	}
+
+	if registeredAudit {
+		if err = b.alignCheckpointAuditIndexes(ctx, mainDir, tmpDir); err != nil {
+			return fmt.Errorf("%w: checkpoint %d: %w", errCheckpointAuditCertification, checkpointID, err)
+		}
 	}
 
 	// fsync the fully-built temp directory before the rename so its content is
@@ -211,7 +286,7 @@ func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64
 		return fmt.Errorf("marking read index checkpoint %d ready: %w", checkpointID, err)
 	}
 	if !ready {
-		return readstore.ErrAuditProjectionUnavailable
+		return readstore.ErrAuditProjectionFailed
 	}
 
 	b.logger.WithFields(map[string]any{
@@ -221,14 +296,38 @@ func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64
 	return nil
 }
 
+// Reconcile against the checkpoint's own registry and horizon. A live field
+// may have been dropped or recreated by the time an older checkpoint is built.
+func (b *Builder) alignCheckpointAuditIndexes(ctx context.Context, mainPath, readPath string) (err error) {
+	main, err := dal.OpenReadOnly(mainPath, b.logger)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, main.Close()) }()
+	projection, err := readstore.OpenCheckpointCopy(readPath, b.logger)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, projection.Close()) }()
+	certifyCtx, cancel := context.WithTimeout(ctx, checkpointAuditWait)
+	defer cancel()
+	if err := reconcileAuditSearch(certifyCtx, main, projection, b.attrs.Index, b.auditBatchSize, true); err != nil {
+		return err
+	}
+	if err := certifyCtx.Err(); err != nil {
+		return err
+	}
+
+	return projection.DB().Flush()
+}
+
 // deleteReadIndexCheckpoint drives the same whole-checkpoint cleanup as the
 // FSM. The shared DAL lease gate makes this duplicate trigger idempotent and
 // prevents either component from being removed under an acquired reader.
-func (b *Builder) deleteReadIndexCheckpoint(checkpointID uint64) {
+func (b *Builder) deleteReadIndexCheckpoint(checkpointID uint64) error {
 	if err := b.pebbleStore.DeleteQueryCheckpointFiles(checkpointID); err != nil {
-		b.logger.WithFields(map[string]any{
-			"error":        err,
-			"checkpointID": checkpointID,
-		}).Infof("Failed to delete read index checkpoint files (may not exist)")
+		return fmt.Errorf("deleting query checkpoint %d: %w", checkpointID, err)
 	}
+
+	return nil
 }

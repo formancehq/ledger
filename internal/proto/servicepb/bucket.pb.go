@@ -100,20 +100,13 @@ const (
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_UNKNOWN_LEDGER              CheckStoreErrorType = 5
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH CheckStoreErrorType = 6
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH           CheckStoreErrorType = 7
-	// Emitted when the (ledger, account, asset) tuples persisted in
-	// AppliedProposal.TransientVolumes or LedgerLog.PurgedVolumes do not
-	// match the set the replay-time SimulateEphemeralPurge derived for the
-	// same proposal. Surfaces corruption on the unhashed projection caches
-	// the index builder consumes — the audit hash chain itself is
-	// verified separately by HASH_MISMATCH.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH CheckStoreErrorType = 8
 	// Emitted when a frozen idempotency outcome persisted under SubIdempKeys (the
 	// proposal hash, the failure reason/message/metadata, or the success log
 	// range) does not match the value re-derived from the hash-chained
 	// AuditEntry that froze it. The idempotency store is a replay cache; a
 	// tampered frozen outcome would otherwise replay an arbitrary error or wrong
 	// log range to a duplicate caller. The audit chain is the source of truth.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH CheckStoreErrorType = 9
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH CheckStoreErrorType = 8
 	// Emitted when the SubAttrIndex registry entries (bucket-scoped Index zone)
 	// diverge from the set the checker re-derived by replaying CreateIndex /
 	// DropIndex / RemovedMetadataFieldType / DeleteLedger log payloads. The
@@ -122,7 +115,7 @@ const (
 	// ledger deletion) is tampering. The verifier covers presence + identity
 	// (Ledger, Id); per-replica build progress lives in IndexVersionState,
 	// which legitimately differs across nodes and is not compared.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH CheckStoreErrorType = 10
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH CheckStoreErrorType = 9
 	// Emitted when a LedgerLogPayload.OrderSkipped projection records a reason
 	// that the audit-bound Order.skippable_reasons whitelist does not allow, or
 	// a reason classified as KindInternal (structural failure). The OrderSkippedLog
@@ -130,7 +123,7 @@ const (
 	// skip log would otherwise let a duplicate caller observe a fabricated outcome
 	// for an order that should have been rejected hard. The skippable_reasons
 	// whitelist on the audit-bound Order is the source of truth.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INVALID_SKIP CheckStoreErrorType = 11
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INVALID_SKIP CheckStoreErrorType = 10
 	// Emitted when a mirror ledger's stored LedgerBoundaries.last_mirror_v2_log_id
 	// does NOT equal the maximum audited MirrorIngest.v2_log_id for that ledger.
 	// last_mirror_v2_log_id is the idempotent-replay high-water mark (EN-1550): the
@@ -139,46 +132,45 @@ const (
 	// have consumed a source v2 log no audit entry recorded (future ingests wrongly
 	// skipped); a value BELOW means the persisted projection lost applied ground —
 	// both are corruption. This is a full invariant-#8 equality check, not a bound.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH CheckStoreErrorType = 12
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH CheckStoreErrorType = 11
 	// Emitted when a ledger's stored metadata schema (LedgerInfo.MetadataSchema)
 	// diverges from the field-type declarations the checker re-derived by
 	// replaying CreateLedger.initial_schema + SetMetadataFieldType /
 	// RemovedMetadataFieldType log payloads. The schema is a projection of those
 	// audit-bound orders.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH CheckStoreErrorType = 13
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH CheckStoreErrorType = 12
 	// Emitted when a ledger's stored account types (LedgerInfo.AccountTypes)
 	// diverge from the set the checker re-derived by replaying AddAccountType /
 	// RemoveAccountType log payloads. The account-type chart is a projection of
 	// those audit-bound orders.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH CheckStoreErrorType = 14
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH CheckStoreErrorType = 13
 	// Emitted when the audit says a ledger is live (a CreateLedger event with no
 	// later DeleteLedger) but the store has no live LedgerInfo for it — the entry is either
 	// absent or tampered to a soft-deleted tombstone. The stored-ledger loops in
 	// compareSchema / compareAccountTypes only visit live ledgers Pebble returns,
 	// so both shapes would otherwise escape every projection check. This is the
 	// reverse of UNKNOWN_LEDGER.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MISSING_LEDGER CheckStoreErrorType = 15
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MISSING_LEDGER CheckStoreErrorType = 14
 	// Emitted when the store holds a live LedgerInfo for a ledger the audit never
 	// created (no CreateLedger event). Such a row exposes an unaudited ledger through ListLedgers while
 	// carrying no schema/account types the projection passes could otherwise flag.
 	// The audit-derived ledger set is never seeded from the live store, so this
 	// comparison stays honest.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER CheckStoreErrorType = 16
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER CheckStoreErrorType = 15
 	// Emitted when the reference→txID uniqueness index (SubAttrReference)
 	// diverges from the references the checker re-derived by replaying
 	// CreatedTransaction / RevertedTransaction log payloads: a stored reference the audit never assigned, a missing
 	// reference the audit did assign, or a reference pointing at a different
 	// transaction. The index enforces reference idempotency, so a tampered row
 	// silently changes which duplicates get rejected.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH CheckStoreErrorType = 17
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH CheckStoreErrorType = 16
 	// Emitted when a ledger's stored LedgerBoundaries diverge from the checker's
 	// re-derivation: NextTransactionId / NextLogId / PostingCount / RevertCount
 	// from the replayed logs (mirror fill-gap advances and NumscriptExecutionCount
 	// decoded from the chain-bound AuditItem orders), and VolumeCount / MetadataCount / ReferenceCount against a
 	// recount of the stored attribute rows those counters summarize — the rows
 	// themselves are verified entry-by-entry by their own passes.
-	// EphemeralEvictedCount / TransientUsedCount are informational and excluded.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH CheckStoreErrorType = 18
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH CheckStoreErrorType = 17
 	// Emitted when the numscript library projections (SubAttrNumscriptContent
 	// immutable version entries and SubAttrNumscriptVersion latest pointers)
 	// diverge from the state the checker re-derived by replaying SavedNumscript /
@@ -187,10 +179,10 @@ const (
 	// content row that has no matching SavedNumscript, an altered content entry,
 	// or a latest pointer that is not the greatest saved semver is tampering. The
 	// audit chain is the source of truth.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH CheckStoreErrorType = 19
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH CheckStoreErrorType = 18
 	// Retired finding type. Kept for wire compatibility; CheckStore no longer
 	// scans the peer readstore for reverse-map orphans.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN CheckStoreErrorType = 20
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN CheckStoreErrorType = 19
 	// Emitted when the persisted signing-key projection (SubGlobSigningKey)
 	// diverges from the key set the checker re-derived from chain-bound
 	// RegisterSigningKey / RevokeSigningKey orders: a stored key the audit never
@@ -200,29 +192,29 @@ const (
 	// accept or reject every signed write, so a tampered row changes who may
 	// write. Row absence is the only representation of revocation, so a missing
 	// key and a resurrected key are both integrity failures.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH CheckStoreErrorType = 21
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH CheckStoreErrorType = 20
 	// Emitted when the persisted require-signatures flag (SubGlobSigningConfig)
 	// differs from the value re-derived from chain-bound SetSigningConfig orders.
 	// The flag is a single byte that gates signature enforcement cluster-wide, so
 	// flipping it silently disables request authenticity. An absent row decodes as
 	// false, which is also the checker's initial expected value.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH CheckStoreErrorType = 22
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH CheckStoreErrorType = 21
 	// Emitted when signing verification could not cover the whole history: the
 	// live audit range was cut short by a hash chain break, so every signing
 	// order recorded after the break is unread. The pass reports this rather
 	// than presenting a partial replay as a clean comparison. Signing
 	// expectations are never seeded from the live projection -- that would
 	// verify old, never-touched keys against a copy of themselves.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE CheckStoreErrorType = 23
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE CheckStoreErrorType = 22
 	// Historical result retained for wire compatibility. Operational cluster
 	// policy is no longer compared against business audit history.
 	//
 	// Deprecated: Marked as deprecated in bucket.proto.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH CheckStoreErrorType = 24
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH CheckStoreErrorType = 23
 	// Historical result retained for wire compatibility; no longer emitted.
 	//
 	// Deprecated: Marked as deprecated in bucket.proto.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE CheckStoreErrorType = 25
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE CheckStoreErrorType = 24
 	// Emitted when the persisted query-checkpoint rows (SubGlobQueryCheckpoint)
 	// diverge from the set the checker re-derived from chain-bound
 	// CreatedQueryCheckpoint / DeletedQueryCheckpoint logs: a stored row the audit
@@ -230,12 +222,12 @@ const (
 	// row whose max_sequence / created_at differs from the audited value. The rows
 	// back point-in-time query reads and the FSM's live-count cap, so a tampered
 	// row changes which checkpoints exist. See EN-1501.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH CheckStoreErrorType = 26
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH CheckStoreErrorType = 25
 	// Emitted when LedgerInfo.default_enforcement_mode differs from the policy
 	// re-derived from CreateLedger and UpdateDefaultEnforcementMode logs. This
 	// persisted field controls whether unmatched accounts are accepted, so a
 	// divergence can change write admission semantics.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH CheckStoreErrorType = 27
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH CheckStoreErrorType = 26
 	// Emitted when a Log row's `sequence` field disagrees with the sequence
 	// encoded in its Pebble key. Log rows are not hash-bound, so the two copies
 	// of the sequence are held together by convention alone, and
@@ -247,7 +239,7 @@ const (
 	// not an input to replay, and skipping the row would suppress the elision
 	// check and emit a cascade of volume, boundary and transaction findings that
 	// misdescribe a store whose log is present and readable. See EN-1526.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH CheckStoreErrorType = 28
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH CheckStoreErrorType = 27
 	// Emitted when the expected log range could not be derived over the whole
 	// history, so the stored log bound cannot be compared. Three causes: the live
 	// audit walk was cut short by a hash chain break, leaving every success range
@@ -259,7 +251,7 @@ const (
 	// comparison -- against a truncated store a partial bound would report the
 	// surviving logs above it as unaudited and every log below the break as
 	// missing, both false. See EN-1526.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE CheckStoreErrorType = 29
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE CheckStoreErrorType = 28
 	// Emitted when the store holds a Log row at a position no chain-verified
 	// AuditSuccess range accounts for. Log rows are not hash-bound, so nothing
 	// but the audit ranges says which positions the FSM ever allocated: a row
@@ -279,18 +271,18 @@ const (
 	// at 1 and nothing the FSM allocated can land there. The sequence-0 row is otherwise invisible, sitting below both
 	// the interior gap scan (seeded at 1) and the bound comparison (which bounds
 	// the interval from above only). See EN-1526.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED CheckStoreErrorType = 30
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED CheckStoreErrorType = 29
 	// Emitted when a persisted Log payload differs from the log deterministically
 	// re-derived by replaying the chain-verified AuditItem orders. Logs are a
 	// projection of the audit chain and never an input to expected-state replay.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH CheckStoreErrorType = 31
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH CheckStoreErrorType = 30
 	// A ledger projection has a different key/name, deletion state, mode or
 	// mirror source than the state replayed from verified audit orders. Applies
 	// independently to canonical FSM attributes and global ledger information.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH CheckStoreErrorType = 32
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH CheckStoreErrorType = 31
 	// A stored account incarnation row differs from the projection reconstructed
 	// from audited history. The message identifies the first divergent row key.
-	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH CheckStoreErrorType = 33
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH CheckStoreErrorType = 32
 )
 
 // Enum value maps for CheckStoreErrorType.
@@ -304,32 +296,31 @@ var (
 		5:  "CHECK_STORE_ERROR_TYPE_UNKNOWN_LEDGER",
 		6:  "CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH",
 		7:  "CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH",
-		8:  "CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH",
-		9:  "CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH",
-		10: "CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH",
-		11: "CHECK_STORE_ERROR_TYPE_INVALID_SKIP",
-		12: "CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH",
-		13: "CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH",
-		14: "CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH",
-		15: "CHECK_STORE_ERROR_TYPE_MISSING_LEDGER",
-		16: "CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER",
-		17: "CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH",
-		18: "CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH",
-		19: "CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH",
-		20: "CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN",
-		21: "CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH",
-		22: "CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH",
-		23: "CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE",
-		24: "CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH",
-		25: "CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE",
-		26: "CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH",
-		27: "CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH",
-		28: "CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH",
-		29: "CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE",
-		30: "CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED",
-		31: "CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH",
-		32: "CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH",
-		33: "CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH",
+		8:  "CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH",
+		9:  "CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH",
+		10: "CHECK_STORE_ERROR_TYPE_INVALID_SKIP",
+		11: "CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH",
+		12: "CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH",
+		13: "CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH",
+		14: "CHECK_STORE_ERROR_TYPE_MISSING_LEDGER",
+		15: "CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER",
+		16: "CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH",
+		17: "CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH",
+		18: "CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH",
+		19: "CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN",
+		20: "CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH",
+		21: "CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH",
+		22: "CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE",
+		23: "CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH",
+		24: "CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE",
+		25: "CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH",
+		26: "CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH",
+		27: "CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH",
+		28: "CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE",
+		29: "CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED",
+		30: "CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH",
+		31: "CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH",
+		32: "CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH",
 	}
 	CheckStoreErrorType_value = map[string]int32{
 		"CHECK_STORE_ERROR_TYPE_UNSPECIFIED":                            0,
@@ -340,32 +331,31 @@ var (
 		"CHECK_STORE_ERROR_TYPE_UNKNOWN_LEDGER":                         5,
 		"CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH":            6,
 		"CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH":                      7,
-		"CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH":              8,
-		"CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH":                   9,
-		"CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH":                         10,
-		"CHECK_STORE_ERROR_TYPE_INVALID_SKIP":                           11,
-		"CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH":                12,
-		"CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH":                        13,
-		"CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH":                  14,
-		"CHECK_STORE_ERROR_TYPE_MISSING_LEDGER":                         15,
-		"CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER":                       16,
-		"CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH":                     17,
-		"CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH":                      18,
-		"CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH":                     19,
-		"CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN":                     20,
-		"CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH":                   21,
-		"CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH":                22,
-		"CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE":        23,
-		"CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH":                24,
-		"CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE": 25,
-		"CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH":              26,
-		"CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH":      27,
-		"CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH":                  28,
-		"CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE":            29,
-		"CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED":                          30,
-		"CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH":                   31,
-		"CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH":                   32,
-		"CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH":           33,
+		"CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH":                   8,
+		"CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH":                         9,
+		"CHECK_STORE_ERROR_TYPE_INVALID_SKIP":                           10,
+		"CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH":                11,
+		"CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH":                        12,
+		"CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH":                  13,
+		"CHECK_STORE_ERROR_TYPE_MISSING_LEDGER":                         14,
+		"CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER":                       15,
+		"CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH":                     16,
+		"CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH":                      17,
+		"CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH":                     18,
+		"CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN":                     19,
+		"CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH":                   20,
+		"CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH":                21,
+		"CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE":        22,
+		"CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH":                23,
+		"CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE": 24,
+		"CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH":              25,
+		"CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH":      26,
+		"CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH":                  27,
+		"CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE":            28,
+		"CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED":                          29,
+		"CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH":                   30,
+		"CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH":                   31,
+		"CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH":           32,
 	}
 )
 
@@ -589,7 +579,7 @@ func (x ListIndexesRequest_Scope) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ListIndexesRequest_Scope.Descriptor instead.
 func (ListIndexesRequest_Scope) EnumDescriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{113, 0}
+	return file_bucket_proto_rawDescGZIP(), []int{114, 0}
 }
 
 type GetAccountRequest struct {
@@ -2617,6 +2607,7 @@ type CreateIndexRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ledger        string                 `protobuf:"bytes,1,opt,name=ledger,proto3" json:"ledger,omitempty"`
 	Id            *commonpb.IndexID      `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	ControllerId  string                 `protobuf:"bytes,3,opt,name=controller_id,json=controllerId,proto3" json:"controller_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2663,6 +2654,13 @@ func (x *CreateIndexRequest) GetId() *commonpb.IndexID {
 		return x.Id
 	}
 	return nil
+}
+
+func (x *CreateIndexRequest) GetControllerId() string {
+	if x != nil {
+		return x.ControllerId
+	}
+	return ""
 }
 
 // DropIndexRequest requests the removal of an index from a ledger.
@@ -7987,8 +7985,7 @@ func (x *GetIndexRequest) GetId() *commonpb.IndexID {
 }
 
 // GetIndexEntryStatusRequest identifies a single index whose per-replica
-// status view (registry entry + backfill cursor + IndexVersionState) is
-// returned.
+// status is returned.
 type GetIndexEntryStatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ledger        string                 `protobuf:"bytes,1,opt,name=ledger,proto3" json:"ledger,omitempty"`
@@ -8041,8 +8038,9 @@ func (x *GetIndexEntryStatusRequest) GetId() *commonpb.IndexID {
 	return nil
 }
 
-// IndexEntry joins a ledger's index definition (identifier + audit metadata)
-// with its backfill cursor position. Replaces the former IndexBackfillProgress.
+// IndexEntry joins an index registry row with this replica's build state.
+// Audit indexes use audit_status. The cursor and version fields apply to
+// business indexes.
 //
 // current_version + pending_version surface the per-replica forward-
 // encoding version state (EN-1323). current_version == 0 means the
@@ -8066,6 +8064,7 @@ type IndexEntry struct {
 	Cursor         uint64                 `protobuf:"fixed64,3,opt,name=cursor,proto3" json:"cursor,omitempty"`                                      // backfill cursor (0 when not in backfill or done)
 	CurrentVersion uint32                 `protobuf:"varint,4,opt,name=current_version,json=currentVersion,proto3" json:"current_version,omitempty"` // per-replica live keyspace; 0 until first switch
 	PendingVersion uint32                 `protobuf:"varint,5,opt,name=pending_version,json=pendingVersion,proto3" json:"pending_version,omitempty"` // per-replica in-flight rewrite target; 0 when idle
+	AuditStatus    *AuditIndexStatus      `protobuf:"bytes,6,opt,name=audit_status,json=auditStatus,proto3" json:"audit_status,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -8135,6 +8134,78 @@ func (x *IndexEntry) GetPendingVersion() uint32 {
 	return 0
 }
 
+func (x *IndexEntry) GetAuditStatus() *AuditIndexStatus {
+	if x != nil {
+		return x.AuditStatus
+	}
+	return nil
+}
+
+// AuditIndexStatus reports the local projection state of a bucket audit index.
+type AuditIndexStatus struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Creation timestamp of the local state. Absent before any local state is
+	// written. Compare it with Index.created_at to identify the incarnation.
+	CreatedAt *commonpb.Timestamp `protobuf:"bytes,1,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Last audit sequence folded into this field.
+	Sequence uint64 `protobuf:"fixed64,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	// Latest certified Raft index for this incarnation. Zero until certified.
+	AppliedIndex  uint64 `protobuf:"fixed64,3,opt,name=applied_index,json=appliedIndex,proto3" json:"applied_index,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AuditIndexStatus) Reset() {
+	*x = AuditIndexStatus{}
+	mi := &file_bucket_proto_msgTypes[113]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditIndexStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditIndexStatus) ProtoMessage() {}
+
+func (x *AuditIndexStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_bucket_proto_msgTypes[113]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditIndexStatus.ProtoReflect.Descriptor instead.
+func (*AuditIndexStatus) Descriptor() ([]byte, []int) {
+	return file_bucket_proto_rawDescGZIP(), []int{113}
+}
+
+func (x *AuditIndexStatus) GetCreatedAt() *commonpb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *AuditIndexStatus) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+func (x *AuditIndexStatus) GetAppliedIndex() uint64 {
+	if x != nil {
+		return x.AppliedIndex
+	}
+	return 0
+}
+
 // ListIndexesRequest streams the bucket-scoped index registry.
 //
 // scope controls which entries are returned:
@@ -8156,7 +8227,7 @@ type ListIndexesRequest struct {
 
 func (x *ListIndexesRequest) Reset() {
 	*x = ListIndexesRequest{}
-	mi := &file_bucket_proto_msgTypes[113]
+	mi := &file_bucket_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8168,7 +8239,7 @@ func (x *ListIndexesRequest) String() string {
 func (*ListIndexesRequest) ProtoMessage() {}
 
 func (x *ListIndexesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[113]
+	mi := &file_bucket_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8181,7 +8252,7 @@ func (x *ListIndexesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListIndexesRequest.ProtoReflect.Descriptor instead.
 func (*ListIndexesRequest) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{113}
+	return file_bucket_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *ListIndexesRequest) GetScope() ListIndexesRequest_Scope {
@@ -8209,7 +8280,7 @@ type GetLedgerStatsRequest struct {
 
 func (x *GetLedgerStatsRequest) Reset() {
 	*x = GetLedgerStatsRequest{}
-	mi := &file_bucket_proto_msgTypes[114]
+	mi := &file_bucket_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8221,7 +8292,7 @@ func (x *GetLedgerStatsRequest) String() string {
 func (*GetLedgerStatsRequest) ProtoMessage() {}
 
 func (x *GetLedgerStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[114]
+	mi := &file_bucket_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8234,7 +8305,7 @@ func (x *GetLedgerStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLedgerStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetLedgerStatsRequest) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{114}
+	return file_bucket_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *GetLedgerStatsRequest) GetLedger() string {
@@ -8275,7 +8346,7 @@ type AggregateVolumesRequest struct {
 
 func (x *AggregateVolumesRequest) Reset() {
 	*x = AggregateVolumesRequest{}
-	mi := &file_bucket_proto_msgTypes[115]
+	mi := &file_bucket_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8287,7 +8358,7 @@ func (x *AggregateVolumesRequest) String() string {
 func (*AggregateVolumesRequest) ProtoMessage() {}
 
 func (x *AggregateVolumesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[115]
+	mi := &file_bucket_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8300,7 +8371,7 @@ func (x *AggregateVolumesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AggregateVolumesRequest.ProtoReflect.Descriptor instead.
 func (*AggregateVolumesRequest) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{115}
+	return file_bucket_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *AggregateVolumesRequest) GetLedger() string {
@@ -8459,7 +8530,7 @@ type QueryProfile struct {
 
 func (x *QueryProfile) Reset() {
 	*x = QueryProfile{}
-	mi := &file_bucket_proto_msgTypes[116]
+	mi := &file_bucket_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8471,7 +8542,7 @@ func (x *QueryProfile) String() string {
 func (*QueryProfile) ProtoMessage() {}
 
 func (x *QueryProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[116]
+	mi := &file_bucket_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8484,7 +8555,7 @@ func (x *QueryProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryProfile.ProtoReflect.Descriptor instead.
 func (*QueryProfile) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{116}
+	return file_bucket_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *QueryProfile) GetIndexDurationUs() int64 {
@@ -8610,7 +8681,7 @@ type IteratorProfile struct {
 
 func (x *IteratorProfile) Reset() {
 	*x = IteratorProfile{}
-	mi := &file_bucket_proto_msgTypes[117]
+	mi := &file_bucket_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8622,7 +8693,7 @@ func (x *IteratorProfile) String() string {
 func (*IteratorProfile) ProtoMessage() {}
 
 func (x *IteratorProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[117]
+	mi := &file_bucket_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8635,7 +8706,7 @@ func (x *IteratorProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IteratorProfile.ProtoReflect.Descriptor instead.
 func (*IteratorProfile) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{117}
+	return file_bucket_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *IteratorProfile) GetLabel() string {
@@ -8732,7 +8803,7 @@ type InspectIndexRequest struct {
 
 func (x *InspectIndexRequest) Reset() {
 	*x = InspectIndexRequest{}
-	mi := &file_bucket_proto_msgTypes[118]
+	mi := &file_bucket_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8744,7 +8815,7 @@ func (x *InspectIndexRequest) String() string {
 func (*InspectIndexRequest) ProtoMessage() {}
 
 func (x *InspectIndexRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[118]
+	mi := &file_bucket_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8757,7 +8828,7 @@ func (x *InspectIndexRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectIndexRequest.ProtoReflect.Descriptor instead.
 func (*InspectIndexRequest) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{118}
+	return file_bucket_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *InspectIndexRequest) GetLedger() string {
@@ -8823,7 +8894,7 @@ type InspectIndexResponse struct {
 
 func (x *InspectIndexResponse) Reset() {
 	*x = InspectIndexResponse{}
-	mi := &file_bucket_proto_msgTypes[119]
+	mi := &file_bucket_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8835,7 +8906,7 @@ func (x *InspectIndexResponse) String() string {
 func (*InspectIndexResponse) ProtoMessage() {}
 
 func (x *InspectIndexResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[119]
+	mi := &file_bucket_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8848,7 +8919,7 @@ func (x *InspectIndexResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectIndexResponse.ProtoReflect.Descriptor instead.
 func (*InspectIndexResponse) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{119}
+	return file_bucket_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *InspectIndexResponse) GetResult() isInspectIndexResponse_Result {
@@ -8921,7 +8992,7 @@ type InspectDistinctValues struct {
 
 func (x *InspectDistinctValues) Reset() {
 	*x = InspectDistinctValues{}
-	mi := &file_bucket_proto_msgTypes[120]
+	mi := &file_bucket_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8933,7 +9004,7 @@ func (x *InspectDistinctValues) String() string {
 func (*InspectDistinctValues) ProtoMessage() {}
 
 func (x *InspectDistinctValues) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[120]
+	mi := &file_bucket_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8946,7 +9017,7 @@ func (x *InspectDistinctValues) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectDistinctValues.ProtoReflect.Descriptor instead.
 func (*InspectDistinctValues) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{120}
+	return file_bucket_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *InspectDistinctValues) GetValues() []*commonpb.MetadataValue {
@@ -8987,7 +9058,7 @@ type InspectFacet struct {
 
 func (x *InspectFacet) Reset() {
 	*x = InspectFacet{}
-	mi := &file_bucket_proto_msgTypes[121]
+	mi := &file_bucket_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8999,7 +9070,7 @@ func (x *InspectFacet) String() string {
 func (*InspectFacet) ProtoMessage() {}
 
 func (x *InspectFacet) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[121]
+	mi := &file_bucket_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9012,7 +9083,7 @@ func (x *InspectFacet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectFacet.ProtoReflect.Descriptor instead.
 func (*InspectFacet) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{121}
+	return file_bucket_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *InspectFacet) GetValue() *commonpb.MetadataValue {
@@ -9041,7 +9112,7 @@ type InspectFacets struct {
 
 func (x *InspectFacets) Reset() {
 	*x = InspectFacets{}
-	mi := &file_bucket_proto_msgTypes[122]
+	mi := &file_bucket_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9053,7 +9124,7 @@ func (x *InspectFacets) String() string {
 func (*InspectFacets) ProtoMessage() {}
 
 func (x *InspectFacets) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[122]
+	mi := &file_bucket_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9066,7 +9137,7 @@ func (x *InspectFacets) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectFacets.ProtoReflect.Descriptor instead.
 func (*InspectFacets) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{122}
+	return file_bucket_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *InspectFacets) GetFacets() []*InspectFacet {
@@ -9110,7 +9181,7 @@ type InspectSummary struct {
 
 func (x *InspectSummary) Reset() {
 	*x = InspectSummary{}
-	mi := &file_bucket_proto_msgTypes[123]
+	mi := &file_bucket_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9122,7 +9193,7 @@ func (x *InspectSummary) String() string {
 func (*InspectSummary) ProtoMessage() {}
 
 func (x *InspectSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[123]
+	mi := &file_bucket_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9135,7 +9206,7 @@ func (x *InspectSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectSummary.ProtoReflect.Descriptor instead.
 func (*InspectSummary) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{123}
+	return file_bucket_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *InspectSummary) GetCardinality() uint64 {
@@ -9181,7 +9252,7 @@ type BarrierRequest struct {
 
 func (x *BarrierRequest) Reset() {
 	*x = BarrierRequest{}
-	mi := &file_bucket_proto_msgTypes[124]
+	mi := &file_bucket_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9193,7 +9264,7 @@ func (x *BarrierRequest) String() string {
 func (*BarrierRequest) ProtoMessage() {}
 
 func (x *BarrierRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[124]
+	mi := &file_bucket_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9206,7 +9277,7 @@ func (x *BarrierRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BarrierRequest.ProtoReflect.Descriptor instead.
 func (*BarrierRequest) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{124}
+	return file_bucket_proto_rawDescGZIP(), []int{125}
 }
 
 type BarrierResponse struct {
@@ -9222,7 +9293,7 @@ type BarrierResponse struct {
 
 func (x *BarrierResponse) Reset() {
 	*x = BarrierResponse{}
-	mi := &file_bucket_proto_msgTypes[125]
+	mi := &file_bucket_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9234,7 +9305,7 @@ func (x *BarrierResponse) String() string {
 func (*BarrierResponse) ProtoMessage() {}
 
 func (x *BarrierResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_bucket_proto_msgTypes[125]
+	mi := &file_bucket_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9247,7 +9318,7 @@ func (x *BarrierResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BarrierResponse.ProtoReflect.Descriptor instead.
 func (*BarrierResponse) Descriptor() ([]byte, []int) {
-	return file_bucket_proto_rawDescGZIP(), []int{125}
+	return file_bucket_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *BarrierResponse) GetCommitIndex() uint64 {
@@ -9407,10 +9478,11 @@ const file_bucket_proto_rawDesc = "" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x123\n" +
 	"\vtarget_type\x18\x02 \x01(\x0e2\x12.common.TargetTypeR\n" +
 	"targetType\x12\x10\n" +
-	"\x03key\x18\x03 \x01(\tR\x03key\"M\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\"r\n" +
 	"\x12CreateIndexRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1f\n" +
-	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"K\n" +
+	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\x12#\n" +
+	"\rcontroller_id\x18\x03 \x01(\tR\fcontrollerId\"K\n" +
 	"\x10DropIndexRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1f\n" +
 	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"K\n" +
@@ -9829,14 +9901,20 @@ const file_bucket_proto_rawDesc = "" +
 	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"U\n" +
 	"\x1aGetIndexEntryStatusRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1f\n" +
-	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"\xb9\x01\n" +
+	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"\xf6\x01\n" +
 	"\n" +
 	"IndexEntry\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12#\n" +
 	"\x05index\x18\x02 \x01(\v2\r.common.IndexR\x05index\x12\x16\n" +
 	"\x06cursor\x18\x03 \x01(\x06R\x06cursor\x12'\n" +
 	"\x0fcurrent_version\x18\x04 \x01(\rR\x0ecurrentVersion\x12'\n" +
-	"\x0fpending_version\x18\x05 \x01(\rR\x0ependingVersion:\x04\xd8\xd5\"\x01\"\xa0\x01\n" +
+	"\x0fpending_version\x18\x05 \x01(\rR\x0ependingVersion\x12;\n" +
+	"\faudit_status\x18\x06 \x01(\v2\x18.ledger.AuditIndexStatusR\vauditStatus:\x04\xd8\xd5\"\x01\"\x85\x01\n" +
+	"\x10AuditIndexStatus\x120\n" +
+	"\n" +
+	"created_at\x18\x01 \x01(\v2\x11.common.TimestampR\tcreatedAt\x12\x1a\n" +
+	"\bsequence\x18\x02 \x01(\x06R\bsequence\x12#\n" +
+	"\rapplied_index\x18\x03 \x01(\x06R\fappliedIndex\"\xa0\x01\n" +
 	"\x12ListIndexesRequest\x126\n" +
 	"\x05scope\x18\x01 \x01(\x0e2 .ledger.ListIndexesRequest.ScopeR\x05scope\x12\x16\n" +
 	"\x06ledger\x18\x02 \x01(\tR\x06ledger\":\n" +
@@ -9929,7 +10007,7 @@ const file_bucket_proto_rawDesc = "" +
 	"!NUMSCRIPT_DIAGNOSTIC_KIND_VERSION\x10\x01\x12$\n" +
 	" NUMSCRIPT_DIAGNOSTIC_KIND_SYNTAX\x10\x02\x12%\n" +
 	"!NUMSCRIPT_DIAGNOSTIC_KIND_FEATURE\x10\x03\x12%\n" +
-	"!NUMSCRIPT_DIAGNOSTIC_KIND_COMPILE\x10\x04*\x9e\r\n" +
+	"!NUMSCRIPT_DIAGNOSTIC_KIND_COMPILE\x10\x04*\xe8\f\n" +
 	"\x13CheckStoreErrorType\x12&\n" +
 	"\"CHECK_STORE_ERROR_TYPE_UNSPECIFIED\x10\x00\x12(\n" +
 	"$CHECK_STORE_ERROR_TYPE_HASH_MISMATCH\x10\x01\x12'\n" +
@@ -9938,34 +10016,33 @@ const file_bucket_proto_rawDesc = "" +
 	"(CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH\x10\x04\x12)\n" +
 	"%CHECK_STORE_ERROR_TYPE_UNKNOWN_LEDGER\x10\x05\x126\n" +
 	"2CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH\x10\x06\x12,\n" +
-	"(CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH\x10\a\x124\n" +
-	"0CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH\x10\b\x12/\n" +
-	"+CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH\x10\t\x12)\n" +
-	"%CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH\x10\n" +
-	"\x12'\n" +
-	"#CHECK_STORE_ERROR_TYPE_INVALID_SKIP\x10\v\x122\n" +
-	".CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH\x10\f\x12*\n" +
-	"&CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH\x10\r\x120\n" +
-	",CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH\x10\x0e\x12)\n" +
-	"%CHECK_STORE_ERROR_TYPE_MISSING_LEDGER\x10\x0f\x12+\n" +
-	"'CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER\x10\x10\x12-\n" +
-	")CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH\x10\x11\x12,\n" +
-	"(CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH\x10\x12\x12-\n" +
-	")CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH\x10\x13\x12-\n" +
-	")CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN\x10\x14\x12/\n" +
-	"+CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH\x10\x15\x122\n" +
-	".CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH\x10\x16\x12:\n" +
-	"6CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE\x10\x17\x126\n" +
-	".CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH\x10\x18\x1a\x02\b\x01\x12E\n" +
-	"=CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE\x10\x19\x1a\x02\b\x01\x124\n" +
-	"0CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH\x10\x1a\x12<\n" +
-	"8CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH\x10\x1b\x120\n" +
-	",CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH\x10\x1c\x126\n" +
-	"2CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE\x10\x1d\x12(\n" +
-	"$CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED\x10\x1e\x12/\n" +
-	"+CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH\x10\x1f\x12/\n" +
-	"+CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH\x10 \x127\n" +
-	"3CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH\x10!*W\n" +
+	"(CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH\x10\a\x12/\n" +
+	"+CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH\x10\b\x12)\n" +
+	"%CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH\x10\t\x12'\n" +
+	"#CHECK_STORE_ERROR_TYPE_INVALID_SKIP\x10\n" +
+	"\x122\n" +
+	".CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH\x10\v\x12*\n" +
+	"&CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH\x10\f\x120\n" +
+	",CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH\x10\r\x12)\n" +
+	"%CHECK_STORE_ERROR_TYPE_MISSING_LEDGER\x10\x0e\x12+\n" +
+	"'CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER\x10\x0f\x12-\n" +
+	")CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH\x10\x10\x12,\n" +
+	"(CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH\x10\x11\x12-\n" +
+	")CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH\x10\x12\x12-\n" +
+	")CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN\x10\x13\x12/\n" +
+	"+CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH\x10\x14\x122\n" +
+	".CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH\x10\x15\x12:\n" +
+	"6CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE\x10\x16\x126\n" +
+	".CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH\x10\x17\x1a\x02\b\x01\x12E\n" +
+	"=CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE\x10\x18\x1a\x02\b\x01\x124\n" +
+	"0CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH\x10\x19\x12<\n" +
+	"8CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH\x10\x1a\x120\n" +
+	",CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH\x10\x1b\x126\n" +
+	"2CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE\x10\x1c\x12(\n" +
+	"$CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED\x10\x1d\x12/\n" +
+	"+CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH\x10\x1e\x12/\n" +
+	"+CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH\x10\x1f\x127\n" +
+	"3CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH\x10 *W\n" +
 	"\x12PatternSegmentType\x12\x1e\n" +
 	"\x1aPATTERN_SEGMENT_TYPE_FIXED\x10\x00\x12!\n" +
 	"\x1dPATTERN_SEGMENT_TYPE_VARIABLE\x10\x01*\x9c\x01\n" +
@@ -9977,7 +10054,7 @@ const file_bucket_proto_rawDesc = "" +
 	"\x10InspectIndexMode\x12&\n" +
 	"\"INSPECT_INDEX_MODE_DISTINCT_VALUES\x10\x00\x12\x1d\n" +
 	"\x19INSPECT_INDEX_MODE_FACETS\x10\x01\x12\x1e\n" +
-	"\x1aINSPECT_INDEX_MODE_SUMMARY\x10\x022\xba\x17\n" +
+	"\x1aINSPECT_INDEX_MODE_SUMMARY\x10\x022\xc2\x17\n" +
 	"\rBucketService\x12G\n" +
 	"\vListLedgers\x12\x1a.ledger.ListLedgersRequest\x1a\x12.common.LedgerInfo\"\x06\xd2\xd5\"\x02\x10\x010\x01\x12A\n" +
 	"\tGetLedger\x12\x18.ledger.GetLedgerRequest\x1a\x12.common.LedgerInfo\"\x06\xd2\xd5\"\x02\x10\x01\x12@\n" +
@@ -9990,9 +10067,9 @@ const file_bucket_proto_rawDesc = "" +
 	"\x11GetPrimaryMetrics\x12 .ledger.GetPrimaryMetricsRequest\x1a!.ledger.GetPrimaryMetricsResponse\"\x06\xd2\xd5\"\x02\x10\t\x12f\n" +
 	"\x13GetSecondaryMetrics\x12\".ledger.GetSecondaryMetricsRequest\x1a#.ledger.GetSecondaryMetricsResponse\"\x06\xd2\xd5\"\x02\x10\t\x12J\n" +
 	"\n" +
-	"CheckStore\x12\x19.ledger.CheckStoreRequest\x1a\x17.ledger.CheckStoreEvent\"\x06\xd2\xd5\"\x02\x10\t0\x01\x12P\n" +
-	"\x10ListAuditEntries\x12\x1f.ledger.ListAuditEntriesRequest\x1a\x11.audit.AuditEntry\"\x06\xd2\xd5\"\x02\x10\a0\x01\x12H\n" +
-	"\rGetAuditEntry\x12\x1c.ledger.GetAuditEntryRequest\x1a\x11.audit.AuditEntry\"\x06\xd2\xd5\"\x02\x10\a\x12W\n" +
+	"CheckStore\x12\x19.ledger.CheckStoreRequest\x1a\x17.ledger.CheckStoreEvent\"\x06\xd2\xd5\"\x02\x10\t0\x01\x12T\n" +
+	"\x10ListAuditEntries\x12\x1f.ledger.ListAuditEntriesRequest\x1a\x15.audit.AuditEntryView\"\x06\xd2\xd5\"\x02\x10\a0\x01\x12L\n" +
+	"\rGetAuditEntry\x12\x1c.ledger.GetAuditEntryRequest\x1a\x15.audit.AuditEntryView\"\x06\xd2\xd5\"\x02\x10\a\x12W\n" +
 	"\x0eGetEventsSinks\x12\x1d.ledger.GetEventsSinksRequest\x1a\x1e.ledger.GetEventsSinksResponse\"\x06\xd2\xd5\"\x02\x10\t\x12:\n" +
 	"\bListLogs\x12\x17.ledger.ListLogsRequest\x1a\v.common.Log\"\x06\xd2\xd5\"\x02\x10\x010\x01\x124\n" +
 	"\x06GetLog\x12\x15.ledger.GetLogRequest\x1a\v.common.Log\"\x06\xd2\xd5\"\x02\x10\t\x12O\n" +
@@ -10032,7 +10109,7 @@ func file_bucket_proto_rawDescGZIP() []byte {
 }
 
 var file_bucket_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_bucket_proto_msgTypes = make([]protoimpl.MessageInfo, 139)
+var file_bucket_proto_msgTypes = make([]protoimpl.MessageInfo, 140)
 var file_bucket_proto_goTypes = []any{
 	(NumscriptDiagnosticKind)(0),                   // 0: ledger.NumscriptDiagnosticKind
 	(CheckStoreErrorType)(0),                       // 1: ledger.CheckStoreErrorType
@@ -10153,94 +10230,95 @@ var file_bucket_proto_goTypes = []any{
 	(*GetIndexRequest)(nil),                        // 116: ledger.GetIndexRequest
 	(*GetIndexEntryStatusRequest)(nil),             // 117: ledger.GetIndexEntryStatusRequest
 	(*IndexEntry)(nil),                             // 118: ledger.IndexEntry
-	(*ListIndexesRequest)(nil),                     // 119: ledger.ListIndexesRequest
-	(*GetLedgerStatsRequest)(nil),                  // 120: ledger.GetLedgerStatsRequest
-	(*AggregateVolumesRequest)(nil),                // 121: ledger.AggregateVolumesRequest
-	(*QueryProfile)(nil),                           // 122: ledger.QueryProfile
-	(*IteratorProfile)(nil),                        // 123: ledger.IteratorProfile
-	(*InspectIndexRequest)(nil),                    // 124: ledger.InspectIndexRequest
-	(*InspectIndexResponse)(nil),                   // 125: ledger.InspectIndexResponse
-	(*InspectDistinctValues)(nil),                  // 126: ledger.InspectDistinctValues
-	(*InspectFacet)(nil),                           // 127: ledger.InspectFacet
-	(*InspectFacets)(nil),                          // 128: ledger.InspectFacets
-	(*InspectSummary)(nil),                         // 129: ledger.InspectSummary
-	(*BarrierRequest)(nil),                         // 130: ledger.BarrierRequest
-	(*BarrierResponse)(nil),                        // 131: ledger.BarrierResponse
-	nil,                                            // 132: ledger.CreateLedgerRequest.AccountTypesEntry
-	nil,                                            // 133: ledger.CreateLedgerRequest.MetadataEntry
-	nil,                                            // 134: ledger.SaveLedgerMetadataRequest.MetadataEntry
-	nil,                                            // 135: ledger.ScriptReference.VarsEntry
-	nil,                                            // 136: ledger.CreateTransactionPayload.MetadataEntry
-	nil,                                            // 137: ledger.CreateTransactionPayload.AccountMetadataEntry
-	nil,                                            // 138: ledger.ExecuteNumscriptPayload.MetadataEntry
-	nil,                                            // 139: ledger.ExecuteNumscriptPayload.AccountMetadataEntry
-	nil,                                            // 140: ledger.RevertTransactionPayload.MetadataEntry
-	nil,                                            // 141: ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry
-	nil,                                            // 142: ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry
-	nil,                                            // 143: ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry
-	nil,                                            // 144: ledger.ExecutePreparedQueryRequest.ParametersEntry
-	(*commonpb.Transaction)(nil),                   // 145: common.Transaction
-	(*commonpb.ListOptions)(nil),                   // 146: common.ListOptions
-	(*commonpb.SetMetadataFieldTypeCommand)(nil),   // 147: common.SetMetadataFieldTypeCommand
-	(commonpb.LedgerMode)(0),                       // 148: common.LedgerMode
-	(*commonpb.MirrorSourceConfig)(nil),            // 149: common.MirrorSourceConfig
-	(commonpb.ChartEnforcementMode)(0),             // 150: common.ChartEnforcementMode
-	(*commonpb.ReadOptions)(nil),                   // 151: common.ReadOptions
-	(*signaturepb.SignedApplyBatch)(nil),           // 152: signature.SignedApplyBatch
-	(*commonpb.CallerSnapshot)(nil),                // 153: common.CallerSnapshot
-	(signaturepb.Algorithm)(0),                     // 154: signature.Algorithm
-	(*commonpb.Log)(nil),                           // 155: common.Log
-	(*commonpb.SinkConfig)(nil),                    // 156: common.SinkConfig
-	(commonpb.TargetType)(0),                       // 157: common.TargetType
-	(commonpb.MetadataType)(0),                     // 158: common.MetadataType
-	(*commonpb.IndexID)(nil),                       // 159: common.IndexID
-	(*commonpb.NumscriptVersionEntry)(nil),         // 160: common.NumscriptVersionEntry
-	(*commonpb.ClusterPolicy)(nil),                 // 161: common.ClusterPolicy
-	(*commonpb.Posting)(nil),                       // 162: common.Posting
-	(*commonpb.Script)(nil),                        // 163: common.Script
-	(*commonpb.Timestamp)(nil),                     // 164: common.Timestamp
-	(*commonpb.SaveMetadataCommand)(nil),           // 165: common.SaveMetadataCommand
-	(*commonpb.DeleteMetadataCommand)(nil),         // 166: common.DeleteMetadataCommand
-	(commonpb.ErrorReason)(0),                      // 167: common.ErrorReason
-	(*commonpb.AccountType)(nil),                   // 168: common.AccountType
-	(*commonpb.SinkStatus)(nil),                    // 169: common.SinkStatus
-	(*commonpb.PreparedQuery)(nil),                 // 170: common.PreparedQuery
-	(*commonpb.QueryFilter)(nil),                   // 171: common.QueryFilter
-	(commonpb.QueryTarget)(0),                      // 172: common.QueryTarget
-	(commonpb.QueryMode)(0),                        // 173: common.QueryMode
-	(*commonpb.PreparedQueryCursor)(nil),           // 174: common.PreparedQueryCursor
-	(*commonpb.AggregateResult)(nil),               // 175: common.AggregateResult
-	(*commonpb.Index)(nil),                         // 176: common.Index
-	(*commonpb.MetadataValue)(nil),                 // 177: common.MetadataValue
-	(*commonpb.MetadataMap)(nil),                   // 178: common.MetadataMap
-	(*commonpb.ParameterValue)(nil),                // 179: common.ParameterValue
-	(*descriptorpb.FieldOptions)(nil),              // 180: google.protobuf.FieldOptions
-	(*commonpb.LedgerInfo)(nil),                    // 181: common.LedgerInfo
-	(*commonpb.Account)(nil),                       // 182: common.Account
-	(*auditpb.AuditEntry)(nil),                     // 183: audit.AuditEntry
-	(*commonpb.SigningKey)(nil),                    // 184: common.SigningKey
-	(*commonpb.LedgerStats)(nil),                   // 185: common.LedgerStats
-	(*commonpb.NumscriptInfo)(nil),                 // 186: common.NumscriptInfo
-	(*commonpb.TemplateUsage)(nil),                 // 187: common.TemplateUsage
+	(*AuditIndexStatus)(nil),                       // 119: ledger.AuditIndexStatus
+	(*ListIndexesRequest)(nil),                     // 120: ledger.ListIndexesRequest
+	(*GetLedgerStatsRequest)(nil),                  // 121: ledger.GetLedgerStatsRequest
+	(*AggregateVolumesRequest)(nil),                // 122: ledger.AggregateVolumesRequest
+	(*QueryProfile)(nil),                           // 123: ledger.QueryProfile
+	(*IteratorProfile)(nil),                        // 124: ledger.IteratorProfile
+	(*InspectIndexRequest)(nil),                    // 125: ledger.InspectIndexRequest
+	(*InspectIndexResponse)(nil),                   // 126: ledger.InspectIndexResponse
+	(*InspectDistinctValues)(nil),                  // 127: ledger.InspectDistinctValues
+	(*InspectFacet)(nil),                           // 128: ledger.InspectFacet
+	(*InspectFacets)(nil),                          // 129: ledger.InspectFacets
+	(*InspectSummary)(nil),                         // 130: ledger.InspectSummary
+	(*BarrierRequest)(nil),                         // 131: ledger.BarrierRequest
+	(*BarrierResponse)(nil),                        // 132: ledger.BarrierResponse
+	nil,                                            // 133: ledger.CreateLedgerRequest.AccountTypesEntry
+	nil,                                            // 134: ledger.CreateLedgerRequest.MetadataEntry
+	nil,                                            // 135: ledger.SaveLedgerMetadataRequest.MetadataEntry
+	nil,                                            // 136: ledger.ScriptReference.VarsEntry
+	nil,                                            // 137: ledger.CreateTransactionPayload.MetadataEntry
+	nil,                                            // 138: ledger.CreateTransactionPayload.AccountMetadataEntry
+	nil,                                            // 139: ledger.ExecuteNumscriptPayload.MetadataEntry
+	nil,                                            // 140: ledger.ExecuteNumscriptPayload.AccountMetadataEntry
+	nil,                                            // 141: ledger.RevertTransactionPayload.MetadataEntry
+	nil,                                            // 142: ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry
+	nil,                                            // 143: ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry
+	nil,                                            // 144: ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry
+	nil,                                            // 145: ledger.ExecutePreparedQueryRequest.ParametersEntry
+	(*commonpb.Transaction)(nil),                   // 146: common.Transaction
+	(*commonpb.ListOptions)(nil),                   // 147: common.ListOptions
+	(*commonpb.SetMetadataFieldTypeCommand)(nil),   // 148: common.SetMetadataFieldTypeCommand
+	(commonpb.LedgerMode)(0),                       // 149: common.LedgerMode
+	(*commonpb.MirrorSourceConfig)(nil),            // 150: common.MirrorSourceConfig
+	(commonpb.ChartEnforcementMode)(0),             // 151: common.ChartEnforcementMode
+	(*commonpb.ReadOptions)(nil),                   // 152: common.ReadOptions
+	(*signaturepb.SignedApplyBatch)(nil),           // 153: signature.SignedApplyBatch
+	(*commonpb.CallerSnapshot)(nil),                // 154: common.CallerSnapshot
+	(signaturepb.Algorithm)(0),                     // 155: signature.Algorithm
+	(*commonpb.Log)(nil),                           // 156: common.Log
+	(*commonpb.SinkConfig)(nil),                    // 157: common.SinkConfig
+	(commonpb.TargetType)(0),                       // 158: common.TargetType
+	(commonpb.MetadataType)(0),                     // 159: common.MetadataType
+	(*commonpb.IndexID)(nil),                       // 160: common.IndexID
+	(*commonpb.NumscriptVersionEntry)(nil),         // 161: common.NumscriptVersionEntry
+	(*commonpb.ClusterPolicy)(nil),                 // 162: common.ClusterPolicy
+	(*commonpb.Posting)(nil),                       // 163: common.Posting
+	(*commonpb.Script)(nil),                        // 164: common.Script
+	(*commonpb.Timestamp)(nil),                     // 165: common.Timestamp
+	(*commonpb.SaveMetadataCommand)(nil),           // 166: common.SaveMetadataCommand
+	(*commonpb.DeleteMetadataCommand)(nil),         // 167: common.DeleteMetadataCommand
+	(commonpb.ErrorReason)(0),                      // 168: common.ErrorReason
+	(*commonpb.AccountType)(nil),                   // 169: common.AccountType
+	(*commonpb.SinkStatus)(nil),                    // 170: common.SinkStatus
+	(*commonpb.PreparedQuery)(nil),                 // 171: common.PreparedQuery
+	(*commonpb.QueryFilter)(nil),                   // 172: common.QueryFilter
+	(commonpb.QueryTarget)(0),                      // 173: common.QueryTarget
+	(commonpb.QueryMode)(0),                        // 174: common.QueryMode
+	(*commonpb.PreparedQueryCursor)(nil),           // 175: common.PreparedQueryCursor
+	(*commonpb.AggregateResult)(nil),               // 176: common.AggregateResult
+	(*commonpb.Index)(nil),                         // 177: common.Index
+	(*commonpb.MetadataValue)(nil),                 // 178: common.MetadataValue
+	(*commonpb.MetadataMap)(nil),                   // 179: common.MetadataMap
+	(*commonpb.ParameterValue)(nil),                // 180: common.ParameterValue
+	(*descriptorpb.FieldOptions)(nil),              // 181: google.protobuf.FieldOptions
+	(*commonpb.LedgerInfo)(nil),                    // 182: common.LedgerInfo
+	(*commonpb.Account)(nil),                       // 183: common.Account
+	(*auditpb.AuditEntryView)(nil),                 // 184: audit.AuditEntryView
+	(*commonpb.SigningKey)(nil),                    // 185: common.SigningKey
+	(*commonpb.LedgerStats)(nil),                   // 186: common.LedgerStats
+	(*commonpb.NumscriptInfo)(nil),                 // 187: common.NumscriptInfo
+	(*commonpb.TemplateUsage)(nil),                 // 188: common.TemplateUsage
 }
 var file_bucket_proto_depIdxs = []int32{
-	145, // 0: ledger.GetTransactionResponse.transaction:type_name -> common.Transaction
-	146, // 1: ledger.ListTransactionsRequest.options:type_name -> common.ListOptions
-	146, // 2: ledger.ListAccountsRequest.options:type_name -> common.ListOptions
-	147, // 3: ledger.CreateLedgerRequest.initial_schema:type_name -> common.SetMetadataFieldTypeCommand
-	148, // 4: ledger.CreateLedgerRequest.mode:type_name -> common.LedgerMode
-	149, // 5: ledger.CreateLedgerRequest.mirror_source:type_name -> common.MirrorSourceConfig
-	132, // 6: ledger.CreateLedgerRequest.account_types:type_name -> ledger.CreateLedgerRequest.AccountTypesEntry
-	150, // 7: ledger.CreateLedgerRequest.default_enforcement_mode:type_name -> common.ChartEnforcementMode
-	133, // 8: ledger.CreateLedgerRequest.metadata:type_name -> ledger.CreateLedgerRequest.MetadataEntry
-	146, // 9: ledger.ListLedgersRequest.options:type_name -> common.ListOptions
-	151, // 10: ledger.GetLedgerRequest.read:type_name -> common.ReadOptions
+	146, // 0: ledger.GetTransactionResponse.transaction:type_name -> common.Transaction
+	147, // 1: ledger.ListTransactionsRequest.options:type_name -> common.ListOptions
+	147, // 2: ledger.ListAccountsRequest.options:type_name -> common.ListOptions
+	148, // 3: ledger.CreateLedgerRequest.initial_schema:type_name -> common.SetMetadataFieldTypeCommand
+	149, // 4: ledger.CreateLedgerRequest.mode:type_name -> common.LedgerMode
+	150, // 5: ledger.CreateLedgerRequest.mirror_source:type_name -> common.MirrorSourceConfig
+	133, // 6: ledger.CreateLedgerRequest.account_types:type_name -> ledger.CreateLedgerRequest.AccountTypesEntry
+	151, // 7: ledger.CreateLedgerRequest.default_enforcement_mode:type_name -> common.ChartEnforcementMode
+	134, // 8: ledger.CreateLedgerRequest.metadata:type_name -> ledger.CreateLedgerRequest.MetadataEntry
+	147, // 9: ledger.ListLedgersRequest.options:type_name -> common.ListOptions
+	152, // 10: ledger.GetLedgerRequest.read:type_name -> common.ReadOptions
 	16,  // 11: ledger.ApplyRequest.unsigned:type_name -> ledger.ApplyBatch
-	152, // 12: ledger.ApplyRequest.signed:type_name -> signature.SignedApplyBatch
-	153, // 13: ledger.ApplyRequest.forwarded_caller_snapshot:type_name -> common.CallerSnapshot
-	154, // 14: ledger.ApplyRequest.response_signature_algorithm:type_name -> signature.Algorithm
+	153, // 12: ledger.ApplyRequest.signed:type_name -> signature.SignedApplyBatch
+	154, // 13: ledger.ApplyRequest.forwarded_caller_snapshot:type_name -> common.CallerSnapshot
+	155, // 14: ledger.ApplyRequest.response_signature_algorithm:type_name -> signature.Algorithm
 	18,  // 15: ledger.ApplyBatch.requests:type_name -> ledger.Request
-	155, // 16: ledger.ApplyResponse.logs:type_name -> common.Log
+	156, // 16: ledger.ApplyResponse.logs:type_name -> common.Log
 	58,  // 17: ledger.Request.apply:type_name -> ledger.LedgerApplyRequest
 	11,  // 18: ledger.Request.create_ledger:type_name -> ledger.CreateLedgerRequest
 	12,  // 19: ledger.Request.delete_ledger:type_name -> ledger.DeleteLedgerRequest
@@ -10268,53 +10346,53 @@ var file_bucket_proto_depIdxs = []int32{
 	49,  // 41: ledger.Request.delete_query_checkpoint_schedule:type_name -> ledger.DeleteQueryCheckpointScheduleRequest
 	22,  // 42: ledger.Request.save_ledger_metadata:type_name -> ledger.SaveLedgerMetadataRequest
 	23,  // 43: ledger.Request.delete_ledger_metadata:type_name -> ledger.DeleteLedgerMetadataRequest
-	134, // 44: ledger.SaveLedgerMetadataRequest.metadata:type_name -> ledger.SaveLedgerMetadataRequest.MetadataEntry
-	156, // 45: ledger.AddEventsSinkRequest.config:type_name -> common.SinkConfig
-	154, // 46: ledger.RegisterSigningKeyRequest.algorithm:type_name -> signature.Algorithm
-	146, // 47: ledger.ListSigningKeysRequest.options:type_name -> common.ListOptions
-	157, // 48: ledger.SetMetadataFieldTypeRequest.target_type:type_name -> common.TargetType
-	158, // 49: ledger.SetMetadataFieldTypeRequest.type:type_name -> common.MetadataType
-	157, // 50: ledger.RemoveMetadataFieldTypeRequest.target_type:type_name -> common.TargetType
-	159, // 51: ledger.CreateIndexRequest.id:type_name -> common.IndexID
-	159, // 52: ledger.DropIndexRequest.id:type_name -> common.IndexID
+	135, // 44: ledger.SaveLedgerMetadataRequest.metadata:type_name -> ledger.SaveLedgerMetadataRequest.MetadataEntry
+	157, // 45: ledger.AddEventsSinkRequest.config:type_name -> common.SinkConfig
+	155, // 46: ledger.RegisterSigningKeyRequest.algorithm:type_name -> signature.Algorithm
+	147, // 47: ledger.ListSigningKeysRequest.options:type_name -> common.ListOptions
+	158, // 48: ledger.SetMetadataFieldTypeRequest.target_type:type_name -> common.TargetType
+	159, // 49: ledger.SetMetadataFieldTypeRequest.type:type_name -> common.MetadataType
+	158, // 50: ledger.RemoveMetadataFieldTypeRequest.target_type:type_name -> common.TargetType
+	160, // 51: ledger.CreateIndexRequest.id:type_name -> common.IndexID
+	160, // 52: ledger.DropIndexRequest.id:type_name -> common.IndexID
 	0,   // 53: ledger.NumscriptDiagnostic.kind:type_name -> ledger.NumscriptDiagnosticKind
 	38,  // 54: ledger.AnalyzeNumscriptResponse.inputs:type_name -> ledger.NumscriptInput
 	39,  // 55: ledger.AnalyzeNumscriptResponse.diagnostics:type_name -> ledger.NumscriptDiagnostic
-	151, // 56: ledger.GetNumscriptRequest.read:type_name -> common.ReadOptions
-	146, // 57: ledger.ListNumscriptsRequest.options:type_name -> common.ListOptions
-	151, // 58: ledger.ListNumscriptVersionsRequest.read:type_name -> common.ReadOptions
-	160, // 59: ledger.ListNumscriptVersionsResponse.versions:type_name -> common.NumscriptVersionEntry
-	135, // 60: ledger.ScriptReference.vars:type_name -> ledger.ScriptReference.VarsEntry
+	152, // 56: ledger.GetNumscriptRequest.read:type_name -> common.ReadOptions
+	147, // 57: ledger.ListNumscriptsRequest.options:type_name -> common.ListOptions
+	152, // 58: ledger.ListNumscriptVersionsRequest.read:type_name -> common.ReadOptions
+	161, // 59: ledger.ListNumscriptVersionsResponse.versions:type_name -> common.NumscriptVersionEntry
+	136, // 60: ledger.ScriptReference.vars:type_name -> ledger.ScriptReference.VarsEntry
 	51,  // 61: ledger.DiscoveryResponse.server_info:type_name -> ledger.ServerInfo
-	161, // 62: ledger.DiscoveryResponse.cluster_policy:type_name -> common.ClusterPolicy
+	162, // 62: ledger.DiscoveryResponse.cluster_policy:type_name -> common.ClusterPolicy
 	53,  // 63: ledger.DiscoveryResponse.response_signing_keys:type_name -> ledger.ResponseSigningInfo
-	154, // 64: ledger.ResponseSigningInfo.algorithm:type_name -> signature.Algorithm
-	162, // 65: ledger.CreateTransactionPayload.postings:type_name -> common.Posting
-	163, // 66: ledger.CreateTransactionPayload.script:type_name -> common.Script
-	164, // 67: ledger.CreateTransactionPayload.timestamp:type_name -> common.Timestamp
-	136, // 68: ledger.CreateTransactionPayload.metadata:type_name -> ledger.CreateTransactionPayload.MetadataEntry
-	137, // 69: ledger.CreateTransactionPayload.account_metadata:type_name -> ledger.CreateTransactionPayload.AccountMetadataEntry
+	155, // 64: ledger.ResponseSigningInfo.algorithm:type_name -> signature.Algorithm
+	163, // 65: ledger.CreateTransactionPayload.postings:type_name -> common.Posting
+	164, // 66: ledger.CreateTransactionPayload.script:type_name -> common.Script
+	165, // 67: ledger.CreateTransactionPayload.timestamp:type_name -> common.Timestamp
+	137, // 68: ledger.CreateTransactionPayload.metadata:type_name -> ledger.CreateTransactionPayload.MetadataEntry
+	138, // 69: ledger.CreateTransactionPayload.account_metadata:type_name -> ledger.CreateTransactionPayload.AccountMetadataEntry
 	47,  // 70: ledger.CreateTransactionPayload.script_reference:type_name -> ledger.ScriptReference
-	163, // 71: ledger.ExecuteNumscriptPayload.script:type_name -> common.Script
+	164, // 71: ledger.ExecuteNumscriptPayload.script:type_name -> common.Script
 	47,  // 72: ledger.ExecuteNumscriptPayload.script_reference:type_name -> ledger.ScriptReference
-	164, // 73: ledger.ExecuteNumscriptPayload.timestamp:type_name -> common.Timestamp
-	138, // 74: ledger.ExecuteNumscriptPayload.metadata:type_name -> ledger.ExecuteNumscriptPayload.MetadataEntry
-	139, // 75: ledger.ExecuteNumscriptPayload.account_metadata:type_name -> ledger.ExecuteNumscriptPayload.AccountMetadataEntry
-	140, // 76: ledger.RevertTransactionPayload.metadata:type_name -> ledger.RevertTransactionPayload.MetadataEntry
+	165, // 73: ledger.ExecuteNumscriptPayload.timestamp:type_name -> common.Timestamp
+	139, // 74: ledger.ExecuteNumscriptPayload.metadata:type_name -> ledger.ExecuteNumscriptPayload.MetadataEntry
+	140, // 75: ledger.ExecuteNumscriptPayload.account_metadata:type_name -> ledger.ExecuteNumscriptPayload.AccountMetadataEntry
+	141, // 76: ledger.RevertTransactionPayload.metadata:type_name -> ledger.RevertTransactionPayload.MetadataEntry
 	54,  // 77: ledger.LedgerAction.create_transaction:type_name -> ledger.CreateTransactionPayload
-	165, // 78: ledger.LedgerAction.add_metadata:type_name -> common.SaveMetadataCommand
+	166, // 78: ledger.LedgerAction.add_metadata:type_name -> common.SaveMetadataCommand
 	56,  // 79: ledger.LedgerAction.revert_transaction:type_name -> ledger.RevertTransactionPayload
-	166, // 80: ledger.LedgerAction.delete_metadata:type_name -> common.DeleteMetadataCommand
+	167, // 80: ledger.LedgerAction.delete_metadata:type_name -> common.DeleteMetadataCommand
 	59,  // 81: ledger.LedgerAction.add_account_type:type_name -> ledger.AddAccountTypeRequest
 	60,  // 82: ledger.LedgerAction.remove_account_type:type_name -> ledger.RemoveAccountTypeRequest
 	61,  // 83: ledger.LedgerAction.set_default_enforcement_mode:type_name -> ledger.SetDefaultEnforcementModeRequest
 	55,  // 84: ledger.LedgerAction.execute_numscript:type_name -> ledger.ExecuteNumscriptPayload
 	57,  // 85: ledger.LedgerApplyRequest.action:type_name -> ledger.LedgerAction
-	167, // 86: ledger.LedgerApplyRequest.skippable_reasons:type_name -> common.ErrorReason
-	168, // 87: ledger.AddAccountTypeRequest.account_type:type_name -> common.AccountType
-	150, // 88: ledger.SetDefaultEnforcementModeRequest.enforcement_mode:type_name -> common.ChartEnforcementMode
-	150, // 89: ledger.SetDefaultEnforcementModeLedgerRequest.enforcement_mode:type_name -> common.ChartEnforcementMode
-	168, // 90: ledger.AddAccountTypeLedgerRequest.account_type:type_name -> common.AccountType
+	168, // 86: ledger.LedgerApplyRequest.skippable_reasons:type_name -> common.ErrorReason
+	169, // 87: ledger.AddAccountTypeRequest.account_type:type_name -> common.AccountType
+	151, // 88: ledger.SetDefaultEnforcementModeRequest.enforcement_mode:type_name -> common.ChartEnforcementMode
+	151, // 89: ledger.SetDefaultEnforcementModeLedgerRequest.enforcement_mode:type_name -> common.ChartEnforcementMode
+	169, // 90: ledger.AddAccountTypeLedgerRequest.account_type:type_name -> common.AccountType
 	69,  // 91: ledger.GetPrimaryMetricsResponse.metrics:type_name -> ledger.PebbleMetrics
 	69,  // 92: ledger.GetSecondaryMetricsResponse.metrics:type_name -> ledger.PebbleMetrics
 	70,  // 93: ledger.PebbleMetrics.block_cache:type_name -> ledger.BlockCacheMetrics
@@ -10330,14 +10408,14 @@ var file_bucket_proto_depIdxs = []int32{
 	82,  // 103: ledger.CheckStoreEvent.error:type_name -> ledger.CheckStoreError
 	83,  // 104: ledger.CheckStoreEvent.progress:type_name -> ledger.CheckStoreProgress
 	1,   // 105: ledger.CheckStoreError.error_type:type_name -> ledger.CheckStoreErrorType
-	146, // 106: ledger.ListAuditEntriesRequest.options:type_name -> common.ListOptions
-	146, // 107: ledger.ListLogsRequest.options:type_name -> common.ListOptions
-	156, // 108: ledger.GetEventsSinksResponse.sinks:type_name -> common.SinkConfig
-	169, // 109: ledger.GetEventsSinksResponse.sink_statuses:type_name -> common.SinkStatus
-	141, // 110: ledger.GetMetadataSchemaStatusResponse.account_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry
-	142, // 111: ledger.GetMetadataSchemaStatusResponse.transaction_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry
-	143, // 112: ledger.GetMetadataSchemaStatusResponse.ledger_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry
-	158, // 113: ledger.MetadataFieldStatus.declared_type:type_name -> common.MetadataType
+	147, // 106: ledger.ListAuditEntriesRequest.options:type_name -> common.ListOptions
+	147, // 107: ledger.ListLogsRequest.options:type_name -> common.ListOptions
+	157, // 108: ledger.GetEventsSinksResponse.sinks:type_name -> common.SinkConfig
+	170, // 109: ledger.GetEventsSinksResponse.sink_statuses:type_name -> common.SinkStatus
+	142, // 110: ledger.GetMetadataSchemaStatusResponse.account_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry
+	143, // 111: ledger.GetMetadataSchemaStatusResponse.transaction_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry
+	144, // 112: ledger.GetMetadataSchemaStatusResponse.ledger_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry
+	159, // 113: ledger.MetadataFieldStatus.declared_type:type_name -> common.MetadataType
 	98,  // 114: ledger.AnalyzeAccountsResponse.patterns:type_name -> ledger.AccountPattern
 	95,  // 115: ledger.AnalyzeAccountsEvent.progress:type_name -> ledger.AnalyzeProgress
 	94,  // 116: ledger.AnalyzeAccountsEvent.result:type_name -> ledger.AnalyzeAccountsResponse
@@ -10350,126 +10428,128 @@ var file_bucket_proto_depIdxs = []int32{
 	103, // 123: ledger.FlowPattern.postings:type_name -> ledger.NormalizedPosting
 	104, // 124: ledger.FlowPattern.temporal:type_name -> ledger.TemporalStats
 	106, // 125: ledger.FlowPattern.volume_stats:type_name -> ledger.AssetVolumeStats
-	164, // 126: ledger.TemporalStats.first_seen:type_name -> common.Timestamp
-	164, // 127: ledger.TemporalStats.last_seen:type_name -> common.Timestamp
+	165, // 126: ledger.TemporalStats.first_seen:type_name -> common.Timestamp
+	165, // 127: ledger.TemporalStats.last_seen:type_name -> common.Timestamp
 	105, // 128: ledger.TemporalStats.peak_hours:type_name -> ledger.HourBucket
-	170, // 129: ledger.CreatePreparedQueryRequest.query:type_name -> common.PreparedQuery
-	171, // 130: ledger.UpdatePreparedQueryRequest.filter:type_name -> common.QueryFilter
-	172, // 131: ledger.UpdatePreparedQueryRequest.target:type_name -> common.QueryTarget
-	170, // 132: ledger.ListPreparedQueriesResponse.queries:type_name -> common.PreparedQuery
-	144, // 133: ledger.ExecutePreparedQueryRequest.parameters:type_name -> ledger.ExecutePreparedQueryRequest.ParametersEntry
-	173, // 134: ledger.ExecutePreparedQueryRequest.mode:type_name -> common.QueryMode
-	174, // 135: ledger.ExecutePreparedQueryResponse.cursor:type_name -> common.PreparedQueryCursor
-	175, // 136: ledger.ExecutePreparedQueryResponse.aggregate:type_name -> common.AggregateResult
+	171, // 129: ledger.CreatePreparedQueryRequest.query:type_name -> common.PreparedQuery
+	172, // 130: ledger.UpdatePreparedQueryRequest.filter:type_name -> common.QueryFilter
+	173, // 131: ledger.UpdatePreparedQueryRequest.target:type_name -> common.QueryTarget
+	171, // 132: ledger.ListPreparedQueriesResponse.queries:type_name -> common.PreparedQuery
+	145, // 133: ledger.ExecutePreparedQueryRequest.parameters:type_name -> ledger.ExecutePreparedQueryRequest.ParametersEntry
+	174, // 134: ledger.ExecutePreparedQueryRequest.mode:type_name -> common.QueryMode
+	175, // 135: ledger.ExecutePreparedQueryResponse.cursor:type_name -> common.PreparedQueryCursor
+	176, // 136: ledger.ExecutePreparedQueryResponse.aggregate:type_name -> common.AggregateResult
 	118, // 137: ledger.GetIndexStatusResponse.indexes:type_name -> ledger.IndexEntry
-	159, // 138: ledger.GetIndexRequest.id:type_name -> common.IndexID
-	159, // 139: ledger.GetIndexEntryStatusRequest.id:type_name -> common.IndexID
-	176, // 140: ledger.IndexEntry.index:type_name -> common.Index
-	5,   // 141: ledger.ListIndexesRequest.scope:type_name -> ledger.ListIndexesRequest.Scope
-	171, // 142: ledger.AggregateVolumesRequest.filter:type_name -> common.QueryFilter
-	123, // 143: ledger.QueryProfile.root_iterator:type_name -> ledger.IteratorProfile
-	123, // 144: ledger.IteratorProfile.children:type_name -> ledger.IteratorProfile
-	157, // 145: ledger.InspectIndexRequest.target_type:type_name -> common.TargetType
-	4,   // 146: ledger.InspectIndexRequest.mode:type_name -> ledger.InspectIndexMode
-	126, // 147: ledger.InspectIndexResponse.distinct_values:type_name -> ledger.InspectDistinctValues
-	128, // 148: ledger.InspectIndexResponse.facets:type_name -> ledger.InspectFacets
-	129, // 149: ledger.InspectIndexResponse.summary:type_name -> ledger.InspectSummary
-	177, // 150: ledger.InspectDistinctValues.values:type_name -> common.MetadataValue
-	177, // 151: ledger.InspectFacet.value:type_name -> common.MetadataValue
-	127, // 152: ledger.InspectFacets.facets:type_name -> ledger.InspectFacet
-	177, // 153: ledger.InspectSummary.min:type_name -> common.MetadataValue
-	177, // 154: ledger.InspectSummary.max:type_name -> common.MetadataValue
-	168, // 155: ledger.CreateLedgerRequest.AccountTypesEntry.value:type_name -> common.AccountType
-	177, // 156: ledger.CreateLedgerRequest.MetadataEntry.value:type_name -> common.MetadataValue
-	177, // 157: ledger.SaveLedgerMetadataRequest.MetadataEntry.value:type_name -> common.MetadataValue
-	177, // 158: ledger.CreateTransactionPayload.MetadataEntry.value:type_name -> common.MetadataValue
-	178, // 159: ledger.CreateTransactionPayload.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	177, // 160: ledger.ExecuteNumscriptPayload.MetadataEntry.value:type_name -> common.MetadataValue
-	178, // 161: ledger.ExecuteNumscriptPayload.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	177, // 162: ledger.RevertTransactionPayload.MetadataEntry.value:type_name -> common.MetadataValue
-	92,  // 163: ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
-	92,  // 164: ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
-	92,  // 165: ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
-	179, // 166: ledger.ExecutePreparedQueryRequest.ParametersEntry.value:type_name -> common.ParameterValue
-	180, // 167: ledger.allowed_skippable_reasons:extendee -> google.protobuf.FieldOptions
-	167, // 168: ledger.allowed_skippable_reasons:type_name -> common.ErrorReason
-	13,  // 169: ledger.BucketService.ListLedgers:input_type -> ledger.ListLedgersRequest
-	14,  // 170: ledger.BucketService.GetLedger:input_type -> ledger.GetLedgerRequest
-	6,   // 171: ledger.BucketService.GetAccount:input_type -> ledger.GetAccountRequest
-	7,   // 172: ledger.BucketService.GetTransaction:input_type -> ledger.GetTransactionRequest
-	9,   // 173: ledger.BucketService.ListTransactions:input_type -> ledger.ListTransactionsRequest
-	10,  // 174: ledger.BucketService.ListAccounts:input_type -> ledger.ListAccountsRequest
-	15,  // 175: ledger.BucketService.Apply:input_type -> ledger.ApplyRequest
-	65,  // 176: ledger.BucketService.GetPrimaryMetrics:input_type -> ledger.GetPrimaryMetricsRequest
-	67,  // 177: ledger.BucketService.GetSecondaryMetrics:input_type -> ledger.GetSecondaryMetricsRequest
-	80,  // 178: ledger.BucketService.CheckStore:input_type -> ledger.CheckStoreRequest
-	84,  // 179: ledger.BucketService.ListAuditEntries:input_type -> ledger.ListAuditEntriesRequest
-	85,  // 180: ledger.BucketService.GetAuditEntry:input_type -> ledger.GetAuditEntryRequest
-	88,  // 181: ledger.BucketService.GetEventsSinks:input_type -> ledger.GetEventsSinksRequest
-	86,  // 182: ledger.BucketService.ListLogs:input_type -> ledger.ListLogsRequest
-	87,  // 183: ledger.BucketService.GetLog:input_type -> ledger.GetLogRequest
-	29,  // 184: ledger.BucketService.ListSigningKeys:input_type -> ledger.ListSigningKeysRequest
-	30,  // 185: ledger.BucketService.GetSigningConfig:input_type -> ledger.GetSigningConfigRequest
-	50,  // 186: ledger.BucketService.Discovery:input_type -> ledger.DiscoveryRequest
-	90,  // 187: ledger.BucketService.GetMetadataSchemaStatus:input_type -> ledger.GetMetadataSchemaStatusRequest
-	93,  // 188: ledger.BucketService.AnalyzeAccounts:input_type -> ledger.AnalyzeAccountsRequest
-	100, // 189: ledger.BucketService.AnalyzeTransactions:input_type -> ledger.AnalyzeTransactionsRequest
-	110, // 190: ledger.BucketService.ListPreparedQueries:input_type -> ledger.ListPreparedQueriesRequest
-	112, // 191: ledger.BucketService.ExecutePreparedQuery:input_type -> ledger.ExecutePreparedQueryRequest
-	114, // 192: ledger.BucketService.GetIndexStatus:input_type -> ledger.GetIndexStatusRequest
-	116, // 193: ledger.BucketService.GetIndex:input_type -> ledger.GetIndexRequest
-	117, // 194: ledger.BucketService.GetIndexEntryStatus:input_type -> ledger.GetIndexEntryStatusRequest
-	119, // 195: ledger.BucketService.ListIndexes:input_type -> ledger.ListIndexesRequest
-	120, // 196: ledger.BucketService.GetLedgerStats:input_type -> ledger.GetLedgerStatsRequest
-	121, // 197: ledger.BucketService.AggregateVolumes:input_type -> ledger.AggregateVolumesRequest
-	42,  // 198: ledger.BucketService.GetNumscript:input_type -> ledger.GetNumscriptRequest
-	37,  // 199: ledger.BucketService.AnalyzeNumscript:input_type -> ledger.AnalyzeNumscriptRequest
-	43,  // 200: ledger.BucketService.ListNumscripts:input_type -> ledger.ListNumscriptsRequest
-	46,  // 201: ledger.BucketService.GetTemplateUsage:input_type -> ledger.GetTemplateUsageRequest
-	44,  // 202: ledger.BucketService.ListNumscriptVersions:input_type -> ledger.ListNumscriptVersionsRequest
-	124, // 203: ledger.BucketService.InspectIndex:input_type -> ledger.InspectIndexRequest
-	130, // 204: ledger.BucketService.Barrier:input_type -> ledger.BarrierRequest
-	181, // 205: ledger.BucketService.ListLedgers:output_type -> common.LedgerInfo
-	181, // 206: ledger.BucketService.GetLedger:output_type -> common.LedgerInfo
-	182, // 207: ledger.BucketService.GetAccount:output_type -> common.Account
-	8,   // 208: ledger.BucketService.GetTransaction:output_type -> ledger.GetTransactionResponse
-	145, // 209: ledger.BucketService.ListTransactions:output_type -> common.Transaction
-	182, // 210: ledger.BucketService.ListAccounts:output_type -> common.Account
-	17,  // 211: ledger.BucketService.Apply:output_type -> ledger.ApplyResponse
-	66,  // 212: ledger.BucketService.GetPrimaryMetrics:output_type -> ledger.GetPrimaryMetricsResponse
-	68,  // 213: ledger.BucketService.GetSecondaryMetrics:output_type -> ledger.GetSecondaryMetricsResponse
-	81,  // 214: ledger.BucketService.CheckStore:output_type -> ledger.CheckStoreEvent
-	183, // 215: ledger.BucketService.ListAuditEntries:output_type -> audit.AuditEntry
-	183, // 216: ledger.BucketService.GetAuditEntry:output_type -> audit.AuditEntry
-	89,  // 217: ledger.BucketService.GetEventsSinks:output_type -> ledger.GetEventsSinksResponse
-	155, // 218: ledger.BucketService.ListLogs:output_type -> common.Log
-	155, // 219: ledger.BucketService.GetLog:output_type -> common.Log
-	184, // 220: ledger.BucketService.ListSigningKeys:output_type -> common.SigningKey
-	31,  // 221: ledger.BucketService.GetSigningConfig:output_type -> ledger.GetSigningConfigResponse
-	52,  // 222: ledger.BucketService.Discovery:output_type -> ledger.DiscoveryResponse
-	91,  // 223: ledger.BucketService.GetMetadataSchemaStatus:output_type -> ledger.GetMetadataSchemaStatusResponse
-	96,  // 224: ledger.BucketService.AnalyzeAccounts:output_type -> ledger.AnalyzeAccountsEvent
-	97,  // 225: ledger.BucketService.AnalyzeTransactions:output_type -> ledger.AnalyzeTransactionsEvent
-	111, // 226: ledger.BucketService.ListPreparedQueries:output_type -> ledger.ListPreparedQueriesResponse
-	113, // 227: ledger.BucketService.ExecutePreparedQuery:output_type -> ledger.ExecutePreparedQueryResponse
-	115, // 228: ledger.BucketService.GetIndexStatus:output_type -> ledger.GetIndexStatusResponse
-	176, // 229: ledger.BucketService.GetIndex:output_type -> common.Index
-	118, // 230: ledger.BucketService.GetIndexEntryStatus:output_type -> ledger.IndexEntry
-	176, // 231: ledger.BucketService.ListIndexes:output_type -> common.Index
-	185, // 232: ledger.BucketService.GetLedgerStats:output_type -> common.LedgerStats
-	175, // 233: ledger.BucketService.AggregateVolumes:output_type -> common.AggregateResult
-	186, // 234: ledger.BucketService.GetNumscript:output_type -> common.NumscriptInfo
-	40,  // 235: ledger.BucketService.AnalyzeNumscript:output_type -> ledger.AnalyzeNumscriptResponse
-	186, // 236: ledger.BucketService.ListNumscripts:output_type -> common.NumscriptInfo
-	187, // 237: ledger.BucketService.GetTemplateUsage:output_type -> common.TemplateUsage
-	45,  // 238: ledger.BucketService.ListNumscriptVersions:output_type -> ledger.ListNumscriptVersionsResponse
-	125, // 239: ledger.BucketService.InspectIndex:output_type -> ledger.InspectIndexResponse
-	131, // 240: ledger.BucketService.Barrier:output_type -> ledger.BarrierResponse
-	205, // [205:241] is the sub-list for method output_type
-	169, // [169:205] is the sub-list for method input_type
-	168, // [168:169] is the sub-list for extension type_name
-	167, // [167:168] is the sub-list for extension extendee
-	0,   // [0:167] is the sub-list for field type_name
+	160, // 138: ledger.GetIndexRequest.id:type_name -> common.IndexID
+	160, // 139: ledger.GetIndexEntryStatusRequest.id:type_name -> common.IndexID
+	177, // 140: ledger.IndexEntry.index:type_name -> common.Index
+	119, // 141: ledger.IndexEntry.audit_status:type_name -> ledger.AuditIndexStatus
+	165, // 142: ledger.AuditIndexStatus.created_at:type_name -> common.Timestamp
+	5,   // 143: ledger.ListIndexesRequest.scope:type_name -> ledger.ListIndexesRequest.Scope
+	172, // 144: ledger.AggregateVolumesRequest.filter:type_name -> common.QueryFilter
+	124, // 145: ledger.QueryProfile.root_iterator:type_name -> ledger.IteratorProfile
+	124, // 146: ledger.IteratorProfile.children:type_name -> ledger.IteratorProfile
+	158, // 147: ledger.InspectIndexRequest.target_type:type_name -> common.TargetType
+	4,   // 148: ledger.InspectIndexRequest.mode:type_name -> ledger.InspectIndexMode
+	127, // 149: ledger.InspectIndexResponse.distinct_values:type_name -> ledger.InspectDistinctValues
+	129, // 150: ledger.InspectIndexResponse.facets:type_name -> ledger.InspectFacets
+	130, // 151: ledger.InspectIndexResponse.summary:type_name -> ledger.InspectSummary
+	178, // 152: ledger.InspectDistinctValues.values:type_name -> common.MetadataValue
+	178, // 153: ledger.InspectFacet.value:type_name -> common.MetadataValue
+	128, // 154: ledger.InspectFacets.facets:type_name -> ledger.InspectFacet
+	178, // 155: ledger.InspectSummary.min:type_name -> common.MetadataValue
+	178, // 156: ledger.InspectSummary.max:type_name -> common.MetadataValue
+	169, // 157: ledger.CreateLedgerRequest.AccountTypesEntry.value:type_name -> common.AccountType
+	178, // 158: ledger.CreateLedgerRequest.MetadataEntry.value:type_name -> common.MetadataValue
+	178, // 159: ledger.SaveLedgerMetadataRequest.MetadataEntry.value:type_name -> common.MetadataValue
+	178, // 160: ledger.CreateTransactionPayload.MetadataEntry.value:type_name -> common.MetadataValue
+	179, // 161: ledger.CreateTransactionPayload.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	178, // 162: ledger.ExecuteNumscriptPayload.MetadataEntry.value:type_name -> common.MetadataValue
+	179, // 163: ledger.ExecuteNumscriptPayload.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	178, // 164: ledger.RevertTransactionPayload.MetadataEntry.value:type_name -> common.MetadataValue
+	92,  // 165: ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
+	92,  // 166: ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
+	92,  // 167: ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
+	180, // 168: ledger.ExecutePreparedQueryRequest.ParametersEntry.value:type_name -> common.ParameterValue
+	181, // 169: ledger.allowed_skippable_reasons:extendee -> google.protobuf.FieldOptions
+	168, // 170: ledger.allowed_skippable_reasons:type_name -> common.ErrorReason
+	13,  // 171: ledger.BucketService.ListLedgers:input_type -> ledger.ListLedgersRequest
+	14,  // 172: ledger.BucketService.GetLedger:input_type -> ledger.GetLedgerRequest
+	6,   // 173: ledger.BucketService.GetAccount:input_type -> ledger.GetAccountRequest
+	7,   // 174: ledger.BucketService.GetTransaction:input_type -> ledger.GetTransactionRequest
+	9,   // 175: ledger.BucketService.ListTransactions:input_type -> ledger.ListTransactionsRequest
+	10,  // 176: ledger.BucketService.ListAccounts:input_type -> ledger.ListAccountsRequest
+	15,  // 177: ledger.BucketService.Apply:input_type -> ledger.ApplyRequest
+	65,  // 178: ledger.BucketService.GetPrimaryMetrics:input_type -> ledger.GetPrimaryMetricsRequest
+	67,  // 179: ledger.BucketService.GetSecondaryMetrics:input_type -> ledger.GetSecondaryMetricsRequest
+	80,  // 180: ledger.BucketService.CheckStore:input_type -> ledger.CheckStoreRequest
+	84,  // 181: ledger.BucketService.ListAuditEntries:input_type -> ledger.ListAuditEntriesRequest
+	85,  // 182: ledger.BucketService.GetAuditEntry:input_type -> ledger.GetAuditEntryRequest
+	88,  // 183: ledger.BucketService.GetEventsSinks:input_type -> ledger.GetEventsSinksRequest
+	86,  // 184: ledger.BucketService.ListLogs:input_type -> ledger.ListLogsRequest
+	87,  // 185: ledger.BucketService.GetLog:input_type -> ledger.GetLogRequest
+	29,  // 186: ledger.BucketService.ListSigningKeys:input_type -> ledger.ListSigningKeysRequest
+	30,  // 187: ledger.BucketService.GetSigningConfig:input_type -> ledger.GetSigningConfigRequest
+	50,  // 188: ledger.BucketService.Discovery:input_type -> ledger.DiscoveryRequest
+	90,  // 189: ledger.BucketService.GetMetadataSchemaStatus:input_type -> ledger.GetMetadataSchemaStatusRequest
+	93,  // 190: ledger.BucketService.AnalyzeAccounts:input_type -> ledger.AnalyzeAccountsRequest
+	100, // 191: ledger.BucketService.AnalyzeTransactions:input_type -> ledger.AnalyzeTransactionsRequest
+	110, // 192: ledger.BucketService.ListPreparedQueries:input_type -> ledger.ListPreparedQueriesRequest
+	112, // 193: ledger.BucketService.ExecutePreparedQuery:input_type -> ledger.ExecutePreparedQueryRequest
+	114, // 194: ledger.BucketService.GetIndexStatus:input_type -> ledger.GetIndexStatusRequest
+	116, // 195: ledger.BucketService.GetIndex:input_type -> ledger.GetIndexRequest
+	117, // 196: ledger.BucketService.GetIndexEntryStatus:input_type -> ledger.GetIndexEntryStatusRequest
+	120, // 197: ledger.BucketService.ListIndexes:input_type -> ledger.ListIndexesRequest
+	121, // 198: ledger.BucketService.GetLedgerStats:input_type -> ledger.GetLedgerStatsRequest
+	122, // 199: ledger.BucketService.AggregateVolumes:input_type -> ledger.AggregateVolumesRequest
+	42,  // 200: ledger.BucketService.GetNumscript:input_type -> ledger.GetNumscriptRequest
+	37,  // 201: ledger.BucketService.AnalyzeNumscript:input_type -> ledger.AnalyzeNumscriptRequest
+	43,  // 202: ledger.BucketService.ListNumscripts:input_type -> ledger.ListNumscriptsRequest
+	46,  // 203: ledger.BucketService.GetTemplateUsage:input_type -> ledger.GetTemplateUsageRequest
+	44,  // 204: ledger.BucketService.ListNumscriptVersions:input_type -> ledger.ListNumscriptVersionsRequest
+	125, // 205: ledger.BucketService.InspectIndex:input_type -> ledger.InspectIndexRequest
+	131, // 206: ledger.BucketService.Barrier:input_type -> ledger.BarrierRequest
+	182, // 207: ledger.BucketService.ListLedgers:output_type -> common.LedgerInfo
+	182, // 208: ledger.BucketService.GetLedger:output_type -> common.LedgerInfo
+	183, // 209: ledger.BucketService.GetAccount:output_type -> common.Account
+	8,   // 210: ledger.BucketService.GetTransaction:output_type -> ledger.GetTransactionResponse
+	146, // 211: ledger.BucketService.ListTransactions:output_type -> common.Transaction
+	183, // 212: ledger.BucketService.ListAccounts:output_type -> common.Account
+	17,  // 213: ledger.BucketService.Apply:output_type -> ledger.ApplyResponse
+	66,  // 214: ledger.BucketService.GetPrimaryMetrics:output_type -> ledger.GetPrimaryMetricsResponse
+	68,  // 215: ledger.BucketService.GetSecondaryMetrics:output_type -> ledger.GetSecondaryMetricsResponse
+	81,  // 216: ledger.BucketService.CheckStore:output_type -> ledger.CheckStoreEvent
+	184, // 217: ledger.BucketService.ListAuditEntries:output_type -> audit.AuditEntryView
+	184, // 218: ledger.BucketService.GetAuditEntry:output_type -> audit.AuditEntryView
+	89,  // 219: ledger.BucketService.GetEventsSinks:output_type -> ledger.GetEventsSinksResponse
+	156, // 220: ledger.BucketService.ListLogs:output_type -> common.Log
+	156, // 221: ledger.BucketService.GetLog:output_type -> common.Log
+	185, // 222: ledger.BucketService.ListSigningKeys:output_type -> common.SigningKey
+	31,  // 223: ledger.BucketService.GetSigningConfig:output_type -> ledger.GetSigningConfigResponse
+	52,  // 224: ledger.BucketService.Discovery:output_type -> ledger.DiscoveryResponse
+	91,  // 225: ledger.BucketService.GetMetadataSchemaStatus:output_type -> ledger.GetMetadataSchemaStatusResponse
+	96,  // 226: ledger.BucketService.AnalyzeAccounts:output_type -> ledger.AnalyzeAccountsEvent
+	97,  // 227: ledger.BucketService.AnalyzeTransactions:output_type -> ledger.AnalyzeTransactionsEvent
+	111, // 228: ledger.BucketService.ListPreparedQueries:output_type -> ledger.ListPreparedQueriesResponse
+	113, // 229: ledger.BucketService.ExecutePreparedQuery:output_type -> ledger.ExecutePreparedQueryResponse
+	115, // 230: ledger.BucketService.GetIndexStatus:output_type -> ledger.GetIndexStatusResponse
+	177, // 231: ledger.BucketService.GetIndex:output_type -> common.Index
+	118, // 232: ledger.BucketService.GetIndexEntryStatus:output_type -> ledger.IndexEntry
+	177, // 233: ledger.BucketService.ListIndexes:output_type -> common.Index
+	186, // 234: ledger.BucketService.GetLedgerStats:output_type -> common.LedgerStats
+	176, // 235: ledger.BucketService.AggregateVolumes:output_type -> common.AggregateResult
+	187, // 236: ledger.BucketService.GetNumscript:output_type -> common.NumscriptInfo
+	40,  // 237: ledger.BucketService.AnalyzeNumscript:output_type -> ledger.AnalyzeNumscriptResponse
+	187, // 238: ledger.BucketService.ListNumscripts:output_type -> common.NumscriptInfo
+	188, // 239: ledger.BucketService.GetTemplateUsage:output_type -> common.TemplateUsage
+	45,  // 240: ledger.BucketService.ListNumscriptVersions:output_type -> ledger.ListNumscriptVersionsResponse
+	126, // 241: ledger.BucketService.InspectIndex:output_type -> ledger.InspectIndexResponse
+	132, // 242: ledger.BucketService.Barrier:output_type -> ledger.BarrierResponse
+	207, // [207:243] is the sub-list for method output_type
+	171, // [171:207] is the sub-list for method input_type
+	170, // [170:171] is the sub-list for extension type_name
+	169, // [169:170] is the sub-list for extension extendee
+	0,   // [0:169] is the sub-list for field type_name
 }
 
 func init() { file_bucket_proto_init() }
@@ -10538,7 +10618,7 @@ func file_bucket_proto_init() {
 		(*ExecutePreparedQueryResponse_Cursor)(nil),
 		(*ExecutePreparedQueryResponse_Aggregate)(nil),
 	}
-	file_bucket_proto_msgTypes[119].OneofWrappers = []any{
+	file_bucket_proto_msgTypes[120].OneofWrappers = []any{
 		(*InspectIndexResponse_DistinctValues)(nil),
 		(*InspectIndexResponse_Facets)(nil),
 		(*InspectIndexResponse_Summary)(nil),
@@ -10549,7 +10629,7 @@ func file_bucket_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bucket_proto_rawDesc), len(file_bucket_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   139,
+			NumMessages:   140,
 			NumExtensions: 1,
 			NumServices:   1,
 		},

@@ -28,8 +28,8 @@ func TestHandleGetBucketIndex_Success(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/indexes/log_builtin:LOG_BUILTIN_INDEX_DATE", nil, map[string]string{
-		"canonicalId": "log_builtin:LOG_BUILTIN_INDEX_DATE",
+	r := newRequest(t, http.MethodGet, "/indexes/log:date", nil, map[string]string{
+		"canonicalId": "log:date",
 	})
 
 	srv.handleGetBucketIndex(w, r)
@@ -52,8 +52,8 @@ func TestHandleGetBucketIndex_NotFound(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/indexes/log_builtin:LOG_BUILTIN_INDEX_DATE", nil, map[string]string{
-		"canonicalId": "log_builtin:LOG_BUILTIN_INDEX_DATE",
+	r := newRequest(t, http.MethodGet, "/indexes/log:date", nil, map[string]string{
+		"canonicalId": "log:date",
 	})
 
 	srv.handleGetBucketIndex(w, r)

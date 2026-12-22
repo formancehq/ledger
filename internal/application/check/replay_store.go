@@ -22,7 +22,6 @@ import (
 // Pebble key prefixes for the replay store.
 const (
 	replayPrefixVolume      = 'V'
-	replayPrefixLiveVolume  = 'L'
 	replayPrefixMetadata    = 'M'
 	replayPrefixTransaction = 'T'
 	replayPrefixReference   = 'R'
@@ -57,8 +56,6 @@ const (
 type replayStore struct {
 	db      *pebble.DB
 	tempDir string
-	// Distinct volume keys awaiting the next proposal-boundary reduction.
-	pendingLiveVolumes map[string]struct{}
 }
 
 func newReplayStore() (*replayStore, error) {
@@ -79,7 +76,7 @@ func newReplayStore() (*replayStore, error) {
 		return nil, fmt.Errorf("opening temp pebble: %w", err)
 	}
 
-	return &replayStore{db: db, tempDir: dir, pendingLiveVolumes: make(map[string]struct{})}, nil
+	return &replayStore{db: db, tempDir: dir}, nil
 }
 
 func (s *replayStore) Close() error {
@@ -126,7 +123,7 @@ func (s *replayStore) deleteLedgerData(ledgerName string) error {
 
 	copy(pad[:], ledgerName)
 
-	for _, prefix := range []byte{replayPrefixVolume, replayPrefixMetadata, replayPrefixTransaction, replayPrefixReference, replayPrefixLiveVolume} {
+	for _, prefix := range []byte{replayPrefixVolume, replayPrefixMetadata, replayPrefixTransaction, replayPrefixReference} {
 		start := replayKey(prefix, pad[:])
 		end := replayKey(prefix, pad[:])
 		end[len(end)-1]++
@@ -137,61 +134,6 @@ func (s *replayStore) deleteLedgerData(ledgerName string) error {
 	}
 
 	return nil
-}
-
-// purgeAccount removes only current primary projections for one account. The
-// transaction and reference prefixes are historical evidence and stay intact.
-func (s *replayStore) purgeAccount(key domain.AccountKey) error {
-	for _, item := range []struct{ prefix, separator byte }{
-		{replayPrefixVolume, dal.CanonicalKeySepVolume},
-		{replayPrefixLiveVolume, dal.CanonicalKeySepVolume},
-		{replayPrefixMetadata, dal.CanonicalKeySepMetadata},
-	} {
-		start := replayKey(item.prefix, append(key.Bytes(), item.separator))
-		if err := s.db.DeleteRange(start, dal.PrefixUpperBound(start), pebble.NoSync); err != nil {
-			return fmt.Errorf("purging replay account %q projection %c: %w", key.Account, item.prefix, err)
-		}
-	}
-
-	return nil
-}
-
-// updateLiveVolumes reduces only cells changed since the preceding proposal
-// boundary. The disk-backed membership index omits retained zero-balance cells,
-// so metadata-only classification never scans historical colors.
-func (s *replayStore) updateLiveVolumes() error {
-	for key := range s.pendingLiveVolumes {
-		pair, err := s.GetVolume([]byte(key))
-		if err != nil {
-			return err
-		}
-		liveKey := replayKey(replayPrefixLiveVolume, []byte(key))
-		if pair != nil && pair.GetInput().ToBigInt().Cmp(pair.GetOutput().ToBigInt()) != 0 {
-			if err := s.db.Set(liveKey, nil, pebble.NoSync); err != nil {
-				return err
-			}
-		} else if err := s.db.Delete(liveKey, pebble.NoSync); err != nil {
-			return err
-		}
-	}
-	clear(s.pendingLiveVolumes)
-
-	return nil
-}
-
-func (s *replayStore) hasLiveAccountVolume(key domain.AccountKey) (bool, error) {
-	if err := s.updateLiveVolumes(); err != nil {
-		return false, err
-	}
-	prefix := replayKey(replayPrefixLiveVolume, append(key.Bytes(), dal.CanonicalKeySepVolume))
-	iter, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: dal.PrefixUpperBound(prefix)})
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = iter.Close() }()
-	live := iter.First()
-
-	return live, iter.Error()
 }
 
 // addVolumeDelta merges a volume delta without reading existing state.
@@ -216,7 +158,6 @@ func (s *replayStore) AddVolumeDelta(canonicalKey []byte, inputDelta, outputDelt
 	if err := s.db.Merge(key, data, pebble.NoSync); err != nil {
 		return err
 	}
-	s.pendingLiveVolumes[string(canonicalKey)] = struct{}{}
 
 	return nil
 }
@@ -252,7 +193,6 @@ func (s *replayStore) DeleteVolume(canonicalKey []byte) error {
 	if err := s.deleteKey(key); err != nil {
 		return err
 	}
-	s.pendingLiveVolumes[string(canonicalKey)] = struct{}{}
 
 	return nil
 }

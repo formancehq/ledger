@@ -21,7 +21,7 @@ func (s *Server) handleGetIndexEntryStatus(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	id, err := indexes.ParseCanonical(canonical)
+	id, err := indexes.ParseName(canonical)
 	if err != nil {
 		writeBadRequest(w, "INVALID_REQUEST", err)
 

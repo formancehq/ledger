@@ -27,10 +27,8 @@ type attrResolver interface {
 	Resolve(
 		keys map[attributes.U128]CoverageEntry,
 		nextIndex, boundary, cacheEpoch uint64,
-		source accountPreloadSource,
+		source preloadSource,
 		logger logging.Logger,
-		identities map[attributes.U128]accountCacheIdentity,
-		getOwner func(dal.PebbleGetter, []byte) (*commonpb.AccountIncarnation, error),
 	) (*resolveResult, error)
 
 	// Loader returns the AttributeLoader tied to this resolver so the
@@ -62,15 +60,13 @@ type protoAttrResolver[T interface {
 func (r *protoAttrResolver[T]) Resolve(
 	keys map[attributes.U128]CoverageEntry,
 	nextIndex, boundary, cacheEpoch uint64,
-	source accountPreloadSource,
+	source preloadSource,
 	logger logging.Logger,
-	identities map[attributes.U128]accountCacheIdentity,
-	getOwner func(dal.PebbleGetter, []byte) (*commonpb.AccountIncarnation, error),
 ) (*resolveResult, error) {
 	return resolveCoverage[T](
 		keys, nextIndex, boundary, cacheEpoch,
 		r.cache, r.loader, r.getValue, source,
-		r.attrCode, nil, r.bloom(), logger, r.typeName, identities, getOwner,
+		r.attrCode, nil, r.bloom(), logger, r.typeName,
 	)
 }
 

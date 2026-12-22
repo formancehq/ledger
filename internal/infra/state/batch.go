@@ -3,19 +3,23 @@ package state
 import (
 	"encoding/binary"
 	"fmt"
+	"hash"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// AppendLogs appends system logs to the batch.
+// AppendLogs writes one deterministic value per log. The key supplies the sequence.
 func AppendLogs(b *dal.WriteSession, logs []*commonpb.Log) error {
+	return appendLogRows(b, logs, nil)
+}
+
+func appendLogRows(b *dal.WriteSession, logs []*commonpb.Log, digest hash.Hash) error {
 	for _, log := range logs {
 		b.KeyBuilder.
 			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
@@ -23,8 +27,12 @@ func AppendLogs(b *dal.WriteSession, logs []*commonpb.Log) error {
 
 		key := b.KeyBuilder.Consume()
 
-		if err := b.SetProto(key, log); err != nil {
+		value := b.MarshalProtoDeterministic(log.WithoutSequence())
+		if err := b.SetBytes(key, value); err != nil {
 			return fmt.Errorf("inserting system log: %w", err)
+		}
+		if digest != nil {
+			auditpb.AppendLogToDigest(digest, value)
 		}
 	}
 
@@ -64,56 +72,12 @@ func StoreNextLedgerID(b *dal.WriteSession, nextID uint32) error {
 	return b.SetBytes(b.KeyBuilder.Consume(), buf[:])
 }
 
-// appendAuditEntries appends audit entries to the batch.
-//
-// AuditEntry is the unit of the audit hash chain, so its persisted bytes
-// are marshalled deterministically (MarshalDeterministicVT sorts the
-// AuditFailure.context map keys). The hash chain itself is independent —
-// it consumes BuildHashedHeaderPayload, which already canonicalises field
-// order — but locking down on-disk byte order on the hash carrier itself
-// is defence in depth: a cross-node byte compare on the audit stream
-// now functions, and a future tool that reasons about the audit stream
-// in bytes does not have to redo the canonicalisation. Log, AuditItem
-// (no maps), and AppliedProposal stay on the non-deterministic
-// SetProto path — they are not in the chain.
-//
-// SetProtoDeterministic reuses the session's marshal buffer, so each
-// proposal pays one slice grow at most for the audit entry payload.
-func appendAuditEntries(b *dal.WriteSession, entries ...*auditpb.AuditEntry) error {
-	for _, entry := range entries {
-		b.KeyBuilder.
-			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
-			PutUint64(entry.GetSequence())
-
-		if err := b.SetProtoDeterministic(b.KeyBuilder.Consume(), entry); err != nil {
-			return fmt.Errorf("inserting audit entry: %w", err)
-		}
-	}
-
-	return nil
-}
-
-// appendAppliedProposal writes a Proposal side-effect record to the batch.
-// Key format: [ZoneHistory][SubHistoryAppliedProposal][sequence BE 8]. Called only
-// on the success path; failed proposals do not emit one so the index builder
-// can rely on a 1:1 mapping with AuditEntry on the success path.
-//
-// AppliedProposal carries a map (TransientVolumes) so two nodes will
-// persist byte-divergent Cold-zone entries for the same proposal. This
-// matches the existing Cold-zone contract: Log payloads (metadata maps,
-// etc.) and AuditEntry (AuditFailure.context map) are also marshalled
-// non-deterministically via SetProto. Cross-node authenticity goes
-// through the audit hash chain, not byte equality of Cold-zone keys.
-// Locking AppliedProposal alone behind MarshalDeterministicVT would
-// create a two-speed standard without buying anything as long as the
-// other Cold-zone writes stay non-deterministic.
-func appendAppliedProposal(b *dal.WriteSession, applied *proposalpb.AppliedProposal) error {
-	b.KeyBuilder.
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).
-		PutUint64(applied.GetSequence())
-
-	if err := b.SetProto(b.KeyBuilder.Consume(), applied); err != nil {
-		return fmt.Errorf("inserting applied proposal entry: %w", err)
+// persistAuditEntry persists the authenticated header and committed effects
+// together using the primary session's deterministic marshal buffer.
+func persistAuditEntry(b *dal.WriteSession, entry *auditpb.AuditEntry) error {
+	b.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence())
+	if err := b.SetProtoDeterministic(b.KeyBuilder.Consume(), entry); err != nil {
+		return fmt.Errorf("inserting audit entry: %w", err)
 	}
 
 	return nil
@@ -469,7 +433,7 @@ func setLastIdempotencyEvictionCutoff(b *dal.WriteSession, cutoffMicros uint64) 
 // unreachable from a non-empty ledger name's range. processDeleteLedger also
 // clears the cache-resident entries up-front for immediate visibility; without
 // the Pebble-level range delete here, entries evicted from the cache before
-// deletion would survive the purge (PR #453 review).
+// deletion would survive the purge.
 var ledgerScopedAttrTypes = []byte{
 	dal.SubAttrVolume,
 	dal.SubAttrMetadata,

@@ -176,7 +176,7 @@ part of it. The rest is sub-message struct allocation
 - Wider vtprotobuf pool coverage — currently pooled: `Proposal`,
   `ExecutionPlan`, `AttributeValue`, `Order`, `TechnicalUpdate`,
   `EventsSinkUpdate`, `MirrorSyncUpdate`, `AuditEntry`,
-  `AppliedProposal`. `Posting`, `MetadataValue`, and the various
+  `AuditSuccess`. `Posting`, `MetadataValue`, and the various
   `*Order` payloads are not pooled and are allocated fresh per
   proposal.
 - Cache-hit paths: when `TransactionStates().Put` is a repeated key,

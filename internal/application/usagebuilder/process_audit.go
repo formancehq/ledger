@@ -29,39 +29,16 @@ type templateDelta struct {
 	lastUsed *commonpb.Timestamp // most recent timestamp seen this batch
 }
 
-// counterDelta is a signed delta for a per-ledger event counter. Deltas are
-// almost always non-negative (event counters are monotonically increasing) but
-// the volume counter can decrement (a draining eviction subtracts 1), so the
-// underlying type is signed. Defined as a distinct type — not a type alias,
-// which the repository conventions forbid — because the signed-delta semantics
-// are load-bearing (see applyDelta's underflow clamp).
-type counterDelta int64
-
-type accountKey struct {
-	ledger  string
-	account string
-}
-
-// accountVolumeDelta forgets the persisted baseline after a closure or ledger
-// deletion, so a later incarnation starts at zero even within the same batch.
-type accountVolumeDelta struct {
-	delta counterDelta
-	reset bool
-}
-
-// batchState aggregates ledger counters, account counts and template usage,
-// including ledger deletions, until they commit with the replay cursor.
+// batchState aggregates ledger counters, template usage and ledger deletions.
 type batchState struct {
-	accountVolumes map[accountKey]accountVolumeDelta
-	counters       map[string]map[byte]counterDelta
+	counters       map[string]map[byte]uint64
 	templates      map[templateKey]templateDelta
 	deletedLedgers map[string]struct{}
 }
 
 func newBatchState() *batchState {
 	return &batchState{
-		counters:       make(map[string]map[byte]counterDelta),
-		accountVolumes: make(map[accountKey]accountVolumeDelta),
+		counters:       make(map[string]map[byte]uint64),
 		templates:      make(map[templateKey]templateDelta),
 		deletedLedgers: make(map[string]struct{}),
 	}
@@ -82,11 +59,6 @@ func newBatchState() *batchState {
 func (s *batchState) markLedgerDeleted(ledger string) {
 	s.deletedLedgers[ledger] = struct{}{}
 	delete(s.counters, ledger)
-	for k := range s.accountVolumes {
-		if k.ledger == ledger {
-			delete(s.accountVolumes, k)
-		}
-	}
 
 	for k := range s.templates {
 		if k.ledger == ledger {
@@ -95,22 +67,21 @@ func (s *batchState) markLedgerDeleted(ledger string) {
 	}
 }
 
-// addAccountVolumes uses the same deduplicated transitions as CounterVolume.
-func (s *batchState) addAccountVolumes(key accountKey, delta counterDelta) {
-	change := s.accountVolumes[key]
-	change.delta += delta
-	s.accountVolumes[key] = change
-}
-
 // addCounter accumulates a delta on the (ledger, counterID) slot.
-func (s *batchState) addCounter(ledger string, counterID byte, delta counterDelta) {
+func (s *batchState) addCounter(ledger string, counterID byte, delta uint64) error {
 	inner, ok := s.counters[ledger]
 	if !ok {
-		inner = make(map[byte]counterDelta, 4)
+		inner = make(map[byte]uint64, 4)
 		s.counters[ledger] = inner
 	}
 
-	inner[counterID] += delta
+	next, err := addCount(inner[counterID], delta)
+	if err != nil {
+		return fmt.Errorf("accumulating counter %#x for ledger %q: %w", counterID, ledger, err)
+	}
+	inner[counterID] = next
+
+	return nil
 }
 
 // addTemplateUsage bumps the template usage aggregation. When multiple
@@ -137,7 +108,7 @@ func timestampGreater(a, b *commonpb.Timestamp) bool {
 
 // empty reports whether the batch has no writes queued.
 func (s *batchState) empty() bool {
-	return len(s.counters) == 0 && len(s.templates) == 0 && len(s.deletedLedgers) == 0 && len(s.accountVolumes) == 0
+	return len(s.counters) == 0 && len(s.templates) == 0 && len(s.deletedLedgers) == 0
 }
 
 // processAuditEntries iterates audit entries after cursor, dispatches each
@@ -155,6 +126,10 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 
 	defer func() { _ = handle.Close() }()
 
+	return b.processAuditEntriesFrom(ctx, handle, cursor, deadline)
+}
+
+func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.PebbleReader, cursor uint64, deadline time.Time) (uint64, error) {
 	// afterSequence is passed by pointer to opt into the ">= cursor+1" filter;
 	// nil would stream from the very first entry.
 	afterSeq := cursor
@@ -209,32 +184,10 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				continue
 			}
 
-			// TransientVolumes live on the AppliedProposal projection (keyed by
-			// audit sequence — 1:1 with AuditEntry). Batch-scoped, not per-log:
-			// transientness depends on the WriteSet's final aggregate state,
-			// so it cannot be split per item.
-			proposal, err := query.ReadAppliedProposal(ctx, handle, entry.GetSequence())
-			if err != nil {
-				return cursor, fmt.Errorf("reading applied proposal for seq %d: %w", entry.GetSequence(), err)
-			}
-
-			if proposal != nil {
-				for ledger, tvList := range proposal.GetTransientVolumes() {
-					if n := len(tvList.GetVolumes()); n > 0 {
-						state.addCounter(ledger, usagestore.CounterTransientUsed, counterDelta(n))
-					}
-				}
-			}
-
-			items, err := query.ReadAuditItems(ctx, handle, entry.GetSequence())
+			items, err := query.ReadCompleteAuditItems(ctx, handle, entry)
 			if err != nil {
 				return cursor, fmt.Errorf("reading audit items for seq %d: %w", entry.GetSequence(), err)
 			}
-
-			// Fresh dedup sets per audit entry — the entry is the natural
-			// boundary at which a (ledger, account, asset) key can change
-			// persistence class at most once. See applyVolumeAnnotations.
-			entryState := newEntryVolumeState()
 
 			for _, item := range items {
 				// LogSequence == 0 → idempotent replay or non-log-producing
@@ -249,12 +202,14 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 						entry.GetSequence(), item.GetOrderIndex(), err)
 				}
 
-				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state, entryState); err != nil {
+				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state); err != nil {
 					return cursor, err
 				}
 			}
-			if err := b.closeAccounts(state, entryState); err != nil {
-				return cursor, err
+			for _, count := range entry.GetSuccess().GetNewVolumeCounts() {
+				if err := state.addCounter(count.GetLedger(), usagestore.CounterVolume, count.GetCount()); err != nil {
+					return cursor, err
+				}
 			}
 		}
 
@@ -295,15 +250,13 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 // dispatchOrder inspects a raw Order and accumulates counter / template
 // deltas into the batch state. Fetches the produced log when the resolved
 // posting count is required (revert txs, script-backed create txs, mirror
-// ingests). entry carries the per-audit-entry dedup scratchpad — see
-// applyVolumeAnnotations.
+// ingests).
 func (b *Builder) dispatchOrder(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	order *raftcmdpb.Order,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
 	scoped := order.GetLedgerScoped()
 	if scoped == nil {
@@ -321,6 +274,13 @@ func (b *Builder) dispatchOrder(
 	// keeps stale rows for the dropped ledger indefinitely. Same story as
 	// the readstore's DeleteLedgerIndexes.
 	if scoped.GetDeleteLedger() != nil {
+		log, err := readReferencedLog(ctx, logs, logSeq)
+		if err != nil {
+			return err
+		}
+		if deletion := log.GetPayload().GetDeleteLedger(); deletion == nil || deletion.GetName() != ledger {
+			return fmt.Errorf("log at seq %d: expected deletion of ledger %q", logSeq, ledger)
+		}
 		state.markLedgerDeleted(ledger)
 
 		return nil
@@ -328,13 +288,12 @@ func (b *Builder) dispatchOrder(
 
 	// Mirror ingests produce Created/Reverted transaction logs the same
 	// shape as the direct write path, so posting / revert / volume /
-	// ephemeral counters all apply. References ARE carried across the
 	// mirror wire (MirrorCreatedTransaction.reference) and counted the
 	// same as native creates. Numscript templates are not — v2 sources
 	// do not carry per-template invocation metadata, so we skip
 	// CounterNumscriptExecution and template usage for mirrored logs.
 	if mirror := scoped.GetMirrorIngest(); mirror != nil {
-		return b.dispatchMirrorIngest(ctx, handle, ledger, mirror.GetEntry(), logSeq, state, entry)
+		return b.dispatchMirrorIngest(ctx, logs, ledger, mirror.GetEntry(), logSeq, state)
 	}
 
 	apply := scoped.GetApply()
@@ -346,38 +305,27 @@ func (b *Builder) dispatchOrder(
 
 	switch data := apply.GetData().(type) {
 	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		return b.dispatchCreateTransaction(ctx, handle, ledger, data.CreateTransaction, logSeq, state, entry)
+		return b.dispatchCreateTransaction(ctx, logs, ledger, data.CreateTransaction, logSeq, state)
 	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		return b.dispatchExecuteNumscript(ctx, handle, ledger, data.ExecuteNumscript, logSeq, state, entry)
+		return b.dispatchExecuteNumscript(ctx, logs, ledger, data.ExecuteNumscript, logSeq, state)
 	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
-		return b.dispatchRevertTransaction(ctx, handle, ledger, logSeq, state, entry)
+		return b.dispatchRevertTransaction(ctx, logs, ledger, logSeq, state)
 	}
-
-	// Closure annotations belong to the proposal's final fresh apply log,
-	// which can be a metadata or account-type change rather than a transaction.
-	ann, err := b.readLog(ctx, handle, logSeq)
-	if err != nil {
-		return err
-	}
-	applyVolumeAnnotations(ledger, ann, state, entry)
 
 	return nil
 }
 
 // dispatchMirrorIngest projects a single MirrorLogEntry — the mirror worker
 // replays these on the destination ledger, producing the same CreatedTx /
-// RevertedTx logs the direct write path emits. We contribute the
-// downstream-observable counters (postings, reverts, volumes, ephemeral) but
-// skip client-driven metadata (reference / numscript) since it doesn't
+// RevertedTx logs the direct write path emits. We skip client-driven metadata (reference / numscript) since it doesn't
 // travel across the mirror wire.
 func (b *Builder) dispatchMirrorIngest(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	mle *raftcmdpb.MirrorLogEntry,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
 	if mle == nil {
 		return nil
@@ -385,154 +333,34 @@ func (b *Builder) dispatchMirrorIngest(
 
 	switch data := mle.GetData().(type) {
 	case *raftcmdpb.MirrorLogEntry_CreatedTransaction:
-		ann, err := b.readLog(ctx, handle, logSeq)
+		ann, err := b.readLog(ctx, logs, logSeq)
 		if err != nil {
 			return err
 		}
 		if ann.postings > 0 {
-			state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
+			if err := state.addCounter(ledger, usagestore.CounterPosting, uint64(ann.postings)); err != nil {
+				return err
+			}
 		}
 		if data.CreatedTransaction.GetReference() != "" {
-			state.addCounter(ledger, usagestore.CounterReference, 1)
+			if err := state.addCounter(ledger, usagestore.CounterReference, 1); err != nil {
+				return err
+			}
 		}
-		applyVolumeAnnotations(ledger, ann, state, entry)
+
 	case *raftcmdpb.MirrorLogEntry_RevertedTransaction:
-		state.addCounter(ledger, usagestore.CounterRevert, 1)
-		ann, err := b.readLog(ctx, handle, logSeq)
+		if err := state.addCounter(ledger, usagestore.CounterRevert, 1); err != nil {
+			return err
+		}
+		ann, err := b.readLog(ctx, logs, logSeq)
 		if err != nil {
 			return err
 		}
 		if ann.postings > 0 {
-			state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
+			if err := state.addCounter(ledger, usagestore.CounterPosting, uint64(ann.postings)); err != nil {
+				return err
+			}
 		}
-		applyVolumeAnnotations(ledger, ann, state, entry)
-	default:
-		ann, err := b.readLog(ctx, handle, logSeq)
-		if err != nil {
-			return err
-		}
-		applyVolumeAnnotations(ledger, ann, state, entry)
-	}
-
-	return nil
-}
-
-// entryVolumeState is the per-audit-entry deduplication scratchpad. Each set
-// records the (account, asset, color) tuples already applied to their
-// respective counter for the current audit entry. VolumeCount, CounterEphemeralEvicted
-// and CounterTransientUsed are per-batch cardinality deltas: a tuple that
-// appears in multiple orders of the same batch (e.g. a shared "bank:main"
-// account touched by three transactions) must contribute at most once to
-// each counter. Postings / references / reverts / numscript executions are
-// per-event and don't need this dedup.
-type entryVolumeState struct {
-	closedAccounts map[accountKey]struct{}
-	seenNewKept    map[volumeSetKey]struct{}
-	seenPurged     map[volumeSetKey]struct{}
-	seenEphemeral  map[volumeSetKey]struct{}
-}
-
-// volumeSetKey mirrors state.volumeSetKey — kept local to avoid crossing
-// package boundaries just for a tuple of strings. Color is part of the volume
-// identity (volumes are keyed by (account, asset, color) in both the FSM and the
-// proto model), so it MUST be in the dedup key: two color buckets of the same
-// (account, asset) within one audit entry are distinct volumes and each must
-// count once, else VolumeCount / EphemeralEvictedCount undercount colored rows.
-type volumeSetKey struct {
-	ledger  string
-	account string
-	asset   string
-	color   string
-}
-
-func newEntryVolumeState() *entryVolumeState {
-	return &entryVolumeState{
-		closedAccounts: make(map[accountKey]struct{}),
-		seenNewKept:    make(map[volumeSetKey]struct{}),
-		seenPurged:     make(map[volumeSetKey]struct{}),
-		seenEphemeral:  make(map[volumeSetKey]struct{}),
-	}
-}
-
-// applyVolumeAnnotations folds the three disjoint per-log volume lists into
-// the batch counter state, deduplicating each tuple within the current audit
-// entry. The audit entry maps 1:1 to an FSM apply batch, so a tuple can only
-// change persistence class (new → kept, draining → evicted, ephemeral in-out)
-// at most once inside it. Without this dedup, an account touched by N orders
-// of the same batch would be counted N times.
-func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
-	for _, account := range ann.purgedAccounts {
-		entry.closedAccounts[accountKey{ledger: ledger, account: account}] = struct{}{}
-	}
-	for _, v := range ann.newKept {
-		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
-		if _, ok := entry.seenNewKept[k]; ok {
-			continue
-		}
-		entry.seenNewKept[k] = struct{}{}
-		state.addCounter(ledger, usagestore.CounterVolume, 1)
-		state.addAccountVolumes(accountKey{ledger: ledger, account: v.GetAccount()}, 1)
-	}
-
-	// Draining evictions: a volume that persisted with a non-zero balance
-	// and now goes back to zero. Both the volume counter (–1, it was
-	// counted before) and the eviction counter (+1, this is an eviction
-	// event) contribute. The pre-EN-1420 EphemeralEvictedCount tallied
-	// every log-level eviction, not just pure ephemeral tuples.
-	for _, v := range ann.purged {
-		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
-		if _, ok := entry.seenPurged[k]; ok {
-			continue
-		}
-		entry.seenPurged[k] = struct{}{}
-		state.addCounter(ledger, usagestore.CounterVolume, -1)
-		state.addAccountVolumes(accountKey{ledger: ledger, account: v.GetAccount()}, -1)
-		state.addCounter(ledger, usagestore.CounterEphemeralEvicted, 1)
-	}
-
-	for _, v := range ann.ephemeral {
-		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
-		if _, ok := entry.seenEphemeral[k]; ok {
-			continue
-		}
-		entry.seenEphemeral[k] = struct{}{}
-		state.addCounter(ledger, usagestore.CounterEphemeralEvicted, 1)
-	}
-}
-
-// accountVolumeCount resolves a batch-local count against the usage projection,
-// never against primary state, which may be ahead of the replay cursor.
-func (b *Builder) accountVolumeCount(state *batchState, key accountKey) (uint64, error) {
-	change := state.accountVolumes[key]
-	var current uint64
-	if _, deleted := state.deletedLedgers[key.ledger]; !deleted && !change.reset {
-		var err error
-		current, err = b.usageStore.GetAccountVolumeCount(key.ledger, key.account)
-		if err != nil {
-			return 0, fmt.Errorf("reading account volume count %q/%q: %w", key.ledger, key.account, err)
-		}
-	}
-	if (change.delta < 0 && uint64(-change.delta) > current) || (change.delta > 0 && uint64(change.delta) > math.MaxUint64-current) {
-		return 0, fmt.Errorf("invariant: account volume count overflow or underflow for %q/%q", key.ledger, key.account)
-	}
-
-	return applyDelta(current, change.delta), nil
-}
-
-// closeAccounts runs after all per-cell transitions in one proposal. This
-// excludes individually purged cells, including duplicates on earlier logs.
-func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) error {
-	for key := range entry.closedAccounts {
-		count, err := b.accountVolumeCount(state, key)
-		if err != nil {
-			return err
-		}
-		if count > math.MaxInt64 {
-			return fmt.Errorf("invariant: account volume count %q/%q exceeds signed counter limit", key.ledger, key.account)
-		}
-		state.addCounter(key.ledger, usagestore.CounterVolume, -counterDelta(count))
-		state.addCounter(key.ledger, usagestore.CounterEphemeralEvicted, counterDelta(count))
-		state.accountVolumes[key] = accountVolumeDelta{reset: true}
 	}
 
 	return nil
@@ -541,28 +369,26 @@ func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) erro
 // dispatchCreateTransaction projects the effects of a transaction creation.
 func (b *Builder) dispatchCreateTransaction(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	order *raftcmdpb.CreateTransactionOrder,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
-	return b.dispatchTransactionUsage(ctx, handle, ledger, order, logSeq, state, entry)
+	return b.dispatchTransactionUsage(ctx, logs, ledger, order, logSeq, state)
 }
 
 // dispatchExecuteNumscript projects either a created transaction or a
 // metadata-only execution without changing the order's type.
 func (b *Builder) dispatchExecuteNumscript(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	order *raftcmdpb.ExecuteNumscriptOrder,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
-	return b.dispatchTransactionUsage(ctx, handle, ledger, order, logSeq, state, entry)
+	return b.dispatchTransactionUsage(ctx, logs, ledger, order, logSeq, state)
 }
 
 type transactionUsageSource interface {
@@ -574,26 +400,25 @@ type transactionUsageSource interface {
 
 func (b *Builder) dispatchTransactionUsage(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	order transactionUsageSource,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
-	// Resolved posting count and volume annotations live on the log — the
+	// Resolved posting count live on the log — the
 	// order carries raw postings only for the non-scripted path, and never
 	// carries purge info.
-	ann, err := b.readLog(ctx, handle, logSeq)
+	ann, err := b.readLog(ctx, logs, logSeq)
 	if err != nil {
 		return err
 	}
 
 	if ann.postings > 0 {
-		state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
+		if err := state.addCounter(ledger, usagestore.CounterPosting, uint64(ann.postings)); err != nil {
+			return err
+		}
 	}
-
-	applyVolumeAnnotations(ledger, ann, state, entry)
 
 	// Skipped orders contribute no success-scoped usage. A metadata-only
 	// result has no transaction, but is still a successful script execution.
@@ -602,13 +427,17 @@ func (b *Builder) dispatchTransactionUsage(
 	}
 
 	if ann.isCreatedTx && order.GetReference() != "" {
-		state.addCounter(ledger, usagestore.CounterReference, 1)
+		if err := state.addCounter(ledger, usagestore.CounterReference, 1); err != nil {
+			return err
+		}
 	}
 
 	isScripted := order.GetNumscriptReference() != nil || (order.GetScript() != nil && order.GetScript().GetPlain() != "")
 
 	if isScripted {
-		state.addCounter(ledger, usagestore.CounterNumscriptExecution, 1)
+		if err := state.addCounter(ledger, usagestore.CounterNumscriptExecution, 1); err != nil {
+			return err
+		}
 	}
 
 	if ref := order.GetNumscriptReference(); ref != nil {
@@ -627,53 +456,43 @@ func (b *Builder) dispatchTransactionUsage(
 	return nil
 }
 
-// dispatchRevertTransaction increments revert, posting, ephemeral-evicted
-// and volume counters for a revert-tx order. The resolved reverse-postings,
-// purged volumes and newly-created volumes live on the produced log.
+// dispatchRevertTransaction updates revert and posting counters.
+// Resolved reverse-postings live on the produced log.
 func (b *Builder) dispatchRevertTransaction(
 	ctx context.Context,
-	handle dal.PebbleGetter,
+	logs dal.PebbleReader,
 	ledger string,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
-	ann, err := b.readLog(ctx, handle, logSeq)
+	ann, err := b.readLog(ctx, logs, logSeq)
 	if err != nil {
 		return err
 	}
 
 	// A skipped RevertTransaction produces an OrderSkipped log; only a produced
 	// RevertedTransaction is a successful revert. Gate the revert counter on it so
-	// a skipped revert does not inflate the count. (Posting/volume counters below
-	// come from the produced log and are already zero for a skip.)
+	// a skipped revert does not inflate the count. (Posting counts below come from the produced log
+	// and are already zero for a skip.)
 	if ann.isRevertedTx {
-		state.addCounter(ledger, usagestore.CounterRevert, 1)
+		if err := state.addCounter(ledger, usagestore.CounterRevert, 1); err != nil {
+			return err
+		}
 	}
 
 	if ann.postings > 0 {
-		state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
+		if err := state.addCounter(ledger, usagestore.CounterPosting, uint64(ann.postings)); err != nil {
+			return err
+		}
 	}
-
-	applyVolumeAnnotations(ledger, ann, state, entry)
 
 	return nil
 }
 
-// logVolumeAnnotations bundles the three disjoint TouchedVolume lists that
-// LedgerLog carries plus the resolved posting count and the transaction
-// timestamp. The lists are kept as slices (not lengths) because the counter
-// dispatch needs per-tuple identity for batch-scoped deduplication — see
-// applyVolumeAnnotations. txTimestamp is the effective timestamp the FSM
-// stamped on the transaction (client-provided or falling back to the
-// proposal date). Nil for non-transaction logs.
-type logVolumeAnnotations struct {
-	purgedAccounts []string
-	postings       int
-	purged         []*commonpb.TouchedVolume // len — draining only
-	newKept        []*commonpb.TouchedVolume // new + kept
-	ephemeral      []*commonpb.TouchedVolume // new + purged (pure ephemeral)
-	txTimestamp    *commonpb.Timestamp       // Transaction.Timestamp on Created/Reverted logs
+// logTransactionAnnotations carries resolved posting counts and transaction timing.
+type logTransactionAnnotations struct {
+	postings    int
+	txTimestamp *commonpb.Timestamp // Transaction.Timestamp on Created/Reverted logs
 
 	// Kind of the produced log. All false when the order was skipped.
 	isCreatedTx    bool
@@ -681,41 +500,38 @@ type logVolumeAnnotations struct {
 	isMetadataOnly bool
 }
 
-// readLog fetches the log at logSeq and returns its posting count plus the
-// three disjoint volume-annotation lists. Empty when the log does not exist
-// or carries no transaction / annotation.
-func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq uint64) (logVolumeAnnotations, error) {
-	log, err := query.ReadLogBySequence(ctx, handle, logSeq)
+func readReferencedLog(ctx context.Context, logs dal.PebbleReader, logSeq uint64) (*commonpb.Log, error) {
+	log, err := query.ReadLogBySequence(ctx, logs, logSeq)
 	if err != nil {
-		return logVolumeAnnotations{}, fmt.Errorf("reading log at seq %d: %w", logSeq, err)
+		return nil, fmt.Errorf("reading log at seq %d: %w", logSeq, err)
 	}
 
 	if log == nil {
-		return logVolumeAnnotations{}, nil
+		return nil, fmt.Errorf("missing log referenced by audit item at seq %d", logSeq)
+	}
+
+	return log, nil
+}
+
+// readLog reads the transaction annotations from a referenced log.
+func (b *Builder) readLog(ctx context.Context, logs dal.PebbleReader, logSeq uint64) (logTransactionAnnotations, error) {
+	log, err := readReferencedLog(ctx, logs, logSeq)
+	if err != nil {
+		return logTransactionAnnotations{}, err
 	}
 
 	apply, ok := log.GetPayload().GetType().(*commonpb.LogPayload_Apply)
 	if !ok || apply.Apply == nil {
-		return logVolumeAnnotations{}, nil
+		return logTransactionAnnotations{}, nil
 	}
 
 	ledgerLog := apply.Apply.GetLog()
 	if ledgerLog == nil {
-		return logVolumeAnnotations{}, nil
+		return logTransactionAnnotations{}, nil
 	}
 
-	// PurgedVolumes / NewKeptVolumes / EphemeralVolumes live on LedgerLog
-	// directly (not on the payload variant). The three lists are DISJOINT
-	// at the FSM emission site, but a single (account, asset) key can
-	// still appear in multiple orders' lists within the SAME batch because
-	// each order tracks the volumes IT touched. The counter side of the
-	// pipeline deduplicates per audit entry — see applyVolumeDelta.
-	result := logVolumeAnnotations{
-		purged:         ledgerLog.GetPurgedVolumes(),
-		purgedAccounts: ledgerLog.GetPurgedAccounts(),
-		newKept:        ledgerLog.GetNewKeptVolumes(),
-		ephemeral:      ledgerLog.GetEphemeralVolumes(),
-	}
+	// Posting counts and timestamps come from the produced log.
+	result := logTransactionAnnotations{}
 
 	if ledgerLog.GetData() == nil {
 		return result, nil
@@ -787,28 +603,18 @@ func (b *Builder) commitBatch(state *batchState, cursor uint64) error {
 				}
 			}
 
-			next := applyDelta(current, delta)
+			next, err := addCount(current, delta)
+			if err != nil {
+				_ = batch.Cancel()
+
+				return fmt.Errorf("updating counter %#x for ledger %q: %w", counterID, ledger, err)
+			}
 
 			if err := b.usageStore.PutCounter(batch, ledger, counterID, next); err != nil {
 				_ = batch.Cancel()
 
 				return fmt.Errorf("writing counter %#x for ledger %q: %w", counterID, ledger, err)
 			}
-		}
-	}
-
-	// Account counts share the ledger counters' commit and progress boundary.
-	for key := range state.accountVolumes {
-		count, err := b.accountVolumeCount(state, key)
-		if err != nil {
-			_ = batch.Cancel()
-
-			return err
-		}
-		if err := b.usageStore.PutAccountVolumeCount(batch, key.ledger, key.account, count); err != nil {
-			_ = batch.Cancel()
-
-			return fmt.Errorf("writing account volume count %q/%q: %w", key.ledger, key.account, err)
 		}
 	}
 
@@ -854,20 +660,13 @@ func (b *Builder) commitBatch(state *batchState, cursor uint64) error {
 	return nil
 }
 
-// applyDelta safely adds a signed delta to a uint64 counter, clamping at
-// zero on underflow. Same helper as write_set_counters.applyDelta but kept
-// local so the usagebuilder doesn't pull in state.
-func applyDelta(current uint64, delta counterDelta) uint64 {
-	if delta >= 0 {
-		return current + uint64(delta)
+// addCount checks unsigned counter addition before changing the projection.
+func addCount(current, delta uint64) (uint64, error) {
+	if delta > math.MaxUint64-current {
+		return 0, errors.New("usage counter overflow")
 	}
 
-	sub := uint64(-delta)
-	if sub > current {
-		return 0
-	}
-
-	return current - sub
+	return current + delta, nil
 }
 
 // mergeTemplateUsage folds a per-batch delta into the persisted TemplateUsage.

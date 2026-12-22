@@ -11,7 +11,6 @@ import (
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
 
-	"github.com/formancehq/ledger/v3/cmd/ledgerctl/accounttypes"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 	"github.com/formancehq/ledger/v3/internal/pkg/filterexpr"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -189,7 +188,7 @@ func renderConfigurationAccountTypes(ledger *commonpb.LedgerInfo) {
 	sort.Strings(names)
 
 	table := pterm.TableData{
-		{"NAME", "PATTERN", "PERSISTENCE"},
+		{"NAME", "PATTERN"},
 	}
 
 	for _, n := range names {
@@ -197,7 +196,6 @@ func renderConfigurationAccountTypes(ledger *commonpb.LedgerInfo) {
 		table = append(table, []string{
 			at.GetName(),
 			at.GetPattern(),
-			accounttypes.FormatPersistence(at.GetPersistence()),
 		})
 	}
 

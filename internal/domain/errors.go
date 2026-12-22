@@ -331,7 +331,6 @@ const (
 	ErrReasonNumscriptCompileError         = "NUMSCRIPT_COMPILE_ERROR"
 	ErrReasonNumscriptExecutionError       = "NUMSCRIPT_EXECUTION_ERROR"
 	ErrReasonValidation                    = "VALIDATION"
-	ErrReasonAuditDisabled                 = "AUDIT_DISABLED"
 	ErrReasonSinkAlreadyExists             = "SINK_ALREADY_EXISTS"
 	ErrReasonSinkNotFound                  = "SINK_NOT_FOUND"
 	ErrReasonSinkControllerMismatch        = "SINK_CONTROLLER_MISMATCH"
@@ -359,7 +358,6 @@ const (
 	ErrReasonInvalidPattern                = "INVALID_PATTERN"
 	ErrReasonAccountTypeHasAccounts        = "ACCOUNT_TYPE_HAS_ACCOUNTS"
 	ErrReasonAccountTypeConflict           = "ACCOUNT_TYPE_CONFLICT"
-	ErrReasonTransientAccountNonZero       = "TRANSIENT_ACCOUNT_NON_ZERO"
 	ErrReasonFilterCompilation             = "FILTER_COMPILATION_ERROR"
 	ErrReasonInvalidOrderType              = "INVALID_ORDER_TYPE"
 	ErrReasonInvalidApplyType              = "INVALID_APPLY_TYPE"
@@ -511,15 +509,6 @@ func NewValidationSentinel(code, msg string) SerializableError {
 // via errors.Is. Each implements Describable so wrapping them in
 // BusinessError compiles.
 // ──────────────────────────────────────────────────────────────────────────
-
-// ErrAuditDisabled — audit log is disabled on this server.
-type errAuditDisabled struct{}
-
-func (errAuditDisabled) Error() string   { return "audit log is disabled on this server" }
-func (errAuditDisabled) Kind() ErrorKind { return KindPrecondition }
-func (errAuditDisabled) Reason() string  { return ErrReasonAuditDisabled }
-
-var ErrAuditDisabled Describable = errAuditDisabled{}
 
 // ErrMaintenanceMode — cluster is in maintenance mode, writes are blocked.
 type errMaintenanceMode struct{}
@@ -1409,40 +1398,6 @@ func (e *ErrBalanceNotPreloaded) Error() string {
 }
 func (*ErrBalanceNotPreloaded) Kind() ErrorKind { return KindUnavailable }
 func (*ErrBalanceNotPreloaded) Reason() string  { return ErrReasonBalanceNotPreloaded }
-
-// ErrTransientAccountNonZero — one or more transient accounts held a non-zero
-// balance at end of batch. Accounts lists every offender; the producer
-// (state.ValidateTransientVolumes) sorts it by (Account, Asset) and dedups
-// cross-ledger repeats, so Error()/FailureDetails() render byte-identically across
-// nodes. That identity is hashed into the AuditFailure, so a nondeterministic
-// order would fork the audit hash chain (invariant #2 / #8, EN-1423).
-type ErrTransientAccountNonZero struct {
-	Accounts []AccountAssetKey
-}
-
-func (e *ErrTransientAccountNonZero) Error() string {
-	return "transient accounts with non-zero balance at end of batch (input != output): " + e.joinedAccounts()
-}
-func (*ErrTransientAccountNonZero) Kind() ErrorKind { return KindPrecondition }
-func (*ErrTransientAccountNonZero) Reason() string  { return ErrReasonTransientAccountNonZero }
-
-// joinedAccounts renders the offenders as a deterministic, comma-separated
-// list. Each entry is "account/asset" for the uncolored bucket and
-// "account/asset/color" when the offending cell carries a color, so two color
-// buckets of the same (account, asset) render distinctly. The slice is
-// pre-sorted by the producer, so the output is stable; a nil slice yields "".
-func (e *ErrTransientAccountNonZero) joinedAccounts() string {
-	parts := make([]string, len(e.Accounts))
-	for i, a := range e.Accounts {
-		if a.Color == "" {
-			parts[i] = a.Account + "/" + a.Asset
-		} else {
-			parts[i] = a.Account + "/" + a.Asset + "/" + a.Color
-		}
-	}
-
-	return strings.Join(parts, ", ")
-}
 
 // ErrFilterCompilation — query-filter compilation failure: schema-type
 // mismatches (e.g. string condition on an int64 field) and prepared-query

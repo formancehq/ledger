@@ -12,8 +12,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -21,7 +21,7 @@ import (
 // TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts proves
 // the builder-local reset follows the same commit boundary as its durable
 // pending-version/cursor writes. The first real processLogs attempt reaches
-// the retype and then fails on a corrupt AppliedProposal encountered by the
+// the retype and then fails on a corrupt AuditEntry encountered by the
 // progress step. The second attempt repairs that input and commits, after
 // which initIndexConfig exercises the crash-recovery path on the same stores.
 func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testing.T) {
@@ -52,7 +52,7 @@ func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testi
 
 	backfillKey := backfillBBKey(ledger, id)
 	progressBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteBackfillProgress(progressBatch, backfillKey, 77))
+	require.NoError(t, b.readStore.WriteBackfillProgress(progressBatch, backfillKey, 77, 77))
 	require.NoError(t, progressBatch.Commit())
 
 	fsmBatch := b.pebbleStore.OpenWriteSession()
@@ -90,14 +90,14 @@ func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testi
 			},
 		}},
 	})
-	writeAppliedProposalToFSM(t, b, 1, 1, 1)
 
-	corruptProposalKey := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).
-		PutUint64(2).
+	corruptAuditItemKey := dal.NewKeyBuilder().
+		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+		PutUint64(1).
+		PutUint32(0).
 		Build()
 	corruptBatch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, corruptBatch.SetBytes(corruptProposalKey, []byte{0x80}))
+	require.NoError(t, corruptBatch.SetBytes(corruptAuditItemKey, []byte{0x80}))
 	require.NoError(t, corruptBatch.Commit())
 
 	require.NoError(t, b.initIndexConfig(context.Background()))
@@ -106,7 +106,7 @@ func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testi
 	attempts := 0
 	attempts++
 	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
-	require.ErrorContains(t, err, "applied proposal cursor failed")
+	require.ErrorContains(t, err, "reading audit items for entry 1")
 	assert.Zero(t, cursor)
 	assert.Equal(t, before, mustReadVersionState(t, b, ledger, canonical),
 		"failed fold must leave durable pending state unchanged")
@@ -115,14 +115,14 @@ func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testi
 	require.Len(t, b.backfillTasks, 1)
 	assert.Equal(t, uint64(77), b.backfillTasks[0].cursor,
 		"failed fold must roll back the in-memory backfill reset")
-	assert.Equal(t, uint64(0), b.lastAppliedProposalSeq)
-	persistedCursor, ok := b.readStore.ReadBackfillProgress(backfillKey)
+	assert.Equal(t, uint64(0), b.lastAuditSequence.Load())
+	persistedCursor, _, ok := b.readStore.ReadBackfillProgress(backfillKey)
 	require.True(t, ok)
 	assert.Equal(t, uint64(77), persistedCursor,
 		"failed fold must retain the durable cursor paired with pending v1")
 
 	repairBatch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, repairBatch.SetProto(corruptProposalKey, &proposalpb.AppliedProposal{Sequence: 2}))
+	require.NoError(t, repairBatch.SetProto(corruptAuditItemKey, &auditpb.AuditItem{LogSequence: 1}))
 	require.NoError(t, repairBatch.Commit())
 
 	attempts++
@@ -136,7 +136,7 @@ func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testi
 	assert.Equal(t, uint32(2), after.HighWater)
 	assert.True(t, after.PendingTypeDeclared)
 	assert.Equal(t, commonpb.MetadataType_METADATA_TYPE_UINT64, after.PendingType)
-	_, ok = b.readStore.ReadBackfillProgress(backfillKey)
+	_, _, ok = b.readStore.ReadBackfillProgress(backfillKey)
 	assert.False(t, ok, "successful retry must commit the cursor reset")
 
 	// Simulate a crash after the successful retry: discard every local cache

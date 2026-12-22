@@ -471,7 +471,8 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--schema` | | Metadata schema in `target:key:type` format (repeatable; keys may contain colons) |
-| `--index` | | Initial index, builtin name or `metadata:target:key` with target `account` or `transaction` (repeatable) |
+| `--index` | | Initial ledger index name such as `transaction:reference` or `account:metadata:category` (repeatable) |
+| `--index-controller-id` | | Controller identity stored on each initial index; empty for manually created indexes |
 | `--idempotency-key` | | Idempotency key for the whole creation batch, including its indexes |
 | `--mode` | `normal` | Ledger mode: `normal` or `mirror` |
 | `--mirror-source-type` | `http` | Mirror source type: `http` or `postgres` |
@@ -497,7 +498,7 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 **Behavior:**
 - In interactive mode (no `--schema` flags), prompts "Add metadata schema?" and loops through target/key/type selection
 - Initial schema and indexes are committed atomically with ledger creation. A mirror cannot ingest history between these declarations. An invalid index rejects the entire batch.
-- Builtin `--index` values are `address`, `source-address`, `destination-address`, `reference`, `timestamp`, `inserted-at`, `reverted-at`, and `account-asset`. Metadata indexes require a matching `--schema` declaration.
+- Initial indexes use the names from [indexes create](#indexes-create). Include the key in metadata names and provide its matching `--schema` declaration.
 - Retry an identical creation command with the same `--idempotency-key` to recover its original result within the server's idempotency retention window.
 - If the ledger is created with a schema, the schema is displayed in the output
 - For mirror mode, displays the mirror source configuration in the output
@@ -518,8 +519,8 @@ ledgerctl ledgers create my-ledger --schema account:age:int64 --schema account:a
 ledgerctl ledgers create indexed-mirror \
   --mode mirror --mirror-base-url https://v2-api.example.com \
   --schema transaction:external:id:string \
-  --index reference --index account-asset \
-  --index metadata:transaction:external:id \
+  --index transaction:reference --index account:asset \
+  --index transaction:metadata:external:id \
   --idempotency-key indexed-mirror-provisioning
 
 # Create a mirror ledger from an HTTP v2 source with OAuth2
@@ -632,15 +633,11 @@ ledgerctl ledgers promote
 Get FSM-backed transaction/log counts and asynchronous usage counters for a
 ledger.
 
-On a default live read, `transactionCount` and `logCount` come from FSM-backed
-ledger boundaries and share the request's applied-state horizon. Other
-consistency modes follow the global contract above. `postingCount`, `revertCount`,
-`numscriptExecutionCount`, `referenceCount`, `ephemeralEvictedCount`,
-`transientUsedCount`, and `volumeCount` come from the per-node asynchronous
-usagestore projection. Those seven fields can lag committed state even after a
-default ReadIndex barrier; they are a mutually consistent usagestore snapshot,
-not a projection aligned to the barrier. See the
-[usagebuilder pipeline](../technical/architecture/subsystems/usage/usagebuilder.md).
+On a default live read, `transactionCount` and `logCount` share the request's
+applied-state horizon. `postingCount`, `revertCount`, `numscriptExecutionCount`,
+`referenceCount`, `volumeCount` come from one per-node
+asynchronous usage-store snapshot. They may lag even after a ReadIndex barrier.
+See the [usagebuilder pipeline](../technical/architecture/subsystems/usage/usagebuilder.md).
 
 **Aliases:** `st`
 
@@ -856,7 +853,10 @@ Commands for creating, dropping, listing, and inspecting indexes on ledgers.
 
 #### indexes create
 
-Create an opt-in index on a ledger. Each replica builds its own index. Queries that need it are rejected until that replica can serve it; unrelated queries remain available.
+Create an opt-in index on a ledger or an audit index on the bucket. A new
+bucket has no secondary audit indexes. Each replica builds its own indexes
+in the background. Queries that need an index are rejected until that replica
+can serve them. Unrelated queries remain available.
 
 **Aliases:** `c`
 
@@ -868,26 +868,28 @@ ledgerctl indexes create [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `reverted-at`, `account-asset` |
-| `--target` | | Target type for metadata index: `account` or `transaction` |
-| `--key` | | Metadata key name (for metadata index) |
+| `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
+| `--type` | | Index type from the table below. Prompts for a type if omitted. |
+| `--key` | | Metadata key when the type does not already include it. |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
+| `--controller-id` | | Controller identity stored on a new ledger index. Omit for manual creation and for bucket audit indexes. |
 | `--timeout` | `10s` | Request timeout |
 
 **Index types:**
 
 | Type | Description |
 |------|-------------|
-| `address` | Account-to-transaction mapping for any posting role |
-| `source-address` | Source account-to-transaction mapping |
-| `destination-address` | Destination account-to-transaction mapping |
-| `metadata` | Metadata field index (requires `--target` and `--key`) |
-| `reference` | Transaction reference exact-match index |
-| `timestamp` | Transaction timestamp (effective date) range-scan index |
-| `inserted-at` | Transaction creation date (`inserted_at`) range-scan index |
-| `reverted-at` | Transaction reversion date (`reverted_at`) range-scan index |
-| `account-asset` | Inverted index of accounts by asset; enables the `has asset` filter on account queries |
+| `transaction:address` | Account-to-transaction mapping for any posting role |
+| `transaction:source-address` | Source account-to-transaction mapping |
+| `transaction:destination-address` | Destination account-to-transaction mapping |
+| `account:metadata`, `transaction:metadata` | Metadata field index. Add `--key` or append `:<key>` to the type. |
+| `transaction:reference` | Transaction reference exact-match index |
+| `transaction:timestamp` | Transaction timestamp (effective date) range-scan index |
+| `transaction:inserted-at` | Transaction creation date (`inserted_at`) range-scan index |
+| `transaction:reverted-at` | Transaction reversion date (`reverted_at`) range-scan index |
+| `account:asset` | Inverted index of accounts by asset; enables the `has asset` filter on account queries |
+| `log:date` | Per-ledger log date range index |
+| `audit:<field>` | Bucket-wide index for one [audit filter field](../technical/architecture/subsystems/indexer/audit-indexes.md) |
 
 > **Note:** Filtering by transaction ID (`id`) does not require any index — it is always available via a direct range scan.
 
@@ -896,31 +898,33 @@ ledgerctl indexes create [flags]
 - Queries using the index are rejected until it reaches READY status on the serving replica. See the [build lifecycle](../technical/architecture/subsystems/indexer/indexes.md#build--rewrite-lifecycle).
 - Creating an index that already exists fails with `INDEX_ALREADY_EXISTS` (gRPC `AlreadyExists`), whether it is building, ready, or being retyped. The existing registry row and build progress remain unchanged.
 - Replaying an identical batch with its retained idempotency key returns the original result; a new create request or a different key is subject to the existence check.
-- `--target` and `--key` are only valid with `--type metadata`; passing them with any other type is rejected. In particular, there is no builtin address index scoped to accounts — `address`, `source-address`, and `destination-address` all index transactions.
 
 **Example:**
 
 ```bash
 # Create address index (any role)
-ledgerctl indexes create --ledger my-ledger --type address
+ledgerctl indexes create --ledger my-ledger --type transaction:address
 
 # Create source-only address index
-ledgerctl indexes create --ledger my-ledger --type source-address
+ledgerctl indexes create --ledger my-ledger --type transaction:source-address
 
 # Create metadata index
-ledgerctl indexes create --ledger my-ledger --type metadata --target account --key category
+ledgerctl indexes create --ledger my-ledger --type account:metadata --key category
 
 # Create reference index (enables filtering transactions by reference)
-ledgerctl indexes create --ledger my-ledger --type reference
+ledgerctl indexes create --ledger my-ledger --type transaction:reference
 
 # Create timestamp index (enables filtering transactions by effective date range)
-ledgerctl indexes create --ledger my-ledger --type timestamp
+ledgerctl indexes create --ledger my-ledger --type transaction:timestamp
 
 # Create inserted-at index (enables filtering transactions by creation date range)
-ledgerctl indexes create --ledger my-ledger --type inserted-at
+ledgerctl indexes create --ledger my-ledger --type transaction:inserted-at
 
 # Create account-asset index (enables 'has asset' filter on account queries)
-ledgerctl indexes create --ledger my-ledger --type account-asset
+ledgerctl indexes create --ledger my-ledger --type account:asset
+
+# Enable the timestamp filter for the bucket audit log
+ledgerctl indexes create --type audit:timestamp
 
 # Interactive mode
 ledgerctl indexes create --ledger my-ledger
@@ -928,7 +932,8 @@ ledgerctl indexes create --ledger my-ledger
 
 #### indexes drop
 
-Drop an opt-in index from a ledger. This stops the index from being updated.
+Drop an opt-in index from a ledger or an audit index from the bucket. This
+stops the index from being updated.
 
 **Aliases:** `d`
 
@@ -940,33 +945,36 @@ ledgerctl indexes drop [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `reverted-at`, `account-asset` |
-| `--target` | | Target type for metadata index: `account` or `transaction` |
-| `--key` | | Metadata key name (for metadata index) |
+| `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
+| `--type` | | Same index types as [indexes create](#indexes-create), including `audit:<field>`. Prompts for a type if omitted. |
+| `--key` | | Metadata key when the type does not already include it. |
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
-- Queries using the dropped index will be rejected after the drop
-- Dropping an index that does not exist (never created, or already dropped) succeeds and still records a `DROP_INDEX` log entry; only an unknown ledger returns an error. Run `ledgerctl indexes list` first to check a mistyped index.
-- `--target` and `--key` are only valid with `--type metadata`; passing them with any other type is rejected.
+- Queries that require a dropped index are rejected. Unfiltered and sequence-only audit reads remain available after an audit index is dropped.
+- Dropping an absent index succeeds for a supported bucket audit index or an index on an existing ledger. Ledger index drops record a `DROP_INDEX` log entry. Use [indexes list](#indexes-list) to verify the configured indexes.
+- Metadata index names follow the same rules as [indexes create](#indexes-create).
 
 **Example:**
 
 ```bash
 # Drop address index
-ledgerctl indexes drop --ledger my-ledger --type address
+ledgerctl indexes drop --ledger my-ledger --type transaction:address
 
 # Drop metadata index
-ledgerctl indexes drop --ledger my-ledger --type metadata --target account --key category
+ledgerctl indexes drop --ledger my-ledger --type account:metadata:category
 
 # Drop reference index
-ledgerctl indexes drop --ledger my-ledger --type reference
+ledgerctl indexes drop --ledger my-ledger --type transaction:reference
+
+# Remove the bucket audit timestamp index
+ledgerctl indexes drop --type audit:timestamp
 ```
 
 #### indexes list
 
-List all configured indexes on a ledger with their build status.
+List configured indexes and their local build status. Choose exactly one
+scope with `--ledger <name>` or `--bucket`.
 
 **Aliases:** `ls`
 
@@ -978,34 +986,39 @@ ledgerctl indexes list [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--creation-key-prefix` | | Select current indexes supported by a successful singleton audit creation with this key prefix and matching creation date |
+| `--ledger` | | List indexes for the named ledger. |
+| `--bucket` | `false` | List bucket-scoped indexes, including configured audit indexes. |
+| `--controller-id` | | With `--ledger`, select indexes with this stored controller identity. |
+| `--json` | `false` | Output as JSON. |
+| `--yaml` | `false` | Output as YAML. |
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
-- Shows all active indexes with their build status (BUILDING or READY)
+- Shows copyable index names and local build status. A bucket audit index reports its indexed audit sequence while building and shows READY after its first certificate. Structured JSON and YAML output retains the typed registry entries.
 - If no indexes are configured, shows a hint to create one
 
-The creation-key filter reads audit history across pages and fails on read errors.
-It is attribution evidence, not an authorization check or an atomic deletion guard.
-Large histories can exceed the command timeout; no partial result is accepted.
+The ledger-only controller identity filter reads current registry rows
+without querying audit secondary indexes.
 
 **Example:**
 
 ```bash
-# List all indexes
+# List indexes for one ledger
 ledgerctl indexes list --ledger my-ledger
+
+# List bucket indexes and their build status
+ledgerctl indexes list --bucket
 ```
 
 **Sample output:**
 
 ```
-TYPE             TARGET       KEY        STATUS
-address          -            -          READY
-source-address   -            -          BUILDING (42%)
-metadata         account      category   READY
-reference        -            -          READY
-timestamp        -            -          BUILDING (starting...)
+INDEX                        STATUS
+account:metadata:category    READY
+transaction:address          READY
+transaction:reference        READY
+transaction:source-address   BUILDING (42%)
+transaction:timestamp        BUILDING (starting...)
 ```
 
 #### indexes inspect
@@ -1023,8 +1036,8 @@ ledgerctl indexes inspect [flags]
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--ledger` | Name of the ledger (required) | |
-| `--key` | Metadata key to inspect (required) | |
-| `--target` | Target type: `account` or `transaction` | `account` |
+| `--type` | Metadata index name such as `transaction:metadata:external:id` | |
+| `--key` | Metadata key when the name omits it | |
 | `--mode` | Mode: `summary`, `distinct-values`, `facets` | `summary` |
 | `--page-size` | Page size for distinct-values/facets | `20` |
 | `--cursor` | Page token printed by a previous page (`Previous page: use --cursor …` or `More results available. Use --cursor …`) | |
@@ -1034,19 +1047,19 @@ ledgerctl indexes inspect [flags]
 
 ```bash
 # Get a summary of the "category" index
-ledgerctl indexes inspect --ledger my-ledger --key category
+ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category
 
 # List distinct values
-ledgerctl indexes inspect --ledger my-ledger --key category --mode distinct-values
+ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category --mode distinct-values
 
 # List facets (value + count)
-ledgerctl indexes inspect --ledger my-ledger --key status --mode facets --target transaction
+ledgerctl indexes inspect --ledger my-ledger --type transaction:metadata:status --mode facets
 
 # Paginate through distinct values
-ledgerctl indexes inspect --ledger my-ledger --key category --mode distinct-values --page-size 10
+ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category --mode distinct-values --page-size 10
 
 # Next (or previous) page, with a token printed by the previous call
-ledgerctl indexes inspect --ledger my-ledger --key category --mode distinct-values --page-size 10 --cursor <token>
+ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category --mode distinct-values --page-size 10 --cursor <token>
 ```
 
 **Sample output (summary mode):**
@@ -1109,6 +1122,11 @@ ledgerctl ledgers configuration export <name> [flags]
 ##### configuration apply
 
 Apply a configuration from a file to a ledger.
+
+JSON and YAML configuration imports reject non-null account-type `persistence`
+settings, including an empty string. Remove the setting before importing; all
+account volumes, metadata, and dates are retained at zero balance.
+
 
 ```bash
 ledgerctl ledgers configuration apply <name> [flags]
@@ -1306,8 +1324,8 @@ audit-only conditions are rejected on other list endpoints.
 | `source ^= value` | Source address prefix match (transactions only) |
 | `destination == value` | Exact destination address match (transactions only) |
 | `destination ^= value` | Destination address prefix match (transactions only) |
-| `has asset BASE` | Accounts holding a volume cell of asset `BASE` with precision 0, in any color. EPHEMERAL accounts stop matching once drained and purged; TRANSIENT accounts match only through a cell persisted before their type became TRANSIENT, until it is drained (requires `account-asset` index) |
-| `has asset BASE/PRECISION` | Accounts holding a volume cell of asset `BASE` with the given precision, under the same rules (requires `account-asset` index) |
+| `has asset BASE` | Accounts holding a volume cell of asset `BASE` with precision 0, in any color. EPHEMERAL accounts stop matching once drained and purged; TRANSIENT accounts match only through a cell persisted before their type became TRANSIENT, until it is drained (requires `account:asset` index) |
+| `has asset BASE/PRECISION` | Accounts holding a volume cell of asset `BASE` with the given precision, under the same rules (requires `account:asset` index) |
 | `reference == value` / `reference in (v1, v2)` | Transaction reference exact match (transactions only; requires `reference` index). JSON: `{"$match":{"reference":"…"}}` |
 | `reverted == true` / `reverted == false` | Transaction revert status (transactions only). JSON: `{"$match":{"reverted":true}}` |
 | `id OP value` | Transaction ID for transaction queries, ledger-local log ID for log queries: `==`, `>`, `>=`, `<`, `<=`, `between` on raw unsigned integers. JSON: `{"$match":{"id":3}}`, `{"$gte":{"id":3}}` |
@@ -1393,10 +1411,10 @@ audit-only conditions are rejected on other list endpoints.
 # Grouping
 --filter '(metadata[a] == x or metadata[b] == y) and address ^= "users:"'
 
-# Has asset (precision 0) — requires account-asset index
+# Has asset (precision 0) — requires account:asset index
 --filter "has asset USD"
 
-# Has asset with explicit precision — requires account-asset index
+# Has asset with explicit precision — requires account:asset index
 --filter "has asset USD/2"
 
 # Combine has asset with other conditions
@@ -1892,7 +1910,7 @@ ledgerctl transactions analyze --ledger my-ledger --json
 
 Manage account types (pattern-based account validation).
 
-Account types define address structure and volume persistence. They do not
+Account types define address structure. They do not
 populate default metadata; set it explicitly with Numscript `set_account_meta`
 or the transaction's `accountMetadata`. Those writes are explicit business
 operations, not automatic first-use initialization.
@@ -1904,7 +1922,7 @@ operations, not automatic first-use initialization.
 Add a new account type to a ledger.
 
 ```bash
-ledgerctl account-types add <name> <pattern> --ledger <ledger> [--persistence <mode>]
+ledgerctl account-types add <name> <pattern> --ledger <ledger>
 ```
 
 **Arguments:**
@@ -1915,19 +1933,6 @@ ledgerctl account-types add <name> <pattern> --ledger <ledger> [--persistence <m
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
-| `--persistence` | `normal` | Volume persistence mode (see below) |
-
-**Persistence modes:**
-| Mode | Description |
-|------|-------------|
-| `normal` | Default. Volumes are fully persisted. |
-| `ephemeral` | Volumes are persisted but purged when the account reaches zero balance (input == output). |
-| `transient` | Volumes are never written to storage. The account must have zero balance at the end of each batch. Ideal for staging/intermediary accounts that are only used within a single batch. |
-
-A mirror ledger refuses a `transient` type with `LEDGER_IN_MIRROR_MODE`, because
-mirror ingestion cannot keep a matching account at zero. See
-[client writes on a mirror ledger](../technical/architecture/subsystems/events-mirror/mirror.md#client-writes-on-a-mirror-ledger).
-
 **Pattern syntax:**
 - Fixed segments: `users`, `bank`, `checking`
 - Variable segments: `{id}`, `{name}`
@@ -1937,8 +1942,6 @@ mirror ingestion cannot keep a matching account at zero. See
 ```bash
 ledgerctl at add user-checking "users:{id}:checking" --ledger my-ledger
 ledgerctl at add bank-main "banks:{iban:^[A-Z]{2}[0-9]{14}$}:main" --ledger my-ledger
-ledgerctl at add fx-clearing "fx:clearing" --ledger my-ledger --persistence ephemeral
-ledgerctl at add staging "staging:{txhash}" --ledger my-ledger --persistence transient
 ```
 
 #### account-types list
@@ -1962,7 +1965,7 @@ Get details of a specific account type.
 ledgerctl account-types get <name> --ledger <ledger>
 ```
 
-Shows name, pattern, and persistence mode.
+Shows name and pattern.
 
 #### account-types remove
 
@@ -2081,6 +2084,10 @@ This is useful for monitoring deployed nodes and spotting version skew across a 
 ---
 
 ### store dump
+
+Decoded output describes live log and applied-proposal index values as audit
+references. Use the log and audit commands to inspect the corresponding records.
+
 
 Offline dump of the Pebble store contents. This is a diagnostic tool that reads the store directly without starting a server.
 
@@ -2497,7 +2504,8 @@ ledgerctl store rebuild-audit-index --data-dir /path/to/data [flags]
 
 1. Opens the Pebble data directory in read-only mode
 2. Opens or creates the Pebble read index database
-3. Drops the existing audit secondary index, then replays all entries from the Audit zone, rebuilding the index from scratch
+3. Drops the existing audit secondary rows and rebuilds the fields declared in the primary registry
+4. Flushes the rebuilt peer store before reporting success; a flush failure is returned as an error
 
 **Example:**
 
@@ -2519,6 +2527,14 @@ View the replicated audit log. It captures committed business outcomes (successe
 
 #### audit list
 
+A new bucket has no secondary audit indexes. Use `ledgerctl indexes create
+--type audit:timestamp` to enable a field, `ledgerctl indexes list --bucket`
+to see its local build status, and `ledgerctl indexes drop --type
+audit:timestamp` to remove it. Filters on missing fields return `INDEX_NOT_FOUND`.
+Index creation returns before backfill completes. Until the field is ready,
+its filters return `INDEX_BUILDING`. Unfiltered and sequence-only reads use
+the primary audit. See the [audit index contract](../technical/architecture/subsystems/indexer/audit-indexes.md).
+
 List audit log entries via gRPC streaming.
 
 **Aliases:** `ls`, `l`
@@ -2531,9 +2547,8 @@ ledgerctl audit list [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--expand` | `false` | Expand orders within each audit entry |
-
-Each entry's header line ends with its batch signing key (`signature=<keyId>`)
+| `--expand` | `false` | Show order positions and log sequences for each entry |
+Each entry's header line ends with its batch signing key (`signing-key=<keyId>`)
 or `unsigned`. With `--expand`, that marker moves to a line above the orders,
 together with the batch `idempotency=<key>` when one is set.
 
@@ -2584,19 +2599,17 @@ full-chain scan.
 > does not wait for the audit projection.
 >
 > **Checkpoint reads.** Checkpoint creation waits for every promised projection,
-> including the audit index, to cover the checkpoint's durable applied index
-> before freezing the read store. A required disabled or rebuilding projection,
-> cancellation, or deadline fails explicitly instead of freezing an incomplete
-> checkpoint.
+> including the audit fields declared in the primary checkpoint. The frozen
+> read store certifies those fields before publishing readiness. A caller can
+> cancel or set a deadline on the wait.
 
 **Behavior:**
 - Streams audit entries from the server, oldest first by default / chronological (`--reverse` for newest first)
 - Each entry shows: sequence number, timestamp, proposal ID, and outcome (OK/FAIL)
-- By default, shows the order count summary; use `--expand` to show full order details
+- By default, shows the order count summary; use `--expand` to show order positions and log sequences
 - Below each entry, all orders are listed in a tree structure with:
   - Order type and details (ledger name, reference, etc.)
   - Consecutive identical orders are grouped compactly (e.g. `MirrorIngest x500`)
-- If audit is disabled on the server, a warning message is displayed instead of an error
 - After the page, the command prints the [page hints](#page-tokens): `Previous page — go back with --cursor <token>` when an earlier page exists and `More results available — resume with --cursor <token>` when a later one does
 
 **Example:**
@@ -2644,9 +2657,9 @@ ledgerctl audit list --json
 ```
   #1      2025-01-01T00:00:00Z  proposal=1    OK  logs=[1]  unsigned
     └─ 1 orders
-  #2      2025-01-01T00:00:01Z  proposal=2    OK  logs=[2]  signature=admin-key
+  #2      2025-01-01T00:00:01Z  proposal=2    OK  logs=[2]  signing-key=admin-key
     └─ 1 orders
-  #3      2025-01-01T00:00:02Z  proposal=3    FAIL  [INSUFFICIENT_FUNDS] ...  signature=admin-key
+  #3      2025-01-01T00:00:02Z  proposal=3    FAIL  [INSUFFICIENT_FUNDS] ...  signing-key=admin-key
     └─ 1 orders
 ```
 
@@ -2654,8 +2667,8 @@ With `--expand`:
 
 ```
   #2      2025-01-01T00:00:01Z  proposal=2    OK  logs=[2]
-    signature=admin-key  idempotency=ik-1
-    └─ CreateTransaction ledger=default ref=tx-001
+    signing-key=admin-key  idempotency=ik-1
+    └─ [0] log=2
 ```
 
 #### audit get
@@ -2675,7 +2688,7 @@ ledgerctl audit get <sequence> [flags]
 
 **Behavior:**
 - Retrieves a single audit entry by sequence number
-- Displays the same tree format as `audit list --expand` for the single entry, including the batch `signature=<keyId>` / `unsigned` line and the `idempotency=<key>` when set
+- Displays the same tree format as `audit list --expand` for the single entry, including the batch `signing-key=<keyId>` / `unsigned` line and the `idempotency=<key>` when set
 - Returns an error if the entry does not exist
 
 **Example:**
@@ -4327,8 +4340,7 @@ The Pebble-based read index store is always active. An index builder tails the s
 | `--read-index-bytes-per-sync` | ByteSize | `512Ki` | Read index bytes written before sync |
 | `--read-index-max-concurrent-compactions` | int | `1` | Read index max concurrent compactions |
 | `--read-index-compression` | string | `fastest,...,fast,fast,balanced` | Read index per-level compression L0-L6, comma-separated (`none\|snappy\|zstd\|fastest\|fast\|balanced\|good\|default`) |
-| `--audit-index-batch-size` | int | `1000` | Audit entries per Pebble batch commit when building the audit secondary index (0 = default 1000). |
-| `--disable-audit-index` | bool | `false` | Disable the audit secondary index worker. When set, no audit index is built or maintained. |
+| `--audit-index-batch-size` | int | `1000` | Audit entries per shared fold batch and per historical audit-field backfill batch (0 = default 1000). |
 
 ```bash
 # Use default directory (<data-dir>/read-indexes/)
@@ -4350,7 +4362,7 @@ with a non-nil filter or a LOGS target. Unfiltered account/transaction lists and
 matching unfiltered prepared queries use one main-store handle without an index
 catch-up wait; point reads do not use the read index. Frozen checkpoint pairs do
 not catch up, while `stale` skips only the Raft barrier and can still wait for
-alignment on an indexed shape. The separately maintained audit index has the
+alignment on an indexed shape. The audit-search projection has the
 filtered-read contract documented under `audit list`.
 
 Offline read-index rebuild is not available in Ledger v3.0. A generic projection-rebuild mechanism is planned for a later release.
@@ -5294,16 +5306,10 @@ omits the Secret row when no HMAC secret is set.
 
 Currently supported sink types: **NATS JetStream**, **ClickHouse**, **Kafka**, **HTTP**, **Databricks**.
 
-NATS subjects are `{topic}.{ledgerToken}.{lowercaseEventType}`. Ledger-name dots
-are encoded as `%2E`, so ledger `a..b` publishes under
-`ledger.events.a%2E%2Eb.created_ledger` with topic `ledger.events`. The token
-`_system` denotes an empty event ledger; exact ledger names `_` and `_system`
-are reserved and rejected at admission.
-Ordinary names such as `orders` are unchanged. Update exact consumer filters,
-stream subjects and NATS permissions for encoded names; a dotted name is now
-one token, not a subject hierarchy. Payloads retain the original ledger name.
-See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-ledger-name-routing)
-for examples and wildcard behavior.
+RC.7 NATS sinks publish audit envelopes to `{topic}.audit`. Configure stream
+filters, consumer filters and permissions for that subject. The payload retains
+the original ledger names and can carry logs for several ledgers in one entry.
+See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-audit-routing).
 
 ```bash
 # Add a NATS sink with default settings
@@ -5342,9 +5348,10 @@ ledgerctl events add-sink --name webhook --http-endpoint https://example.com/web
 | `--nats-url` | | Comma-separated NATS server URLs, each with `nats://`, `tls://`, `ws://` or `wss://` (required for NATS sinks) |
 | `--nats-topic` | | NATS topic/subject for events (required for NATS sinks) |
 | `--clickhouse-dsn` | | ClickHouse URL with `clickhouse://`, `http://` or `https://` (required for ClickHouse sinks, e.g. `clickhouse://user:pass@host:9000/db`) |
-| `--clickhouse-table` | `ledger_events` | ClickHouse table name |
+| `--clickhouse-table` | `ledger_audit_events` | ClickHouse table name |
 | `--kafka-brokers` | | Kafka broker addresses (comma-separated, required for Kafka sinks) |
 | `--kafka-topic` | | Kafka topic name (required for Kafka sinks) |
+| `--kafka-max-message-bytes` | `0` (1 MiB) | Kafka producer record size limit in bytes. See [Kafka message size](../technical/architecture/subsystems/events-mirror/events.md#kafka-message-size). |
 | `--kafka-tls` | `false` | Enable TLS for Kafka connection |
 | `--kafka-sasl-mechanism` | | Kafka SASL mechanism (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`) |
 | `--kafka-sasl-username` | | Kafka SASL username |
@@ -5358,48 +5365,30 @@ ledgerctl events add-sink --name webhook --http-endpoint https://example.com/web
 | `--databricks-client-secret` | | Databricks OAuth M2M service principal client secret — mutually exclusive with `--databricks-token` |
 | `--databricks-catalog` | | Databricks Unity Catalog name (required for Databricks sinks) |
 | `--databricks-schema` | | Databricks schema name (required for Databricks sinks) |
-| `--databricks-table` | `ledger_events` | Databricks table name |
+| `--databricks-table` | `ledger_audit_events` | Databricks table name |
 | `--databricks-port` | `443` | Databricks SQL warehouse port |
 | `--format` | `json` | Event serialization format (`json` or `protobuf`) |
 | `--batch-size` | `0` | Max events per batch (0 = effective default 64) |
 | `--batch-delay-ms` | `0` | Max delay before flush in ms (0 = effective default 10) |
-| `--event-types` | | Comma-separated list of event types to forward (empty = all) |
+| `--event-types` | | Selects the whole audit entry if any log matches (empty = all entries) |
 | `--timeout` | `10s` | Request timeout |
 
 You must specify exactly one sink type: NATS (`--nats-url` + `--nats-topic`), ClickHouse (`--clickhouse-dsn`), Kafka (`--kafka-brokers` + `--kafka-topic`), HTTP (`--http-endpoint`), or Databricks (`--databricks-host` + `--databricks-http-path` + `--databricks-catalog` + `--databricks-schema` + one of `--databricks-token` for PAT or `--databricks-client-id`/`--databricks-client-secret` for OAuth M2M).
 
-The HTTP sink sends each event as an individual POST request with headers:
-- `Content-Type`: `application/json` or `application/protobuf`
-- `X-Event-Type`: event type (e.g. `committed_transaction`)
-- `X-Ledger`: ledger name
-- `X-Log-Sequence`: global log sequence number
-- `X-Webhook-Signature`: `sha256=<hex>` HMAC signature (only when `--http-secret` is set)
+The HTTP sink sends one POST per selected audit entry. The
+[webhook headers](../technical/architecture/subsystems/events-mirror/events.md#http-webhook-details)
+include `X-Event-Version` and `X-Audit-Sequence`. Set `--http-endpoint` to the
+final URL and return a 2xx response to
+[acknowledge delivery](../technical/architecture/subsystems/events-mirror/events.md#http-acknowledgement-and-redirects).
 
-Only a 2xx response acknowledges an event. The sink does not follow redirects: any 3xx response is a delivery failure, so `--http-endpoint` must be the final URL.
+### Analytical sink upgrade
 
-### Databricks sequence column upgrade
-
-New Databricks sink tables use `DECIMAL(20,0)` for `log_sequence`. This exact
-numeric type holds every global-log sequence Ledger admits. Existing tables
-created with `BIGINT` are not changed by sink startup's `CREATE TABLE IF NOT
-EXISTS`. Before upgrading the sink, check the column with `DESCRIBE TABLE
-catalog.schema.table` and, if it is `BIGINT`, widen it while preserving rows:
-
-```sql
-ALTER TABLE catalog.schema.table SET TBLPROPERTIES ('delta.enableTypeWidening' = 'true');
-ALTER TABLE catalog.schema.table ALTER COLUMN log_sequence TYPE DECIMAL(20,0);
-```
-
-Run this once per existing sink table during the upgrade window, then verify
-`DESCRIBE TABLE` reports `DECIMAL(20,0)` and existing sequence values still
-match. Databricks type widening requires a supported Delta table and upgrades
-its table protocol; check other readers and writers for compatibility before
-enabling it. If that feature is unavailable, create a replacement table with
-the new schema and migrate existing rows before switching the sink to it.
-Low sequence values remain numerically identical, so old and new Ledger
-writers can coexist during a rolling upgrade. Queries or clients that read
-`log_sequence` into signed 64-bit values must change to a decimal or string
-representation before values exceed `MaxInt64`.
+Create a fresh destination table for each bucket's RC.7 stream. ClickHouse and
+Databricks default to `ledger_audit_events`. If that name is already in use,
+set `--clickhouse-table` or `--databricks-table` to a new name. The new tables
+use `audit_sequence`, `date`, and `data`. Keep legacy per-log tables available
+for historical reads and point new consumers at the audit tables.
+See [analytical sink details](../technical/architecture/subsystems/events-mirror/events.md#analytical-sink-details).
 
 ### `events remove-sink`
 

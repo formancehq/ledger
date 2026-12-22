@@ -14,11 +14,10 @@ import (
 // shared by the add-account-type and create-ledger handlers so both endpoints
 // accept the full model gRPC exposes.
 type accountTypeBody struct {
-	Name    string `json:"name"`
-	Pattern string `json:"pattern"`
-	// Persistence controls how account volumes are stored: NORMAL (default),
-	// EPHEMERAL, or TRANSIENT. Empty defaults to NORMAL.
-	Persistence string `json:"persistence,omitempty"`
+	// Persistence is decoded only to reject obsolete retention settings.
+	Persistence *string `json:"persistence,omitempty"`
+	Name        string  `json:"name"`
+	Pattern     string  `json:"pattern"`
 	// SegmentTypes maps a pattern variable name to a type constraint
 	// (regex/uuid/uint64/bytes).
 	SegmentTypes map[string]*commonpb.SegmentTypeJSON `json:"segmentTypes,omitempty"`
@@ -27,15 +26,12 @@ type accountTypeBody struct {
 // toProto converts the HTTP request body to a proto AccountType, reusing the
 // shared commonpb conversion helpers.
 func (b accountTypeBody) toProto() (*commonpb.AccountType, error) {
-	persistence, err := commonpb.ParsePersistence(b.Persistence)
-	if err != nil {
-		return nil, err
+	if b.Persistence != nil {
+		return nil, errors.New("account type persistence is no longer supported; remove persistence; all account cells are retained")
 	}
-
 	at := &commonpb.AccountType{
-		Name:        b.Name,
-		Pattern:     b.Pattern,
-		Persistence: persistence,
+		Name:    b.Name,
+		Pattern: b.Pattern,
 	}
 
 	if len(b.SegmentTypes) > 0 {

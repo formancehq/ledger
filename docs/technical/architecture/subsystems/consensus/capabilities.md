@@ -45,6 +45,30 @@ Later account writes use the final chart and can convert an existing NORMAL
 incarnation to EPHEMERAL. These changes use the fresh-volume cutover and
 require no capability activation.
 
+## RC.7 bucket audit indexes
+
+RC.7 adds `CreateBucketIndex` and `DropBucketIndex` system orders and their
+corresponding audit log payloads. These orders update the replicated index
+registry. Their effect is determined by the order and replicated registry state.
+The peer audit projection builds independently on each replica.
+
+Binaries through RC.6 cannot apply the new orders. The
+[RC.7 fresh-volume cutover](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception)
+starts a new cluster whose members all understand the orders. This release
+boundary supplies the compatibility guarantee for the new variants without a
+coordinated activation. Existing order variants retain their apply semantics.
+The new variants and their effects are part of the persisted baseline from
+RC.7 onward.
+
+RC.7 also adds `controller_id` to committed `CreateIndex` orders and their audited
+creation logs. An older voter would discard that field and persist a different
+index row. RC.7 starts on fresh volumes after RC.6 voters stop. All voters
+understand the field before the first owner-stamped order, so it needs no
+capability ID. Apply copies the identity from the committed order into the
+log and registry without reading local state.
+
+## Local membership recovery
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
@@ -443,13 +467,6 @@ The Go apply path decodes each order's preparation journal into private
 per-order state. This refactor preserves the journal bytes, coverage checks,
 verdict precedence and audit replay. It requires no capability activation.
 
-Mirror ledgers refuse TRANSIENT account types from RC.7 without a capability
-ID. RC.6 stores such a type on a mirror, so the rule changes the outcome of a
-historical order. RC.7 rejects RC.6 data directories and backups, so no RC.6
-entry or audit record reaches an RC.7 apply or replay, and no RC.6 voter
-coexists with it. See the
-[RC.7 epoch boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
-
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
 defines service response types that no order carries, and `internal/infra/plan`
@@ -512,9 +529,8 @@ revision, or stopped-upgrade boundary is needed.
 The per-cell has-asset index changes `common.proto` comments, the
 query compiler, and the node-local read index: the account-by-asset key format,
 its index builder, event resolvers and event GC. RC.7 read stores use per-cell events from creation on fresh data volumes;
-earlier RC read-store files remain with their matching binary. The FSM writes the
-same purged and ephemeral volume annotations, and every voter applies committed
-entries identically. No capability, migration of committed state, wire
+earlier RC read-store files remain with their matching binary. Every voter applies committed
+entries identically; account volume cells remain persisted at zero balance. No capability, migration of committed state, wire
 revision, or stopped-upgrade boundary is needed.
 
 The sink and mirror source shape checks are admission-only. They reject
@@ -666,3 +682,16 @@ the coordinated restart. A future feature must register a stable activation ID,
 stamp its final persisted proposals, and provide deterministic replay semantics.
 The generic pending-admission fence already covers all audited order batches;
 features must not add a separate activation switch.
+
+## RC.7 audit-derived sink progress
+
+The RC.7 event delivery cursor records an audit sequence instead of a log
+sequence. The emitter proposes the cumulative audit position after sink
+acknowledgement; the FSM stores that supplied integer using the existing
+technical update. The RC.7 FSM persists committed audit effects and the
+per-log lookups together and removes the separate applied-proposal index.
+
+The [RC.7 incompatible epoch](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception)
+starts with fresh volumes and same-epoch voters. Earlier cursor values and
+history layouts are outside this epoch. These changes require no capability
+activation within RC.7.

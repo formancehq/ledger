@@ -6,21 +6,13 @@ package commonpb
 // AccountIncarnationReader provides read-only access to AccountIncarnation.
 // Call Mutate() to obtain a mutable clone.
 type AccountIncarnationReader interface {
-	GetPersistence() AccountTypePersistence
 	GetInsertedAt() TimestampReader
 	GetUpdatedAt() TimestampReader
-	GetVolumeCount() uint64
-	GetBirthSequence() uint64
-	GetLiveVolumeCount() uint64
 	GetFirstUsage() TimestampReader
 	Mutate() *AccountIncarnation
 }
 
 type accountIncarnationReadonly AccountIncarnation
-
-func (r *accountIncarnationReadonly) GetPersistence() AccountTypePersistence {
-	return (*AccountIncarnation)(r).GetPersistence()
-}
 
 func (r *accountIncarnationReadonly) GetInsertedAt() TimestampReader {
 	v := (*AccountIncarnation)(r).GetInsertedAt()
@@ -36,18 +28,6 @@ func (r *accountIncarnationReadonly) GetUpdatedAt() TimestampReader {
 		return nil
 	}
 	return v.AsReader()
-}
-
-func (r *accountIncarnationReadonly) GetVolumeCount() uint64 {
-	return (*AccountIncarnation)(r).GetVolumeCount()
-}
-
-func (r *accountIncarnationReadonly) GetBirthSequence() uint64 {
-	return (*AccountIncarnation)(r).GetBirthSequence()
-}
-
-func (r *accountIncarnationReadonly) GetLiveVolumeCount() uint64 {
-	return (*AccountIncarnation)(r).GetLiveVolumeCount()
 }
 
 func (r *accountIncarnationReadonly) GetFirstUsage() TimestampReader {

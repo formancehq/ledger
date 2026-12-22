@@ -40,7 +40,7 @@ func TestAdmitConcurrentNormalFirstFunding(t *testing.T) {
 	})
 }
 
-func TestAdmitTransientMetadataSurvivesColdPreload(t *testing.T) {
+func TestAdmitAccountMetadataSurvivesColdPreload(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(t.Context())
@@ -51,7 +51,6 @@ func TestAdmitTransientMetadataSurvivesColdPreload(t *testing.T) {
 			Ledger: ledger,
 			AccountType: &commonpb.AccountType{
 				Name: "clearing", Pattern: "clearing:{id}",
-				Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
 			},
 		},
 	}}
@@ -73,12 +72,11 @@ func TestAdmitTransientMetadataSurvivesColdPreload(t *testing.T) {
 	account := domain.AccountKey{LedgerName: ledger, Account: addr}
 	incarnation, err := h.admission.attrs.AccountIncarnation.Get(h.admission.store, account.Bytes())
 	require.NoError(t, err)
-	require.Positive(t, incarnation.GetBirthSequence())
-	require.Nil(t, incarnation.GetInsertedAt())
-	require.Nil(t, incarnation.GetUpdatedAt())
+	require.NotNil(t, incarnation.GetInsertedAt())
+	require.NotNil(t, incarnation.GetUpdatedAt())
 
 	// Retire both generations of just the child cache. The next admission
-	// must read metadata from primary and use the persisted transient owner.
+	// must read metadata from primary for the persisted account.
 	h.machine.Registry.Cache.AccountMetadata.Rotate()
 	h.machine.Registry.Cache.AccountMetadata.Rotate()
 	apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_DeleteMetadata{
@@ -89,7 +87,6 @@ func TestAdmitTransientMetadataSurvivesColdPreload(t *testing.T) {
 	for _, coverage := range proposal.GetExecutionPlan().GetAttributes() {
 		if coverage.GetAttrCode() == uint32(dal.SubAttrMetadata) {
 			require.NotNil(t, coverage.GetValue())
-			require.Equal(t, incarnation.GetBirthSequence(), coverage.GetValue().GetBirthSequence())
 			seeded = true
 		}
 	}

@@ -18,9 +18,6 @@ var (
 	ErrMirrorSourceRequiresMirrorMode = &invalidIntegrationConfig{message: "mirrorSource requires mode MIRROR"}
 	ErrMirrorModeRequiresSource       = &invalidIntegrationConfig{message: "mode MIRROR requires mirrorSource"}
 	ErrSinkConfigIncomplete           = &invalidIntegrationConfig{message: "sink name and one sink type are required"}
-	// Mirror ingestion cannot keep a matching account at zero, so a TRANSIENT
-	// type would reject later ingest batches that leave one non-zero.
-	ErrMirrorTransientAccountType = &invalidIntegrationConfig{message: "mode MIRROR does not accept a TRANSIENT account type"}
 
 	// ErrMirrorHTTPURLInvalid rejects unusable HTTP source URLs before the
 	// configuration reaches Raft. Never include the credential-bearing input
@@ -72,6 +69,19 @@ var (
 	// An unknown algorithm must not be stored as if it were an Ed25519 key.
 	ErrSigningAlgorithmUnsupported = domain.NewValidationSentinel("SIGNING_ALGORITHM_UNSUPPORTED", "signing algorithm is not supported")
 )
+
+// bucketIndexControllerIDUnsupported is rejected before proposal.
+type bucketIndexControllerIDUnsupported struct{}
+
+func (bucketIndexControllerIDUnsupported) Error() string {
+	return "controller_id is only supported for ledger indexes"
+}
+
+func (bucketIndexControllerIDUnsupported) Kind() domain.ErrorKind { return domain.KindValidation }
+func (bucketIndexControllerIDUnsupported) Reason() string         { return domain.ErrReasonValidation }
+func (e bucketIndexControllerIDUnsupported) PublicDetails() (string, map[string]string, bool) {
+	return e.Error(), nil, true
+}
 
 // mirrorAssetMappingError is ErrMirrorAssetMappingInvalid with the offending
 // entry named in its message.

@@ -21,6 +21,20 @@ The audit covers primary-store durability, backup publication, cross-cluster
 checkpoint restore, and committed-history replay. It does not turn an audit run
 into permission to modify code, tickets, or GitHub state.
 
+Use the second complete checkpoint after a meaningful mutation to confirm
+that audit records retain their new volume counts and the authenticated
+effects digest and that each log retains its own row. Read every log of a
+multi-log proposal by its global sequence key and compare its date and
+payload with the source. Verify the effects digest on the destination. Run the checker
+before admitting new work into the restored history.
+Verify that controller-stamped index creations before and after the first
+checkpoint retain their controller IDs in both the registry and audited
+creation orders after restoring the second checkpoint.
+
+For recovery, give the final log an explicit sequence below its key. Verify
+that recovery rejects the row before swapping the FSM state or deriving a
+next sequence that would reuse the committed key.
+
 ## Evidence boundary
 
 A successful backup captures a flushed Pebble checkpoint. The manifest points to
@@ -131,28 +145,3 @@ checkpoint restore. The checker domain owns whether its verification algorithm
 correctly detects an inconsistent row. General idempotency and transport retry
 semantics belong to their own domains; a retry that corrupts a backup or restore
 belongs here.
-
-## Terminal account lifetime across checkpoints
-
-Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
-to classify current incarnation, volume and metadata rows as primary state
-removed together at terminal `EPHEMERAL` closure. The purge log and older
-transaction/audit history remain in the checkpoint. Birth sequence identifies
-a later incarnation of the same address and must not be reset by cross-cluster
-restore. Do not treat discarded cache entries as the proof of primary deletion.
-
-Capture a funded account with two asset/color cells and metadata in a first
-checkpoint. Drain its last live cell, verify the closure and current-row
-absence, and capture a second checkpoint. In a separate path, re-fund the
-address with distinct metadata before the second checkpoint and require a new
-birth with no prior current values. Restore that second checkpoint through a
-production entry point, compare source and destination values and historical
-transactions, exercise future admission, and run `CheckStore`. A clean checker
-verdict supports but does not replace the direct parity comparison; verifier
-blind spots belong to `integrity-verifier-soundness`.
-
-An account-type-only proposal leaves older incarnations intact. Later writes
-use the final chart and can convert an older NORMAL account to EPHEMERAL.
-Capture that change and a later drain in the second checkpoint. Restore and
-compare an untouched older account's retained state with the converted
-account's closure, metadata deletion and historical transactions.

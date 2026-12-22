@@ -40,7 +40,6 @@ type sentinelVolumeTrace struct {
 	OldOutput    string
 	NewInput     string
 	NewOutput    string
-	Partition    string // "kept", "transient", "purged"
 }
 
 type sentinelEntryTrace struct {
@@ -74,7 +73,7 @@ func (t *SentinelTracer) StartEntry(raftIndex, proposalID uint64, orderCount int
 }
 
 // RecordApplied records a successfully applied proposal and logs it.
-func (t *SentinelTracer) RecordApplied(ledgerNames []string, logCount, volumeCount, purgedCount int) {
+func (t *SentinelTracer) RecordApplied(ledgerNames []string, logCount, volumeCount int) {
 	if len(t.entries) == 0 {
 		return
 	}
@@ -90,7 +89,6 @@ func (t *SentinelTracer) RecordApplied(ledgerNames []string, logCount, volumeCou
 		"ledgerNames":   ledgerNames,
 		"logCount":      logCount,
 		"volumeUpdates": volumeCount,
-		"purgedVolumes": purgedCount,
 	}).Tracef("SENTINEL: proposal applied")
 
 	lifecycle.SendEvent("proposal_applied", map[string]any{
@@ -100,7 +98,6 @@ func (t *SentinelTracer) RecordApplied(ledgerNames []string, logCount, volumeCou
 		"ledgerNames":   ledgerNames,
 		"logCount":      logCount,
 		"volumeUpdates": volumeCount,
-		"purgedVolumes": purgedCount,
 	})
 }
 
@@ -139,12 +136,10 @@ func (t *SentinelTracer) SetCacheRotated() {
 	e.CacheRotated = true
 }
 
-// TraceVolumeUpdates records volume updates with their partition classification.
+// TraceVolumeUpdates records persisted volume updates.
 // Emits a SendEvent per entry for causality analysis with aggregated counts.
 func (t *SentinelTracer) TraceVolumeUpdates(
-	kept []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
-	transient []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
-	purged []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
+	updates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
 ) {
 	if len(t.entries) == 0 {
 		return
@@ -152,34 +147,23 @@ func (t *SentinelTracer) TraceVolumeUpdates(
 
 	e := &t.entries[len(t.entries)-1]
 
-	for _, u := range kept {
-		e.Volumes = append(e.Volumes, traceUpdate(u, "kept"))
+	for _, u := range updates {
+		e.Volumes = append(e.Volumes, traceUpdate(u))
 	}
 
-	for _, u := range transient {
-		e.Volumes = append(e.Volumes, traceUpdate(u, "transient"))
-	}
-
-	for _, u := range purged {
-		e.Volumes = append(e.Volumes, traceUpdate(u, "purged"))
-	}
-
-	lifecycle.SendEvent("volume_partition", map[string]any{
+	lifecycle.SendEvent("volume_updates", map[string]any{
 		"raftIndex": e.RaftIndex,
-		"kept":      len(kept),
-		"transient": len(transient),
-		"purged":    len(purged),
+		"updates":   len(updates),
 	})
 }
 
-func traceUpdate(u attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], partition string) sentinelVolumeTrace {
+func traceUpdate(u attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) sentinelVolumeTrace {
 	trace := sentinelVolumeTrace{
 		Key:          u.Key,
 		CanonicalKey: hex.EncodeToString(u.CanonicalKey),
 		ID:           fmt.Sprintf("%x", u.ID),
 		NewInput:     u.New.GetInput().ToBigInt().String(),
 		NewOutput:    u.New.GetOutput().ToBigInt().String(),
-		Partition:    partition,
 	}
 
 	if u.Old.IsDefined() && u.Old.Value() != nil {
@@ -211,8 +195,8 @@ func (t *SentinelTracer) Dump(logger logging.Logger) {
 			parts := make([]string, 0, len(e.Volumes))
 			for _, v := range e.Volumes {
 				parts = append(parts, fmt.Sprintf(
-					"%q/%s/%s/%s[%s] key=%s id=%s old(%s,%s)→new(%s,%s)",
-					v.Key.LedgerName, v.Key.Account, v.Key.Asset, v.Key.Color, v.Partition,
+					"%q/%s/%s/%s key=%s id=%s old(%s,%s)→new(%s,%s)",
+					v.Key.LedgerName, v.Key.Account, v.Key.Asset, v.Key.Color,
 					v.CanonicalKey, v.ID,
 					v.OldInput, v.OldOutput,
 					v.NewInput, v.NewOutput,

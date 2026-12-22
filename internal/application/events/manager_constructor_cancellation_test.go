@@ -20,7 +20,7 @@ import (
 
 type constructorLifecycleSink struct{ closes atomic.Int64 }
 
-func (*constructorLifecycleSink) Publish(context.Context, []*eventspb.Event) error { return nil }
+func (*constructorLifecycleSink) Publish(context.Context, []*eventspb.AuditEvent) error { return nil }
 func (s *constructorLifecycleSink) Close() error {
 	s.closes.Add(1)
 

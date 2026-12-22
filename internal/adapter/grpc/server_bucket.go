@@ -837,7 +837,7 @@ func (impl *BucketServiceServerImpl) CheckStore(_ *servicepb.CheckStoreRequest, 
 	})
 }
 
-func (impl *BucketServiceServerImpl) GetAuditEntry(ctx context.Context, req *servicepb.GetAuditEntryRequest) (*auditpb.AuditEntry, error) {
+func (impl *BucketServiceServerImpl) GetAuditEntry(ctx context.Context, req *servicepb.GetAuditEntryRequest) (*auditpb.AuditEntryView, error) {
 	return impl.ctrl.GetAuditEntry(ctx, req.GetSequence())
 }
 
@@ -867,7 +867,7 @@ func (impl *BucketServiceServerImpl) ListAuditEntries(req *servicepb.ListAuditEn
 	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
 	fetchSize := pageSizePlusOne(pageSize)
 
-	var c cursor.Cursor[*auditpb.AuditEntry]
+	var c cursor.Cursor[*auditpb.AuditEntryView]
 
 	if cpID := opts.GetRead().GetCheckpointId(); cpID > 0 {
 		mainStore, readIdx, cleanup, openErr := impl.openCheckpointStores(ctx, cpID)
@@ -891,7 +891,7 @@ func (impl *BucketServiceServerImpl) ListAuditEntries(req *servicepb.ListAuditEn
 		return fmt.Errorf("listing audit entries: %w", err)
 	}
 
-	return sendPagedToStream(ctx, c, stream, "audit entry", pageSize, page, func(e *auditpb.AuditEntry) string {
+	return sendPagedToStream(ctx, c, stream, "audit entry", pageSize, page, func(e *auditpb.AuditEntryView) string {
 		return strconv.FormatUint(e.GetSequence(), 10)
 	})
 }

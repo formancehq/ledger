@@ -64,7 +64,6 @@ common.AccountTypeHasAccountsDetails
 common.AccountTypeNameTooLongDetails
 common.AccountTypeNotFoundDetails
 common.AccountTypePatternTooLongDetails
-common.AccountTypePersistence
 common.AccountVolume
 common.AddedAccountTypeLog
 common.AddedEventsSinkLog
@@ -376,7 +375,6 @@ common.TransactionReferenceValue
 common.TransactionState
 common.TransactionState.MetadataEntry
 common.TransactionTargetMissingDetails
-common.TransientAccountNonZeroDetails
 common.UUIDConstraint
 common.Uint256
 common.Uint64Constraint
@@ -531,8 +529,6 @@ ledger.TemporalStats
 ledger.UpdatePreparedQueryRequest
 ledger.WALMetrics
 proposal.AppliedProposal
-proposal.AppliedProposal.TransientVolumesEntry
-proposal.TouchedVolumeList
 raft.AddAccountTypeOrder
 raft.AddEventsSinkOrder
 raft.AttributeCoverage

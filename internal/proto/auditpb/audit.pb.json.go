@@ -22,7 +22,7 @@ import (
 // Timestamps reuse commonpb.Timestamp.MarshalJSON (RFC3339), keeping audit
 // timestamps identical to Log/Transaction timestamps on the wire. Sub-messages
 // that have no hand-written Go marshaler (CallerSnapshot, Idempotency,
-// SignedApplyBatch) and the ErrorReason enum are rendered via the descriptor
+// etc.) and the ErrorReason enum are rendered via the descriptor
 // JSON runtime, which emits camelCase field names and the enum's string form.
 
 // protoFieldJSON marshals a proto.Message field to json.RawValue using the
@@ -35,7 +35,7 @@ import (
 // field is simply absent.
 //
 // A JSON projection failure is PROPAGATED, never swallowed. These fields
-// (callerSnapshot, idempotency, signature) are chain-bound audit evidence; a
+// (callerSnapshot and idempotency) are chain-bound audit evidence; a
 // serialization defect must surface as a failed response, not a valid-looking
 // record with the field silently dropped (invariant #7: never silently skip a
 // "should not happen" branch).
@@ -56,7 +56,7 @@ func protoFieldJSON(msg proto.Message) (json.RawValue, error) {
 	return b, nil
 }
 
-// MarshalJSON implements json.Marshaler for AuditEntry.
+// MarshalJSON implements json.Marshaler for AuditEntryView.
 //
 // Scalar identity/counter fields (sequence, proposalId, orderCount,
 // hashVersion) are serialized unconditionally: they are present on every
@@ -65,7 +65,7 @@ func protoFieldJSON(msg proto.Message) (json.RawValue, error) {
 // break generated clients. omitempty is kept only for fields that are
 // legitimately absent — the success/failure oneof, timestamp, the optional
 // submessages, and the empty-on-list slices.
-func (x *AuditEntry) MarshalJSON() ([]byte, error) {
+func (x *AuditEntryView) MarshalJSON() ([]byte, error) {
 	type Aux struct {
 		Sequence             uint64              `json:"sequence"`
 		Timestamp            *commonpb.Timestamp `json:"timestamp,omitempty"`
@@ -73,13 +73,13 @@ func (x *AuditEntry) MarshalJSON() ([]byte, error) {
 		Success              *AuditSuccess       `json:"success,omitempty"`
 		Failure              *AuditFailure       `json:"failure,omitempty"`
 		OrderCount           uint32              `json:"orderCount"`
-		Items                []*AuditItem        `json:"items,omitempty"`
+		Items                []*AuditOrderView   `json:"items,omitempty"`
 		Ledgers              []string            `json:"ledgers,omitempty"`
 		Hash                 string              `json:"hash,omitempty"`
 		HashVersion          uint32              `json:"hashVersion"`
 		CallerSnapshot       json.RawValue       `json:"callerSnapshot,omitempty"`
 		Idempotency          json.RawValue       `json:"idempotency,omitempty"`
-		Signature            json.RawValue       `json:"signature,omitempty"`
+		SigningKeyId         string              `json:"signingKeyId,omitempty"`
 		RequiredCapabilities []uint32            `json:"requiredCapabilities,omitempty"`
 	}
 
@@ -93,6 +93,7 @@ func (x *AuditEntry) MarshalJSON() ([]byte, error) {
 		Items:                x.GetItems(),
 		Ledgers:              x.GetLedgers(),
 		HashVersion:          x.GetHashVersion(),
+		SigningKeyId:         x.GetSigningKeyId(),
 		RequiredCapabilities: x.GetRequiredCapabilities(),
 	}
 
@@ -106,10 +107,6 @@ func (x *AuditEntry) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("audit entry %d: marshaling idempotency: %w", x.GetSequence(), err)
 	}
 
-	if aux.Signature, err = protoFieldJSON(x.GetSignature()); err != nil {
-		return nil, fmt.Errorf("audit entry %d: marshaling signature: %w", x.GetSequence(), err)
-	}
-
 	if h := x.GetHash(); len(h) > 0 {
 		aux.Hash = hex.EncodeToString(h)
 	}
@@ -117,27 +114,21 @@ func (x *AuditEntry) MarshalJSON() ([]byte, error) {
 	return json.Marshal(aux)
 }
 
-// MarshalJSON implements json.Marshaler for AuditItem.
+// MarshalJSON implements json.Marshaler for AuditOrderView.
 //
 // orderIndex and logSequence carry meaning at zero, so they are serialized
 // unconditionally: orderIndex is zero-based (the first item of every entry is
-// 0) and logSequence is documented as the 0 sentinel for an idempotent replay
-// or a failed proposal. omitempty would drop these, making it impossible for a
-// client to locate the first order or interpret the no-log sentinel.
-func (x *AuditItem) MarshalJSON() ([]byte, error) {
+// 0) and logSequence is zero when the order committed no log. Both values
+// remain present so clients can identify the first order or a missing log.
+func (x *AuditOrderView) MarshalJSON() ([]byte, error) {
 	type Aux struct {
-		OrderIndex      uint32 `json:"orderIndex"`
-		SerializedOrder string `json:"serializedOrder,omitempty"`
-		LogSequence     uint64 `json:"logSequence"`
+		OrderIndex  uint32 `json:"orderIndex"`
+		LogSequence uint64 `json:"logSequence"`
 	}
 
 	aux := Aux{
 		OrderIndex:  x.GetOrderIndex(),
 		LogSequence: x.GetLogSequence(),
-	}
-
-	if so := x.GetSerializedOrder(); len(so) > 0 {
-		aux.SerializedOrder = hex.EncodeToString(so)
 	}
 
 	return json.Marshal(aux)
@@ -151,11 +142,13 @@ func (x *AuditItem) MarshalJSON() ([]byte, error) {
 // an all-idempotent success indistinguishable from one whose range was dropped.
 func (x *AuditSuccess) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&struct {
-		MinLogSequence uint64 `json:"minLogSequence"`
-		MaxLogSequence uint64 `json:"maxLogSequence"`
+		MinLogSequence  uint64            `json:"minLogSequence"`
+		MaxLogSequence  uint64            `json:"maxLogSequence"`
+		NewVolumeCounts []*NewVolumeCount `json:"newVolumeCounts,omitempty"`
 	}{
-		MinLogSequence: x.GetMinLogSequence(),
-		MaxLogSequence: x.GetMaxLogSequence(),
+		MinLogSequence:  x.GetMinLogSequence(),
+		MaxLogSequence:  x.GetMaxLogSequence(),
+		NewVolumeCounts: x.GetNewVolumeCounts(),
 	})
 }
 

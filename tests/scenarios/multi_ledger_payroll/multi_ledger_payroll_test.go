@@ -7,11 +7,11 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/scenario"
-	"github.com/stretchr/testify/require"
-
 	"github.com/formancehq/ledger/v3/tests/scenarios/scenariotest"
 )
 
@@ -267,9 +267,10 @@ send $amount (
 			}
 		}
 
-		// payroll:pool is transient — volumes are evicted after each batch,
-		// so there's nothing to verify in Pebble. The zero-balance invariant
-		// is enforced at commit time by ValidateTransientVolumes.
+		// The payroll pool retains its volumes and ends each batch at zero.
+		for _, dept := range departments {
+			scenariotest.CheckAccountBalance(t, ctx, client, dept.Ledger, "payroll:pool", "USD/2", big.NewInt(0))
+		}
 
 		// Stats per ledger
 		for _, dept := range departments {

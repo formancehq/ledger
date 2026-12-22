@@ -10,7 +10,6 @@ import (
 type accountTypeJSON struct {
 	Name         string                               `json:"name"`
 	Pattern      string                               `json:"pattern"`
-	Persistence  string                               `json:"persistence"`
 	SegmentTypes map[string]*commonpb.SegmentTypeJSON `json:"segmentTypes,omitempty"`
 }
 
@@ -20,9 +19,8 @@ type listAccountTypesResponse struct {
 
 func toAccountTypeJSON(at *commonpb.AccountType) accountTypeJSON {
 	out := accountTypeJSON{
-		Name:        at.GetName(),
-		Pattern:     at.GetPattern(),
-		Persistence: commonpb.PersistenceToString(at.GetPersistence()),
+		Name:    at.GetName(),
+		Pattern: at.GetPattern(),
 	}
 
 	if len(at.GetSegmentTypes()) > 0 {

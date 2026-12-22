@@ -39,26 +39,8 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 	declare := func(code byte, key []byte, raw []byte) {
 		id, tag := attributes.MakeKey(key)
 		plan := &raftcmdpb.AttributeCoverage{Id: &raftcmdpb.AttributeID{Id: id[:], Tag: tag}, AttrCode: uint32(code)}
-		var birthSequence uint64
-		if code == dal.SubAttrVolume || code == dal.SubAttrMetadata {
-			var account domain.AccountKey
-			if code == dal.SubAttrVolume {
-				var volume domain.VolumeKey
-				require.NoError(t, volume.Unmarshal(key))
-				account = volume.AccountKey
-			} else {
-				var metadata domain.MetadataKey
-				require.NoError(t, metadata.Unmarshal(key))
-				account = metadata.AccountKey
-			}
-			incarnation, getErr := attrs.AccountIncarnation.Get(handle, account.Bytes())
-			require.NoError(t, getErr)
-			if incarnation != nil {
-				birthSequence = incarnation.GetBirthSequence()
-			}
-		}
 		if raw != nil {
-			plan.Value = &raftcmdpb.AttributeValue{RawValue: raw, BirthSequence: birthSequence}
+			plan.Value = &raftcmdpb.AttributeValue{RawValue: raw}
 		}
 		plans = append(plans, plan)
 	}
@@ -177,7 +159,7 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 	for _, marked := range []bool{true, false} {
 		t.Run(map[bool]string{true: "marked", false: "unmarked"}[marked], func(t *testing.T) {
 			t.Parallel()
-			machine, store, attrs := newTombstoneFSMMachine(t)
+			machine, store, attrs := newFSMMachine(t)
 
 			applyUpdatedAtProposal(t, machine, store, attrs, 1, false, nil,
 				&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
@@ -185,13 +167,13 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 					Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
 				}}})
 			created := applyUpdatedAtProposal(t, machine, store, attrs, 2, false, nil,
-				tombstoneFSMTransactionOrder("world", "alice", 10))
+				fsmAmountTransactionOrder("world", "alice", 10))
 			txID := created.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
 			require.Nil(t, readUpdatedAtTransaction(t, store, attrs, txID).GetUpdatedAt())
 
 			target := &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: txID}}
 			save := func() *raftcmdpb.Order {
-				return tombstoneFSMApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
+				return fsmApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
 					AddMetadata: &raftcmdpb.SaveMetadataOrder{Target: target, Metadata: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}},
 				}})
 			}
@@ -202,11 +184,11 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 			}{
 				{name: "save metadata", order: save()},
 				{name: "save the same value", order: save(), unchanged: true},
-				{name: "delete metadata", order: tombstoneFSMApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{
+				{name: "delete metadata", order: fsmApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{
 					DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{Target: target, Key: "k"},
 				}})},
 				{name: "revert", order: func() *raftcmdpb.Order {
-					order := tombstoneFSMApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
+					order := fsmApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
 						RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: txID},
 					}})
 					order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: order.GetLedgerScoped().GetLedger(), ID: txID}, []*commonpb.Posting{updatedAtPosting}, true)}}
@@ -234,16 +216,16 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 
 func TestCheckerFSMDetectsTamperedTransactionUpdatedAt(t *testing.T) {
 	t.Parallel()
-	machine, store, attrs := newTombstoneFSMMachine(t)
+	machine, store, attrs := newFSMMachine(t)
 
 	applyUpdatedAtProposal(t, machine, store, attrs, 1, false, nil,
 		&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger:  "ledger",
 			Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
 		}}})
-	created := applyUpdatedAtProposal(t, machine, store, attrs, 2, false, nil, tombstoneFSMTransactionOrder("world", "alice", 10))
+	created := applyUpdatedAtProposal(t, machine, store, attrs, 2, false, nil, fsmAmountTransactionOrder("world", "alice", 10))
 	txID := created.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
-	applyUpdatedAtProposal(t, machine, store, attrs, 3, true, []uint64{txID}, tombstoneFSMApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
+	applyUpdatedAtProposal(t, machine, store, attrs, 3, true, []uint64{txID}, fsmApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
 		AddMetadata: &raftcmdpb.SaveMetadataOrder{
 			Target:   &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: txID}},
 			Metadata: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")},
@@ -265,16 +247,16 @@ func TestCheckerFSMDetectsTamperedTransactionUpdatedAt(t *testing.T) {
 // break is reported once and the stamps it leaves unverified are not.
 func TestCheckerFSMTransactionUpdatedAtAfterAuditBreak(t *testing.T) {
 	t.Parallel()
-	machine, store, attrs := newTombstoneFSMMachine(t)
+	machine, store, attrs := newFSMMachine(t)
 
 	applyUpdatedAtProposal(t, machine, store, attrs, 1, false, nil,
 		&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger:  "ledger",
 			Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
 		}}})
-	created := applyUpdatedAtProposal(t, machine, store, attrs, 2, false, nil, tombstoneFSMTransactionOrder("world", "alice", 10))
+	created := applyUpdatedAtProposal(t, machine, store, attrs, 2, false, nil, fsmAmountTransactionOrder("world", "alice", 10))
 	txID := created.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
-	applyUpdatedAtProposal(t, machine, store, attrs, 3, true, []uint64{txID}, tombstoneFSMApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
+	applyUpdatedAtProposal(t, machine, store, attrs, 3, true, []uint64{txID}, fsmApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
 		AddMetadata: &raftcmdpb.SaveMetadataOrder{
 			Target:   &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: txID}},
 			Metadata: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")},

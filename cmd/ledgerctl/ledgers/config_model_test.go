@@ -55,11 +55,8 @@ func TestConfigStructuredRoundTrip(t *testing.T) {
 		AccountTypes: map[string]*commonpb.AccountType{
 			"blockchain": {Name: "blockchain", Pattern: "btc:{address}"},
 			"burn":       {Name: "burn", Pattern: "burn"},
-			// Non-default persistence values must round-trip — otherwise
-			// `apply` silently re-creates ephemeral/transient types as
-			// `normal`, flipping volume storage behavior (see #493).
-			"fees":    {Name: "fees", Pattern: "fees:{height}:{txhash}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
-			"mempool": {Name: "mempool", Pattern: "mempool:{txhash}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+			"fees":       {Name: "fees", Pattern: "fees:{height}:{txhash}"},
+			"mempool":    {Name: "mempool", Pattern: "mempool:{txhash}"},
 		},
 		MetadataSchema: &commonpb.MetadataSchema{
 			AccountFields: map[string]*commonpb.MetadataFieldSchema{
@@ -155,73 +152,6 @@ func TestConfigPreparedQueryFilterExportReapplies(t *testing.T) {
 		require.Truef(t, proto.Equal(want[created.GetName()], created.GetFilter()),
 			"%s: exported filter %q re-applied as %v", created.GetName(),
 			exported.PreparedQueries[created.GetName()].Filter, created.GetFilter())
-	}
-}
-
-// TestDiffAccountTypePersistenceChange asserts ComputeDiff catches a
-// persistence flip — without this, editing `persistence: ephemeral → transient`
-// in a manifest would silently be a no-op at apply time (the previous diff
-// only inspected `pattern`).
-func TestDiffAccountTypePersistenceChange(t *testing.T) {
-	t.Parallel()
-
-	current := &EditableConfig{
-		AccountTypes: map[string]EditableAccountType{
-			"fees": {Pattern: "fees:{height}:{txhash}", Persistence: "ephemeral"},
-		},
-	}
-	desired := &EditableConfig{
-		AccountTypes: map[string]EditableAccountType{
-			"fees": {Pattern: "fees:{height}:{txhash}", Persistence: "transient"},
-		},
-	}
-
-	actions, err := ComputeDiff("any-ledger", current, desired)
-	require.NoError(t, err)
-	require.Len(t, actions, 2)
-	require.Equal(t, "accountType", actions[0].Section)
-	require.Equal(t, "remove", actions[0].Operation)
-	require.Equal(t, "accountType", actions[1].Section)
-	require.Equal(t, "add", actions[1].Operation)
-}
-
-// TestDiffAccountTypePersistenceSpellingEquivalence asserts ComputeDiff
-// normalizes through ParsePersistence so equivalent spellings ("", "normal",
-// "NORMAL", "Normal" — same for ephemeral/transient) don't trigger spurious
-// remove+add cycles when a user hand-edits the exported manifest.
-func TestDiffAccountTypePersistenceSpellingEquivalence(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name    string
-		current string
-		desired string
-	}{
-		{"normal default vs explicit", "", "normal"},
-		{"normal uppercase", "", "NORMAL"},
-		{"ephemeral case-insensitive", "ephemeral", "EPHEMERAL"},
-		{"transient title-case", "transient", "Transient"},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			current := &EditableConfig{
-				AccountTypes: map[string]EditableAccountType{
-					"x": {Pattern: "x:*", Persistence: tc.current},
-				},
-			}
-			desired := &EditableConfig{
-				AccountTypes: map[string]EditableAccountType{
-					"x": {Pattern: "x:*", Persistence: tc.desired},
-				},
-			}
-
-			actions, err := ComputeDiff("any-ledger", current, desired)
-			require.NoError(t, err)
-			require.Empty(t, actions, "equivalent spellings must not plan changes")
-		})
 	}
 }
 
@@ -329,4 +259,23 @@ func assertRoundTrip(
 	actions, err := ComputeDiff(ledgerName, original, parsed)
 	require.NoError(t, err)
 	require.Empty(t, actions, "round-trip should yield zero diff actions; payload:\n%s", buf.String())
+}
+
+func TestReadConfigFileRejectsAccountPersistence(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"NORMAL", "TRANSIENT", "EPHEMERAL", ""} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			for _, data := range []string{
+				`{"accountTypes":{"users":{"pattern":"users:*","persistence":"` + mode + `"}}}`,
+				"accountTypes:\n  users:\n    pattern: 'users:*'\n    persistence: '" + mode + "'\n",
+			} {
+				path := filepath.Join(t.TempDir(), "config")
+				require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+				cfg, err := ReadConfigFile(path)
+				require.ErrorContains(t, err, "persistence is no longer supported")
+				require.Nil(t, cfg)
+			}
+		})
+	}
 }

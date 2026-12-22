@@ -600,11 +600,13 @@ func (x *RemoveMetadataFieldTypeRequest) MarshalJSON() ([]byte, error) {
 
 func (x *CreateIndexRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
-		Ledger string `json:"ledger"`
-		Id     any    `json:"id,omitempty,omitzero"`
+		Ledger       string `json:"ledger"`
+		Id           any    `json:"id,omitempty,omitzero"`
+		ControllerId string `json:"controllerId"`
 	}{
-		Ledger: x.Ledger,
-		Id:     x.Id,
+		Ledger:       x.Ledger,
+		Id:           x.Id,
+		ControllerId: x.ControllerId,
 	})
 }
 
@@ -1007,8 +1009,6 @@ func (x *LedgerApplyRequest) MarshalJSON() ([]byte, error) {
 						return "ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS"
 					case commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_CONFLICT:
 						return "ERROR_REASON_ACCOUNT_TYPE_CONFLICT"
-					case commonpb.ErrorReason_ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO:
-						return "ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO"
 					case commonpb.ErrorReason_ERROR_REASON_FILTER_COMPILATION_ERROR:
 						return "ERROR_REASON_FILTER_COMPILATION_ERROR"
 					case commonpb.ErrorReason_ERROR_REASON_INVALID_ORDER_TYPE:
@@ -1457,8 +1457,6 @@ func (x *CheckStoreError) MarshalJSON() ([]byte, error) {
 				return "CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH"
 			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH:
 				return "CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH"
-			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH:
-				return "CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH"
 			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH:
 				return "CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH"
 			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH:
@@ -2122,12 +2120,26 @@ func (x *IndexEntry) MarshalJSON() ([]byte, error) {
 		Cursor         uint64 `json:"cursor"`
 		CurrentVersion uint32 `json:"currentVersion"`
 		PendingVersion uint32 `json:"pendingVersion"`
+		AuditStatus    any    `json:"auditStatus,omitempty,omitzero"`
 	}{
 		Ledger:         x.Ledger,
 		Index:          x.Index,
 		Cursor:         x.Cursor,
 		CurrentVersion: x.CurrentVersion,
 		PendingVersion: x.PendingVersion,
+		AuditStatus:    x.AuditStatus,
+	})
+}
+
+func (x *AuditIndexStatus) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		CreatedAt    any    `json:"createdAt,omitempty,omitzero"`
+		Sequence     uint64 `json:"sequence"`
+		AppliedIndex uint64 `json:"appliedIndex"`
+	}{
+		CreatedAt:    x.CreatedAt,
+		Sequence:     x.Sequence,
+		AppliedIndex: x.AppliedIndex,
 	})
 }
 

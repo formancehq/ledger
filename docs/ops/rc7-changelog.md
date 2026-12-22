@@ -10,18 +10,21 @@
   incarnation. This change adds response fields. Existing gRPC clients can
   still call the account RPCs and decode their responses.
 - The service gRPC protocol revision stays at 40 for this change.
-- Ephemeral accounts close when their balances reach zero across all assets
-  and colors. Their current volumes, metadata, incarnation, and indexed account
-  membership are removed together; transaction and audit history remain.
-  Funding the same address later opens a fresh incarnation. Adding a matching
-  EPHEMERAL type or removing a more-specific type does not scan or immediately
-  convert older accounts. Later writes use the final account-type chart and
-  can convert an existing NORMAL incarnation to EPHEMERAL, closing it at zero
-  live cells. Newly opened incarnations use the same final chart.
-- `GetAccount` now returns 404 for an EPHEMERAL address without a current
-  incarnation, including after purge. Normal zero-balance accounts retain
-  their prior point-read behavior. This is a breaking response-status change;
-  the RC.7 service protocol revision remains 40.
+- Account persistence modes are removed. Every account retains its volumes,
+  metadata and dates at zero balance. Account types now define address patterns
+  and segment constraints only; HTTP/configuration account-type objects omit
+  `persistence`, and `ledgerctl account-types add` no longer accepts `--persistence`.
+  HTTP creation/add-account-type and JSON/YAML configuration imports reject
+  non-null obsolete `persistence` settings rather than silently changing the
+  requested retention guarantee. Remove these settings before submitting.
+- Protobuf removes AccountTypePersistence, AccountType.persistence and ephemeral/
+  transient account annotations and errors. Remaining field and enum tags are
+  compacted: AccountType.segment_types is 3; AccountIncarnation dates are 1–3;
+  LedgerLog omits new_kept_volumes; LedgerStats has seven fields. Existing gRPC
+  clients must regenerate bindings to decode the new layouts and error values.
+  HTTP stats omit ephemeralEvictedCount and transientUsedCount. Service methods
+  remain callable and protocol revision stays 40. Use the existing fresh-storage
+  RC.7 cutover and never reuse earlier development-build storage.
 
 ## Backup and restore compatibility
 
@@ -161,3 +164,63 @@
   `size` and `limit` values. A fresh refusal leaves the idempotency key
   free. A retained outcome takes precedence. See
   [preparation limits](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
+
+## Audit index configuration
+
+- `ledger run` removes `--disable-audit-index`. Remove the flag from launch
+  arguments. A fresh bucket starts with an empty audit index registry.
+  Manage indexes with the [bucket index commands](../technical/architecture/subsystems/indexer/audit-indexes.md).
+- Ledger indexes created by the Operator carry the Ledger CR UID. The Operator
+  recovers ownership from the registry after losing a response or status update.
+  Ownership recovery works with an empty audit index registry.
+
+## Event sink delivery
+
+- Sinks deliver one versioned audit envelope per selected committed proposal.
+  The envelope includes the public audit entry and its ordered logs. Empty
+  `eventTypes` selects all entries, including audited refusals. An explicit type
+  list selects the entire proposal when any committed log matches.
+- Sink positions use audit sequences. Update HTTP and broker consumers to decode
+  `AuditEvent`, and configure NATS streams for `{topic}.audit`. Configure a new
+  table per bucket stream for ClickHouse and Databricks. The new defaults and
+  format are documented in the [event sink contract](../technical/architecture/subsystems/events-mirror/events.md).
+- Primary history stores one log row per global sequence. The key supplies the
+  sequence, and the value retains the ledger log date. A single private `AuditEntry` value stores
+  the header, committed log range, new volume counts, and effects digest. This storage change preserves the canonical audit hash
+  encoding and the public `AuditEntryView`. The FSM removes the separate applied-proposal index in
+  the RC.7 fresh-storage epoch.
+- HTTP, gRPC and sink log payloads retain the sequence and date. Start RC.7 with
+  the same build on all nodes. Use fresh volumes when switching from an earlier
+  RC.7 development build with grouped logs or wrapped audit records.
+
+## Audit index status
+
+- Bucket audit indexes report `auditStatus` in HTTP and `audit_status` in
+  gRPC. The object contains the local incarnation's timestamp, indexed audit
+  sequence and certified Raft applied index. Scripts that previously polled
+  the synthesized `currentVersion` must check the incarnation and the
+  nonzero certificate. Ledger index status and the protocol revision stay
+  the same. See [local build status](../technical/architecture/subsystems/indexer/audit-indexes.md#local-build-status).
+
+## Public audit view
+
+- Audit detail responses and sink envelopes expose per-order summaries with
+  order position and log sequence. Audit list responses
+  omit the summaries. Signed proposals expose `signingKeyId`.
+- HTTP and sink JSON remove `items[].serializedOrder` and `signature`.
+  Regenerate gRPC and Protobuf sink bindings to use `AuditEntryView` and
+  `AuditOrderView`. Its two fields are `order_index` (tag 1) and
+  `log_sequence` (tag 2). The service protocol revision remains 40.
+- Stored order bytes, signed payloads, and signatures remain available to the
+  checker through the authoritative audit records. See the
+  [public audit view](../technical/architecture/subsystems/api/historical-secret-projection.md).
+
+## Index names
+
+- `ledgerctl` requires scoped names such as `transaction:timestamp` and
+  `account:asset`. Use a full name such as `transaction:metadata:external:id`
+  for a metadata index in a ledger's initial index list. The interactive list
+  displays the full name in one column.
+- HTTP index mutations and index-by-ID reads accept the same names. Index
+  creation returns the scoped name in `data.id`. Update clients to send and
+  compare scoped names. Typed registry rows and gRPC use `IndexID`.

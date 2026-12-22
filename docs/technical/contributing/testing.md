@@ -313,10 +313,23 @@ bound long enough to claim the number for this process and then released, so
 connections are refused and no later allocation can reuse it. `phantomPeer()` in
 `tests/e2e/cluster` is built from it.
 
-One window remains, by design: between a node's stop and its restart the ports
-are unbound, so only an unrelated process could interpose. Closing that too
-would mean putting a proxy in front of every node, which these suites do not
-justify.
+Between a node's stop and its restart its ports are unbound, so the fixtures
+choose them where nothing else lands by accident:
+
+- **Below the kernel's ephemeral range.** The kernel picks the local port of
+  every outgoing connection from that range, so a client or a peer redialing
+  the stopped node cannot take one of its ports. The fixtures read the range at
+  runtime (`/proc/sys/net/ipv4/ip_local_port_range` on Linux,
+  `net.inet.ip.portrange.first` on macOS) and allocate from port 10000 up to
+  its start.
+- **In a slice per Ginkgo process.** That window is split evenly between the
+  suite's parallel processes, so sibling processes never bind each other's
+  ports.
+
+Allocation still binds each candidate and moves on when the port is busy, so a
+concurrent test binary sharing the window cannot be handed a port that is held.
+Only a process that explicitly binds a stopped node's port can still make the
+restart fail.
 
 ### Test Helpers
 
@@ -510,8 +523,7 @@ segregation (postings draw a color geometrically, so the uncolored bucket
 dominates while a long tail of rarely-touched ones keeps appearing),
 account/transaction/ledger metadata, the typed-metadata schema and
 its index lifecycle (create, retype with serving-window closure, remove), the
-prepared-query registry (create, update, delete), and the transient/ephemeral
-persistence classes — and reads them back: account, whole-ledger,
+prepared-query registry (create, update, delete), and reads them back: account, whole-ledger,
 transaction-by-id, and declared-schema reads, the filtered, paginated list
 surface (ListAccounts, ListTransactions, ListLogs, indexed metadata-range
 queries), and the prepared-query surface (ListPreparedQueries, and
@@ -657,6 +669,7 @@ Common tunables (full list in the script header):
 | `RESTART_INTERVAL` / `DEAD_TIME` | Cluster restart cadence and the mean time a killed node stays down. |
 | `COMPACTION_MARGIN` | Raft entries between snapshots; low values force snapshot recovery. |
 | `RESTORE_INTERVAL` | Seconds between backup/restore cycles with `--restore`. |
+| `BLOOM_INTERVAL` | Seconds between Bloom policy changes (default 60); `0` disables them. |
 
 #### Coverage probes
 
@@ -725,6 +738,30 @@ exposes both `checkpoints/0` and a valid `RESTORED` marker. The marker is the
 server's durable commit point and is written after checkpoint publication; when
 the marker is absent, including after a restart that forgot in-memory staging
 state, the sidecar tears the attempt down and retries the complete restore.
+
+#### Bloom policy changes
+
+The driver also asks its orchestrator, over a second rendezvous
+(`MODEL_BLOOM_REQ` / `MODEL_BLOOM_RESP`, cadence `MODEL_BLOOM_INTERVAL`, lease
+`MODEL_BLOOM_TIMEOUT`), to change one Bloom filter setting: enable, resize or
+disable the volumes, metadata, references or transactions filter. The
+orchestrator applies it with the next cluster policy revision and restarts
+every node onto it, so the leader commits the new policy and every node
+rebuilds its filters while the driver keeps writing. A rebuild that loses an
+account write still awaiting commit then surfaces as a volume or metadata read
+the oracle refutes. The driver does not quiesce for this cycle.
+
+`run_model_test.sh` starts its nodes with the Antithesis cluster's filters and
+restarts them one at a time with the new flags. On Antithesis the
+`restore-orchestrator` sidecar patches `spec.bloom` and
+`spec.clusterPolicyRevision` on the Cluster, waits for the operator's rolling
+restart, and re-captures the spec a later restore re-creates the Cluster from.
+It serves both rendezvous from one loop, so a Bloom change never overlaps a
+restore. After an `ok <revision>` answer the driver waits for Discovery to
+report that revision: the
+`singleton_driver_model: coverage a bloom policy change was committed` probe
+proves the path ran, and a committed revision with other settings is an
+Unreachable finding.
 
 #### Maintaining the model
 

@@ -11,11 +11,11 @@ import "signature.proto";
 // Audit Log
 // ============================================================================
 
-// AuditEntry represents a single audit trail entry for a proposal.
+// AuditEntry is the primary-store audit value for a proposal.
 // Each proposal with a committed business outcome generates exactly one audit
 // entry. Retryable technical interruptions have no audit entry.
 // Per-order details are stored as separate AuditItem entries in Pebble
-// (zone 0x04, sub 0x03) and populated on GetAuditEntry responses.
+// (zone 0x04, sub 0x03). Public reads use AuditEntryView.
 message AuditEntry {
   fixed64 sequence = 1;
   common.Timestamp timestamp = 2;
@@ -26,7 +26,7 @@ message AuditEntry {
   }
   // Number of orders in the proposal (allows compact display without loading items).
   uint32 order_count = 6;
-  // Per-order detail lines. Populated by GetAuditEntry, empty on ListAuditEntries.
+  // Transient per-order details. The persisted header leaves this field empty.
   repeated AuditItem items = 7;
   // Distinct ledger names targeted by orders in this proposal.
   // Used for efficient filtering without loading items.
@@ -40,7 +40,7 @@ message AuditEntry {
   //   - `header_payload` is the canonical binary encoding of EVERY other field
   //     of this AuditEntry (sequence, timestamp, proposal_id, outcome,
   //     order_count, ledgers, hash_version, caller_snapshot, and nonempty
-  //     required_capabilities), rebuilt by the
+  //     required_capabilities, and any committed-effects digest), rebuilt by the
   //     verifier at check time from the stored fields via
   //     state.BuildHashedHeaderPayload — never persisted separately, so the
   //     typed fields ARE the source of truth
@@ -61,14 +61,15 @@ message AuditEntry {
   // Batch identity, bound into the hash chain (header_payload) so it is
   // tamper-evident. idempotency is the batch dedup key; signature is the
   // client's proof over the whole ApplyBatch (nil for unsigned batches).
-  // This is the authoritative, chain-verified home for batch non-repudiation;
-  // the AppliedProposal projection carries a copy of the idempotency key for
-  // event consumers, which the checker verifies against this entry.
+  // This is the authoritative, chain-verified home for batch non-repudiation.
+  // Sink delivery projects this entry after removing sensitive values.
   common.Idempotency idempotency = 12;
   signature.SignedApplyBatch signature = 13;
   // Proposal-level semantic requirements, preserved after Raft WAL compaction.
   // This is distinct from request identity and is not part of idempotency.
   repeated fixed32 required_capabilities = 14;
+  // SHA-256 of the deterministic AuditEffectsPreimage encoding, bound by the audit chain.
+  bytes effects_hash = 16;
 }
 
 // AuditItem represents one order within a proposal, stored separately from the
@@ -91,16 +92,56 @@ message AuditItem {
   fixed64 log_sequence = 3;
 }
 
+// AuditEntryView is the audit API and event representation of a committed proposal.
+message AuditEntryView {
+  fixed64 sequence = 1;
+  common.Timestamp timestamp = 2;
+  fixed64 proposal_id = 3;
+  oneof outcome {
+    AuditSuccess success = 4;
+    AuditFailure failure = 5;
+  }
+  uint32 order_count = 6;
+  // Empty on ListAuditEntries.
+  repeated AuditOrderView items = 7;
+  repeated string ledgers = 8;
+  bytes hash = 9;
+  uint32 hash_version = 10;
+  common.CallerSnapshot caller_snapshot = 11;
+  common.Idempotency idempotency = 12;
+  // Attribution only. Empty for an unsigned proposal.
+  string signing_key_id = 13;
+  repeated fixed32 required_capabilities = 14;
+}
+
+// AuditOrderView correlates an order position with its committed log.
+message AuditOrderView {
+  uint32 order_index = 1;
+  // Zero when the order produced no committed log.
+  fixed64 log_sequence = 2;
+}
+
 // AuditSuccess records the log sequence range created by a successful proposal.
-// Batch-level side effects (transient accounts, purged ephemeral accounts) live
-// in proposalpb.AppliedProposal and on each Log directly — the audit log keeps
-// only the integrity-relevant outcome data.
+// The committed effects digest is stored on the private AuditEntry.
 message AuditSuccess {
   // Contiguous log sequence range [min_log_sequence, max_log_sequence] produced
   // by this proposal. Both are inclusive. When a proposal produces a single log,
   // min == max. When it produces no logs (all idempotent), both are 0.
   fixed64 min_log_sequence = 1;
   fixed64 max_log_sequence = 2;
+  // Newly retained volume cells, counted once per ledger at proposal commit.
+  repeated NewVolumeCount new_volume_counts = 3;
+}
+
+message NewVolumeCount {
+  string ledger = 1;
+  fixed64 count = 2;
+}
+
+// AuditEffectsPreimage is the hash preimage, assembled from the log rows.
+message AuditEffectsPreimage {
+  // Sequence is supplied by the log key. LedgerLog.date is stored inline.
+  repeated common.Log logs = 1;
 }
 
 // AuditFailure records the typed details of a failed proposal. The details arm

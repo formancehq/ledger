@@ -46,7 +46,7 @@ func (r *redirectReceiver) serve(w http.ResponseWriter, req *http.Request) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	record := redirectRequest{req.URL.Path, req.Method, req.Header.Get("X-Log-Sequence"), body}
+	record := redirectRequest{req.URL.Path, req.Method, req.Header.Get("X-Audit-Sequence"), body}
 	r.requests = append(r.requests, record)
 	if req.URL.Path == "/webhook" && !r.recovered && r.status != 0 && (r.failSequence == "" || r.failSequence == record.Sequence) {
 		http.Redirect(w, req, "/login", r.status)
@@ -84,12 +84,12 @@ func TestHTTPSinkRedirectEmitterCursorAndRetry(t *testing.T) {
 			for _, seq := range []uint64{1, 2} {
 				logs = append(logs, &commonpb.Log{Sequence: seq, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{CreateLedger: &commonpb.CreatedLedgerLog{Name: fmt.Sprintf("ledger-%d", seq), CreatedAt: &commonpb.Timestamp{Data: 1000}}}}})
 			}
-			require.NoError(t, state.AppendLogs(session, logs))
+			require.NoError(t, appendTestAuditLogs(t, session, logs))
 			require.NoError(t, state.SetAppliedIndex(session, 1))
 			require.NoError(t, session.Commit())
 			proposer := &capturingProposer{}
 			emitter := NewEmitter(store, sink, "redirect", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
-			cursor, _, publishErr := emitter.processLogBatch(context.Background(), 0)
+			cursor, _, publishErr := emitter.processAuditBatch(context.Background(), 0)
 			require.Len(t, proposer.captured, 1)
 			proposal := &raftcmdpb.Proposal{}
 			require.NoError(t, proposal.UnmarshalVT(proposer.captured[0]))
@@ -137,7 +137,7 @@ func TestHTTPSinkRedirectEmitterCursorAndRetry(t *testing.T) {
 			require.Equal(t, update.GetCursor(), persistedCursor)
 			// A fresh emitter resets backoff as on leader restart.
 			restarted := NewEmitter(store, sink, "redirect", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
-			resumedCursor, _, err := restarted.processLogBatch(context.Background(), persistedCursor)
+			resumedCursor, _, err := restarted.processAuditBatch(context.Background(), persistedCursor)
 			require.NoError(t, err)
 			require.Equal(t, uint64(2), resumedCursor)
 			resumedRequests, resumedAcknowledged := receiver.snapshot()
@@ -166,7 +166,7 @@ func TestHTTPSinkRedirectPartialBatchRetry(t *testing.T) {
 			proposer := &capturingProposer{}
 			emitter := NewEmitter(store, sink, "partial", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
 			batch := []*eventspb.Event{{LogSequence: 1}, {LogSequence: 2}}
-			err = emitter.publishBatch(context.Background(), batch)
+			err = emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence())
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "returned redirect "+strconv.Itoa(status))
 			requests, acknowledged := receiver.snapshot()
@@ -178,7 +178,7 @@ func TestHTTPSinkRedirectPartialBatchRetry(t *testing.T) {
 			receiver.mu.Lock()
 			receiver.recovered = true
 			receiver.mu.Unlock()
-			require.NoError(t, emitter.publishBatch(context.Background(), batch))
+			require.NoError(t, emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence()))
 			requests, acknowledged = receiver.snapshot()
 			require.Len(t, requests, 4)
 			require.Len(t, acknowledged, 3)

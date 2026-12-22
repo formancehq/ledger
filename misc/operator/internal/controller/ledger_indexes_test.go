@@ -99,8 +99,8 @@ func TestManagedIndex_Args_Builtin(t *testing.T) {
 	t.Parallel()
 
 	mi := managedIndex{canonical: "reference", typeFlag: "reference"}
-	assert.Equal(t, []string{"indexes", "create", "--ledger", "L", "--type", "reference"}, mi.createArgs("L"))
-	assert.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, mi.dropArgs("L"))
+	assert.Equal(t, []string{"indexes", "create", "--ledger", "L", "--type", "transaction:reference"}, mi.createArgs("L"))
+	assert.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "transaction:reference"}, mi.dropArgs("L"))
 }
 
 func TestManagedIndex_Args_Metadata(t *testing.T) {
@@ -113,8 +113,8 @@ func TestManagedIndex_Args_Metadata(t *testing.T) {
 		key:       "category",
 		mdType:    "string",
 	}
-	assert.Equal(t, []string{"indexes", "create", "--ledger", "L", "--type", "metadata", "--target", "account", "--key", "category"}, mi.createArgs("L"))
-	assert.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "metadata", "--target", "account", "--key", "category"}, mi.dropArgs("L"))
+	assert.Equal(t, []string{"indexes", "create", "--ledger", "L", "--type", "account:metadata:category"}, mi.createArgs("L"))
+	assert.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "account:metadata:category"}, mi.dropArgs("L"))
 	assert.Equal(t, []string{"ledgers", "set-metadata-type", "--ledger", "L", "--target", "account", "--key", "category", "--type", "string"}, mi.setMetadataTypeArgs("L"))
 }
 
