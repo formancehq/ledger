@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/antithesishq/antithesis-sdk-go/lifecycle"
-	"go.etcd.io/raft/v3/raftpb"
 
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -115,8 +114,7 @@ func (s *Synchronizer) restoreCheckpoint(ctx context.Context, snapshotFetcher Sn
 // InstallSnapshot updates in-memory snapshot bookkeeping on the Machine. The
 // underlying Pebble state is not changed here — the actual restore (when
 // needed) happens via SynchronizeWithLeader.
-func (s *Synchronizer) InstallSnapshot(_ context.Context, snapshot *raftpb.Snapshot) error {
-	snapshotIndex := snapshot.GetMetadata().GetIndex()
+func (s *Synchronizer) InstallSnapshot(snapshotIndex uint64) {
 	s.apply.State.SnapshotIndex = snapshotIndex
 
 	// Reset the cache — it will be restored from Pebble later:
@@ -132,8 +130,6 @@ func (s *Synchronizer) InstallSnapshot(_ context.Context, snapshot *raftpb.Snaps
 	lifecycle.SendEvent("install_snapshot", map[string]any{
 		"snapshotIndex": snapshotIndex,
 	})
-
-	return nil
 }
 
 // IsStoreUpToDate reports whether the in-memory applied index has caught up

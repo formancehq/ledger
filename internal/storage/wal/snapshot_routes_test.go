@@ -11,6 +11,8 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
+	etcdwal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
 func TestReceivedSnapshotRestoresRoutesAndAppliesCommittedSuffix(t *testing.T) {
@@ -29,7 +31,7 @@ func TestReceivedSnapshotRestoresRoutesAndAppliesCommittedSuffix(t *testing.T) {
 			w := newTestWALAt(t, dir)
 			require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1}}, nil))
 			original := &raftcmdpb.PeerAddress{NodeId: 2, RaftAddress: "old:7000", ServiceAddress: "old:8000", InstanceId: []byte("0000000000000002")}
-			data, err := EncodeSnapshotRoutes([]*raftcmdpb.PeerAddress{original})
+			data, err := etcdwal.EncodeSnapshotRoutes(&walmembershippb.SnapshotRoutes{Peers: []*raftcmdpb.PeerAddress{original}})
 			require.NoError(t, err)
 			snapshot := &raftpb.Snapshot{
 				Metadata: snapshotMeta(5, 1, &raftpb.ConfState{Voters: []uint64{1, 2}}),
@@ -70,16 +72,14 @@ func TestForcedSnapshotBarrierSurvivesOrdinaryMembershipCommit(t *testing.T) {
 		{NodeId: 1, RaftAddress: "one:7000", InstanceId: []byte("0000000000000001")},
 		{NodeId: 2, RaftAddress: "two:7000", InstanceId: []byte("0000000000000002")},
 	}
-	data, err := EncodeSnapshotRoutes(seed)
-	require.NoError(t, err)
-	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, data))
+	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, seed))
 	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}},
 		&raftcmdpb.RemovedMemberEntry{NodeId: 2, InstanceId: seed[1].GetInstanceId(), Reason: "force"}))
 	require.NoError(t, w.Append(hs(1, 1, 1), []*raftpb.Entry{membershipLogEntry(t, 1, raftpb.ConfChangeAddLearnerNode, 3)}))
 	require.NoError(t, w.Close())
 
 	reopened := newTestWALAt(t, dir)
-	_, err = reopened.Snapshot()
+	_, err := reopened.Snapshot()
 	require.ErrorIs(t, err, raft.ErrSnapshotTemporarilyUnavailable)
 	require.Len(t, reopened.PeerRoutes(), 1)
 	require.EqualValues(t, 1, reopened.PeerRoutes()[0].GetNodeId())
@@ -95,12 +95,16 @@ func TestForcedSnapshotBarrierSurvivesOrdinaryMembershipCommit(t *testing.T) {
 
 func testSnapshotRouteData(t *testing.T, address string) []byte {
 	t.Helper()
-	data, err := EncodeSnapshotRoutes([]*raftcmdpb.PeerAddress{{
-		NodeId: 1, RaftAddress: address, InstanceId: []byte("0000000000000001"),
-	}})
+	data, err := etcdwal.EncodeSnapshotRoutes(&walmembershippb.SnapshotRoutes{Peers: testSnapshotRoutes(address)})
 	require.NoError(t, err)
 
 	return data
+}
+
+func testSnapshotRoutes(address string) []*raftcmdpb.PeerAddress {
+	return []*raftcmdpb.PeerAddress{{
+		NodeId: 1, RaftAddress: address, InstanceId: []byte("0000000000000001"),
+	}}
 }
 
 func TestReceivedSnapshotRejectsUnrecognizedRoutingPayload(t *testing.T) {

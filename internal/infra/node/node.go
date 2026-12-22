@@ -520,7 +520,7 @@ func NewNode(
 
 	cfg.SetDefaults()
 
-	snapshot := &raftpb.Snapshot{Metadata: wal.SnapshotMetadata()}
+	snapshot := wal.SnapshotMetadata()
 
 	marker, err := ReadRestoredMarker(cfg.DataDir)
 	if err != nil {
@@ -541,7 +541,7 @@ func NewNode(
 		}
 	}
 
-	snapshotIndex := snapshot.GetMetadata().GetIndex()
+	snapshotIndex := snapshot.GetIndex()
 	initialHardState, initialConfState, err := wal.InitialState()
 	if err != nil {
 		return nil, fmt.Errorf("reading initial membership: %w", err)
@@ -624,8 +624,8 @@ func NewNode(
 		}
 	} else {
 		logger.WithFields(map[string]any{
-			"snapshotIndex": snapshot.GetMetadata().GetIndex(),
-			"snapshotTerm":  snapshot.GetMetadata().GetTerm(),
+			"snapshotIndex": snapshot.GetIndex(),
+			"snapshotTerm":  snapshot.GetTerm(),
 			"voters":        initialConfState.GetVoters(),
 			"learners":      initialConfState.GetLearners(),
 			"nodeID":        cfg.NodeID,
@@ -636,15 +636,12 @@ func NewNode(
 		// The synchronizer restores the FSM's snapshot index and cache state.
 		// Peer routes are loaded independently from the WAL.
 		switch {
-		case snapshot.GetMetadata().GetIndex() > 0:
+		case snapshot.GetIndex() > 0:
 			logger.WithFields(map[string]any{
-				"index":        snapshot.GetMetadata().GetIndex(),
-				"snapshotSize": len(snapshot.GetData()),
+				"index": snapshot.GetIndex(),
 			}).Infof("Restoring Machine from snapshot")
 
-			if err := synchronizer.InstallSnapshot(context.Background(), snapshot); err != nil {
-				panic(err)
-			}
+			synchronizer.InstallSnapshot(snapshot.GetIndex())
 
 			logger.Infof("Installed FSM snapshot (snapshotIndex set, cache reset)")
 		default:
@@ -1359,7 +1356,7 @@ func (node *Node) processReady(ctx context.Context, stop chan struct{}, rd raft.
 	}
 
 	result := readyResult{rd: rd}
-	if err := node.installReadySnapshot(ctx, stop, rd, &result); err != nil {
+	if err := node.installReadySnapshot(stop, rd, &result); err != nil {
 		return readyResult{}, err
 	}
 	node.sendReadyMessages(stop, rd, &result)
@@ -1614,7 +1611,7 @@ func (node *Node) persistReady(ctx context.Context, rd raft.Ready) error {
 	return nil
 }
 
-func (node *Node) installReadySnapshot(ctx context.Context, stop chan struct{}, rd raft.Ready, result *readyResult) error {
+func (node *Node) installReadySnapshot(stop chan struct{}, rd raft.Ready, result *readyResult) error {
 	if !raft.IsEmptySnap(rd.Snapshot) {
 		snapshotStart := time.Now()
 
@@ -1647,9 +1644,7 @@ func (node *Node) installReadySnapshot(ctx context.Context, stop chan struct{}, 
 		if err := node.installWALPeerRoutes(cs); err != nil {
 			return fmt.Errorf("installing snapshot peer routes: %w", err)
 		}
-		if err := node.synchronizer.InstallSnapshot(ctx, rd.Snapshot); err != nil {
-			return fmt.Errorf("installing snapshot: %w", err)
-		}
+		node.synchronizer.InstallSnapshot(rd.Snapshot.GetMetadata().GetIndex())
 
 		// Defer the ConfState refresh to the orchestrate goroutine.
 		result.snapshotApplied = true
@@ -4175,10 +4170,6 @@ func createInitialMembershipSnapshot(storage wal.WAL, cfg NodeConfig, index uint
 	for _, id := range slices.Sorted(maps.Keys(byID)) {
 		routes = append(routes, byID[id])
 	}
-	data, err := wal.EncodeSnapshotRoutes(routes)
-	if err != nil {
-		return err
-	}
 
-	return storage.CreateSnapshot(index, cs, data)
+	return storage.CreateSnapshot(index, cs, routes)
 }

@@ -280,15 +280,9 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			if err := validatePeerRoutes(snap.GetConfState(), routes.GetPeers()); err != nil {
 				return nil, err
 			}
-			data, err := wal.EncodeSnapshotRoutes(routes)
+			s.snapshot, err = raftSnapshotFromRecord(snap)
 			if err != nil {
-				return nil, fmt.Errorf("encoding routes from WAL snapshot: %w", err)
-			}
-			s.snapshot = &raftpb.Snapshot{
-				Metadata: &raftpb.SnapshotMetadata{
-					Index: snap.Index, Term: snap.Term, ConfState: snap.GetConfState(),
-				},
-				Data: data,
+				return nil, err
 			}
 			s.confState = snap.GetConfState()
 			s.confStateIndex = snap.GetIndex()
@@ -838,11 +832,11 @@ func hardStateEqual(a, b *raftpb.HardState) bool {
 }
 
 // CreateSnapshot creates a snapshot at the given index.
-func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []byte) error {
-	return s.createSnapshot(index, cs, data, (*wal.WAL).SaveSnapshot)
+func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, peers []*raftcmdpb.PeerAddress) error {
+	return s.createSnapshot(index, cs, peers, (*wal.WAL).SaveSnapshot)
 }
 
-func (s *DefaultWAL) createSnapshot(index uint64, cs *raftpb.ConfState, data []byte,
+func (s *DefaultWAL) createSnapshot(index uint64, cs *raftpb.ConfState, peers []*raftcmdpb.PeerAddress,
 	saveSnapshotRecord func(*wal.WAL, *walmembershippb.SnapshotRecord) error,
 ) error {
 	s.walWriteMu.Lock()
@@ -905,36 +899,26 @@ func (s *DefaultWAL) createSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	routes := &walmembershippb.SnapshotRoutes{
 		Peers: s.peerRoutes, RemovedMembers: s.removedMembers.records,
 	}
-	if data != nil {
-		supplied, err := wal.DecodeSnapshotRoutes(data)
-		if err != nil {
-			s.mu.Unlock()
-
-			return err
-		}
-		routes.Peers = supplied.GetPeers()
-	}
-	data, err = wal.EncodeSnapshotRoutes(routes)
-	if err != nil {
-		s.mu.Unlock()
-
-		return err
-	}
-	snap := &raftpb.Snapshot{
-		Metadata: &raftpb.SnapshotMetadata{
-			Index:     new(index),
-			Term:      new(term),
-			ConfState: cs,
-		},
-		Data: data,
-	}
 	// Restore/empty-storage snapshots have no retained log entries. The
 	// snapshot itself is therefore the only matching point available to
 	// Raft and becomes the compacted prefix boundary.
 	becomesCompactedBoundary := len(s.entries) == 0
 	s.mu.Unlock()
 
+	if peers != nil {
+		// The WAL owns the published routes independently of the caller.
+		routes.Peers = proto.CloneOf(&walmembershippb.SnapshotRoutes{Peers: peers}).GetPeers()
+	}
+	record := &walmembershippb.SnapshotRecord{
+		Index: new(index), Term: new(term), ConfState: cs, Routes: routes,
+	}
+
 	if err := validatePeerRoutes(cs, routes.GetPeers()); err != nil {
+		return err
+	}
+
+	snap, err := raftSnapshotFromRecord(record)
+	if err != nil {
 		return err
 	}
 
@@ -943,7 +927,7 @@ func (s *DefaultWAL) createSnapshot(index uint64, cs *raftpb.ConfState, data []b
 
 		return err
 	}
-	if err := saveSnapshotRecord(s.wal, snapshotRecord(snap, routes)); err != nil {
+	if err := saveSnapshotRecord(s.wal, record); err != nil {
 		// The record may have reached disk despite the error. A later write
 		// could otherwise commit against the stale in-memory snapshot.
 		s.snapshotWriteErr = errors.Join(fmt.Errorf("%w: saving WAL snapshot record: %w", ErrWALSnapshotPersistence, err), s.checkWALDirectory())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
@@ -26,11 +28,11 @@ type blockingMaintenanceSnapshotWAL struct {
 	release chan struct{}
 }
 
-func (w *blockingMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []byte) error {
+func (w *blockingMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, peers []*raftcmdpb.PeerAddress) error {
 	close(w.entered)
 	<-w.release
 
-	return w.WAL.CreateSnapshot(index, cs, data)
+	return w.WAL.CreateSnapshot(index, cs, peers)
 }
 
 func TestDoMaintenanceSerializesSnapshotWithForceRemoval(t *testing.T) {
@@ -363,13 +365,13 @@ type retryMaintenanceSnapshotWAL struct {
 	firstErr error
 }
 
-func (w *retryMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []byte) error {
+func (w *retryMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, peers []*raftcmdpb.PeerAddress) error {
 	w.attempts++
 	if w.attempts == 1 {
 		return w.firstErr
 	}
 
-	return w.WAL.CreateSnapshot(index, cs, data)
+	return w.WAL.CreateSnapshot(index, cs, peers)
 }
 
 func TestDoMaintenance_SnapshotSaveFailure_RetriesNextTick(t *testing.T) {
@@ -417,5 +419,4 @@ func TestBackgroundMaintenance_UncertainSnapshotWrite_StopsTheLoop(t *testing.T)
 	}
 	require.Equal(t, 1, w.attempts)
 	require.Zero(t, setup.wal.SnapshotMetadata().GetIndex())
-	require.Zero(t, node.lastCheckpointPersistedIndex)
 }

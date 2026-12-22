@@ -192,17 +192,17 @@ func (c *MockWALCompactCall) DoAndReturn(f func(uint64) error) *MockWALCompactCa
 }
 
 // CreateSnapshot mocks base method.
-func (m *MockWAL) CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error {
+func (m *MockWAL) CreateSnapshot(i uint64, r *raftpb.ConfState, peers []*raftcmdpb.PeerAddress) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateSnapshot", i, r, data)
+	ret := m.ctrl.Call(m, "CreateSnapshot", i, r, peers)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // CreateSnapshot indicates an expected call of CreateSnapshot.
-func (mr *MockWALMockRecorder) CreateSnapshot(i, r, data any) *MockWALCreateSnapshotCall {
+func (mr *MockWALMockRecorder) CreateSnapshot(i, r, peers any) *MockWALCreateSnapshotCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSnapshot", reflect.TypeOf((*MockWAL)(nil).CreateSnapshot), i, r, data)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSnapshot", reflect.TypeOf((*MockWAL)(nil).CreateSnapshot), i, r, peers)
 	return &MockWALCreateSnapshotCall{Call: call}
 }
 
@@ -218,13 +218,13 @@ func (c *MockWALCreateSnapshotCall) Return(arg0 error) *MockWALCreateSnapshotCal
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockWALCreateSnapshotCall) Do(f func(uint64, *raftpb.ConfState, []byte) error) *MockWALCreateSnapshotCall {
+func (c *MockWALCreateSnapshotCall) Do(f func(uint64, *raftpb.ConfState, []*raftcmdpb.PeerAddress) error) *MockWALCreateSnapshotCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockWALCreateSnapshotCall) DoAndReturn(f func(uint64, *raftpb.ConfState, []byte) error) *MockWALCreateSnapshotCall {
+func (c *MockWALCreateSnapshotCall) DoAndReturn(f func(uint64, *raftpb.ConfState, []*raftcmdpb.PeerAddress) error) *MockWALCreateSnapshotCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

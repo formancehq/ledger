@@ -12,8 +12,18 @@ import (
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
-func EncodeSnapshotRoutes(routes []*raftcmdpb.PeerAddress) ([]byte, error) {
-	return wal.EncodeSnapshotRoutes(&walmembershippb.SnapshotRoutes{Peers: routes})
+func raftSnapshotFromRecord(record *walmembershippb.SnapshotRecord) (*raftpb.Snapshot, error) {
+	data, err := wal.EncodeSnapshotRoutes(record.GetRoutes())
+	if err != nil {
+		return nil, fmt.Errorf("encoding routes from WAL snapshot: %w", err)
+	}
+
+	return &raftpb.Snapshot{
+		Metadata: &raftpb.SnapshotMetadata{
+			Index: record.Index, Term: record.Term, ConfState: record.GetConfState(),
+		},
+		Data: data,
+	}, nil
 }
 
 func decodeSnapshotRoutes(snap *raftpb.Snapshot) (*walmembershippb.SnapshotRoutes, error) {

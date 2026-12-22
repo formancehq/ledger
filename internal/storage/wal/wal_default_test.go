@@ -1171,7 +1171,7 @@ func TestSnapshot_AfterCreateSnapshot(t *testing.T) {
 	}))
 
 	cs := &raftpb.ConfState{Voters: []uint64{1, 2}}
-	require.NoError(t, w.CreateSnapshot(3, cs, testSnapshotRouteData(t, "snap-data")))
+	require.NoError(t, w.CreateSnapshot(3, cs, testSnapshotRoutes("snap-data")))
 
 	snap, err := w.Snapshot()
 	require.NoError(t, err)
@@ -1190,11 +1190,11 @@ func TestCreateSnapshot_DoesNotPublishBeforeWALRecord(t *testing.T) {
 		ent(1, 1, []byte("a")),
 		ent(2, 1, []byte("b")),
 	}))
-	require.NoError(t, w.CreateSnapshot(1, cs, testSnapshotRouteData(t, "old")))
+	require.NoError(t, w.CreateSnapshot(1, cs, testSnapshotRoutes("old")))
 
 	// Losing the writable WAL handle prevents publication.
 	require.NoError(t, w.wal.Close())
-	require.ErrorIs(t, w.CreateSnapshot(2, cs, testSnapshotRouteData(t, "new")), ErrWALDirectoryMissing)
+	require.ErrorIs(t, w.CreateSnapshot(2, cs, testSnapshotRoutes("new")), ErrWALDirectoryMissing)
 
 	snap, err := w.Snapshot()
 	require.NoError(t, err)
@@ -1255,7 +1255,7 @@ func TestPersistForcedConfStateSerializesSnapshotPersistence(t *testing.T) {
 	require.NoError(t, w.CreateSnapshot(
 		1,
 		&raftpb.ConfState{Voters: []uint64{1}},
-		testSnapshotRouteData(t, strings.Repeat("x", 4<<20)),
+		testSnapshotRoutes(strings.Repeat("x", 4<<20)),
 	))
 
 	const writers = 16
@@ -1624,7 +1624,10 @@ func TestCreateSnapshot_EmptyStorage(t *testing.T) {
 	w := newTestWAL(t)
 
 	cs := &raftpb.ConfState{Voters: []uint64{1, 2, 3}}
-	require.NoError(t, w.CreateSnapshot(0, cs, testSnapshotRouteData(t, "initial")))
+	peers := testSnapshotRoutes("initial")
+	require.NoError(t, w.CreateSnapshot(0, cs, peers))
+	peers[0].RaftAddress = "updated after snapshot"
+	require.Equal(t, "initial", w.PeerRoutes()[0].GetRaftAddress())
 
 	snap, err := w.Snapshot()
 	require.NoError(t, err)
@@ -1642,7 +1645,7 @@ func TestCreateSnapshot_RestoreOnEmptyStorage(t *testing.T) {
 	// On empty storage, creating a snapshot at a non-zero index (restore scenario)
 	// should use term 1
 	cs := &raftpb.ConfState{Voters: []uint64{1}}
-	require.NoError(t, w.CreateSnapshot(100, cs, testSnapshotRouteData(t, "restored")))
+	require.NoError(t, w.CreateSnapshot(100, cs, testSnapshotRoutes("restored")))
 
 	snap, err := w.Snapshot()
 	require.NoError(t, err)
@@ -1699,7 +1702,7 @@ func TestWAL_Persistence(t *testing.T) {
 	}))
 
 	cs := &raftpb.ConfState{Voters: []uint64{1, 2}}
-	require.NoError(t, w.CreateSnapshot(2, cs, testSnapshotRouteData(t, "snap")))
+	require.NoError(t, w.CreateSnapshot(2, cs, testSnapshotRoutes("snap")))
 
 	require.NoError(t, w.Close())
 
@@ -1807,7 +1810,7 @@ func TestWAL_RepairCorruptedEntry(t *testing.T) {
 	}))
 
 	cs := &raftpb.ConfState{Voters: []uint64{1}}
-	require.NoError(t, w.CreateSnapshot(3, cs, testSnapshotRouteData(t, "snapshot-data")))
+	require.NoError(t, w.CreateSnapshot(3, cs, testSnapshotRoutes("snapshot-data")))
 
 	require.NoError(t, w.Append(hs(1, 1, 8), []*raftpb.Entry{
 		ent(6, 1, []byte("entry-6")),

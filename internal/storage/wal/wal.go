@@ -24,7 +24,8 @@ type WAL interface {
 	// The caller must stop the node and recover on restart.
 	// A nil configuration carries forward the live ConfState once the
 	// snapshot index covers it.
-	CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error
+	// A nil peer list carries forward the durable peer routes.
+	CreateSnapshot(i uint64, r *raftpb.ConfState, peers []*raftcmdpb.PeerAddress) error
 	SnapshotMetadata() *raftpb.SnapshotMetadata
 	PeerRoutes() []*raftcmdpb.PeerAddress
 	PendingForcedRemovals() []*raftcmdpb.RemovedMemberEntry

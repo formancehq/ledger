@@ -21,8 +21,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/infra/state"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
@@ -405,17 +403,7 @@ func TestForceRemoveNodeKeepsVoterOutAfterOlderPebbleCheckpointRestore(t *testin
 	const removedNodeID uint64 = 2
 	removedInstanceID := []byte("0000000000000002")
 
-	donorStore := newTestApplierSetup(t).store
-	seedApplierAuditKey(t, donorStore)
-	batch := donorStore.OpenWriteSession()
-	require.NoError(t, state.SetAppliedIndex(batch, h.baselineCommit))
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig},
-		&commonpb.PersistedClusterState{Config: &commonpb.ClusterConfig{RotationThreshold: 1000}, CacheEpoch: 1}))
-	require.NoError(t, batch.Commit())
-	checkpointID, err := donorStore.CreateSnapshot()
-	require.NoError(t, err)
-	donorPath, err := donorStore.GetCheckpointPath(checkpointID)
-	require.NoError(t, err)
+	donorPath := testJoinCheckpointAtIndex(t, h.baselineCommit, true)
 
 	require.NoError(t, h.n.ForceRemoveNode(t.Context(), removedNodeID))
 	require.NoError(t, h.stopAndWait(t))
@@ -423,10 +411,9 @@ func TestForceRemoveNodeKeepsVoterOutAfterOlderPebbleCheckpointRestore(t *testin
 	require.NoError(t, err)
 	require.True(t, removed, "the force removal must have completed before replacing Pebble")
 
-	incomingPath, err := h.membershipStore.PrepareCheckpointRestore(checkpointID)
-	require.NoError(t, err)
-	require.NoError(t, os.CopyFS(incomingPath, os.DirFS(donorPath)))
-	require.NoError(t, h.membershipStore.RestoreCheckpoint(checkpointID))
+	require.NoError(t, dal.NewIncomingRestoreFactory(h.membershipStore).Run(func(stagingDir string) error {
+		return os.CopyFS(stagingDir, os.DirFS(donorPath))
+	}))
 	reopened := reopenJoinApplier(t, &testApplierSetup{
 		store: h.membershipStore, wal: h.durableWAL, walDir: h.walDir, spool: h.setup.spool,
 	}, 1000)
