@@ -256,7 +256,7 @@ The FSM writes up to four datasets per proposal, all in `BucketZoneHistory`, but
 
 **Idempotent replay writes no new `AuditEntry`:** when the proposal carries a previously-recorded idempotency key with a matching hash, `applyProposal` short-circuits (its `if replayed { … return }` branch, `internal/infra/state/machine.go`) and returns the recorded outcome verbatim — no new pipeline run, logs or audit entry. `audit_sequence` does **not** advance for that proposal. The first-time apply of that key is already recorded under the "Success" or "Definitive failure" column.
 
-The order-less paths also bypass audit: a technical-only proposal drains its overlay through `Merge` and returns before the audit-entry path (`if len(proposal.GetOrders()) == 0`, `internal/infra/state/machine.go`); a TU-phase plan-invariant rejection returns before the orders phase; and a proposal with neither orders nor technical updates is skipped in the apply loop before `applyProposal` is called. An order-bearing proposal may also return `UncommittedFailure` before audit, with its staged effects discarded and prior HLC restored. Every persisted business `AuditEntry` therefore has `OrderCount >= 1`, but not every order-bearing proposal has an entry. A cluster-policy entry has `OrderCount = 0`.
+The order-less paths other than an applied cluster policy also bypass audit: a technical-only proposal drains its overlay through `Merge` and returns before the audit-entry path (`if len(proposal.GetOrders()) == 0`, `internal/infra/state/machine.go`); a TU-phase plan-invariant rejection returns before the orders phase; and a proposal with neither orders nor technical updates is skipped in the apply loop before `applyProposal` is called. An order-bearing proposal may also return `UncommittedFailure` before audit, with its staged effects discarded and prior HLC restored. Every persisted business `AuditEntry` therefore has `OrderCount >= 1`, but not every order-bearing proposal has an entry. A cluster-policy entry has `OrderCount = 0`.
 
 [Metadata policy refusals](../admission/idempotency.md#replay-after-metadata-limits-tighten)
 use the ordinary FSM failure path after idempotency lookup. A fresh refusal
@@ -270,12 +270,12 @@ An FSM-side same-key-different-hash conflict, by contrast, is **not** a replay �
 
 Two independent monotone counters, bridged per successful non-replayed proposal:
 
-- **`audit_sequence`** advances by 1 for each audited success or definitive failure (`AppendAuditEntry` in `internal/infra/state/fsmstate.go`). Replay, order-less paths and `UncommittedFailure` do not advance it. The allocated values themselves are **dense** (no gaps in the numbering), although multiple unaudited proposals can occur between consecutive entries.
+- **`audit_sequence`** advances by 1 for each audited success, definitive failure or applied cluster policy (`AppendAuditEntry` in `internal/infra/state/fsmstate.go`). Replay, the other order-less paths and `UncommittedFailure` do not advance it. The allocated values themselves are **dense** (no gaps in the numbering), although multiple unaudited proposals can occur between consecutive entries.
 - **`log_sequence`** advances only when a log is produced. The mapping `audit_seq → [MinLog, MaxLog]` is sparse: failures contribute zero logs; a success in which every order took a no-log outcome in `ProcessOrders`, such as an idempotent mirror replay, contributes `[0, 0]`. (The in-batch idempotent *reference* that used to produce this shape no longer exists: per-batch idempotency moved out of `ProcessOrders` into the FSM apply path, which short-circuits replays before the processor runs, so `ReferenceSequence` items are no longer produced — `internal/domain/processing/processor.go`.)
 
 Gaps live on the **companion streams**, not on `audit_sequence` itself:
 
-- `SubHistoryAuditItem[seq][…]` is dense across successes and failures alike — a failed audit_seq still carries one item per order, and no persisted audit_seq carries zero items: an order-less proposal writes no `AuditEntry` in the first place, so there is no such sequence to be sparse at.
+- `SubHistoryAuditItem[seq][…]` is dense across successes and failures alike — a failed audit_seq still carries one item per order. The only audit_seq with zero items is an applied cluster policy (`OrderCount = 0`); every other order-less proposal writes no `AuditEntry`.
 - A `Log` reader has no visibility into failures at all.
 
 ### Implication for downstream code
