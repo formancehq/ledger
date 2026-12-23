@@ -6,6 +6,7 @@ import (
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -94,7 +95,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// transaction with no state, or with no postings, is a broken projection and
 	// must keep surfacing as such rather than being softened into a retryable
 	// mismatch.
-	if failure := ctx.preparation.verifyRevertTargetPresence(txKey, ctx.auditReplay); failure != nil {
+	if failure := ctx.preparation.verifySingleObservation(attrcode.Transaction, txKey, "", true, ctx.auditReplay); failure != nil {
 		if errors.Is(failure, domain.ErrStaleInputsResolution) {
 			return nil, classifyRevertTargetDivergence(txKey, ctx.batchInitialNextTxID)
 		}

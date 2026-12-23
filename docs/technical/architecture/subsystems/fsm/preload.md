@@ -119,11 +119,13 @@ journal verification and the coverage gate. A Numscript preparation failure
 that reaches deferred verification still checks the recorded prefix.
 
 The revert handler loads its target through the covered scope and validates
-the state before asking order preparation to verify presence. The handler
-owns the verdict when the target appears after admission. The execution
-component resolves Numscript selectors using the same journal-aware
-attribute reader as admission and handles the read limit and deferred
-verification after the transaction reference check.
+the state before verifying a single attribute observation. It supplies the
+attribute code, key and observed presence to order preparation and owns the
+verdict when the target appears after admission. The execution component
+resolves Numscript selectors using the same journal-aware attribute reader
+as admission. It handles the read limit and deferred verification after the
+transaction reference check and classifies uncovered destinations reached
+after a changed observation.
 
 An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, the revert target read in `OrderTechnical.preparation_read_journal` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
 

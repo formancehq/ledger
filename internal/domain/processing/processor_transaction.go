@@ -317,7 +317,7 @@ func writeExecutionAccountMetadata(
 		for _, key := range slices.Sorted(maps.Keys(values)) {
 			metaKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
 			if _, scripted := script[account].GetValues()[key]; scripted &&
-				ctx.preparation.outputNeedsRetry(ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey) {
+				outputNeedsRetry(ctx.preparation.reads, ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey) {
 				return domain.ErrStaleInputsResolution
 			}
 			// Put stages a write. Surface missing coverage here before a

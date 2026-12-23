@@ -76,6 +76,14 @@ func produceLedgerExecution(ledger string, intent domain.ExecutionIntent, script
 	return producer.producePostings(s, ledger, intent.Postings, intent.Force)
 }
 
+// outputNeedsRetry reports whether an observed input change can explain
+// an uncovered destination. With unchanged inputs, the coverage gate
+// reports the incomplete plan.
+func outputNeedsRetry(reads *domain.PreparationReadJournal, s Scope, kind byte, key domain.AttributeKey, account domain.AccountKey) bool {
+	return reads.CoveredInputChanged() &&
+		(!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account))
+}
+
 type numscriptPostingProducer struct {
 	cache       *numscript.NumscriptCache
 	preparation orderPreparation
@@ -116,7 +124,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update source output (money going out).
 		sourceKey := effect.Debit
 
-		if p.preparation.outputNeedsRetry(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey) {
+		if outputNeedsRetry(journal, s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey) {
 			return domain.ErrStaleInputsResolution
 		}
 
@@ -156,7 +164,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update destination input (money coming in)
 		destKey := effect.Credit
 
-		if p.preparation.outputNeedsRetry(s, dal.SubAttrVolume, destKey, destKey.AccountKey) {
+		if outputNeedsRetry(journal, s, dal.SubAttrVolume, destKey, destKey.AccountKey) {
 			return domain.ErrStaleInputsResolution
 		}
 

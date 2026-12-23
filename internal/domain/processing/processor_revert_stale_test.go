@@ -238,7 +238,7 @@ func TestProcessRevertTransaction_NoJournalIsRejected(t *testing.T) {
 	var invalid *domain.ErrInvalidExecutionPlan
 	require.ErrorAs(t, err, &invalid,
 		"a revert order with no bound observation is malformed, not exempt from the check")
-	require.Contains(t, invalid.Reason_, "no target preparation journal",
+	require.Contains(t, invalid.Reason_, "missing preparation journal",
 		"the missing-journal branch, not the sibling missing-horizon one")
 }
 

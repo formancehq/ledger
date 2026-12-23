@@ -2,9 +2,7 @@ package processing
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // orderPreparation holds the verified shape of one order's preparation journal
@@ -44,33 +42,28 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 	return preparation, nil
 }
 
-// verifyRevertTargetPresence checks the single observation for a target the
-// handler has already loaded through the covered scope and found usable.
-func (p orderPreparation) verifyRevertTargetPresence(key domain.TransactionKey, auditReplay bool) domain.Describable {
+// verifySingleObservation checks a journal containing one observation of an
+// attribute already loaded through the covered scope.
+func (p orderPreparation) verifySingleObservation(code byte, key domain.AttributeKey, value string, present bool, auditReplay bool) domain.Describable {
 	if auditReplay {
 		return nil
 	}
 	if p.outcome != raftcmdpb.PreparationReadJournal_READY {
-		return &domain.ErrInvalidExecutionPlan{Reason_: "revert target verification requires a READY preparation journal"}
+		return &domain.ErrInvalidExecutionPlan{Reason_: "single observation verification requires a READY preparation journal"}
 	}
 	journal := p.reads
 	if journal == nil {
-		return &domain.ErrInvalidExecutionPlan{
-			Reason_: "revert order carries no target preparation journal",
-		}
+		return &domain.ErrInvalidExecutionPlan{Reason_: "missing preparation journal"}
 	}
 
-	// The guarded state read and metadata validation already succeeded.
-	read, failure := journal.Begin(attrcode.Transaction, key)
+	read, failure := journal.Begin(code, key)
 	if failure != nil {
 		return failure
 	}
-	// Revert preparation observes just the target. Validate the trace length
-	// before a mismatch can become an audited same-batch rejection.
 	if len(journal.Reads()) != 1 {
-		return &domain.ErrInvalidExecutionPlan{Reason_: "revert preparation journal must contain exactly one target observation"}
+		return &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal must contain exactly one observation"}
 	}
-	if failure := read.Observe("", true); failure != nil {
+	if failure := read.Observe(value, present); failure != nil {
 		return failure
 	}
 
@@ -86,14 +79,6 @@ func (p orderPreparation) complete() domain.Describable {
 	}
 
 	return p.reads.Complete()
-}
-
-// outputNeedsRetry reports whether an observed input change can explain
-// an uncovered destination. With unchanged inputs, the coverage gate
-// reports the incomplete plan.
-func (p orderPreparation) outputNeedsRetry(s Scope, kind byte, key domain.AttributeKey, account domain.AccountKey) bool {
-	return p.reads.CoveredInputChanged() &&
-		(!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account))
 }
 
 // prepareOrder decodes the evidence once. Audit replay carries only business intent.
