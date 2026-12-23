@@ -562,8 +562,13 @@ resource name is the Ledger sink name. Set exactly one of `spec.nats` and
 `spec.kafka`. Existing NATS manifests need no changes.
 
 The operator applies creation and edits through Ledger's replicated runtime
-API without restarting the StatefulSet. `status.conditions` reports
-reconciliation state. `status.cursor` and `status.error` expose delivery
+API without restarting the StatefulSet. Before deciding whether to add or
+remove a sink, the operator requests a linearizable `events list` read even
+if the pod sets `LEDGERCTL_CONSISTENCY=stale`. If the read fails, the operator
+retries without changing the runtime sink.
+
+`status.conditions` reports reconciliation state. `status.cursor` and
+`status.error` expose delivery
 progress and the current delivery error. `Delivering=Unknown` means Ledger has
 not yet reported a sink status or the cursor remains zero, even
 when its configuration is synced. Startup and delivery errors set

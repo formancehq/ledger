@@ -123,7 +123,7 @@ func (r *EventSinkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return delegate.ledgerctlExecOutput(execCtx, &cluster, cluster.Spec.GrpcPort, invocation)
 	}
 	stdout, err := exec(ledgerctlInvocation{
-		Args:   []string{"events", "list", "--json"},
+		Args:   []string{"events", "list", "--json", "--consistency", "linearizable"},
 		Scopes: []string{"ledger:ReadOps"},
 	})
 	if err != nil {

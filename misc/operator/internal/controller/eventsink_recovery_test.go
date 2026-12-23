@@ -108,7 +108,11 @@ func TestEventSinkReconcileKafkaReceiptInvalidation(t *testing.T) {
 		require.Len(t, commands, len(want))
 		require.ErrorIs(t, err, wantErr)
 		for _, command := range want {
-			require.Contains(t, <-commands, "'events' '"+command+"'")
+			cmd := <-commands
+			require.Contains(t, cmd, "'events' '"+command+"'")
+			if command == "list" {
+				require.Contains(t, cmd, "'--consistency' 'linearizable'")
+			}
 			select {
 			case err := <-results:
 				require.NoError(t, err)

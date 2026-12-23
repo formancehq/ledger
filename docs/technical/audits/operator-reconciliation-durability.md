@@ -16,6 +16,9 @@ An empty error by itself does not establish successful delivery.
 Filtered or internal logs can advance the cursor without external delivery;
 `Delivering=True` therefore does not establish a successful publish by itself.
 
+Verify that EventSink reconciliation explicitly requests a linearizable sink
+list even when the pod defaults to stale reads.
+
 Kafka EventSink reconciliation must check the same-namespace Secret annotation
 and both keys before replacing an owned sink. Verify that deletion works
 without the Secret, that a lost add response or status write cannot certify
