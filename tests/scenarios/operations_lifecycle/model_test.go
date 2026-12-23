@@ -3,13 +3,19 @@
 package operationslifecycle
 
 import (
+	"encoding/json"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	v2 "github.com/formancehq/ledger/v3/internal/adapter/v2"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -112,6 +118,75 @@ func TestLifecycleModelMatchesService(t *testing.T) {
 	info, err = sc.Client.GetLedger(sc.Ctx(), &servicepb.GetLedgerRequest{Ledger: "mirror"})
 	require.NoError(t, err)
 	require.Equal(t, "recovered", info.GetMetadata()["k"].GetStringValue())
+}
+
+func TestCaughtUpMirrorCanBePromotedAndWritten(t *testing.T) {
+	now := time.Now().Format(time.RFC3339Nano)
+	data, err := json.Marshal(v2.V2NewTransactionData{Transaction: v2.V2Transaction{
+		ID: 0, Timestamp: now,
+		Postings: []v2.V2Posting{{Source: "world", Destination: "users:001", Amount: json.Number("50"), Asset: "USD/2"}},
+	}})
+	require.NoError(t, err)
+	sourceLog := v2.V2Log{ID: 1, Type: "NEW_TRANSACTION", Date: now, Data: data}
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var afterID uint64
+		if raw := r.URL.Query().Get("query"); raw != "" {
+			var filter struct {
+				GT struct {
+					ID uint64 `json:"id"`
+				} `json:"$gt"`
+			}
+			if err := json.Unmarshal([]byte(raw), &filter); err != nil {
+				http.Error(w, "invalid query", http.StatusBadRequest)
+				return
+			}
+			afterID = filter.GT.ID
+		}
+		page := v2.V2LogPage{Cursor: v2.V2LogCursor{PageSize: 100}}
+		if afterID < sourceLog.ID {
+			page.Cursor.Data = []v2.V2Log{sourceLog}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(page); err != nil {
+			t.Errorf("encode source log page: %v", err)
+		}
+	}))
+	defer source.Close()
+
+	sc := scenariotest.SetupSingleNode(t)
+	_, err = sc.Client.Apply(sc.Ctx(), servicepb.UnsignedApplyRequest("", &servicepb.Request{
+		Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
+			Name: "caught-up-mirror", Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR,
+			MirrorSource: &commonpb.MirrorSourceConfig{LedgerName: "source", Type: &commonpb.MirrorSourceConfig_Http{
+				Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: source.URL + "/source"},
+			}},
+		}},
+	}))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		info, err := sc.Client.GetLedger(sc.Ctx(), &servicepb.GetLedgerRequest{Ledger: "caught-up-mirror"})
+		if err != nil {
+			return false
+		}
+		progress := info.GetMirrorSyncProgress()
+		return progress.GetCursor() == 1 && progress.GetSourceLogCount() == 1 && progress.GetError() == nil
+	}, 15*time.Second, 100*time.Millisecond, "mirror did not catch up to its source")
+
+	_, err = sc.Client.Apply(sc.Ctx(), servicepb.UnsignedApplyRequest("", &servicepb.Request{
+		Type: &servicepb.Request_PromoteLedger{PromoteLedger: &servicepb.PromoteLedgerRequest{Ledger: "caught-up-mirror"}},
+	}))
+	require.NoError(t, err)
+	info, err := sc.Client.GetLedger(sc.Ctx(), &servicepb.GetLedgerRequest{Ledger: "caught-up-mirror"})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.LedgerMode_LEDGER_MODE_NORMAL, info.GetMode())
+	require.Nil(t, info.GetMirrorSource())
+	_, err = sc.Client.Apply(sc.Ctx(), servicepb.UnsignedApplyRequest("", actions.CreateTransactionAction(
+		"caught-up-mirror", []*commonpb.Posting{actions.NewPosting("world", "users:002", big.NewInt(20), "USD/2")}, nil, nil,
+	)))
+	require.NoError(t, err)
+	txs, err := actions.ListTransactionsFiltered(sc.Ctx(), sc.Client, "caught-up-mirror", 10, 0, nil)
+	require.NoError(t, err)
+	require.Len(t, txs, 2, "the ingested and post-promotion transactions must both be retained")
 }
 
 func TestCreateThenPromoteMirrorBatchIsRejected(t *testing.T) {
