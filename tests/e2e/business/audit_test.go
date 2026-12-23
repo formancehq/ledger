@@ -479,6 +479,11 @@ var _ = Describe("Audit Log", Ordered, func() {
 
 		for _, entry := range entries {
 			Expect(entry.GetItems()).To(BeEmpty(), "list entries should not have items populated")
+			if entry.GetClusterPolicy() != nil {
+				Expect(entry.GetOrderCount()).To(BeZero(), "a cluster policy entry has no orders")
+
+				continue
+			}
 			Expect(entry.GetOrderCount()).To(BeNumerically(">", 0), "order_count should be positive")
 		}
 	})
