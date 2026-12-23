@@ -72,9 +72,9 @@ func processSetMetadataFieldType(ledger string, order *raftcmdpb.SetMetadataFiel
 	// domain.LedgerKey{Name: ledger}, so keying the index registry off
 	// info.GetName() would let a divergent name split the two apart.
 	id := indexes.MetadataID(order.GetTargetType(), order.GetKey())
-	existing, findErr := indexes.Find(s.Indexes(), ledger, id)
+	existing, findErr := readOrderIndex(ctx, ledger, id, "looking up index for schema change")
 	if findErr != nil {
-		return nil, domain.StoreFailure("looking up index for schema change", findErr)
+		return nil, findErr
 	}
 
 	if existing != nil {
@@ -135,9 +135,9 @@ func processRemoveMetadataFieldType(ledger string, order *raftcmdpb.RemoveMetada
 	// Keyed off the command envelope, never the loaded projection's mutable
 	// name field (see processSetMetadataFieldType).
 	id := indexes.MetadataID(order.GetTargetType(), order.GetKey())
-	existing, findErr := indexes.Find(s.Indexes(), ledger, id)
+	existing, findErr := readOrderIndex(ctx, ledger, id, "looking up index for schema removal")
 	if findErr != nil {
-		return nil, domain.StoreFailure("looking up index for schema removal", findErr)
+		return nil, findErr
 	}
 
 	if existing != nil {

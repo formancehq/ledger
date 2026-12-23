@@ -1,30 +1,21 @@
 package processing
 
 import (
-	"errors"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-// lookupPreparedQuery centralises the (nil, ErrNotFound) vs (nil, otherErr)
-// discrimination on the Accessor contract: a tombstone / absent-key returns
-// (nil, nil) so callers see "doesn't exist"; an admission-contract violation
-// (notably *state.ErrCoverageMiss) propagates verbatim so the FSM rejects it
-// without auditing a storage fault (EN-1379); any other
-// error wraps into ErrStorageOperation. Mirrors the loadLedger pattern.
-func lookupPreparedQuery(s Scope, ledger, name string) (commonpb.PreparedQueryReader, domain.Describable) {
-	pq, err := s.PreparedQueries().Get(domain.PreparedQueryKey{LedgerName: ledger, Name: name})
-	if errors.Is(err, domain.ErrNotFound) {
-		return nil, nil
-	}
-
+func lookupPreparedQuery(ctx *Context, ledger, name string) (commonpb.PreparedQueryReader, domain.Describable) {
+	key := domain.PreparedQueryKey{LedgerName: ledger, Name: name}
+	pq, journalErr, err := domain.ReadCatalogPresence(ctx.catalogReads(), attrcode.PreparedQuery, key,
+		func() (commonpb.PreparedQueryReader, error) { return ctx.Scope.PreparedQueries().Get(key) })
 	if err != nil {
 		return nil, domain.StoreFailure("getting prepared query", err)
 	}
 
-	return pq, nil
+	return pq, journalErr
 }
 
 func processCreatePreparedQuery(ledger string, order *raftcmdpb.CreatePreparedQueryOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
@@ -60,7 +51,7 @@ func processCreatePreparedQuery(ledger string, order *raftcmdpb.CreatePreparedQu
 		return nil, loadErr
 	}
 
-	existing, lookupErr := lookupPreparedQuery(s, ledger, q.GetName())
+	existing, lookupErr := lookupPreparedQuery(ctx, ledger, q.GetName())
 	if lookupErr != nil {
 		return nil, lookupErr
 	}
@@ -94,7 +85,7 @@ func processUpdatePreparedQuery(ledger string, order *raftcmdpb.UpdatePreparedQu
 		return nil, loadErr
 	}
 
-	existing, lookupErr := lookupPreparedQuery(s, ledger, order.GetName())
+	existing, lookupErr := lookupPreparedQuery(ctx, ledger, order.GetName())
 	if lookupErr != nil {
 		return nil, lookupErr
 	}
@@ -147,7 +138,7 @@ func processDeletePreparedQuery(ledger string, order *raftcmdpb.DeletePreparedQu
 		return nil, loadErr
 	}
 
-	existing, lookupErr := lookupPreparedQuery(s, ledger, order.GetName())
+	existing, lookupErr := lookupPreparedQuery(ctx, ledger, order.GetName())
 	if lookupErr != nil {
 		return nil, lookupErr
 	}

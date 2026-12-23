@@ -75,7 +75,8 @@ func (j *PreparationReadJournal) Reads() [][]byte {
 }
 
 // VerifyCoveredReads switches to checking current observations through covered
-// keys. Call it after consuming any strict prefix.
+// keys. Call it after consuming any strict prefix. A nil predicate allows
+// value changes while keeping the exact recorded sequence for fixed keys.
 func (j *PreparationReadJournal) VerifyCoveredReads(isCovered func(byte, AttributeKey) bool) {
 	j.allowChangedObservations = true
 	j.isCovered = isCovered
@@ -175,6 +176,27 @@ func ReadPreparationAttribute[T any](
 	return InterceptAttributeRead(AttributeReadInterceptor[T]{Journal: journal}, code, key, load, project)
 }
 
+// ReadCatalogPresence observes a fixed-key lookup. The live caller may
+// accept changed presence because it cannot add any dependent reads.
+func ReadCatalogPresence[T comparable](
+	journal *PreparationReadJournal, code byte, key AttributeKey, load func() (T, error),
+) (T, Describable, error) {
+	return ReadPreparationAttribute(journal, code, key, func() (T, error) {
+		value, err := load()
+		if errors.Is(err, ErrNotFound) {
+			var zero T
+
+			return zero, nil
+		}
+
+		return value, err
+	}, func(value T) (string, bool) {
+		var zero T
+
+		return "", value != zero
+	})
+}
+
 // ReadCoveredAttribute intercepts a live attribute read through the order's
 // declared coverage.
 func ReadCoveredAttribute[T any](
@@ -262,7 +284,9 @@ func (r PreparationRead) Observe(value string, present bool) Describable {
 		if !j.allowChangedObservations {
 			return ErrStaleInputsResolution
 		}
-		j.inputChanged = true
+		if j.isCovered != nil {
+			j.inputChanged = true
+		}
 	}
 
 	j.next++

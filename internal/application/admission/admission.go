@@ -1770,8 +1770,13 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 
 	effects := newBatchEffects()
 	var readBudget domain.PreparationReadBudget
+	var catalog catalogPreparation
 
 	for orderIdx, order := range orders {
+		if err := catalog.prepare(view, order, &readBudget); err != nil {
+			return err
+		}
+
 		ls := order.GetLedgerScoped()
 		if ls == nil {
 			continue

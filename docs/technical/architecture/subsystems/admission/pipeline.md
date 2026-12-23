@@ -155,14 +155,22 @@ touches.
 read needs. Admission, the mirror worker, the events emitter and the
 idempotency-eviction scheduler each declare their own.
 
-### 6. Numscript resolution + coverage enrichment
+### 6. Ordered preparation and coverage enrichment
 
 The ordered preparation pass pins a local Pebble snapshot on its first
 state-dependent read. Reference conflict checks, reversion status, revert
-targets, Numscript version and content, balances, and account metadata
-share that base. Predicted effects from earlier orders supply the in-batch
+targets, Numscript version and content, balances, account metadata, and
+fixed-key index, prepared-query, and sink lookups share that base. Predicted effects from earlier orders supply the in-batch
 view. Admission closes the snapshot before building or submitting the
 proposal. Apply uses its own covered state at the committed position.
+
+For index creation and metadata schema changes, prepared query mutations, and
+sink mutations, the journal records the presence of the target attribute.
+Admission layers earlier creates and deletes over the snapshot. Apply checks
+the lookup identity after its prerequisites and uses the current covered row
+for the business decision, including sink ownership and previous query values.
+A presence change cannot introduce a dependent key for these lookups. Index
+drop tombstones its declared key without a lookup.
 
 For every script-backed `CreateTransaction` or `ExecuteNumscript` order, `prepareOrderEffects()` resolves the `NumscriptReference` against earlier saves in the same batch and the persisted library using the same version precedence as apply. The program's observed and projected dependencies enrich the order's coverage from step 5 before admission computes the union. A script that emits account metadata but no postings can commit those updates through `ExecuteNumscript`, subject to the usual validation. The same script submitted through `CreateTransaction` returns `EMPTY_TRANSACTION`.
 

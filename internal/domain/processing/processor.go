@@ -621,7 +621,7 @@ func processSystemScoped(ss *raftcmdpb.SystemScopedOrder, ctx *Context) (*common
 	case *raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule:
 		return processDeleteQueryCheckpointSchedule(ctx)
 	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
-		return processCreateBucketIndex(payload.CreateBucketIndex, ctx.Scope)
+		return processCreateBucketIndex(payload.CreateBucketIndex, ctx)
 	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
 		return processDropBucketIndex(payload.DropBucketIndex, ctx.Scope)
 	default:

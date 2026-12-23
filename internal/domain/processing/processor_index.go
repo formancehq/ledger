@@ -2,25 +2,36 @@ package processing
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-func processCreateBucketIndex(order *raftcmdpb.CreateIndexOrder, scope Scope) (*commonpb.LogPayload, domain.Describable) {
+func readOrderIndex(ctx *Context, ledger string, id *commonpb.IndexID, operation string) (commonpb.IndexReader, domain.Describable) {
+	index, journalErr, err := domain.ReadCatalogPresence(ctx.catalogReads(), attrcode.Index, indexes.KeyFor(ledger, id),
+		func() (commonpb.IndexReader, error) { return indexes.Find(ctx.Scope.Indexes(), ledger, id) })
+	if err != nil {
+		return nil, domain.StoreFailure(operation, err)
+	}
+
+	return index, journalErr
+}
+
+func processCreateBucketIndex(order *raftcmdpb.CreateIndexOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	id := order.GetId()
 	if !indexes.SupportsAuditField(id.GetAudit()) {
 		return nil, &domain.ErrInvalidOrderType{TypeName: "unsupported bucket index"}
 	}
-	existing, err := indexes.Find(scope.Indexes(), "", id)
+	existing, err := readOrderIndex(ctx, "", id, "loading bucket index")
 	if err != nil {
-		return nil, domain.StoreFailure("loading bucket index", err)
+		return nil, err
 	}
 	if existing != nil {
 		return nil, &domain.ErrIndexAlreadyExists{Index: indexes.Canonical(id)}
 	}
-	indexes.Put(scope.Indexes(), "", &commonpb.Index{
-		Id: id, CreatedAt: scope.GetDate().Mutate(), ForwardEncodingVersion: 1,
+	indexes.Put(ctx.Scope.Indexes(), "", &commonpb.Index{
+		Id: id, CreatedAt: ctx.Scope.GetDate().Mutate(), ForwardEncodingVersion: 1,
 	})
 
 	return &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateBucketIndex{
@@ -49,9 +60,9 @@ func processCreateIndex(ledger string, order *raftcmdpb.CreateIndexOrder, ctx *C
 	}
 
 	id := order.GetId()
-	existing, err := indexes.Find(ctx.Scope.Indexes(), ledger, id)
+	existing, err := readOrderIndex(ctx, ledger, id, "loading index")
 	if err != nil {
-		return nil, domain.StoreFailure("loading index", err)
+		return nil, err
 	}
 	if existing != nil {
 		return nil, &domain.ErrIndexAlreadyExists{Index: indexes.Canonical(id)}

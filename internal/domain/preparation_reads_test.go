@@ -267,3 +267,29 @@ func TestAttributeReadInterceptorValidatesBeforeComparingPresence(t *testing.T) 
 	require.ErrorIs(t, failure, ErrStaleInputsResolution)
 	require.Equal(t, 2, loads)
 }
+
+func TestCatalogReadUsesCurrentPresenceAndChecksIdentity(t *testing.T) {
+	t.Parallel()
+
+	key := SinkConfigKey{Name: "sink"}
+	var journal PreparationReadJournal
+	_, failure, err := ReadCatalogPresence(&journal, attrcode.SinkConfig, key, func() (bool, error) { return false, nil })
+	require.NoError(t, err)
+	require.Nil(t, failure)
+
+	verify := VerifyPreparationReadsStrictly(journal.Reads())
+	verify.VerifyCoveredReads(nil)
+	present, failure, err := ReadCatalogPresence(verify, attrcode.SinkConfig, key, func() (bool, error) { return true, nil })
+	require.NoError(t, err)
+	require.Nil(t, failure)
+	require.True(t, present)
+	require.Nil(t, verify.Complete())
+
+	_, failure, err = ReadCatalogPresence(verify, attrcode.SinkConfig, SinkConfigKey{Name: "other"}, func() (bool, error) {
+		t.Fatal("unexpected lookup must be refused before loading")
+
+		return false, nil
+	})
+	require.NoError(t, err)
+	require.IsType(t, &ErrInvalidExecutionPlan{}, failure)
+}

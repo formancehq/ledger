@@ -436,6 +436,12 @@ write stays outside the pinned preparation view across reference, balance
 and metadata reads. Predicted writes from the same batch still appear in
 that view.
 
+`TestCatalogReadParityAcrossBatch` checks journal presence for index, prepared
+query, and sink lookups against ordered batch effects. Verify that apply binds
+the lookup identity, preserves prerequisites and coverage, and decides from
+the current row even if presence changed. Index drops retain coverage for
+their tombstone.
+
 An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
 before proposal submission. Verify that a failed read followed by a
 successful retry leaves the audit horizon and idempotency result unchanged
