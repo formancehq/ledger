@@ -336,7 +336,8 @@ only expected bypass.
 
 Use `TestOrchestrateReadIndexScheduling` to distinguish dispatch from
 certification. An idle leader emits the quorum heartbeat immediately and an
-idle follower emits the forwarded request immediately.
+idle follower emits the forwarded request immediately. A ReadIndex command
+queued before the loop starts also dispatches through the middle select.
 
 ReadIndex evidence must also track the complete request context across caller
 process incarnations. Retain an outstanding leader-side read at `C`, reconstruct

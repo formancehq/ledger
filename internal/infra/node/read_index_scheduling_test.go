@@ -20,9 +20,11 @@ func TestOrchestrateReadIndexScheduling(t *testing.T) {
 		name    string
 		id      uint64
 		wantMsg raftpb.MessageType
+		queued  bool
 	}{
 		{name: "idle leader", id: 1, wantMsg: raftpb.MsgHeartbeat},
 		{name: "idle follower", id: 2, wantMsg: raftpb.MsgReadIndex},
+		{name: "already queued", id: 1, wantMsg: raftpb.MsgHeartbeat, queued: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -42,6 +44,26 @@ func TestOrchestrateReadIndexScheduling(t *testing.T) {
 					clusterCommandCh: make(chan *clusterCommand),
 					pendingReads:     &SyncMap[string, *readIndexRequest]{},
 				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				readErr := make(chan error, 1)
+				startRead := func() {
+					go func() {
+						_, err := n.ReadIndex(ctx)
+						readErr <- err
+					}()
+				}
+
+				start := time.Now()
+				if tt.queued {
+					// Queue the real ReadIndex command before orchestrate starts.
+					// The middle select must consume it before reaching the inner one.
+					n.clusterCommandCh = make(chan *clusterCommand, 1)
+					startRead()
+					synctest.Wait()
+					require.Len(t, n.clusterCommandCh, 1)
+				}
+
 				stop := make(chan struct{})
 				stopped := make(chan error, 1)
 				go func() { stopped <- n.orchestrate(t.Context(), stop) }()
@@ -49,16 +71,10 @@ func TestOrchestrateReadIndexScheduling(t *testing.T) {
 					close(stop)
 					require.NoError(t, <-stopped)
 				}()
-				synctest.Wait()
-
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				readErr := make(chan error, 1)
-				start := time.Now()
-				go func() {
-					_, err := n.ReadIndex(ctx)
-					readErr <- err
-				}()
+				if !tt.queued {
+					synctest.Wait()
+					startRead()
+				}
 
 				select {
 				case rd := <-n.readies:
