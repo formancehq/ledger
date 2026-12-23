@@ -1712,7 +1712,7 @@ func preparationReadFailure(cause error) error {
 		return preparationFailure(cause)
 	}
 
-	return &domain.BusinessError{Err: domain.ErrPreloadUnavailable}
+	return &domain.BusinessError{Err: errPreloadUnavailable}
 }
 
 // validateBatchNumscriptCompilation checks all static admission refusals before

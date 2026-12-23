@@ -237,7 +237,6 @@ func (*ErrInvalidOrderType) UncommittedFailure()             {}
 func (*ErrMirrorV2LogIDGap) UncommittedFailure()             {}
 func (*ErrMirrorV2LogIDInvalid) UncommittedFailure()         {}
 func (*ErrNumscriptRuntime) UncommittedFailure()             {}
-func (errPreloadUnavailable) UncommittedFailure()            {}
 func (*ErrSequenceExhausted) UncommittedFailure()            {}
 func (*ErrStaleClusterPolicy) UncommittedFailure()           {}
 func (errStaleInputsResolution) UncommittedFailure()         {}
@@ -373,7 +372,6 @@ const (
 	ErrReasonNumscriptRuntime              = "NUMSCRIPT_RUNTIME"
 	ErrReasonVolumeNotMaterialized         = "VOLUME_NOT_MATERIALIZED"
 	ErrReasonStaleInputsResolution         = "STALE_INPUTS_RESOLUTION"
-	ErrReasonPreloadUnavailable            = "PRELOAD_UNAVAILABLE"
 	ErrReasonMirrorV2LogIDGap              = "MIRROR_V2_LOG_ID_GAP"
 	ErrReasonMirrorV2LogIDInvalid          = "MIRROR_V2_LOG_ID_INVALID"
 	ErrReasonStaleClusterPolicy            = "STALE_CLUSTER_POLICY"
@@ -554,18 +552,6 @@ func (errStaleInputsResolution) Kind() ErrorKind { return KindUnavailable }
 func (errStaleInputsResolution) Reason() string  { return ErrReasonStaleInputsResolution }
 
 var ErrStaleInputsResolution Describable = errStaleInputsResolution{}
-
-// ErrPreloadUnavailable indicates that admission could not read inputs needed
-// to prepare an order. The request can retry without submitting a proposal.
-type errPreloadUnavailable struct{}
-
-func (errPreloadUnavailable) Error() string {
-	return "preload unavailable: admission could not build the preload for this order; retry"
-}
-func (errPreloadUnavailable) Kind() ErrorKind { return KindUnavailable }
-func (errPreloadUnavailable) Reason() string  { return ErrReasonPreloadUnavailable }
-
-var ErrPreloadUnavailable Describable = errPreloadUnavailable{}
 
 // ErrWritesBlockedDiskFull is returned by the write gate when disk usage is at
 // or above the configured block threshold. Maps to gRPC ResourceExhausted / HTTP 429.

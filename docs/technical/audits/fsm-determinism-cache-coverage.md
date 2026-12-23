@@ -42,8 +42,8 @@ defaults, process identity, cache residency, Bloom readiness, loader timing, and
 map insertion order may differ. A finding must identify how one such difference
 reaches a branch, ordering decision, read result, mutation, or encoding in `T`.
 
-Include the `UncommittedFailure` branch in this oracle. Preload unavailability,
-coverage or plan faults, and rejected cluster-policy updates return without a
+Include the `UncommittedFailure` branch in this oracle. Coverage or plan
+faults and rejected cluster-policy updates return without a
 business verdict. Compare the error classification, absence of audit/items,
 logs, frozen idempotency and business writes, and restoration of the prior HLC
 on every replica. A later corrected proposal must reach the same next business

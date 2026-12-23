@@ -279,13 +279,17 @@ send $x (
 		var businessErr *domain.BusinessError
 		err := preparationReadFailure(panicCause(t))
 		require.ErrorAs(t, err, &businessErr)
-		require.NotErrorIs(t, err, domain.ErrPreloadUnavailable)
+		require.NotErrorIs(t, err, errPreloadUnavailable)
 	})
 
 	t.Run("read failure is retryable", func(t *testing.T) {
 		t.Parallel()
 		err := preparationReadFailure(&numscript.SimulationReadError{Cause: errors.New("storage unavailable")})
-		require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
+		require.ErrorIs(t, err, errPreloadUnavailable)
+		var failure *domain.BusinessError
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, domain.KindUnavailable, failure.Kind())
+		require.Equal(t, "PRELOAD_UNAVAILABLE", failure.Reason())
 	})
 
 	t.Run("panic and cancellation are never forwarded for the FSM to skip", func(t *testing.T) {

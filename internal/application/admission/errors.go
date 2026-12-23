@@ -70,6 +70,18 @@ var (
 	ErrSigningAlgorithmUnsupported = domain.NewValidationSentinel("SIGNING_ALGORITHM_UNSUPPORTED", "signing algorithm is not supported")
 )
 
+// preloadUnavailableError stops admission when a preparation read fails.
+type preloadUnavailableError struct{}
+
+func (preloadUnavailableError) Error() string {
+	return "preload unavailable: admission could not build the preload for this order; retry"
+}
+
+func (preloadUnavailableError) Kind() domain.ErrorKind { return domain.KindUnavailable }
+func (preloadUnavailableError) Reason() string         { return "PRELOAD_UNAVAILABLE" }
+
+var errPreloadUnavailable = preloadUnavailableError{}
+
 // bucketIndexControllerIDUnsupported is rejected before proposal.
 type bucketIndexControllerIDUnsupported struct{}
 
