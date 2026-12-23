@@ -24,6 +24,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -153,14 +154,9 @@ type Machine struct {
 	// bypassed the wake protocol (#327 class).
 	publishSeq uint64
 
-	// confChangeHandler is invoked from PrepareEntries for every
-	// EntryConfChange* in the batch. The handler receives the entry and
-	// the in-flight WriteSession so it can land its peer mutation in the
-	// SAME Pebble batch as the surrounding business writes. This keeps
-	// cluster membership atomic with FSM state and makes the spool/WAL
-	// replay path naturally idempotent — every replay of the entry
-	// re-asserts the membership row. EN-1413.
-	confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error
+	// confChangeHandler validates a membership entry against the capability
+	// policy at its position in the batch. The WAL owns topology writes.
+	confChangeHandler func(entry *raftpb.Entry, policy *commonpb.CapabilityState) error
 }
 
 // NewMachine constructs the hot-path FSM. It composes pre-built sub-objects
@@ -173,7 +169,7 @@ type Machine struct {
 // confChangeHandler is invoked from PrepareEntries for every
 // EntryConfChange* in the in-flight batch (see the field comment on
 // Machine). Must be non-nil.
-func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error) (*Machine, error) {
+func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, policy *commonpb.CapabilityState) error) (*Machine, error) {
 	sentinelMode := sentinel.IsEnabled()
 	// raft.* metrics describe the consensus engine and follow the
 	// upstream etcd-raft naming convention; numscript.* metrics are
@@ -332,6 +328,17 @@ func (fsm *Machine) CapabilityState() *commonpb.CapabilityState {
 	}
 
 	return fsm.State.CapabilityState.CloneVT()
+}
+
+// ValidateRestoredCapabilities checks the policy once checkpoint and spool
+// recovery have completed, before the applier admits new work.
+func (fsm *Machine) ValidateRestoredCapabilities() {
+	fsm.mu.Lock()
+	defer fsm.mu.Unlock()
+
+	if err := capabilities.ValidateSupportedActive(fsm.State.CapabilityState, capabilities.SupportedIDs()); err != nil {
+		panic(fmt.Errorf("snapshot requires unsupported capability: %w", err))
+	}
 }
 
 // RestoreState atomically replaces the FSM-level state. The intended callers
@@ -676,17 +683,8 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 				fsm.sentinelTracer.SkipEntry(entryIndex, entry.GetType().String(), len(entry.GetData()))
 			}
 
-			// EN-1413: ConfChange entries do not carry business state,
-			// but they carry cluster membership which must land in the
-			// same Pebble batch as the surrounding business writes.
-			// Otherwise a crash (or a snapshot restore that wipes
-			// Pebble) between the FSM commit and a separate peer-store
-			// commit would lose the membership change. The Node
-			// registers a handler that writes the peer entry via the
-			// supplied session; replay (boot WAL replay or post-
-			// snapshot spool replay) re-asserts the same row.
 			if entry.GetType() == raftpb.EntryConfChange || entry.GetType() == raftpb.EntryConfChangeV2 {
-				if err := fsm.confChangeHandler(entry, batch); err != nil {
+				if err := fsm.confChangeHandler(entry, fsm.CapabilityState()); err != nil {
 					_ = batch.Cancel()
 
 					return nil, fmt.Errorf("applying ConfChange at index %d: %w", entryIndex, err)

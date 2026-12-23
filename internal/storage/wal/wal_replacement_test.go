@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
@@ -39,7 +40,7 @@ func TestReceivedSnapshotReplacementSurvivesSegmentRollover(t *testing.T) {
 
 func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 	for _, stage := range []string{
-		"snapshot file only",
+		"before candidate publication",
 		"replacement prepared",
 		"old directory retired",
 		"candidate lost after retire",
@@ -54,8 +55,9 @@ func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 			require.NoError(t, err, string(output))
 
 			restarted := newTestWALAt(t, dir)
-			state, _, err := restarted.InitialState()
+			state, cs, err := restarted.InitialState()
 			require.NoError(t, err)
+			covered := restarted.MembershipIndex()
 			require.Equal(t, uint64(6), state.GetTerm())
 			require.Equal(t, uint64(2), state.GetVote())
 			require.Equal(t, uint64(5), state.GetCommit())
@@ -65,14 +67,18 @@ func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 			term, err := restarted.Term(5)
 			require.NoError(t, err)
 			require.Equal(t, uint64(6), term)
-			if stage == "snapshot file only" || stage == "replacement prepared" || stage == "candidate lost after retire" {
-				loaded, err := restarted.Snapshot()
-				require.NoError(t, err)
-				require.Equal(t, uint64(0), loaded.GetMetadata().GetIndex(), "old WAL remains selected before the switch")
+			if stage == "before candidate publication" || stage == "replacement prepared" || stage == "candidate lost after retire" {
+				require.Equal(t, uint64(0), restarted.SnapshotMetadata().GetIndex(), "old WAL remains selected before the switch")
+				_, err := restarted.Snapshot()
+				require.ErrorIs(t, err, raft.ErrSnapshotTemporarilyUnavailable)
+				require.Equal(t, []uint64{1, 2}, cs.GetVoters())
+				require.Equal(t, uint64(2), covered)
 			} else {
 				loaded, err := restarted.Snapshot()
 				require.NoError(t, err)
 				require.Equal(t, uint64(4), loaded.GetMetadata().GetIndex())
+				require.Equal(t, []uint64{1, 2, 3}, cs.GetVoters())
+				require.Equal(t, uint64(4), covered)
 			}
 			_, err = os.Stat(filepath.Join(dir, replacementWALDir))
 			require.ErrorIs(t, err, os.ErrNotExist)
@@ -104,18 +110,25 @@ func TestWALReplacementCrashChild(t *testing.T) {
 	}
 	dir := os.Getenv("LEDGER_WAL_CRASH_DIR")
 	w := newTestWALAt(t, dir)
+	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
 	cs := &raftpb.ConfState{Voters: []uint64{1, 2, 3}}
 	require.NoError(t, w.Append(hs(6, 2, 2), []*raftpb.Entry{
-		ent(1, 1, nil), ent(2, 1, nil), ent(3, 3, nil),
+		ent(1, 1, nil), membershipLogEntry(t, 2, raftpb.ConfChangeAddNode, 4), ent(3, 3, nil),
 		ent(4, 3, nil), ent(5, 3, nil),
 	}))
 	require.NoError(t, w.Append(hs(6, 2, 5), []*raftpb.Entry{
 		ent(3, 2, nil), ent(4, 2, nil), ent(5, 6, nil),
 	}))
-	snap := &raftpb.Snapshot{Metadata: snapshotMeta(4, 2, cs), Data: []byte("received")}
-	require.NoError(t, w.snapshotter.Save(snap))
-	if stage != "snapshot file only" {
-		require.NoError(t, w.prepareReplacementWAL(snap, hs(6, 2, 5), []*raftpb.Entry{ent(5, 6, nil)}))
+	require.NoError(t, w.VerifyAppliedConfState(&raftpb.ConfState{Voters: []uint64{1, 2, 4}}, 2))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
+	snap := &raftpb.Snapshot{Metadata: snapshotMeta(4, 2, cs), Data: testSnapshotRouteData(t, "received")}
+	if stage == "before candidate publication" {
+		candidate := filepath.Join(dir, replacementWALDir)
+		require.NoError(t, os.Mkdir(candidate, 0700)) // #nosec G703 -- The parent test process passes its temporary WAL directory.
+	} else {
+		routes, err := decodeSnapshotRoutes(snap)
+		require.NoError(t, err)
+		require.NoError(t, w.prepareReplacementWAL(snapshotRecord(snap, routes), hs(6, 2, 5), []*raftpb.Entry{ent(5, 6, nil)}, nil, nil, removalHistory{}, 0))
 	}
 	if stage == "old directory retired" || stage == "candidate lost after retire" || stage == "new directory published" {
 		require.NoError(t, os.Rename(filepath.Join(dir, etcdWalDir), filepath.Join(dir, previousWALDir))) // #nosec G703 -- The parent test process passes its temporary WAL directory.
@@ -128,7 +141,7 @@ func TestWALReplacementCrashChild(t *testing.T) {
 		require.NoError(t, os.Rename(filepath.Join(dir, replacementWALDir), filepath.Join(dir, etcdWalDir))) // #nosec G703 -- The parent test process passes its temporary WAL directory.
 		require.NoError(t, syncDirectory(dir))
 	}
-	// Exit without WAL Close, snapshotter cleanup or purge shutdown. The
+	// Exit without WAL Close or purge shutdown. The
 	// parent must recover the durable bytes in a different OS process.
 	os.Exit(0)
 }

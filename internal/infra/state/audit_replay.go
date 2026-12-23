@@ -95,7 +95,7 @@ func NewAuditReplayer(logger logging.Logger, auditKey string) (*AuditReplayer, e
 		nil,
 		auditKey,
 		0,
-		func(_ *raftpb.Entry, _ *dal.WriteSession) error { return nil },
+		func(_ *raftpb.Entry, _ *commonpb.CapabilityState) error { return nil },
 	)
 	if err != nil {
 		_ = store.Close()

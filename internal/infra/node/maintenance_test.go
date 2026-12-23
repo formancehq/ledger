@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
@@ -26,11 +28,11 @@ type blockingMaintenanceSnapshotWAL struct {
 	release chan struct{}
 }
 
-func (w *blockingMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []byte) error {
+func (w *blockingMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, peers []*raftcmdpb.PeerAddress) error {
 	close(w.entered)
 	<-w.release
 
-	return w.WAL.CreateSnapshot(index, cs, data)
+	return w.WAL.CreateSnapshot(index, cs, peers)
 }
 
 func TestDoMaintenanceSerializesSnapshotWithForceRemoval(t *testing.T) {
@@ -59,10 +61,12 @@ func TestDoMaintenanceSerializesSnapshotWithForceRemoval(t *testing.T) {
 	close(w.release)
 	require.NoError(t, <-done)
 	require.NoError(t, <-forceDone)
-	snapshot, err := h.durableWAL.Snapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), snapshot.GetMetadata().GetIndex())
-	require.Equal(t, []uint64{1, 2}, snapshot.GetMetadata().GetConfState().GetVoters())
+	snapshot := h.durableWAL.SnapshotMetadata()
+	require.Equal(t, uint64(1), snapshot.GetIndex())
+	require.Equal(t, []uint64{1, 2, 3}, snapshot.GetConfState().GetVoters(),
+		"the physical snapshot still describes the configuration captured before removal")
+	_, err := h.durableWAL.Snapshot()
+	require.ErrorIs(t, err, raft.ErrSnapshotTemporarilyUnavailable)
 	_, restartedVoters := h.restartedState(t)
 	require.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, restartedVoters)
 }
@@ -85,11 +89,9 @@ func TestDoMaintenanceRetriesWhenMembershipChangeHoldsLock(t *testing.T) {
 	}
 	h.n.confChangeMu.Unlock()
 
-	snapshot, err := h.durableWAL.Snapshot()
-	require.NoError(t, err)
-	require.Less(t, snapshot.GetMetadata().GetIndex(), uint64(1))
+	require.Less(t, h.durableWAL.SnapshotMetadata().GetIndex(), uint64(1))
 	require.NoError(t, h.n.doMaintenance())
-	snapshot, err = h.durableWAL.Snapshot()
+	snapshot, err := h.durableWAL.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), snapshot.GetMetadata().GetIndex())
 }
@@ -276,6 +278,7 @@ func TestDoMaintenance_AdvancesRaftSnapshotWithoutPebbleCheckpoint(t *testing.T)
 	node, setup := newTestMaintenanceNode(t)
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: entry.Term, Commit: entry.Index}, []*raftpb.Entry{entry}))
 	setup.applyEntry(t, ctx, entry)
 
 	persisted := node.fsm.LastPersistedIndex()
@@ -323,8 +326,8 @@ func TestDoMaintenance_SyncWALFailure_SkipsRaftSnapshot(t *testing.T) {
 		"WAL snapshot must not advance when SyncWAL fails")
 }
 
-// TestBackgroundMaintenance_WALDirectoryMissing_StopsTheLoop exercises the one
-// failure the next tick cannot retry: with the WAL directory gone, everything
+// TestBackgroundMaintenance_WALDirectoryMissing_StopsTheLoop covers a failure
+// the next tick cannot retry: with the WAL directory gone, everything
 // this node acknowledges as persisted is unrecoverable, so the maintenance loop
 // must exit with the error — which stops the node — rather than log it and tick
 // again.
@@ -336,6 +339,7 @@ func TestBackgroundMaintenance_WALDirectoryMissing_StopsTheLoop(t *testing.T) {
 	node.config.MaintenanceInterval = time.Millisecond
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: entry.Term, Commit: entry.Index}, []*raftpb.Entry{entry}))
 	setup.applyEntry(t, ctx, entry)
 
 	require.NoError(t, os.RemoveAll(setup.walDir))
@@ -354,35 +358,65 @@ func TestBackgroundMaintenance_WALDirectoryMissing_StopsTheLoop(t *testing.T) {
 	}
 }
 
-// TestDoMaintenance_SnapshotSaveFailure_RetriesNextTick makes the snapshot file
-// unwritable for a reason the next tick can retry: a file occupies the snapshot
-// directory. The WAL must keep reporting the previous snapshot, so the next
-// tick is not short-circuited by the no-new-index fast path, and the retry
-// lands the snapshot once the directory is usable again.
+type retryMaintenanceSnapshotWAL struct {
+	wal.WAL
+
+	attempts int
+	firstErr error
+}
+
+func (w *retryMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, peers []*raftcmdpb.PeerAddress) error {
+	w.attempts++
+	if w.attempts == 1 {
+		return w.firstErr
+	}
+
+	return w.WAL.CreateSnapshot(index, cs, peers)
+}
+
 func TestDoMaintenance_SnapshotSaveFailure_RetriesNextTick(t *testing.T) {
+	t.Parallel()
+	ctx := logging.TestingContext()
+	node, setup := newTestMaintenanceNode(t)
+	w := &retryMaintenanceSnapshotWAL{WAL: setup.wal, firstErr: errors.New("injected failure before WAL snapshot write")}
+	node.wal = w
+
+	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: entry.Term, Commit: entry.Index}, []*raftpb.Entry{entry}))
+	setup.applyEntry(t, ctx, entry)
+
+	require.NoError(t, node.doMaintenance())
+	require.Equal(t, 1, w.attempts)
+	require.Zero(t, node.wal.SnapshotMetadata().GetIndex())
+
+	require.NoError(t, node.doMaintenance())
+	require.Equal(t, 2, w.attempts)
+	require.EqualValues(t, 1, node.wal.SnapshotMetadata().GetIndex())
+}
+
+func TestBackgroundMaintenance_UncertainSnapshotWrite_StopsTheLoop(t *testing.T) {
 	t.Parallel()
 
 	ctx := logging.TestingContext()
 	node, setup := newTestMaintenanceNode(t)
+	node.config.MaintenanceInterval = time.Millisecond
+	w := &retryMaintenanceSnapshotWAL{WAL: setup.wal, firstErr: wal.ErrWALSnapshotPersistence}
+	node.wal = w
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: entry.Term, Commit: entry.Index}, []*raftpb.Entry{entry}))
 	setup.applyEntry(t, ctx, entry)
 
-	snapDir := filepath.Join(setup.walDir, "snap")
-	require.NoError(t, os.RemoveAll(snapDir))
-	require.NoError(t, os.WriteFile(snapDir, nil, 0600))
-
-	require.NoError(t, node.doMaintenance())
-
-	snap, err := node.wal.Snapshot()
-	require.NoError(t, err)
-	require.Zero(t, snap.GetMetadata().GetIndex(), "a snapshot whose file was never written must not be published")
-
-	require.NoError(t, os.Remove(snapDir))
-
-	require.NoError(t, node.doMaintenance())
-
-	snap, err = node.wal.Snapshot()
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), snap.GetMetadata().GetIndex())
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	exited := make(chan error, 1)
+	go func() { exited <- node.runBackgroundMaintenance(ctx, stop) }()
+	select {
+	case err := <-exited:
+		require.ErrorIs(t, err, wal.ErrWALSnapshotPersistence)
+	case <-time.After(10 * time.Second):
+		t.Fatal("maintenance did not stop after uncertain snapshot write")
+	}
+	require.Equal(t, 1, w.attempts)
+	require.Zero(t, setup.wal.SnapshotMetadata().GetIndex())
 }

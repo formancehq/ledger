@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package wal_membership;
+
+import "raftpb/raft.proto";
+import "raft_cmd.proto";
+
+option go_package = "github.com/formancehq/ledger/v3/internal/proto/walmembershippb";
+
+// A local WAL record. A missing HardState denotes an out-of-band membership
+// change that leaves the Raft commit, term and vote intact.
+message MembershipState {
+  raftpb.HardState hard_state = 1;
+  uint64 membership_index = 2;
+  raftpb.ConfState conf_state = 3;
+  repeated raft.PeerAddress peers = 4;
+  optional uint64 forced_snapshot_index = 5;
+  repeated raft.RemovedMemberEntry removed_members = 6;
+}
+
+// Payload carried in the opaque data of a Ledger Raft snapshot.
+message SnapshotRoutes {
+  repeated raft.PeerAddress peers = 1;
+  repeated raft.RemovedMemberEntry removed_members = 2;
+}
+
+// SnapshotType's WAL payload. Fields 1-3 match etcd's walpb.Snapshot.
+message SnapshotRecord {
+  optional uint64 index = 1;
+  optional uint64 term = 2;
+  raftpb.ConfState conf_state = 3;
+  SnapshotRoutes routes = 4;
+}

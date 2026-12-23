@@ -10,6 +10,7 @@ package wal
 import (
 	reflect "reflect"
 
+	raftcmdpb "github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	raftpb "go.etcd.io/raft/v3/raftpb"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -191,17 +192,17 @@ func (c *MockWALCompactCall) DoAndReturn(f func(uint64) error) *MockWALCompactCa
 }
 
 // CreateSnapshot mocks base method.
-func (m *MockWAL) CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error {
+func (m *MockWAL) CreateSnapshot(i uint64, r *raftpb.ConfState, peers []*raftcmdpb.PeerAddress) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateSnapshot", i, r, data)
+	ret := m.ctrl.Call(m, "CreateSnapshot", i, r, peers)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // CreateSnapshot indicates an expected call of CreateSnapshot.
-func (mr *MockWALMockRecorder) CreateSnapshot(i, r, data any) *MockWALCreateSnapshotCall {
+func (mr *MockWALMockRecorder) CreateSnapshot(i, r, peers any) *MockWALCreateSnapshotCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSnapshot", reflect.TypeOf((*MockWAL)(nil).CreateSnapshot), i, r, data)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSnapshot", reflect.TypeOf((*MockWAL)(nil).CreateSnapshot), i, r, peers)
 	return &MockWALCreateSnapshotCall{Call: call}
 }
 
@@ -217,13 +218,13 @@ func (c *MockWALCreateSnapshotCall) Return(arg0 error) *MockWALCreateSnapshotCal
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockWALCreateSnapshotCall) Do(f func(uint64, *raftpb.ConfState, []byte) error) *MockWALCreateSnapshotCall {
+func (c *MockWALCreateSnapshotCall) Do(f func(uint64, *raftpb.ConfState, []*raftcmdpb.PeerAddress) error) *MockWALCreateSnapshotCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockWALCreateSnapshotCall) DoAndReturn(f func(uint64, *raftpb.ConfState, []byte) error) *MockWALCreateSnapshotCall {
+func (c *MockWALCreateSnapshotCall) DoAndReturn(f func(uint64, *raftpb.ConfState, []*raftcmdpb.PeerAddress) error) *MockWALCreateSnapshotCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -346,6 +347,45 @@ func (c *MockWALInitialStateCall) DoAndReturn(f func() (*raftpb.HardState, *raft
 	return c
 }
 
+// IsRemoved mocks base method.
+func (m *MockWAL) IsRemoved(nodeID uint64, instanceID []byte) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IsRemoved", nodeID, instanceID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IsRemoved indicates an expected call of IsRemoved.
+func (mr *MockWALMockRecorder) IsRemoved(nodeID, instanceID any) *MockWALIsRemovedCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsRemoved", reflect.TypeOf((*MockWAL)(nil).IsRemoved), nodeID, instanceID)
+	return &MockWALIsRemovedCall{Call: call}
+}
+
+// MockWALIsRemovedCall wrap *gomock.Call
+type MockWALIsRemovedCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALIsRemovedCall) Return(arg0 bool, arg1 error) *MockWALIsRemovedCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALIsRemovedCall) Do(f func(uint64, []byte) (bool, error)) *MockWALIsRemovedCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALIsRemovedCall) DoAndReturn(f func(uint64, []byte) (bool, error)) *MockWALIsRemovedCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // LastIndex mocks base method.
 func (m *MockWAL) LastIndex() (uint64, error) {
 	m.ctrl.T.Helper()
@@ -423,6 +463,158 @@ func (c *MockWALMarkClusterJoinedCall) DoAndReturn(f func() error) *MockWALMarkC
 	return c
 }
 
+// MembershipIndex mocks base method.
+func (m *MockWAL) MembershipIndex() uint64 {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MembershipIndex")
+	ret0, _ := ret[0].(uint64)
+	return ret0
+}
+
+// MembershipIndex indicates an expected call of MembershipIndex.
+func (mr *MockWALMockRecorder) MembershipIndex() *MockWALMembershipIndexCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MembershipIndex", reflect.TypeOf((*MockWAL)(nil).MembershipIndex))
+	return &MockWALMembershipIndexCall{Call: call}
+}
+
+// MockWALMembershipIndexCall wrap *gomock.Call
+type MockWALMembershipIndexCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALMembershipIndexCall) Return(arg0 uint64) *MockWALMembershipIndexCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALMembershipIndexCall) Do(f func() uint64) *MockWALMembershipIndexCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALMembershipIndexCall) DoAndReturn(f func() uint64) *MockWALMembershipIndexCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// PeerRoutes mocks base method.
+func (m *MockWAL) PeerRoutes() []*raftcmdpb.PeerAddress {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PeerRoutes")
+	ret0, _ := ret[0].([]*raftcmdpb.PeerAddress)
+	return ret0
+}
+
+// PeerRoutes indicates an expected call of PeerRoutes.
+func (mr *MockWALMockRecorder) PeerRoutes() *MockWALPeerRoutesCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PeerRoutes", reflect.TypeOf((*MockWAL)(nil).PeerRoutes))
+	return &MockWALPeerRoutesCall{Call: call}
+}
+
+// MockWALPeerRoutesCall wrap *gomock.Call
+type MockWALPeerRoutesCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALPeerRoutesCall) Return(arg0 []*raftcmdpb.PeerAddress) *MockWALPeerRoutesCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALPeerRoutesCall) Do(f func() []*raftcmdpb.PeerAddress) *MockWALPeerRoutesCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALPeerRoutesCall) DoAndReturn(f func() []*raftcmdpb.PeerAddress) *MockWALPeerRoutesCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// PendingForcedRemovals mocks base method.
+func (m *MockWAL) PendingForcedRemovals() []*raftcmdpb.RemovedMemberEntry {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PendingForcedRemovals")
+	ret0, _ := ret[0].([]*raftcmdpb.RemovedMemberEntry)
+	return ret0
+}
+
+// PendingForcedRemovals indicates an expected call of PendingForcedRemovals.
+func (mr *MockWALMockRecorder) PendingForcedRemovals() *MockWALPendingForcedRemovalsCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PendingForcedRemovals", reflect.TypeOf((*MockWAL)(nil).PendingForcedRemovals))
+	return &MockWALPendingForcedRemovalsCall{Call: call}
+}
+
+// MockWALPendingForcedRemovalsCall wrap *gomock.Call
+type MockWALPendingForcedRemovalsCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALPendingForcedRemovalsCall) Return(arg0 []*raftcmdpb.RemovedMemberEntry) *MockWALPendingForcedRemovalsCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALPendingForcedRemovalsCall) Do(f func() []*raftcmdpb.RemovedMemberEntry) *MockWALPendingForcedRemovalsCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALPendingForcedRemovalsCall) DoAndReturn(f func() []*raftcmdpb.RemovedMemberEntry) *MockWALPendingForcedRemovalsCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// PersistForcedConfState mocks base method.
+func (m *MockWAL) PersistForcedConfState(cs *raftpb.ConfState, retired *raftcmdpb.RemovedMemberEntry) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PersistForcedConfState", cs, retired)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// PersistForcedConfState indicates an expected call of PersistForcedConfState.
+func (mr *MockWALMockRecorder) PersistForcedConfState(cs, retired any) *MockWALPersistForcedConfStateCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PersistForcedConfState", reflect.TypeOf((*MockWAL)(nil).PersistForcedConfState), cs, retired)
+	return &MockWALPersistForcedConfStateCall{Call: call}
+}
+
+// MockWALPersistForcedConfStateCall wrap *gomock.Call
+type MockWALPersistForcedConfStateCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALPersistForcedConfStateCall) Return(arg0 error) *MockWALPersistForcedConfStateCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALPersistForcedConfStateCall) Do(f func(*raftpb.ConfState, *raftcmdpb.RemovedMemberEntry) error) *MockWALPersistForcedConfStateCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALPersistForcedConfStateCall) DoAndReturn(f func(*raftpb.ConfState, *raftcmdpb.RemovedMemberEntry) error) *MockWALPersistForcedConfStateCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // Snapshot mocks base method.
 func (m *MockWAL) Snapshot() (*raftpb.Snapshot, error) {
 	m.ctrl.T.Helper()
@@ -458,6 +650,44 @@ func (c *MockWALSnapshotCall) Do(f func() (*raftpb.Snapshot, error)) *MockWALSna
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
 func (c *MockWALSnapshotCall) DoAndReturn(f func() (*raftpb.Snapshot, error)) *MockWALSnapshotCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// SnapshotMetadata mocks base method.
+func (m *MockWAL) SnapshotMetadata() *raftpb.SnapshotMetadata {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SnapshotMetadata")
+	ret0, _ := ret[0].(*raftpb.SnapshotMetadata)
+	return ret0
+}
+
+// SnapshotMetadata indicates an expected call of SnapshotMetadata.
+func (mr *MockWALMockRecorder) SnapshotMetadata() *MockWALSnapshotMetadataCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SnapshotMetadata", reflect.TypeOf((*MockWAL)(nil).SnapshotMetadata))
+	return &MockWALSnapshotMetadataCall{Call: call}
+}
+
+// MockWALSnapshotMetadataCall wrap *gomock.Call
+type MockWALSnapshotMetadataCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALSnapshotMetadataCall) Return(arg0 *raftpb.SnapshotMetadata) *MockWALSnapshotMetadataCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALSnapshotMetadataCall) Do(f func() *raftpb.SnapshotMetadata) *MockWALSnapshotMetadataCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALSnapshotMetadataCall) DoAndReturn(f func() *raftpb.SnapshotMetadata) *MockWALSnapshotMetadataCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -501,40 +731,40 @@ func (c *MockWALTermCall) DoAndReturn(f func(uint64) (uint64, error)) *MockWALTe
 	return c
 }
 
-// UpdateSnapshotConfState mocks base method.
-func (m *MockWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
+// VerifyAppliedConfState mocks base method.
+func (m *MockWAL) VerifyAppliedConfState(cs *raftpb.ConfState, index uint64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateSnapshotConfState", cs)
+	ret := m.ctrl.Call(m, "VerifyAppliedConfState", cs, index)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// UpdateSnapshotConfState indicates an expected call of UpdateSnapshotConfState.
-func (mr *MockWALMockRecorder) UpdateSnapshotConfState(cs any) *MockWALUpdateSnapshotConfStateCall {
+// VerifyAppliedConfState indicates an expected call of VerifyAppliedConfState.
+func (mr *MockWALMockRecorder) VerifyAppliedConfState(cs, index any) *MockWALVerifyAppliedConfStateCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateSnapshotConfState", reflect.TypeOf((*MockWAL)(nil).UpdateSnapshotConfState), cs)
-	return &MockWALUpdateSnapshotConfStateCall{Call: call}
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "VerifyAppliedConfState", reflect.TypeOf((*MockWAL)(nil).VerifyAppliedConfState), cs, index)
+	return &MockWALVerifyAppliedConfStateCall{Call: call}
 }
 
-// MockWALUpdateSnapshotConfStateCall wrap *gomock.Call
-type MockWALUpdateSnapshotConfStateCall struct {
+// MockWALVerifyAppliedConfStateCall wrap *gomock.Call
+type MockWALVerifyAppliedConfStateCall struct {
 	*gomock.Call
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockWALUpdateSnapshotConfStateCall) Return(arg0 error) *MockWALUpdateSnapshotConfStateCall {
+func (c *MockWALVerifyAppliedConfStateCall) Return(arg0 error) *MockWALVerifyAppliedConfStateCall {
 	c.Call = c.Call.Return(arg0)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockWALUpdateSnapshotConfStateCall) Do(f func(*raftpb.ConfState) error) *MockWALUpdateSnapshotConfStateCall {
+func (c *MockWALVerifyAppliedConfStateCall) Do(f func(*raftpb.ConfState, uint64) error) *MockWALVerifyAppliedConfStateCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockWALUpdateSnapshotConfStateCall) DoAndReturn(f func(*raftpb.ConfState) error) *MockWALUpdateSnapshotConfStateCall {
+func (c *MockWALVerifyAppliedConfStateCall) DoAndReturn(f func(*raftpb.ConfState, uint64) error) *MockWALVerifyAppliedConfStateCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

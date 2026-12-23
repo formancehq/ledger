@@ -143,7 +143,7 @@ func TestEnsureInstanceID_RejectsMissingMarkerForExistingWAL(t *testing.T) {
 			name: "snapshot directory",
 			create: func(t *testing.T, dir string) {
 				t.Helper()
-				require.NoError(t, os.Mkdir(filepath.Join(dir, snapDir), 0o700))
+				require.NoError(t, os.Mkdir(filepath.Join(dir, legacySnapshotDir), 0o700))
 			},
 		},
 	}
@@ -174,7 +174,7 @@ func TestWriteInstanceID_RejectsWrongLength(t *testing.T) {
 func TestEnsureInstanceIDFailsClosedWhenWALArtifactCannotBeInspected(t *testing.T) {
 	t.Parallel()
 
-	for _, artifact := range []string{ClusterJoinedMarkerFile, walCreationCompletedFile, etcdWalDir, snapDir} {
+	for _, artifact := range []string{ClusterJoinedMarkerFile, walCreationCompletedFile, etcdWalDir, legacySnapshotDir} {
 		t.Run(artifact, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()

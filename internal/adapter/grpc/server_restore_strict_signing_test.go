@@ -51,7 +51,7 @@ func strictSigningRestoreMachineWithKeys(t *testing.T, store *dal.Store, auditKe
 		state.NewCacheSnapshotter(logging.Testing(), registry, nil), store,
 		dal.NewSentinelFactory(store, false), meter, keys,
 		state.NewSharedState(), strictSigningRestoreNotifier{}, nil, auditKey, 0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil })
+		func(*raftpb.Entry, *commonpb.CapabilityState) error { return nil })
 	require.NoError(t, err)
 
 	return m, keys

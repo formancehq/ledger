@@ -21,10 +21,10 @@ import (
 
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/pkg/v3/pbutil"
-	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.uber.org/zap/zaptest"
 
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
@@ -42,7 +42,7 @@ func NewTmpWAL(tb testing.TB, reqs []*etcdserverpb.InternalRaftRequest) (*wal.WA
 		tb.Fatalf("Failed to close WAL: %v", err)
 	}
 	if len(reqs) != 0 {
-		w, err = wal.Open(lg, tmpPath, &walpb.Snapshot{})
+		w, err = wal.Open(lg, tmpPath, &walmembershippb.SnapshotRecord{})
 		if err != nil {
 			tb.Fatalf("Failed to open WAL: %v", err)
 		}
@@ -71,7 +71,7 @@ func NewTmpWAL(tb testing.TB, reqs []*etcdserverpb.InternalRaftRequest) (*wal.WA
 		}
 	}
 
-	w, err = wal.OpenForRead(lg, tmpPath, &walpb.Snapshot{})
+	w, err = wal.OpenForRead(lg, tmpPath, &walmembershippb.SnapshotRecord{})
 	if err != nil {
 		tb.Fatalf("Failed to open WAL: %v", err)
 	}
@@ -82,7 +82,7 @@ func NewTmpWAL(tb testing.TB, reqs []*etcdserverpb.InternalRaftRequest) (*wal.WA
 func Reopen(tb testing.TB, walPath string) *wal.WAL {
 	tb.Helper()
 	lg := zaptest.NewLogger(tb)
-	w, err := wal.OpenForRead(lg, walPath, &walpb.Snapshot{})
+	w, err := wal.OpenForRead(lg, walPath, &walmembershippb.SnapshotRecord{})
 	if err != nil {
 		tb.Fatalf("Failed to open WAL: %v", err)
 	}

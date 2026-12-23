@@ -8,23 +8,20 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/snapshotpb"
-	raftwal "github.com/formancehq/ledger/v3/internal/storage/wal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 )
 
 // Two voters hold the newest log but restart with their store behind their WAL
@@ -138,19 +135,12 @@ var _ = Describe("Out-of-sync election", func() {
 			}).Within(15 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Succeed())
 
 			By("Waiting for the leader to snapshot beyond that range")
-			leaderSnapshotter, err := raftwal.NewSnapshotter(
-				filepath.Join(servers[lid-1].WalDir, "snap"),
-				logging.FromContext(ctx),
-			)
-			Expect(err).To(Succeed())
-			defer func() { Expect(leaderSnapshotter.Close()).To(Succeed()) }()
-
 			Eventually(func(g Gomega) uint64 {
-				snapshot, err := leaderSnapshotter.Load()
+				snapshot, err := latestWALSnapshot(servers[lid-1].WalDir)
 				g.Expect(err).To(Succeed())
 				g.Expect(snapshot).NotTo(BeNil())
 
-				return snapshot.GetMetadata().GetIndex()
+				return snapshot.GetIndex()
 			}).Within(15 * time.Second).ProbeEvery(100 * time.Millisecond).Should(BeNumerically(">=", targetIndex))
 
 			By(fmt.Sprintf("Restarting follower %d into a held checkpoint fetch", followerID))
@@ -166,7 +156,7 @@ var _ = Describe("Out-of-sync election", func() {
 			// promotion. Finish that sync before blocking PrepareSnapshot for the
 			// deliberate out-of-sync phase below.
 			for _, srv := range servers {
-				Eventually(syncStatus(srv.NodeID)).Within(30 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Equal("normal"), "node %d", srv.NodeID)
+				Eventually(syncStatus(srv.NodeID)).Within(30*time.Second).ProbeEvery(100*time.Millisecond).Should(Equal("normal"), "node %d", srv.NodeID)
 			}
 
 			gateway.SetPrepareSnapshotInterceptor(func(*snapshotpb.PrepareSnapshotRequest) bool { return false })

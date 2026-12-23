@@ -15,7 +15,7 @@ For detailed information on the Pebble storage backend, see [Storage Drivers](st
 ## Storage Architecture
 
 Raft storage and application storage have separate ownership. The Raft WAL
-stores entries and HardState; Raft snapshot files contain consensus metadata.
+stores entries, HardState, and Raft snapshots with their consensus metadata.
 The main Pebble store holds business state and cache mirrors. Complete Pebble
 checkpoints provide the business-data transfer for follower synchronization.
 The read and usage stores are separately maintained projections.
@@ -77,12 +77,16 @@ data/
 │   │   ├── 0000000000000000-0000000000000000.wal
 │   │   ├── 0000000000000001-0000000000000001.wal
 │   │   └── ...
-│   ├── snap/                                         # Raft snapshot files
 │   └── WAL_CREATION_COMPLETED                        # WAL creation marker
 └── runtime/ (Pebble)
 ```
 
-**Note**: The HardState is persisted inside the etcd WAL itself, not in a separate file.
+The Raft WAL is the durable authority for membership. Commit records carry
+the configuration, routes and retired identities, and snapshot records preserve
+that state through rotation and compaction. Out-of-band force removal writes
+the same membership data without HardState. Startup loads the selected
+snapshot and any newer membership record. See the
+[consensus recovery contract](../consensus/raft-consensus.md#recovering-committed-membership-after-restart).
 
 > **⚡ Performance Recommendation**: The WAL directory (`data/raft/`) should be placed on a fast disk (SSD/NVMe) for optimal performance. WAL writes are synchronous and on the critical path of every write operation. Using a slow disk (HDD) will significantly impact write latency and throughput. In production environments, consider using a dedicated fast disk for the WAL directory separate from the data directory.
 
@@ -114,17 +118,19 @@ the etcd storage model.
 
 A Raft Ready may carry a snapshot and subsequent entries together. The node
 does not append the Ready entries or HardState to the old WAL. When Raft
-accepts the received snapshot, `ApplySnapshot` writes its full snapshot
-file, then prepares a new WAL containing a snapshot record, the Ready
-HardState (term, vote and commit), and only the same Ready entries after the
-snapshot index. It syncs that WAL before retiring the old one. The in-memory
-log is replaced only after the new WAL is active and `ReadAll` confirms it is
+accepts the received snapshot, `ApplySnapshot` prepares a replacement WAL
+containing the complete snapshot record, the Ready HardState (term, vote and
+commit), and the Ready's entries after the snapshot index. The snapshot
+supplies the configuration and routes at that index.
+The candidate WAL is synced before retiring the old directory. The in-memory
+log is replaced after the new WAL is active and `ReadAll` confirms it is
 readable. This read does not compare the recovered HardState or entry suffix
-with the Ready. The node then updates the FSM snapshot frontier, schedules checkpoint
-synchronization as needed, and releases peer and storage acknowledgements.
+with the Ready. The node then updates the FSM snapshot frontier, schedules
+checkpoint synchronization as needed, and releases peer and storage
+acknowledgements.
 
-The active path remains `raft/etcd/`, readable by older RC binaries. The
-replacement is prepared at `raft/etcd.next/`. After the new WAL is durable,
+The active path is `raft/etcd/`. The replacement is prepared at
+`raft/etcd.next/`. After the new WAL is durable,
 the node stops the old WAL purger and closes the old WAL while `etcd/` still
 names it. This stops the old file pipeline before the path is reused. The
 node then renames `etcd/` to `etcd.previous/`, syncs the parent directory,
@@ -136,8 +142,8 @@ snapshot. Ordinary Ready persistence does not create a new WAL.
 
 | Interruption point | Restart source |
 | --- | --- |
-| Before the first rename | Existing `etcd/`; an orphan snapshot file or `etcd.next/` is ignored |
-| Between renames | Complete `etcd.next/` is promoted to `etcd/`; `etcd.previous/` remains as fallback |
+| Before the first rename | Existing `etcd/` and its checkpoint; an unpublished `etcd.next/` is ignored |
+| Between renames | Complete `etcd.next/` and its checkpoint are promoted to `etcd/`; `etcd.previous/` remains as fallback |
 | After the second rename | New `etcd/`; the previous directory is removed after successful replay |
 
 If an error occurs before the first rename, the in-memory WAL state remains
@@ -186,14 +192,14 @@ When a new WAL is created, the system uses a marker file (`WAL_CREATION_COMPLETE
 This mechanism ensures that an incomplete, state-free first creation can be
 retried without deleting a WAL that contains votes or entries.
 
-#### 2. Atomic Snapshot File Writes
+#### 2. Publishing a Raft snapshot
 
-Snapshot files use the repository's `Snapshotter` in
-`internal/storage/wal/snapshotter.go`. It writes a temporary file, syncs its
-contents, closes it, renames it into the snapshot directory, and synchronizes
-the directory before reporting success. Snapshot publication also requires its
-matching WAL record; see [the snapshot persistence contract](../consensus/raft-consensus.md#snapshot-creation).
-Do not treat a rename alone as a power-loss durability guarantee.
+The snapshot record is synchronized in the WAL before in-memory publication
+or compaction. A received snapshot is included in the replacement WAL and
+becomes authoritative when that generation is installed. On fresh restore, the
+node persists HardState covering the restored genesis before consuming the
+restore marker. See the [snapshot
+persistence contract](../consensus/raft-consensus.md#snapshot-creation).
 
 ## HardState
 
@@ -391,7 +397,6 @@ separate volumes.
   spool/                 # Committed-entry spool segments
 <wal-dir>/
   etcd/                  # etcd WAL segments, including HardState
-  snap/                  # Raft snapshot files
   INSTANCE_ID            # Node process/storage incarnation identity
   WAL_CREATION_COMPLETED # Completed WAL initialization
 ```

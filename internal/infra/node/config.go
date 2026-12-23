@@ -49,7 +49,7 @@ type NodeConfig struct {
 	BindAddr             string
 	// ServiceAdvertiseAddr is the address this node advertises for its
 	// service API (gRPC client-facing). It is persisted alongside
-	// AdvertiseAddr in the peer store so the cluster knows how to forward
+	// AdvertiseAddr in the Raft membership directory so the cluster knows how to forward
 	// client requests after a restart, even when this node is the only
 	// voter (the bootstrap voter) and no Raft ConfChange ever publishes
 	// its address. EN-1413.

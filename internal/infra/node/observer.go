@@ -18,13 +18,15 @@ type LeaderReadyEvent struct {
 	Context context.Context
 }
 
+// ForcedRemovalPersistedEvent is emitted after the local WAL write and after
+// releasing membership admission. Observers can wake reconciliation.
+type ForcedRemovalPersistedEvent struct{}
+
 // EventHandler is a callback invoked synchronously for each emitted event.
 // Consumers use a type switch on the event to handle concrete types.
 type EventHandler func(event any)
 
-// Observer dispatches events synchronously to a registered handler.
-// It is called inline in the Raft processing loop so that side-effects
-// (e.g. adding a gRPC peer) are visible before the next message is sent.
+// Observer dispatches events synchronously on the emitting goroutine.
 type Observer struct {
 	handler EventHandler
 }

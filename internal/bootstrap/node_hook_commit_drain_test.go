@@ -22,6 +22,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -185,7 +186,7 @@ func newHookCommitDrainNode(t *testing.T, notifier state.Notifier, options ...no
 	registry := state.NewStateRegistry(cacheStore, attributes.New())
 	machine, err := state.NewMachine(logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store,
 		dal.NewSentinelFactory(store, false), meters, nil, state.NewSharedState(), notifier, nil, "hook-drain", 0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil })
+		func(*raftpb.Entry, *commonpb.CapabilityState) error { return nil })
 	require.NoError(t, err)
 	t.Cleanup(machine.Close)
 	recovery := state.NewRecovery(machine, store)
@@ -204,8 +205,8 @@ func newHookCommitDrainNode(t *testing.T, notifier state.Notifier, options ...no
 		require.NoError(t, raftTransport.Stop(stopCtx))
 	})
 	instanceID := []byte("0000000000000001")
-	member, err := membership.NewMembership(membership.NewPeerStore(store), raftTransport, servicePool,
-		1, "node-1:7000", "node-1:8000", instanceID, logger, membership.NoopClusterPolicyProvider)
+	member, err := membership.NewMembership(w, raftTransport, servicePool,
+		1, instanceID, logger, membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 	responses := node.NewLocalResponses()
 	applier, err := node.NewApplier(machine, recovery, synchronizer, sp, store, w, logger, meter, 1000, 1000, nil, member, responses)

@@ -13,7 +13,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // TestForceRemoveNodeRefusesTargetOfUnappliedPromotion runs the real Run,
@@ -71,10 +70,10 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 	require.NoError(t, forceRemoveOnceApplied(ctx, t, n, 3))
 
 	require.ElementsMatch(t, []uint64{1}, n.confState.Load().GetVoters())
-	snapshot, err := setup.wal.Snapshot()
+	_, confState, err := setup.wal.InitialState()
 	require.NoError(t, err)
-	require.ElementsMatch(t, []uint64{1}, snapshot.GetMetadata().GetConfState().GetVoters())
-	require.Empty(t, snapshot.GetMetadata().GetConfState().GetLearners())
+	require.ElementsMatch(t, []uint64{1}, confState.GetVoters())
+	require.Empty(t, confState.GetLearners())
 	_, registered = m.PeerAddresses()[3]
 	require.False(t, registered)
 	removed, err = m.IsRemoved(3, instance3)
@@ -94,10 +93,9 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 func startForceRemoveLateCommitNode(ctx context.Context, t *testing.T) (*Node, *testApplierSetup, *membership.Membership) {
 	t.Helper()
 
-	m := newTestMembership(t)
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return m.WriteConfChange(entry, session)
-	})
+	var m *membership.Membership
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
+	m = newTestMembershipWithRegistry(t, setup.wal)
 	n, err := NewNode(
 		NodeConfig{
 			NodeID:                 1,

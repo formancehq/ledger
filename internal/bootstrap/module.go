@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.uber.org/fx"
@@ -120,6 +119,20 @@ func newClusterPolicyReconciler(admission ctrl.Admission, store *dal.Store, buil
 		}
 		reconcileClusterPolicy(ctx, admission, store, cfg, raftNode.IsLeader, logger)
 	}, clusterPolicyReconcileInterval)
+}
+
+type forceRemovalReconciler struct {
+	*reconciler.Reconciler
+}
+
+func newForceRemovalReconciler(raftNode *node.Node, logger logging.Logger) *forceRemovalReconciler {
+	return &forceRemovalReconciler{reconciler.New(func(ctx context.Context) {
+		attempt, cancel := context.WithTimeout(ctx, clusterPolicyReconcileInterval)
+		defer cancel()
+		if err := raftNode.ReplicateForcedRemovals(attempt); err != nil && attempt.Err() == nil && !errors.Is(err, node.ErrNotLeader) && !errors.Is(err, node.ErrNodeSyncing) {
+			logger.WithFields(map[string]any{"error": err}).Errorf("Forced membership removal replication will retry")
+		}
+	}, clusterPolicyReconcileInterval)}
 }
 
 func Module() fx.Option {
@@ -252,27 +265,21 @@ func Module() fx.Option {
 			func(machine *state.Machine, recovery *state.Recovery, store *dal.Store) *state.Synchronizer {
 				return state.NewSynchronizer(machine, recovery, dal.NewIncomingRestoreFactory(store))
 			},
-			// PeerStore persists Raft cluster membership in Pebble under
-			// [ZoneClusterPersistent][SubGlobPeers] (EN-1413). Membership wraps it
-			// with the in-memory cache, owns the transport / service-pool
-			// wiring, and is injected into Applier and Machine via their
-			// constructors.
-			raftmembership.NewPeerStore,
+			// Membership wires the durable WAL routes to the transport and service pool.
 			fx.Annotate(func(
-				peerStore *raftmembership.PeerStore,
+				registry *wal.DefaultWAL,
 				defaultTransport *node.DefaultTransport,
 				servicePool *transport.ConnectionPool,
 				cfg node.NodeConfig,
 				durableStore *dal.Store,
-				appCfg Config,
 				logger logging.Logger,
 			) (*raftmembership.Membership, error) {
 				policyProvider := func() (*commonpb.CapabilityState, error) {
 					return query.ReadCapabilityState(durableStore)
 				}
 
-				return raftmembership.NewMembership(peerStore, defaultTransport, servicePool, cfg.NodeID, cfg.AdvertiseAddr, appCfg.PeerServiceAdvertiseAddr(), cfg.InstanceID, logger, policyProvider)
-			}, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``, ``)),
+				return raftmembership.NewMembership(registry, defaultTransport, servicePool, cfg.NodeID, cfg.InstanceID, logger, policyProvider)
+			}, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``)),
 			// Provide events.Proposer from the Raft node (used by event emitter to replicate cursor).
 			// Events go through Builder.Run, which already holds the IndexTracker
 			// mutex around its proposer.Propose call. Wrapping the node in a
@@ -307,7 +314,6 @@ func Module() fx.Option {
 				indexNotifications *signal.Notifications,
 				usageNotifications *signal.Notifications,
 				bloomFilters *bloom.FilterSet,
-				membership *raftmembership.Membership,
 			) (*state.Machine, error) {
 				machineStart := time.Now()
 
@@ -319,7 +325,6 @@ func Module() fx.Option {
 				registry := state.NewStateRegistry(c, attrs)
 				snapshotter := state.NewCacheSnapshotter(logger, registry, bloomFilters)
 
-				var machine *state.Machine
 				m, err := state.NewMachine(
 					logger,
 					registry,
@@ -333,26 +338,18 @@ func Module() fx.Option {
 					bloomFilters,
 					"", // Audit key is loaded from replicated state during recovery.
 					cfg.NumscriptCacheSize,
-					func(entry *raftpb.Entry, session *dal.WriteSession) error {
-						var policy *commonpb.CapabilityState
-						if machine != nil {
-							policy = machine.CapabilityState()
-						}
-
-						return membership.WriteConfChange(entry, session, policy)
-					},
+					raftmembership.ValidateConfChange,
 				)
 				if err != nil {
 					return nil, err
 				}
-				machine = m
 
 				logger.WithFields(map[string]any{
 					"duration": time.Since(machineStart).String(),
 				}).Infof("FSM Machine created")
 
 				return m, nil
-			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, `name:"events"`, `name:"mirror"`, `name:"index"`, `name:"usage"`, ``, ``)),
+			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, `name:"events"`, `name:"mirror"`, `name:"index"`, `name:"usage"`, ``)),
 			func(
 				params struct {
 					fx.In
@@ -373,18 +370,19 @@ func Module() fx.Option {
 			) (nodeProvideResult, error) {
 				params.NodeConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 				// Check WAL emptiness before NewNode writes the initial snapshot.
-				snapshot, err := params.WAL.Snapshot()
-				if err != nil {
-					return nodeProvideResult{}, fmt.Errorf("reading WAL snapshot: %w", err)
-				}
+				snapshot := params.WAL.SnapshotMetadata()
 
-				freshStart := walFreshStart(len(snapshot.GetMetadata().GetConfState().GetVoters()) == 0)
+				_, confState, err := params.WAL.InitialState()
+				if err != nil {
+					return nodeProvideResult{}, fmt.Errorf("reading initial membership: %w", err)
+				}
+				freshStart := walFreshStart(len(confState.GetVoters()) == 0)
 				params.Logger.WithFields(map[string]any{
 					"freshStart":    freshStart,
-					"walVoters":     snapshot.GetMetadata().GetConfState().GetVoters(),
-					"walLearners":   snapshot.GetMetadata().GetConfState().GetLearners(),
-					"snapshotIndex": snapshot.GetMetadata().GetIndex(),
-					"snapshotTerm":  snapshot.GetMetadata().GetTerm(),
+					"walVoters":     confState.GetVoters(),
+					"walLearners":   confState.GetLearners(),
+					"snapshotIndex": snapshot.GetIndex(),
+					"snapshotTerm":  snapshot.GetTerm(),
 				}).Infof("WAL fresh start detection")
 
 				n, err := node.NewNode(
@@ -706,6 +704,7 @@ func Module() fx.Option {
 			},
 			func(service *admission.Admission) ctrl.Admission { return service },
 			newClusterPolicyReconciler,
+			newForceRemovalReconciler,
 		),
 		fx.Decorate(func(
 			params struct {
@@ -963,7 +962,7 @@ func Module() fx.Option {
 					RequestShutdown: shutdownRequester(shutdowner),
 				}))
 			},
-			// Wire Observer: handle LeadershipChange and LeaderReady events.
+			// Wire the Raft observer for leadership and durable forced removals.
 			// Membership owns transport / service-pool wiring.
 			func(
 				n *node.Node,
@@ -976,6 +975,7 @@ func Module() fx.Option {
 				backupOrchestrator *backupapp.Orchestrator,
 				healthChecker *clusterhealth.HealthChecker,
 				reconciler *reconciler.Reconciler,
+				forcedRemovals *forceRemovalReconciler,
 			) {
 				n.SetObserver(node.NewObserver(func(event any) {
 					switch e := event.(type) {
@@ -1005,6 +1005,9 @@ func Module() fx.Option {
 						healthChecker.OnLeaderReady()
 						// Record the ready generation before starting background work.
 						handleLeaderReadyEvent(eventsManager, mirrorManager, logger)
+						forcedRemovals.Trigger()
+					case node.ForcedRemovalPersistedEvent:
+						forcedRemovals.Trigger()
 					default:
 						logger.Errorf("Unknown observer event type: %T", event)
 					}
@@ -1104,6 +1107,9 @@ func Module() fx.Option {
 			},
 			func(lc fx.Lifecycle, reconciler *reconciler.Reconciler) {
 				lc.Append(worker.FxHook(reconciler))
+			},
+			func(lc fx.Lifecycle, forcedRemovals *forceRemovalReconciler) {
+				lc.Append(worker.FxHook(forcedRemovals))
 			},
 			func(lc fx.Lifecycle, cfg Config, logger logging.Logger, raftNode *node.Node, store *dal.Store, machine *state.Machine, builder *plan.Builder) {
 				if cfg.IdempotencyEvictionInterval > 0 {

@@ -20,16 +20,6 @@ A Raft node can be in one of the following states:
 
 Nodes join the cluster as **learners** and are automatically promoted to **voters** (followers) once they catch up. See [Cluster Lifecycle](../../../../ops/cluster-operations.md) for the complete bootstrap/join/promotion flow.
 
-On a fresh bootstrap, restore, or join, the node writes discovered peer
-identities and capability evidence to Pebble, then synchronizes Pebble's WAL
-before creating its initial Raft snapshot. The bootstrap voter has no AddLearner
-entry to reconstruct its identity during replay. If a process crashes before
-maintenance flushes Pebble, the synchronized initial rows still survive and
-`RefreshMembership` can verify the bootstrap voter's identity after a leader
-change. Existing Raft and peer-row formats do not change; rolling upgrades
-must keep the old member rows intact. A replica that already lost the bootstrap
-row before upgrading cannot infer its identity from the historical Raft log.
-
 A joining member with no persisted cluster configuration fetches a donor
 checkpoint before applying retained Raft entries, regardless of its WAL
 snapshot index. This remains true if Raft promotes it to voter before
@@ -42,35 +32,24 @@ committed `ClusterConfig`, the member stays out of sync and retries. A usable
 checkpoint supplies the persisted cache epoch; replaying the first
 `ClusterConfig` against a node-local startup threshold
 could otherwise produce a different epoch and reject later committed proposals.
-Established members continue local WAL replay. This changes no persisted or
-Raft format and needs no RC data migration. It adds a checkpoint transfer for
-each new learner even when the donor retains the full log. A failed transfer
-leaves the learner out of sync and is retried; it does not apply that log.
-The FSM's historical first-`ClusterConfig` replay rule is unchanged for mixed
-RC voters. Directly replaying an old cluster's complete log into an empty FSM
-without the join protocol can still derive a different cache epoch; that is
-not a supported way to add a member. Existing members continue to restore
-their persisted epoch on restart.
+Established members restore their persisted cache epoch and continue local WAL
+replay. A new learner fetches a checkpoint even if its donor retains the
+complete log. If the transfer fails, the learner stays out of sync and retries
+before applying any retained entries.
 
 Every configured member carries a mandatory 16-byte `instanceID`, including
 the bootstrap seed and peers learned through discovery. Membership admission,
-ConfChange apply, persisted-row loading, removal, and promotion all validate
+ConfChange apply, WAL route loading, removal, and promotion all validate
 this identity and fail loudly on an impossible identity-less member. Caller
 intent remains explicit: administrative `AddLearner` and fresh-WAL
 `JoinAsLearner` are separate paths even though both carry the same identity
 payload. See [Removed-Member Registry](removed-member-registry.md).
 
-Fresh bootstrap and join stage the discovered peer directory in one Pebble
-batch and commit it synchronously before writing the initial WAL ConfState
-snapshot. An early startup failure, including failed OIDC discovery, can
-terminate the process without closing Pebble: a NoSync peer batch would then disappear while
-the WAL snapshot survives, leaving the restarted node with voter IDs but no
-outbound peer addresses. Other membership lifecycle writes that bypass Raft
-apply (self refresh, explicit deletion, force-remove and its tombstone) also
-commit synchronously. ConfChange writes in FSM apply continue to use NoSync;
-their committed WAL entries can be replayed before membership is rehydrated.
-This changes write durability, not the stored layout or wire protocol; no
-upgrade migration is required.
+Fresh bootstrap, restore, and join stage the initial peer directory in memory and
+publish it with the initial ConfState in the WAL snapshot record. An early
+startup failure, including failed OIDC discovery, can terminate the process
+without closing Pebble. An already published initial snapshot still contains
+the routes a restarted member needs to dial its peers.
 
 ```mermaid
 stateDiagram-v2
@@ -619,10 +598,9 @@ The force path applies the local etcd/raft configuration before it can persist
 the resulting ConfState. That live tracker transition has no safe rollback. If
 ConfState persistence fails, the node fail-stops and rejects further commands
 and proposals. Work queued while persistence is in flight is failed during
-terminal publication. Restart reconstructs whichever membership reached the
-latest durable snapshot: the old configuration before snapshot-file replacement,
-or the new configuration if replacement completed before a later WAL-record
-failure. It must never continue serving with the reduced, unpersisted quorum.
+terminal publication. Restart uses the reduced configuration if its complete
+WAL record reached disk. An incomplete record leaves the previous configuration
+in effect. The node must never continue serving with an unpersisted quorum.
 
 For normal consensus operations, the guarantee applies to committed state,
 which is the boundary visible to a successful write response. A request that
@@ -642,16 +620,14 @@ or turn an otherwise admissible request into a local deadline error.
 
 Normal membership changes have a stricter local completion boundary. Learner
 addition (including identity/address refresh), learner promotion, and removal
-first wait for the correlated `ConfChangeV2` to commit and for its `ConfState`
-to be persisted in the WAL, then wait until that exact Raft index is durably
-applied by the local FSM before returning success. This guarantees that a
-successful response can immediately observe the corresponding local membership
-row update or deletion in Pebble. The wait uses the FSM's applied-index
-notification and the request context rather than a wall-clock polling timeout,
-so it neither blocks the Raft orchestrator nor changes deterministic apply. If
-the request context is cancelled after commit but before local durable apply,
-the call returns an error even though the committed change may still apply;
-only a nil response establishes the full local durability postcondition.
+wait for the correlated `ConfChangeV2` to commit and for its `ConfState`
+and routes to be persisted in the WAL. They then wait for the FSM to apply that
+Raft index, synchronize Pebble, and publish a Raft snapshot covering the
+change. A successful response can immediately observe the local membership row
+or removal tombstone and the covering Raft snapshot. Waiting takes place
+outside the Raft orchestrator. Cancellation or snapshot publication failure can
+return an error after the change committed. Automatic promotion has no caller
+waiting for a snapshot and uses periodic snapshot publication.
 
 An ordinary membership operation reserves admission until its outcome is
 known. The Raft loop holds the admission lock while it validates and submits an
@@ -664,10 +640,71 @@ entry without retrying.
 Cancellation before the admission decision prevents submission. After
 submission, the server follows the result independently of the caller. It
 keeps ordinary membership, policy, drain preflight, and maintenance snapshot
-publication fenced through local application. A leader that steps down before
-observing commit releases its local reservation. The entry may survive in the
+publication fenced until the operation applies locally and its snapshot is
+published. A leader that steps down before observing commit releases its
+local reservation. The entry may survive in the
 journal and apply under a new leader. The new leader waits for its term's
 no-op to apply before admitting membership changes.
+
+#### Recovering committed membership after restart
+
+A Raft snapshot records the configuration, peer routes and retirement history
+at its own index. The WAL stores a typed snapshot record and reconstructs the
+Raft payload from it on restart. A nonempty payload with an unrecognized
+routing encoding is rejected before snapshot installation.
+Ordinary snapshots remain usable after later consensus membership
+changes. A recipient can apply the later changes through the retained Raft
+log. The storage's `Snapshot` method returns the published snapshot directly.
+
+When a commit advances across a membership change, Ledger derives the
+resulting configuration with etcd/raft's configuration transitions and updates
+the routes from the committed entry contexts. It writes any new entries, then
+publishes the HardState, ConfState, peer routes, retirement history, and membership coverage index
+in a single checksummed WAL record. Ledger synchronizes the WAL before
+publishing the new in-memory configuration. The live tracker still applies
+each committed change through `ApplyConfChange` and must agree when it reaches
+that coverage index. Snapshot creation requires a durable commit covering its
+index, except on initial restore into empty storage.
+
+A force removal applies the local transition in memory, then synchronizes the
+reduced configuration, routes and exact-incarnation tombstone in one WAL
+membership record. The record
+carries no HardState and does not create a Raft log entry. It records the
+index of the pre-removal snapshot as a send fence. Later membership records
+and segment headers carry that fence forward until a covering snapshot at a
+greater index is durable. While the fence is active, Raft cannot obtain the
+old snapshot from storage. A replacement can use an already committed and
+applied index if it is greater than the fenced snapshot index and covers the
+current WAL membership. If no such index exists, publication waits for Raft
+commit and local apply to advance. The fence does not require that the entry
+at the replacement index committed after the force removal.
+
+After quorum recovery, the leader confirms an absent target with a regular
+logged removal. The confirmation status is part of the same WAL retirement
+history as the exact-incarnation fence. It survives rotation, snapshots and
+restart. See [the registry contract](removed-member-registry.md#force-removal)
+for admission and propagation.
+
+A received snapshot seeds the configuration and routes of a replacement WAL.
+The replacement merges the local retirement history with the donor's
+history, then applies the [forced-removal supersession rule](removed-member-registry.md#force-removal)
+to the resulting membership.
+Any committed membership changes in the same Ready extend that configuration
+and those routes before the replacement is published. Installing the old
+snapshot together with uncommitted suffix entries leaves their routes
+unpublished. The recipient uses WAL routes before downloading a Pebble
+checkpoint, including on restart when Pebble cannot apply its WAL suffix yet.
+The received configuration supersedes the old tracker configuration. The
+replacement generation publishes the resulting retirement history.
+
+Startup loads the selected snapshot and the latest WAL membership record that
+it does not cover. An incomplete combined record leaves both the previous
+durable commit and its configuration in effect. Startup fails if the retained
+WAL does not reach that commit. Ledger initializes the serving RawNode with
+the recovered configuration and uses the independent FSM cursor for its
+applied position. The local WAL record format changes for RC.7's fresh-volume
+cutover. The Raft message schema is unchanged, and the snapshot now carries
+Ledger routing metadata.
 
 #### Force removal during consensus-based membership changes
 
@@ -723,14 +760,15 @@ entries identically.
 
 A ConfChange left in the leader's log can commit after a force removal.
 This includes an ordinary operation with a live or cancelled caller, a learner
-auto-promotion, and an entry inherited from a previous term. When that entry adds or promotes the
-force-removed node, applying it puts the node back into the Raft configuration
-and recreates its peer row while the removal tombstone remains. A promotion of
-a dead learner would then cost the quorum the removal just restored.
+auto-promotion, and an entry inherited from a previous term. Applying a late
+addition or promotion puts the node back into the Raft configuration and
+restores its route while the tombstone remains. Promoting a dead learner can
+cost the quorum the removal just restored.
 
-Apply cannot skip such an entry: the force-removal tombstone stays local to the
-leader until a snapshot carries it, so followers would apply the same entry
-differently. `ForceRemoveNode` therefore checks before it writes its intent.
+The force-removal tombstone starts as local state. Using it to skip a
+committed entry would let followers apply that entry differently. Therefore,
+`ForceRemoveNode` checks for pending additions or promotions before applying
+and persisting the removal.
 On the orchestrate goroutine, while holding the membership lock, it scans:
 
 1. the WAL from the Raft applied index, which follows FSM application, to its
@@ -758,7 +796,7 @@ A term change restarts the scan. `BenchmarkForceRemoveConflictPass` spends
 the whole budget on 1 KiB WAL entries or on small Ready entries; on an Intel
 i7-6700 one pass took about 1 ms for either source. Larger entries or slower
 storage take longer. Only the pass that reaches the end
-of the log writes the intent, in the same orchestrate pass as its last check.
+of the log applies and persists the removal, in the same orchestrate pass as its last check.
 The `raft.force_remove.conflict_scan.duration` histogram records each pass.
 
 If an `AddNode` or `AddLearnerNode` entry targets the node, the call fails
@@ -767,40 +805,12 @@ with `ErrForceRemovePendingConfChange`, which gRPC maps to
 
 Two other change types targeting the node do not block the call:
 
-- A late `RemoveNode`: Raft ignores removing an absent member, and its
-  tombstone uses the same `(nodeID, instanceID)` key, so only the
-  informational reason changes.
-- A late `UpdateNode`: Raft leaves the configuration unchanged. FSM apply still
-  writes the peer row, but `finishReady` keeps a node absent from the live
-  configuration out of the cache and transport, and startup drops the row
-  through `ReconcileAgainstConfState`. WAL replay can rewrite that row through
-  FSM apply after this reconcile, and `Rehydrate` would then load it into the
-  cache and transport. After replay, `DropRemovedPeersAbsentFrom` therefore
-  deletes every Pebble row that is absent from the durable ConfState when its
-  exact identity has a removal tombstone, or when its node has a tombstone for
-  another identity and no replayed `AddNode` or `AddLearnerNode` registered
-  it. The second case covers a refresh that changed the instance ID: an
-  `AddLearner` retry with a new identity queues an `UpdateNode`, and the
-  tombstone names the identity at removal time. Replay records the nodes its
-  entries added. The cleanup keeps every other row: after a crash between the
-  durable commit and the ConfState update, replay writes a committed addition
-  that the durable ConfState does not list yet, even for a node removed
-  earlier under another identity. That case comes from a crash after the WAL
-  made the commit index durable and before `finishReady` applied the entry.
-  Replay applies the entry to the FSM but not to Raft, and RawNode restarts
-  with `Applied` past it, so the durable ConfState never gains the node and a
-  later restart drops its row through `ReconcileAgainstConfState`. That replay
-  gap predates the force-removal guard and is not closed by this cleanup.
-  This cleanup runs only when startup replays
-  the WAL. A node that synchronizes from a leader checkpoint instead replays
-  its spool afterwards, and a late refresh in that spool can still rewrite the
-  row before the post-install rehydration. Raft never counts that peer; the
-  node may dial its dead address until it restarts. A checkpoint
-  taken before that restart carries the row to followers, which may dial the
-  dead address until they restart; Raft never counts it. Refusing instead could block recovery forever:
-  a voter refreshes its own row after a restart, and if it dies before the
-  refresh commits while the quorum depends on it, no other removal lets the
-  refresh commit.
+- A late `RemoveNode` is a no-op in Raft for an absent member. The exact
+  incarnation remains retired.
+- A late `UpdateNode` can only refresh a route for a member in the Raft
+  configuration. The WAL and live routing view keep an absent node absent.
+  Refusing the update could block recovery when a now-unreachable voter
+  proposed a refresh and the cluster needs that voter for quorum.
 
 The refusal does not block recovery. Only promotions and learner additions are
 refused. A promotion targets a learner, which does not count toward the quorum.
@@ -826,9 +836,8 @@ The consensus path checks locally first, even while the target addition holds
 the ordinary reservation, so a pending addition fails fast without a quorum. A clean check could still come from a partitioned former
 leader whose peers have since added the node, so it then confirms its
 leadership with a quorum `ReadIndex`, waits until the read index and every entry
-committed at the first check are applied locally, and checks again. The wait
-also makes a removal of its own that committed just before the check write its
-tombstone first. The force path stays leader-local: it is the emergency path
+committed at the first check are applied locally, and checks again. A removal
+that committed before this check already published its WAL retirement fence. The force path stays leader-local: it is the emergency path
 for a lost quorum and already trusts raw Raft leadership. Neither path returns
 `ErrNodeNotInCluster` any more; servers before `v3.0.0-rc.7` returned it as
 `NotFound`.
@@ -923,20 +932,25 @@ Raft logs grow indefinitely. Snapshots allow:
 
 ### Snapshot Creation
 
-Snapshots are created automatically by a periodic background maintenance timer (`--maintenance-interval`, default 30s). On each tick, if `lastPersistedIndex` has advanced since the last snapshot, a new snapshot is created. The snapshot file is written and fsynced before its matching snapshot record is appended to the consensus WAL; only after both durable writes succeed is the new snapshot published in memory and eligible for compaction. If the WAL-record write fails, the file remains an orphan and the previous snapshot authority remains active so a later tick can retry without compacting against an unrecorded snapshot. WAL compaction is bounded by the minimum of the durable FSM cursor and the Raft `Applied` cursor (minus `CompactionMargin`), so an apply response still queued in the orchestrator cannot expose an election scan to `ErrCompacted`; a later tick compacts once RawNode acknowledges the batch.
+Periodic maintenance creates a Raft snapshot when `lastPersistedIndex`
+advances. It synchronizes the business store, then appends and synchronizes
+the snapshot record in the consensus WAL. The node publishes the snapshot in
+memory and allows compaction only after the record is durable. Readiness
+checks can defer publication to a later tick. An append or sync error leaves
+the previous snapshot in memory and fences subsequent WAL mutations before
+releasing the write lock. The node stops, and startup again selects the
+latest valid snapshot covered by the durable commit. This prevents a local
+forced removal from being acknowledged against a stale snapshot boundary.
 
-#### Missing directories
+Compaction stays below both the durable FSM cursor and Raft's acknowledged
+applied cursor, minus the compaction margin.
 
-`<wal-dir>/snap` is created at startup, so a write that finds it gone means it was removed underneath a running node. Two outcomes:
+#### Missing WAL directory
 
-- **Only `snap/` is gone**: it is recreated (an error log plus an Antithesis assertion), because the etcd WAL is intact and a follower still needs the snapshot to catch up.
-- **`<wal-dir>` itself is gone**: the node stops. That directory holds the etcd WAL segments, `WAL_CREATION_COMPLETED` and `INSTANCE_ID`, so etcd is fsyncing unlinked inodes and every acknowledgement since the removal is unrecoverable — the next restart would find no creation marker, rebuild an empty WAL and rejoin as a new member.
-
-The two are told apart by a handle on `<wal-dir>` opened at startup and held for the life of the node. Every snapshot read, write and directory creation resolves from that handle rather than from the pathname, so a `<wal-dir>` that has been unlinked — including one replaced by another directory at the same path — fails the operation instead of resolving to a tree etcd does not hold open. The classification is taken from the failing operation itself, not only from the check that precedes it, so a removal landing mid-write is terminal too.
-
-The handle follows the directory across a rename, which a restart does not: it reads the configured `--wal-dir` and finds neither the WAL nor the identity markers there. Each save therefore confirms, once the snapshot file is durable, that the configured path still resolves to the directory the handle holds, and reports a `<wal-dir>` that was moved away — or replaced after being moved — as the same terminal condition. The confirmation follows the write because reporting success is what lets the caller publish the snapshot: a move landing partway through must not be published as persisted.
-
-A snapshot whose file fails to save for any other reason is not published: the WAL keeps reporting the previous snapshot, so the next maintenance tick retries at the same or a newer index.
+Snapshot publication checks that the configured WAL path still points to the
+open segment directory before and after the write. A missing, moved or
+replaced directory is reported as terminal because an fsync on the
+old handle would not make data reachable after restart.
 
 ### Snapshot Contents
 
@@ -1014,7 +1028,7 @@ sequenceDiagram
     Leader->>Leader: Check: follower.Next < compactIndex?
     Note over Leader: Yes → WAL entries no longer available
 
-    Leader->>Follower: MsgSnap (latest WAL snapshot metadata, no payload)
+    Leader->>Follower: MsgSnap (WAL snapshot metadata and membership payload)
     Note over Leader: Progress[follower] → StateSnapshot (replication paused)
     Leader->>Leader: finishReady: ReportSnapshot(follower, SnapshotFinish)
     Note over Leader: Progress[follower] → StateProbe
@@ -1037,8 +1051,10 @@ compacts past the sent snapshot before the acknowledgement arrives. Either
 way the peer would receive no entry until the next leader change. The leader
 therefore collects every outbound `MsgSnap` destination in `sendReadyMessages`
 and reports `SnapshotFinish` for each from `finishReady` (the orchestrate
-goroutine owns `rawNode`). Because `MsgSnap` carries no payload, handing it to
-the transport is the send. The peer moves to `StateProbe`, so heartbeat
+goroutine owns `rawNode`). The `MsgSnap` includes the Raft configuration,
+routes, and retirement history. The business checkpoint is transferred
+separately. Handing the message to the transport is the send. The peer moves
+to `StateProbe`, so heartbeat
 responses and acknowledgements resume probing, and a peer still behind the
 compacted boundary gets a fresh snapshot.
 
@@ -1060,7 +1076,7 @@ The leader tracks each follower's state:
    to the old WAL could advance commit beyond the old log before replacement.
 2. Ask the Applier to drain pending commits, interrupt conflicting maintenance,
    and enter `statusInstallingSnapshot` before changing snapshot/FSM state.
-3. `WAL.ApplySnapshot` saves the full snapshot file and prepares a new WAL with
+3. `WAL.ApplySnapshot` prepares a new WAL with
    the snapshot, this Ready's HardState and any entries after the
    snapshot. It syncs the new WAL before replacing the active `etcd/` directory.
    Startup resolves an interrupted directory replacement before WAL replay.
@@ -1073,18 +1089,19 @@ The leader tracks each follower's state:
    checkpoint synchronization, then release the Ready's messages and local
    storage responses.
 
-The replacement uses the existing WAL record format and active directory path.
-Live `LastIndex`, `Term` and `Entries` expose the same suffix that a reopened
-WAL recovers. The old WAL is retained until the replacement has been synced;
+The replacement uses the existing active directory path and the RC.7 WAL
+record format. Live `LastIndex`, `Term` and `Entries` expose the same suffix that
+a reopened WAL recovers. The old WAL is retained until the replacement has been synced;
 the new WAL carries the persisted term and vote rather than deriving them from
 the snapshot's log term. Ready processing stops before acknowledgement on any
 persistence failure.
 
-The replacement changes no wire or WAL record fields and requires no migration
-of released RC state. Old and new voters remain interoperable during a rolling
-upgrade. The WAL suffix is cluster-local Raft state; cross-cluster
-restore continues to rebuild its independent Raft domain from the restored
-complete business checkpoint.
+The WAL record format and Ledger snapshot payload are part of the
+[RC.7 fresh-volume cutover](../../../../ops/upgrades.md#rc7-operator-cutover-procedure).
+Start RC.7 on fresh WAL and data volumes after stopping the source voters.
+RC.6 and RC.7 voters cannot share a cluster. The WAL suffix is cluster-local
+Raft state. Cross-cluster restore creates an independent Raft domain from
+the restored business checkpoint.
 
 #### Snapshot Synchronization Flow
 

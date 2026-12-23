@@ -15,19 +15,29 @@ func TestCompleteCommittedConfChangeRequiresDurableLocalApplyWithoutHook(t *test
 	t.Parallel()
 
 	setup := newTestApplierSetup(t)
-	n := &Node{fsm: setup.fsm}
+	n := &Node{fsm: setup.fsm, wal: setup.wal, applier: setup.applier}
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.ErrorIs(t, n.completeCommittedConfChange(cancelled, 1, nil), context.Canceled,
+	require.ErrorIs(t, n.completeCommittedConfChange(cancelled, 1), context.Canceled,
 		"commit and WAL ConfState persistence alone must not produce success")
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "membership-success-boundary")
 	setup.applyEntry(t, context.Background(), entry)
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{
+		Term: new(uint64(1)), Commit: new(uint64(1)),
+	}, []*raftpb.Entry{entry}))
 
-	require.NoError(t, n.completeCommittedConfChange(context.Background(), 1, nil),
+	require.NoError(t, n.completeCommittedConfChange(context.Background(), 1),
 		"success is allowed once the correlated index is durable locally")
+}
+
+func appendCommittedTestMembership(t *testing.T, n *Node, entry *raftpb.Entry) {
+	t.Helper()
+	require.NoError(t, n.wal.Append(&raftpb.HardState{
+		Term: entry.Term, Vote: new(uint64(1)), Commit: entry.Index,
+	}, []*raftpb.Entry{entry}))
 }
 
 func correlatedConfChange(t *testing.T, proposalID string, nodeID uint64, changeType raftpb.ConfChangeType) *raftpb.ConfChangeV2 {

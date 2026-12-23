@@ -57,7 +57,7 @@ func TestBloomRestartAfterAccountWritePreservesColdCreditAndMetadata(t *testing.
 		t.Cleanup(snapshotter.Stop)
 		machine, err := state.NewMachine(logger, registry, snapshotter, store, dal.NewSentinelFactory(store, false), mp,
 			keystore.NewKeyStore(), state.NewSharedState(), signal.NewNotifications(), filters, "", 0,
-			func(*raftpb.Entry, *dal.WriteSession) error { return nil })
+			func(*raftpb.Entry, *commonpb.CapabilityState) error { return nil })
 		require.NoError(t, err)
 		require.NoError(t, state.NewRecovery(machine, store).RecoverState())
 

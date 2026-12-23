@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -32,6 +33,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
@@ -98,6 +100,10 @@ var (
 	// target, reporting it removed would let the caller delete a node that is
 	// about to join.
 	ErrForceRemovePendingConfChange = errors.New("an unapplied configuration change targets this node")
+
+	// ErrForceRemovalReplicationPending lets a fresh incarnation retry admission
+	// once the former incarnation's forced removal has committed.
+	ErrForceRemovalReplicationPending = errors.New("the previous incarnation's forced removal is still pending replication")
 
 	// ErrNodeRemoved is returned by AddLearner / JoinAsLearner when the
 	// (nodeID, instance_id) tuple is present in the removed-member
@@ -331,11 +337,6 @@ type committedConfChange struct {
 	change *raftpb.ConfChangeV2
 }
 
-type pendingRemoval struct {
-	instanceID     []byte
-	committedIndex uint64
-}
-
 type pendingConfChange struct {
 	nodeID        uint64
 	expectedTypes []raftpb.ConfChangeType
@@ -357,18 +358,21 @@ type committedConfChangeFuture struct {
 
 // Node wraps raft.RawNode to provide an Apply() method similar to hashicorp/raft.
 type Node struct {
-	rawNode          *raft.RawNode
-	logger           logging.Logger
-	fsm              *state.Machine
-	recovery         *state.Recovery
-	synchronizer     *state.Synchronizer
-	wal              wal.WAL
-	transport        Transport
-	config           NodeConfig
-	proposeCh        chan *Proposal
-	clusterCommandCh chan *clusterCommand
-	confState        atomic.Pointer[raftpb.ConfState]
-	lastSoftState    atomic.Pointer[raft.SoftState]
+	rawNode *raft.RawNode
+	// Only startup and the orchestrator touch the configuration cursor.
+	// The FSM can consume earlier entries independently.
+	membershipApplied uint64
+	logger            logging.Logger
+	fsm               *state.Machine
+	recovery          *state.Recovery
+	synchronizer      *state.Synchronizer
+	wal               wal.WAL
+	transport         Transport
+	config            NodeConfig
+	proposeCh         chan *Proposal
+	clusterCommandCh  chan *clusterCommand
+	confState         atomic.Pointer[raftpb.ConfState]
+	lastSoftState     atomic.Pointer[raft.SoftState]
 	// lastObservedTerm holds the highest Raft term this node has seen via
 	// Ready (sourced from rd.HardState.Term, not rd.SoftState — SoftState has
 	// no Term field). It is initialized from wal.InitialState() and updated
@@ -393,6 +397,9 @@ type Node struct {
 	// forceRemoveConflict. Only the orchestrate goroutine touches either.
 	readyEntriesInFlight    []*raftpb.Entry
 	confChangeAwaitingReady bool
+	// An in-flight commit may persist a new configuration before the live
+	// tracker sees it. Force removal cannot use the older tracker meanwhile.
+	readyCommitInFlight bool
 	// localResponseCh receives MsgStorageAppendResp / MsgStorageApplyResp
 	// messages (and any msgsAfterAppend responses they carry) produced by the
 	// async-storage path. The orchestrate goroutine drains it and Step()s each
@@ -422,23 +429,13 @@ type Node struct {
 	// proposal enters the Raft queue. It is injected at construction so every
 	// proposal producer shares the same serialized-boundary check.
 	proposalAdmission ProposalAdmission
-	// membership owns the Raft peer-address state (Pebble + in-memory
-	// cache) and the OnSnapshotInstalled / WriteConfChange callbacks
-	// wired into Applier and Machine. EN-1413.
+	// membership owns the live peer address directory restored from the WAL.
 	membership *membership.Membership
 	// pendingConfChanges is keyed by the proposal-specific ID committed in
 	// ConfChangeContext, never by node ID. A canceled proposal may commit late;
 	// its entry must not resolve a newer, different operation for the same node.
 	pendingConfChanges   SyncMap[string, *pendingConfChange]
 	confChangeSubmission *confChangeSubmission // orchestrate goroutine only
-
-	// pendingRemovals closes the post-commit/pre-apply admission window. Once
-	// Raft has removed a member, the same (nodeID, instanceID) must not be
-	// re-admitted while its durable tombstone is still queued in the async FSM
-	// applier. Entries are admission-only node-local guards; committed apply is
-	// still deterministic and the replicated tombstone remains authoritative.
-	// Distinct committed indexes for one ordinal coexist during follower replay.
-	pendingRemovals pendingRemovalSet
 
 	// confChangeMu serializes external ConfChange operations (AddLearner,
 	// RemoveNode, PromoteLearner) so that only one proposal is in-flight at a
@@ -521,10 +518,7 @@ func NewNode(
 
 	cfg.SetDefaults()
 
-	snapshot, err := wal.Snapshot()
-	if err != nil {
-		return nil, fmt.Errorf("reading snapshot: %w", err)
-	}
+	snapshot := wal.SnapshotMetadata()
 
 	marker, err := ReadRestoredMarker(cfg.DataDir)
 	if err != nil {
@@ -545,10 +539,13 @@ func NewNode(
 		}
 	}
 
-	snapshotIndex := snapshot.GetMetadata().GetIndex()
-	var initialConfState *raftpb.ConfState
+	snapshotIndex := snapshot.GetIndex()
+	initialHardState, initialConfState, err := wal.InitialState()
+	if err != nil {
+		return nil, fmt.Errorf("reading initial membership: %w", err)
+	}
 
-	if len(snapshot.GetMetadata().GetConfState().GetVoters()) == 0 {
+	if len(initialConfState.GetVoters()) == 0 {
 		logger.Infof("Fresh start: WAL has no ConfState voters, creating initial snapshot")
 
 		if marker != nil {
@@ -563,11 +560,7 @@ func NewNode(
 				Voters: []uint64{cfg.NodeID},
 			}
 
-			if err := registerInitialPeers(membership, cfg, true); err != nil {
-				return nil, err
-			}
-
-			if err := wal.CreateSnapshot(marker.LastAppliedIndex, initialConfState, nil); err != nil {
+			if err := createInitialMembershipSnapshot(wal, cfg, marker.LastAppliedIndex, initialConfState, true); err != nil {
 				return nil, fmt.Errorf("creating restore snapshot: %w", err)
 			}
 
@@ -608,18 +601,9 @@ func NewNode(
 				Voters:   voters,
 				Learners: learners,
 			}
-			// EN-1413: persist self (Bootstrap only — Join's self lands
-			// later via the AddLearner ConfChange) + every cfg.Peers
-			// entry BEFORE marking the cluster joined. This closes the
-			// crash window where a node would restart with voter IDs in
-			// the WAL ConfState but no peer addresses in Pebble — the
-			// EN-1404-class failure where the bootstrap voter has no
-			// durable address.
-			if err := registerInitialPeers(membership, cfg, cfg.Bootstrap); err != nil {
-				return nil, err
-			}
-
-			if err := wal.CreateSnapshot(0, initialConfState, nil); err != nil {
+			// Publish configuration and seed routes together so preflight can
+			// restart with reachable donors even if startup terminates early.
+			if err := createInitialMembershipSnapshot(wal, cfg, 0, initialConfState, cfg.Bootstrap); err != nil {
 				return nil, fmt.Errorf("creating initial snapshot: %w", err)
 			}
 
@@ -638,30 +622,24 @@ func NewNode(
 		}
 	} else {
 		logger.WithFields(map[string]any{
-			"snapshotIndex": snapshot.GetMetadata().GetIndex(),
-			"snapshotTerm":  snapshot.GetMetadata().GetTerm(),
-			"voters":        snapshot.GetMetadata().GetConfState().GetVoters(),
-			"learners":      snapshot.GetMetadata().GetConfState().GetLearners(),
+			"snapshotIndex": snapshot.GetIndex(),
+			"snapshotTerm":  snapshot.GetTerm(),
+			"voters":        initialConfState.GetVoters(),
+			"learners":      initialConfState.GetLearners(),
 			"nodeID":        cfg.NodeID,
 			"bootstrap":     cfg.Bootstrap,
 			"peerCount":     len(cfg.Peers),
 		}).Infof("Restart detected: WAL already has ConfState (not a fresh start)")
 
-		// Peer addresses come from Pebble (loaded below into recoveredPeers).
-		// The WAL snapshot payload no longer carries them, and we no longer
-		// scan WAL entries to overlay newer peers. The snapshot bookkeeping
-		// (FSM cache reset, snapshotIndex update) is still required on the
-		// install path; that lives in Synchronizer.
+		// The synchronizer restores the FSM's snapshot index and cache state.
+		// Peer routes are loaded independently from the WAL.
 		switch {
-		case snapshot.GetMetadata().GetIndex() > 0:
+		case snapshot.GetIndex() > 0:
 			logger.WithFields(map[string]any{
-				"index":        snapshot.GetMetadata().GetIndex(),
-				"snapshotSize": len(snapshot.GetData()),
+				"index": snapshot.GetIndex(),
 			}).Infof("Restoring Machine from snapshot")
 
-			if err := synchronizer.InstallSnapshot(context.Background(), snapshot); err != nil {
-				panic(err)
-			}
+			synchronizer.InstallSnapshot(snapshot.GetIndex())
 
 			logger.Infof("Installed FSM snapshot (snapshotIndex set, cache reset)")
 		default:
@@ -669,11 +647,6 @@ func NewNode(
 		}
 
 		logger.Infof("Finished restoring Machine from storage")
-
-		_, initialConfState, err = wal.InitialState()
-		if err != nil {
-			return nil, err
-		}
 
 		// Safety check: verify that cfg.NodeID is present in the ConfState.
 		// If it's not, the node-id or wal-dir was likely changed between restarts,
@@ -700,33 +673,6 @@ func NewNode(
 			return nil, err
 		}
 		logger.Infof("Restored bootstrap complete, seed and marker removed")
-	}
-
-	// Force removal bypasses the Raft log. Its Pebble intent names the identity to
-	// repair if ConfState was persisted but the Pebble batch was not.
-	if err := recoverForceRemoveIntent(initialConfState, membership); err != nil {
-		return nil, err
-	}
-
-	// EN-1413: drop any Pebble peer row whose NodeID is no longer in the
-	// durable ConfState. Covers two crash windows: an interrupted
-	// ForceRemoveNode (ConfState updated, Unregister not yet committed)
-	// and a backup that carried source-cluster peers across restore
-	// without the matching ConfState entries.
-	if err := membership.ReconcileAgainstConfState(initialConfState); err != nil {
-		return nil, fmt.Errorf("reconciling peers against ConfState: %w", err)
-	}
-
-	// EN-1413: upsert self unconditionally so a changed AdvertiseAddr /
-	// ServiceAdvertiseAddr (e.g. a pod restart with a new advertised
-	// endpoint) overwrites the stale Pebble row. Without this, the
-	// node's checkpoint streaming would teach peers to dial the old
-	// address. PersistInitialPeers on the fresh-start branches already
-	// writes self for Bootstrap/Restore, but the restart branch never
-	// did — that's the gap the previous bootstrap hook used to cover
-	// before transport wiring moved into Membership.
-	if err := membership.Register(cfg.NodeID, cfg.AdvertiseAddr, cfg.ServiceAdvertiseAddr, cfg.InstanceID, slices.Clone(cfg.AdvertisedCapabilities)); err != nil {
-		return nil, fmt.Errorf("refreshing self in peer store: %w", err)
 	}
 
 	node := &Node{
@@ -767,11 +713,15 @@ func NewNode(
 	// Seed lastObservedTerm from the persisted HardState so that any Propose
 	// that lands before the first Ready already tags futures with the correct
 	// term. This closes the term=0 startup window referenced by issue #172.
-	if hs, _, hsErr := wal.InitialState(); hsErr == nil {
-		node.lastObservedTerm.Store(hs.GetTerm())
-	}
+	node.lastObservedTerm.Store(initialHardState.GetTerm())
 
 	node.confState.Store(initialConfState)
+
+	node.membershipApplied = wal.MembershipIndex()
+
+	if err := node.installWALPeerRoutes(initialConfState); err != nil {
+		return nil, fmt.Errorf("restoring peer routes from WAL: %w", err)
+	}
 
 	// Initialize node metrics
 	node.appendEntriesHistogram, err = meter.Float64Histogram("raft.append_entries.duration",
@@ -893,29 +843,6 @@ func NewNode(
 	}
 
 	if storeUpToDate {
-		// EN-1413: WAL replay applied ConfChange entries directly to
-		// Pebble via WriteConfChange (FSM hot path) but did NOT update
-		// the in-memory Membership cache or transport — finishReady,
-		// which owns those side effects on the normal Ready path, does
-		// not run during replay. Without this catch-up the recovered
-		// node would dial the pre-crash peer set (or miss a newly
-		// added peer) until the next snapshot install or restart.
-		// Skipped when the store is not up to date: SynchronizeWithLeader
-		// will install a leader checkpoint and OnSnapshotInstalled will
-		// rehydrate then.
-		//
-		// Replay can also rewrite the row of a node that ConfState no
-		// longer contains: a refresh committed after ForceRemoveNode removed
-		// its target, possibly with a new instance ID. Drop such rows of
-		// removed nodes before Rehydrate loads Pebble into the cache and
-		// transport.
-		if err := membership.DropRemovedPeersAbsentFrom(initialConfState, applier.replayedAdditions); err != nil {
-			return nil, fmt.Errorf("dropping replayed rows of removed peers: %w", err)
-		}
-		if err := membership.Rehydrate(); err != nil {
-			return nil, fmt.Errorf("rehydrating membership after replay: %w", err)
-		}
-
 		// Early compaction: if the WAL has accumulated far more entries than the
 		// compaction margin, create a snapshot and compact now to release memory
 		// before the Raft node starts. Without this, the leader would try to
@@ -936,22 +863,64 @@ func NewNode(
 	return node, nil
 }
 
+// installWALPeerRoutes restores routing before any business checkpoint catch-up.
+func (node *Node) installWALPeerRoutes(cs *raftpb.ConfState) error {
+	routes := node.wal.PeerRoutes()
+	addresses := make(map[uint64]membership.ConfChangeContext, len(routes)+1)
+	for _, peer := range routes {
+		if confStateHasMember(cs, peer.GetNodeId()) {
+			addresses[peer.GetNodeId()] = membership.ConfChangeContext{
+				RaftAddress: peer.GetRaftAddress(), ServiceAddress: peer.GetServiceAddress(),
+				InstanceID: bytes.Clone(peer.GetInstanceId()), Capabilities: slices.Clone(peer.GetCapabilities()),
+			}
+		}
+	}
+
+	id := node.config.NodeID
+	if confStateHasMember(cs, id) {
+		// Local endpoints can change on restart. Only a committed registration
+		// for this incarnation can supply evidence, and only while supported.
+		var retained []uint32
+		if committed := addresses[id]; bytes.Equal(committed.InstanceID, node.config.InstanceID) {
+			for _, capability := range node.config.AdvertisedCapabilities {
+				if slices.Contains(committed.Capabilities, capability) {
+					retained = append(retained, capability)
+				}
+			}
+		}
+		addresses[id] = membership.ConfChangeContext{
+			RaftAddress: node.config.AdvertiseAddr, ServiceAddress: node.config.ServiceAdvertiseAddr,
+			InstanceID: bytes.Clone(node.config.InstanceID), Capabilities: retained,
+		}
+	}
+
+	return node.membership.ReplaceRoutes(addresses)
+}
+
+func (node *Node) setCommittedPeerRoute(id uint64, ctx *membership.ConfChangeContext) error {
+	if ctx == nil {
+		return fmt.Errorf("invariant: committed registration for node %d has no identity context", id)
+	}
+	if err := node.membership.Set(id, ctx.RaftAddress, ctx.ServiceAddress, ctx.InstanceID, ctx.Capabilities); err != nil {
+		return fmt.Errorf("invariant: applying membership cache update: %w", err)
+	}
+
+	return nil
+}
+
 // maybeCompactAtStartup creates a snapshot and compacts the WAL if entries have
 // accumulated beyond the compaction margin. This prevents OOM during Raft
 // replication: without compaction a leader with 50K+ WAL entries would try to
 // send them all to lagging followers, exhausting memory.
 func (node *Node) maybeCompactAtStartup(ctx context.Context) error {
-	lastSnap, err := node.wal.Snapshot()
-	if err != nil {
-		return fmt.Errorf("reading snapshot: %w", err)
-	}
+	lastSnap := node.wal.SnapshotMetadata()
 
 	walLastIdx, err := node.wal.LastIndex()
 	if err != nil {
 		return fmt.Errorf("reading WAL last index: %w", err)
 	}
 
-	if walLastIdx <= lastSnap.GetMetadata().GetIndex()+node.applier.CompactionMargin() {
+	if walLastIdx <= lastSnap.GetIndex()+node.applier.CompactionMargin() {
 		return nil
 	}
 
@@ -962,20 +931,24 @@ func (node *Node) maybeCompactAtStartup(ctx context.Context) error {
 
 	// Only snapshot at the applied index (not walLastIdx) — the FSM may not
 	// have processed every WAL entry yet.
-	if appliedIndex <= lastSnap.GetMetadata().GetIndex() {
+	if appliedIndex <= lastSnap.GetIndex() {
 		return nil
 	}
 
 	node.logger.WithFields(map[string]any{
-		"lastSnapshotIndex":  lastSnap.GetMetadata().GetIndex(),
+		"lastSnapshotIndex":  lastSnap.GetIndex(),
 		"walLastIndex":       walLastIdx,
 		"appliedIndex":       appliedIndex,
-		"entriesAccumulated": walLastIdx - lastSnap.GetMetadata().GetIndex(),
+		"entriesAccumulated": walLastIdx - lastSnap.GetIndex(),
 	}).Infof("WAL has excess entries, compacting before Raft start")
 
 	compactionStart := time.Now()
 
-	if err := node.wal.CreateSnapshot(appliedIndex, node.confState.Load(), nil); err != nil {
+	if err := node.wal.CreateSnapshot(appliedIndex, nil, nil); err != nil {
+		if errors.Is(err, raft.ErrSnapshotTemporarilyUnavailable) {
+			return nil
+		}
+
 		return fmt.Errorf("saving snapshot: %w", err)
 	}
 
@@ -1029,19 +1002,14 @@ func (node *Node) runBackgroundMaintenance(ctx context.Context, stop chan struct
 func (node *Node) doMaintenance() error {
 	store := node.applier.Store()
 
-	lastSnap, err := node.wal.Snapshot()
-	if err != nil {
-		node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to read WAL snapshot")
-
-		return nil
-	}
+	lastSnap := node.wal.SnapshotMetadata()
 
 	capturedIndex := node.fsm.LastPersistedIndex()
 	acknowledgedApplied := node.lastRaftApplied.Load()
 	// A previous tick may have published a WAL snapshot while RawNode was
 	// still waiting for its apply response. Keep ticking so compaction can
 	// advance once that response is stepped by the orchestrator.
-	if capturedIndex <= lastSnap.GetMetadata().GetIndex() && acknowledgedApplied <= lastSnap.GetMetadata().GetIndex() {
+	if capturedIndex <= lastSnap.GetIndex() && acknowledgedApplied <= lastSnap.GetIndex() {
 		compactTarget := min(capturedIndex, acknowledgedApplied)
 		if compactTarget <= node.applier.CompactionMargin() {
 			return nil
@@ -1059,7 +1027,7 @@ func (node *Node) doMaintenance() error {
 	// batch.Commit returns, see machine.go), so the subsequent SyncWAL makes
 	// it durable. The reverse order (sync, then read) could capture an index
 	// from a concurrent apply whose WAL record was written after our fsync.
-	if capturedIndex > lastSnap.GetMetadata().GetIndex() {
+	if capturedIndex > lastSnap.GetIndex() {
 		if err := store.SyncWAL(); err != nil {
 			node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to sync Pebble WAL, skipping Raft snapshot")
 
@@ -1071,7 +1039,7 @@ func (node *Node) doMaintenance() error {
 	// Compaction below additionally waits for
 	// the Raft-layer acknowledgement of the same entries.
 
-	snapshotUsable := capturedIndex <= lastSnap.GetMetadata().GetIndex()
+	snapshotUsable := capturedIndex <= lastSnap.GetIndex()
 	// Force removal publishes ConfState outside the Raft log. Keep its
 	// ConfState update and this snapshot publication in the same critical
 	// section so an older value cannot overwrite the removed membership.
@@ -1081,22 +1049,17 @@ func (node *Node) doMaintenance() error {
 	if !node.confChangeMu.TryLockOrdinary() {
 		return nil
 	}
-	err = node.wal.CreateSnapshot(capturedIndex, node.confState.Load(), nil)
+	err := node.wal.CreateSnapshot(capturedIndex, nil, nil)
 	node.confChangeMu.UnlockOrdinary()
-	if err != nil {
-		// The WAL directory is gone: every later acknowledgement is unrecoverable,
-		// so the next tick has nothing to retry.
-		if errors.Is(err, wal.ErrWALDirectoryMissing) {
-			return fmt.Errorf("background maintenance: %w", err)
-		}
-
-		if !errors.Is(err, raft.ErrSnapOutOfDate) {
-			node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to create WAL snapshot")
-		} else {
-			snapshotUsable = true
-		}
-	} else {
+	switch {
+	case err == nil, errors.Is(err, raft.ErrSnapOutOfDate):
 		snapshotUsable = true
+	case errors.Is(err, wal.ErrWALDirectoryMissing), errors.Is(err, wal.ErrWALSnapshotPersistence):
+		return fmt.Errorf("background maintenance: %w", err)
+	case errors.Is(err, raft.ErrSnapshotTemporarilyUnavailable):
+		snapshotUsable = false
+	default:
+		node.logger.WithFields(map[string]any{"error": err}).Errorf("Background maintenance: failed to create WAL snapshot")
 	}
 
 	// The FSM can publish an applied batch before the orchestrator steps its
@@ -1112,6 +1075,35 @@ func (node *Node) doMaintenance() error {
 	}
 
 	return nil
+}
+
+func (node *Node) newRawNode(applied uint64) (*raft.RawNode, error) {
+	raftConfig := &raft.Config{
+		ID:                        node.config.NodeID,
+		ElectionTick:              node.config.ElectionTick,
+		HeartbeatTick:             node.config.HeartbeatTick,
+		Storage:                   node.wal,
+		MaxSizePerMsg:             node.config.MaxSizePerMsg,
+		MaxInflightMsgs:           node.config.MaxInflightMsgs,
+		Logger:                    NewLoggerAdapter(node.logger),
+		DisableProposalForwarding: true,
+		PreVote:                   true,
+		Applied:                   applied,
+		// AsyncStorageWrites: local storage messages ride in rd.Messages
+		// (MsgStorageAppend for LocalAppendThread, MsgStorageApply for
+		// LocalApplyThread) instead of the Ready's legacy fields. Their
+		// embedded response messages must be Step()-ed back into rawNode
+		// after the storage work completes; rawNode.Advance MUST NOT be
+		// called.
+		AsyncStorageWrites: true,
+	}
+
+	raw, err := raft.NewRawNode(raftConfig)
+	if err != nil {
+		return nil, fmt.Errorf("creating raw Raft node: %w", err)
+	}
+
+	return raw, nil
 }
 
 func (node *Node) Run(ctx context.Context, ready chan struct{}) error {
@@ -1141,10 +1133,7 @@ func (node *Node) run(ctx context.Context, ready func()) error {
 	// than letting it manifest as silent data loss.
 	applied := node.fsm.LastAppliedIndex()
 
-	walSnap, err := node.wal.Snapshot()
-	if err != nil {
-		return fmt.Errorf("reading WAL snapshot for Applied: %w", err)
-	}
+	walSnap := node.wal.SnapshotMetadata()
 
 	walFirstIdx, err := node.wal.FirstIndex()
 	if err != nil {
@@ -1179,30 +1168,30 @@ func (node *Node) run(ctx context.Context, ready func()) error {
 				"durability gap exceeds WAL retention: Pebble applied=%d, WAL firstIndex=%d, "+
 					"WAL snapshot=%d. The compaction margin was overrun before Pebble fsync'd. "+
 					"Restore from a Pebble checkpoint or contact ops",
-				applied, walFirstIdx, walSnap.GetMetadata().GetIndex(),
+				applied, walFirstIdx, walSnap.GetIndex(),
 			)
 		}
 
 		node.logger.WithFields(map[string]any{
 			"applied":          applied,
 			"walFirstIndex":    walFirstIdx,
-			"walSnapshotIndex": walSnap.GetMetadata().GetIndex(),
+			"walSnapshotIndex": walSnap.GetIndex(),
 		}).Errorf(
 			"Pebble applied lags WAL snapshot — previous process crashed between " +
 				"InstallSnapshot and SynchronizeWithLeader completion; applier is " +
 				"out-of-sync, will re-sync from leader",
 		)
 
-		applied = walSnap.GetMetadata().GetIndex()
+		applied = walSnap.GetIndex()
 	}
 
-	if walSnap.GetMetadata().GetIndex() > applied {
+	if walSnap.GetIndex() > applied {
 		// Should not happen with SyncWAL in doMaintenance; log loudly so the
 		// regression is visible. Raft can still recover via redelivery of
 		// [Applied+1, Commit] in CommittedEntries.
 		node.logger.WithFields(map[string]any{
 			"storeApplied":   applied,
-			"walSnapshotIdx": walSnap.GetMetadata().GetIndex(),
+			"walSnapshotIdx": walSnap.GetIndex(),
 		}).Errorf("Pebble lags WAL snapshot — SyncWAL durability invariant violated, relying on Raft replay")
 	}
 
@@ -1227,42 +1216,9 @@ func (node *Node) run(ctx context.Context, ready func()) error {
 		applied = hardState.GetCommit()
 	}
 
-	raftConfig := &raft.Config{
-		ID:                        node.config.NodeID,
-		ElectionTick:              node.config.ElectionTick,
-		HeartbeatTick:             node.config.HeartbeatTick,
-		Storage:                   node.wal,
-		MaxSizePerMsg:             node.config.MaxSizePerMsg,
-		MaxInflightMsgs:           node.config.MaxInflightMsgs,
-		Logger:                    NewLoggerAdapter(node.logger),
-		DisableProposalForwarding: true,
-		PreVote:                   true,
-		// Tell raft which entries the FSM has already applied so that the first
-		// Ready does not re-emit them in CommittedEntries. Without this, the
-		// IndexTracker double-counts non-proposal WAL entries (ConfChange, no-ops)
-		// because they are already accounted for by initialIndex(wal).
-		Applied: applied,
-		// AsyncStorageWrites: local storage messages ride in rd.Messages
-		// (MsgStorageAppend for LocalAppendThread, MsgStorageApply for
-		// LocalApplyThread) instead of the Ready's legacy fields. Their
-		// embedded response messages must be Step()-ed back into rawNode
-		// after the storage work completes; rawNode.Advance MUST NOT be
-		// called.
-		AsyncStorageWrites: true,
-	}
-
-	node.logger.WithFields(map[string]any{
-		"id":              raftConfig.ID,
-		"electionTick":    raftConfig.ElectionTick,
-		"heartbeatTick":   raftConfig.HeartbeatTick,
-		"maxSizePerMsg":   raftConfig.MaxSizePerMsg,
-		"maxInflightMsgs": raftConfig.MaxInflightMsgs,
-		"preVote":         raftConfig.PreVote,
-	}).Infof("Starting raft node")
-
-	node.rawNode, err = raft.NewRawNode(raftConfig)
+	node.rawNode, err = node.newRawNode(applied)
 	if err != nil {
-		return fmt.Errorf("creating raw rawNode: %w", err)
+		return err
 	}
 	// Seed from the effective cursor passed to RawNode. This includes the
 	// durable HardState.Commit cap applied above when Pebble is ahead after a
@@ -1398,13 +1354,15 @@ func (node *Node) processReady(ctx context.Context, stop chan struct{}, rd raft.
 	}
 
 	result := readyResult{rd: rd}
-	if err := node.installReadySnapshot(ctx, stop, rd, &result); err != nil {
+	if err := node.installReadySnapshot(stop, rd, &result); err != nil {
 		return readyResult{}, err
 	}
 	node.sendReadyMessages(stop, rd, &result)
-	if err := node.collectReadyConfChanges(rd, &result); err != nil {
+	changes, err := collectCommittedConfChanges(rd.CommittedEntries)
+	if err != nil {
 		return readyResult{}, err
 	}
+	result.confChanges = changes
 
 	return result, nil
 }
@@ -1530,15 +1488,22 @@ const syncRetryInterval = time.Second
 // sync has no leader other than itself. The node is never its own donor.
 // Returns 0 when no peer can serve.
 func (node *Node) syncDonor(attempt uint64) uint64 {
+	return node.syncDonorFrom(node.confState.Load(), attempt, nil)
+}
+
+func (node *Node) syncDonorFrom(cs *raftpb.ConfState, attempt uint64, peersWithRoutes []uint64) uint64 {
 	self := node.config.NodeID
 
 	var lead uint64
-	if ss := node.lastSoftState.Load(); ss != nil && ss.Lead != self {
+	if ss := node.lastSoftState.Load(); ss != nil && ss.Lead != self &&
+		(peersWithRoutes == nil || slices.Contains(peersWithRoutes, ss.Lead)) {
 		lead = ss.Lead
 	}
 
-	peers := slices.Sorted(slices.Values(node.confState.Load().GetVoters()))
-	peers = slices.DeleteFunc(peers, func(id uint64) bool { return id == self || id == lead })
+	peers := slices.Sorted(slices.Values(cs.GetVoters()))
+	peers = slices.DeleteFunc(peers, func(id uint64) bool {
+		return id == self || id == lead || (peersWithRoutes != nil && !slices.Contains(peersWithRoutes, id))
+	})
 	if lead != 0 {
 		peers = slices.Insert(peers, 0, lead)
 	}
@@ -1644,7 +1609,7 @@ func (node *Node) persistReady(ctx context.Context, rd raft.Ready) error {
 	return nil
 }
 
-func (node *Node) installReadySnapshot(ctx context.Context, stop chan struct{}, rd raft.Ready, result *readyResult) error {
+func (node *Node) installReadySnapshot(stop chan struct{}, rd raft.Ready, result *readyResult) error {
 	if !raft.IsEmptySnap(rd.Snapshot) {
 		snapshotStart := time.Now()
 
@@ -1670,9 +1635,14 @@ func (node *Node) installReadySnapshot(ctx context.Context, stop chan struct{}, 
 			return fmt.Errorf("applying snapshot to storage: %w", err)
 		}
 
-		if err := node.synchronizer.InstallSnapshot(ctx, rd.Snapshot); err != nil {
-			return fmt.Errorf("installing snapshot: %w", err)
+		_, cs, err := node.wal.InitialState()
+		if err != nil {
+			return fmt.Errorf("reading durable membership for snapshot donor: %w", err)
 		}
+		if err := node.installWALPeerRoutes(cs); err != nil {
+			return fmt.Errorf("installing snapshot peer routes: %w", err)
+		}
+		node.synchronizer.InstallSnapshot(rd.Snapshot.GetMetadata().GetIndex())
 
 		// Defer the ConfState refresh to the orchestrate goroutine.
 		result.snapshotApplied = true
@@ -1692,13 +1662,10 @@ func (node *Node) installReadySnapshot(ctx context.Context, stop chan struct{}, 
 		//
 		// EN-1413: SyncSnapshot only enqueues the restore on the applier
 		// and returns immediately; the actual RestoreCheckpoint runs in
-		// the applier's Run goroutine. The OnSnapshotInstalled hook wired
-		// in NewNode (node.reloadPeersFromStore) is what refreshes the
-		// peer-address cache once Pebble has been swapped — do NOT call
-		// peerStore.LoadAll here, it would read the pre-restore DB.
+		// the applier's Run goroutine. The WAL routes are already active for donor selection.
 		if !isStopping(stop) {
 			node.syncDonorAttempts = 0
-			if donor := node.syncDonor(node.syncDonorAttempts); donor != 0 {
+			if donor := node.syncDonorFrom(cs, node.syncDonorAttempts, node.membership.SnapshotDonorCandidates()); donor != 0 {
 				node.syncDonorAttempts++
 				node.lastSyncAttempt = time.Now()
 				node.applier.SyncSnapshot(donor, stop)
@@ -1728,24 +1695,25 @@ func (node *Node) sendReadyMessages(stop chan struct{}, rd raft.Ready, result *r
 	}
 }
 
-func (node *Node) collectReadyConfChanges(rd raft.Ready, result *readyResult) error {
+func collectCommittedConfChanges(entries []*raftpb.Entry) ([]committedConfChange, error) {
 	// Extract conf changes from committed entries. The actual rawNode.ApplyConfChange
 	// calls are deferred to the orchestrate goroutine (rawNode is not thread-safe).
-	for _, entry := range rd.CommittedEntries {
+	var changes []committedConfChange
+	for _, entry := range entries {
 		cc, ok, err := membership.UnmarshalConfChangeV2(entry)
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		if ok {
-			result.confChanges = append(result.confChanges, committedConfChange{
+			changes = append(changes, committedConfChange{
 				index:  entry.GetIndex(),
 				change: cc,
 			})
 		}
 	}
 
-	return nil
+	return changes, nil
 }
 
 // finishReady completes processing of a Ready by applying deferred rawNode operations
@@ -1754,6 +1722,7 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 	rd := result.rd
 	// processReady appended these entries to the WAL before returning.
 	node.readyEntriesInFlight = nil
+	node.readyCommitInFlight = false
 
 	// etcd/raft pauses replication to a peer while its Progress is in
 	// StateSnapshot. It leaves that state only on MsgSnapStatus (raised by
@@ -1763,8 +1732,8 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 	// neither happens and the peer never receives another entry while this
 	// leader lasts. Report every sent snapshot as finished: the peer moves to
 	// StateProbe, and ordinary probing either resumes appends or sends a
-	// fresh snapshot. The MsgSnap carries no payload here (the checkpoint is
-	// fetched out-of-band), so handing it to the transport is the send.
+	// fresh snapshot. MsgSnap carries routing metadata. The receiver fetches
+	// the Pebble checkpoint separately.
 	// Non-leaders and peers no longer in StateSnapshot ignore the report.
 	for _, peerID := range result.snapshotRecipients {
 		node.rawNode.ReportSnapshot(peerID, raft.SnapshotFinish)
@@ -1772,113 +1741,14 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 
 	if result.snapshotApplied {
 		node.recordRaftApplied(rd.Snapshot.GetMetadata().GetIndex())
-		// Re-sync the in-memory ConfState shadow from the just-installed
-		// snapshot. wal.ApplySnapshot already persisted the correct ConfState;
-		// without this, the reconcile block below loads the stale shadow and
-		// overwrites the WAL with it (EN-1278). Runs before the conf-change
-		// loop so a combined snapshot+conf-change Ready still layers the delta
-		// on top of the correct baseline.
+		// The live tracker starts at the installed snapshot. The WAL may
+		// already cover more committed changes from the same Ready.
 		node.confState.Store(rd.Snapshot.GetMetadata().GetConfState())
+		node.membershipApplied = rd.Snapshot.GetMetadata().GetIndex()
 	}
 
-	// Apply conf changes (rawNode.ApplyConfChange must run in orchestrate goroutine).
-	// Collect pending futures to resolve AFTER the WAL ConfState update, so
-	// callers waiting on ConfChange commit (AddLearner, PromoteLearner, etc.)
-	// don't resume before the WAL is consistent.
-	var pendingFutures []committedConfChangeFuture
-
-	for _, committed := range result.confChanges {
-		cc := committed.change
-		if err := membership.ValidateConfChangeIdentities(cc); err != nil {
-			return err
-		}
-		node.logger.
-			WithFields(map[string]any{"transition": cc.GetTransition().String()}).
-			Infof("Applying configuration change")
-		node.confState.Store(node.rawNode.ApplyConfChange(cc))
-
-		// Mirror the committed ConfChange into the in-memory cache +
-		// transport so the next Raft tick already sees the new address.
-		// This precedes the asynchronous FSM submission below: Pebble may
-		// still hold the previous row until WriteConfChange commits its batch.
-		// A crash in that interval is repaired by committed-WAL replay and
-		// Rehydrate. (rawNode.ApplyConfChange above makes Raft start
-		// replicating to the new peer immediately, so the transport must be
-		// wired before the next tick.)
-		err := membership.WalkConfChangeContexts(cc, func(t raftpb.ConfChangeType, nodeID uint64, ctx *membership.ConfChangeContext) error {
-			switch t {
-			case raftpb.ConfChangeAddNode, raftpb.ConfChangeAddLearnerNode, raftpb.ConfChangeUpdateNode:
-				if ctx == nil {
-					return fmt.Errorf("invariant: committed registration for node %d has no identity context", nodeID)
-				}
-				if t == raftpb.ConfChangeUpdateNode && !confStateHasMember(node.confState.Load(), nodeID) {
-					// A refresh that committed after ForceRemoveNode removed
-					// the node. Raft ignores it; keep the dead peer out of the
-					// cache and transport. FSM apply still writes its row,
-					// which startup drops through ReconcileAgainstConfState,
-					// or DropRemovedPeersAbsentFrom when WAL replay rewrites it.
-					return nil
-				}
-				if err := node.membership.Set(nodeID, ctx.RaftAddress, ctx.ServiceAddress, ctx.InstanceID, ctx.Capabilities); err != nil {
-					return fmt.Errorf("invariant: applying membership cache update: %w", err)
-				}
-			case raftpb.ConfChangeRemoveNode:
-				// Install admission protection as part of observing the commit,
-				// before resolving (or discarding) the caller's future. The RPC
-				// context may be canceled concurrently with future resolution;
-				// protection must not depend on that caller reaching post-apply.
-				if ctx == nil {
-					return fmt.Errorf("invariant: committed removal for node %d has no identity context", nodeID)
-				}
-				if err := membership.ValidateInstanceID(ctx.InstanceID); err != nil {
-					return fmt.Errorf("invariant: committed removal for node %d has invalid identity: %w", nodeID, err)
-				}
-				if _, err := node.trackCommittedRemoval(nodeID, ctx.InstanceID, committed.index); err != nil {
-					return err
-				}
-
-				node.membership.Remove(nodeID)
-			}
-
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		pending, err := node.takePendingConfChange(cc, committed.index)
-		if err != nil {
-			return err
-		}
-		if pending != nil {
-			pendingFutures = append(pendingFutures, *pending)
-		}
-
-		// Emit the antithesis lifecycle ping for each committed change.
-		for _, change := range cc.GetChanges() {
-			lifecycle.SendEvent("conf_change_committed", map[string]any{
-				"nodeID":     node.config.NodeID,
-				"targetNode": change.GetNodeId(),
-				"changeType": change.GetType().String(),
-			})
-		}
-	}
-	// If the ConfState changed (e.g. a learner was added), update the WAL
-	// snapshot's ConfState immediately. Without this, etcd/raft would send
-	// the stale snapshot (which lacks the new node) before the applier's
-	// async snapshot creation finishes, causing the new node to reject it.
-	if cs := node.confState.Load(); cs != nil {
-		snap, _ := node.wal.Snapshot()
-		if !confStatesEqual(cs, snap.GetMetadata().GetConfState()) {
-			err := node.wal.UpdateSnapshotConfState(cs)
-			if err != nil {
-				return fmt.Errorf("updating snapshot confstate: %w", err)
-			}
-		}
-	}
-
-	// Resolve pending ConfChange futures now that WAL is consistent.
-	for _, pending := range pendingFutures {
-		pending.future.Resolve(pending.index, nil)
+	if err := node.applyCommittedConfChanges(result.confChanges); err != nil {
+		return err
 	}
 
 	// Update the IndexTracker to reflect the latest committed index.
@@ -1931,6 +1801,81 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 	// would silently drop responses when entries is empty (CLAUDE.md #7).
 	if len(rd.CommittedEntries) > 0 {
 		node.applier.Submit(rd.CommittedEntries, node.confState.Load(), result.applyResponses, stop)
+	}
+
+	return nil
+}
+
+// applyCommittedConfChanges advances the live tracker and peer routes on the
+// orchestrate goroutine. It resolves waiters after checking the WAL coverage.
+func (node *Node) applyCommittedConfChanges(changes []committedConfChange) error {
+	var pendingFutures []committedConfChangeFuture
+	index := node.membershipApplied
+	for _, committed := range changes {
+		if committed.index <= index {
+			continue
+		}
+		cc := committed.change
+		if err := membership.ValidateConfChangeIdentities(cc); err != nil {
+			return err
+		}
+		node.logger.WithFields(map[string]any{"transition": cc.GetTransition().String()}).Infof("Applying configuration change")
+		node.confState.Store(node.rawNode.ApplyConfChange(cc))
+		index = committed.index
+
+		// Wire committed routes before Raft starts sending to the new member.
+
+		err := membership.WalkConfChangeContexts(cc, func(t raftpb.ConfChangeType, nodeID uint64, ctx *membership.ConfChangeContext) error {
+			switch t {
+			case raftpb.ConfChangeAddNode, raftpb.ConfChangeAddLearnerNode, raftpb.ConfChangeUpdateNode:
+				if t == raftpb.ConfChangeUpdateNode && !confStateHasMember(node.confState.Load(), nodeID) {
+					// A refresh that committed after ForceRemoveNode removed
+					// the node. Raft ignores it; keep the dead peer out of the
+					// cache and transport.
+					return nil
+				}
+
+				return node.setCommittedPeerRoute(nodeID, ctx)
+			case raftpb.ConfChangeRemoveNode:
+				if err := node.verifyRemovalTombstone(nodeID, ctx.InstanceID); err != nil {
+					return err
+				}
+
+				if !confStateHasMember(node.confState.Load(), nodeID) {
+					node.membership.Remove(nodeID)
+				}
+			}
+
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		pending, err := node.takePendingConfChange(cc, committed.index)
+		if err != nil {
+			return err
+		}
+		if pending != nil {
+			pendingFutures = append(pendingFutures, *pending)
+		}
+
+		// Emit the antithesis lifecycle ping for each committed change.
+		for _, change := range cc.GetChanges() {
+			lifecycle.SendEvent("conf_change_committed", map[string]any{
+				"nodeID":     node.config.NodeID,
+				"targetNode": change.GetNodeId(),
+				"changeType": change.GetType().String(),
+			})
+		}
+	}
+	if index > node.membershipApplied {
+		if err := node.wal.VerifyAppliedConfState(node.confState.Load(), index); err != nil {
+			return fmt.Errorf("verifying applied ConfState: %w", err)
+		}
+		node.membershipApplied = index
+	}
+	for _, pending := range pendingFutures {
+		pending.future.Resolve(pending.index, nil)
 	}
 
 	return nil
@@ -2329,6 +2274,11 @@ func (node *Node) emitReady() {
 	rd := node.rawNode.Ready()
 	node.observeConfChangeSubmission(rd.Entries)
 	node.readyEntriesInFlight = rd.Entries
+	delivered := node.rawNode.BasicStatus().Applied
+	if len(rd.CommittedEntries) != 0 {
+		delivered = rd.CommittedEntries[len(rd.CommittedEntries)-1].GetIndex()
+	}
+	node.readyCommitInFlight = !raft.IsEmptySnap(rd.Snapshot) || entriesContainConfChange(rd.CommittedEntries) || rd.GetCommit() > delivered
 	// A Ready carries every entry RawNode has not handed out yet.
 	node.confChangeAwaitingReady = false
 	node.readies <- rd
@@ -2764,7 +2714,7 @@ func (node *Node) LastPersistedIndex() uint64 {
 // GetConfiguredPeers returns the leader's configured members with their
 // registered addresses and identities. The Raft Status and the membership
 // address cache are captured atomically under the membership read lock: while
-// the lock is held, a concurrent Rehydrate / OnSnapshotInstalled cannot
+// the lock is held, a concurrent route replacement cannot
 // swap the cache, so rawNode.Status() (safe on the orchestrate goroutine) and
 // the address lookup observe the same consistent snapshot. Followers return an
 // empty list, as they do not expose the leader's progress view.
@@ -3082,22 +3032,39 @@ func (node *Node) SetObserver(obs *Observer) {
 	node.observer = obs
 }
 
-// completeCommittedConfChange establishes the common success boundary for
-// normal membership changes. A nil operation-specific hook waits for the
-// correlated Raft index to be durable in the local FSM. A hook replaces that
-// default because removal needs to wrap post-commit wait failures and verify its
-// tombstone. A cancelled wait returns an error even though the ConfChange is
-// already committed and may apply later.
-func (node *Node) completeCommittedConfChange(
-	ctx context.Context,
-	committedIndex uint64,
-	postApplyFn func(ctx context.Context, committedIndex uint64) error,
-) error {
-	if postApplyFn != nil {
-		return postApplyFn(ctx, committedIndex)
+// completeCommittedConfChange waits for durable FSM application and publishes
+// a routing snapshot before the ordinary membership reservation is released.
+func (node *Node) completeCommittedConfChange(ctx context.Context, committedIndex uint64) error {
+	if err := node.fsm.WaitForApplied(ctx, committedIndex); err != nil {
+		return err
 	}
 
-	return node.fsm.WaitForApplied(ctx, committedIndex)
+	for {
+		index := max(committedIndex, node.wal.MembershipIndex())
+		if node.wal.SnapshotMetadata().GetIndex() >= index {
+			return nil
+		}
+		if err := node.fsm.WaitForApplied(ctx, index); err != nil {
+			return fmt.Errorf("membership committed at %d, waiting to publish snapshot: %w", committedIndex, err)
+		}
+		if err := node.applier.Store().SyncWAL(); err != nil {
+			return fmt.Errorf("membership committed at %d, syncing Pebble for snapshot: %w", committedIndex, err)
+		}
+		err := node.wal.CreateSnapshot(index, nil, nil)
+		switch {
+		case err == nil, errors.Is(err, raft.ErrSnapOutOfDate):
+			return nil
+		case errors.Is(err, wal.ErrWALDirectoryMissing), errors.Is(err, wal.ErrWALSnapshotPersistence):
+			// The failed WAL must stop the node even if the RPC has ended.
+			return node.execClusterCommand(context.WithoutCancel(ctx), true, func() error {
+				return &terminalNodeError{cause: fmt.Errorf("membership committed at %d, publishing snapshot: %w", committedIndex, err)}
+			})
+		case errors.Is(err, raft.ErrSnapshotTemporarilyUnavailable) && node.wal.MembershipIndex() > index:
+			continue
+		default:
+			return fmt.Errorf("membership committed at %d, publishing snapshot: %w", committedIndex, err)
+		}
+	}
 }
 
 // existingLearnerAction is the decision AddLearner takes when the leader
@@ -3273,9 +3240,6 @@ func (node *Node) RefreshMembership(ctx context.Context, nodeID uint64, raftAddr
 			return err
 		}
 
-		if node.isRemovalPending(nodeID, instanceID) {
-			return ErrNodeRemoved
-		}
 		removed, checkErr := node.membership.IsRemoved(nodeID, instanceID)
 		if checkErr != nil {
 			return fmt.Errorf("checking removed-member registry for %d: %w", nodeID, checkErr)
@@ -3291,7 +3255,7 @@ func (node *Node) RefreshMembership(ctx context.Context, nodeID uint64, raftAddr
 			}},
 			Context: ccCtx,
 		})
-	}, nil)
+	})
 }
 
 // RefreshSelfMembership commits the leader's own support before activation,
@@ -3303,12 +3267,6 @@ func (node *Node) RefreshSelfMembership(ctx context.Context, capabilityIDs []uin
 	}
 
 	return node.RefreshMembership(ctx, node.config.NodeID, node.config.AdvertiseAddr, node.config.ServiceAdvertiseAddr, node.config.InstanceID, capabilityIDs)
-}
-
-// SetCapabilityGate updates the leader-side membership admission gate from a
-// committed ClusterPolicy projection.
-func (node *Node) SetCapabilityGate(required []uint32) error {
-	return node.membership.SetCapabilityGate(required)
 }
 
 // addLearner is kept as a compatibility shim for package-local tests and
@@ -3353,16 +3311,7 @@ func (node *Node) addLearnerWithCapabilities(ctx context.Context, nodeID uint64,
 			return err
 		}
 
-		// EN-1045 defense against a race between JoinAsLearner admission
-		// (Pebble IsRemoved check) and RemoveNode commit: re-check the
-		// blacklist here, inside the confChangeMu-serialized path. Any
-		// prior RemoveNode has fully applied by now (retryConfChange
-		// waits for commit and records an admission barrier until apply),
-		// so a removal committed in the interval cannot be missed even if
-		// its tombstone is still queued behind the async applier.
-		if node.isRemovalPending(nodeID, instanceID) {
-			return ErrNodeRemoved
-		}
+		// Recheck the WAL retirement history inside membership admission.
 
 		removed, checkErr := node.membership.IsRemoved(nodeID, instanceID)
 		if checkErr != nil {
@@ -3401,6 +3350,12 @@ func (node *Node) addLearnerWithCapabilities(ctx context.Context, nodeID uint64,
 				})
 			}
 		}
+		if slices.ContainsFunc(node.wal.PendingForcedRemovals(), func(removal *raftcmdpb.RemovedMemberEntry) bool {
+			return removal.GetNodeId() == nodeID
+		}) {
+			return ErrForceRemovalReplicationPending
+		}
+
 		if node.drainActiveOrPending() {
 			return domain.ErrMaintenanceMode
 		}
@@ -3412,7 +3367,7 @@ func (node *Node) addLearnerWithCapabilities(ctx context.Context, nodeID uint64,
 			}},
 			Context: ccCtx,
 		})
-	}, nil)
+	})
 }
 
 // PromoteLearner proposes promoting a learner node to a full voter.
@@ -3461,7 +3416,7 @@ func (node *Node) PromoteLearner(ctx context.Context, nodeID uint64) error {
 			}},
 			Context: ccCtx,
 		})
-	}, nil)
+	})
 }
 
 // promotionContext captures the registered learner payload on the orchestrate
@@ -3487,19 +3442,12 @@ func (node *Node) promotionContext(nodeID uint64, proposalID string) ([]byte, er
 // Must be called on the leader. Cannot remove the leader itself.
 //
 // EN-1045: the removed peer's instance_id (looked up from Membership) is
-// packed into the ConfChange context so every node's FSM apply lands a
-// matching RemovedMemberEntry atomically with the peer row delete — a
+// packed into the ConfChange context so every node persists the same
+// retirement fence with the configuration and route change — a
 // still-alive pod at the same nodeID cannot silently rejoin and be
 // auto-promoted after this ConfChange commits.
 func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 	proposalID := uuid.NewString()
-
-	// The target's identity is captured INSIDE the propose closure below,
-	// after confChangeMu has been acquired. Reading it outside would race
-	// with a concurrent ConfChangeUpdateNode (reprovisioned learner
-	// refresh) that mutates the Membership row: we'd blacklist the stale
-	// identity and let the current pod rejoin freely.
-	var capturedInstanceID []byte
 
 	proposeFn := func() error {
 		if node.drainActiveOrPending() {
@@ -3531,7 +3479,6 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		if err := membership.ValidateInstanceID(instanceID); err != nil {
 			return fmt.Errorf("invariant: raft member %d has invalid identity: %w", nodeID, err)
 		}
-		capturedInstanceID = instanceID
 
 		confChangeCtx := membership.ConfChangeContext{
 			InstanceID: instanceID,
@@ -3552,16 +3499,6 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		})
 	}
 
-	// EN-1045: after the ConfChange commits (raft-level), also wait for
-	// the async applier to persist the matching FSM batch before releasing
-	// confChangeMu. Every removal waits for the peer-row deletion and matching
-	// RemovedMemberEntry tombstone in the same batch. Waiting closes a TOCTOU race where a
-	// concurrent JoinAsLearner acquiring the mutex next would otherwise
-	// re-check the blacklist before that tombstone is durable.
-	postApplyFn := func(ctx context.Context, committedIndex uint64) error {
-		return node.waitForRemovalApplied(ctx, nodeID, capturedInstanceID, committedIndex)
-	}
-
 	// An absent target is already removed once no unapplied entry would add
 	// it; a node that is still joining must not be reported removed.
 	onAbsent := func(ctx context.Context) error {
@@ -3575,106 +3512,8 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		"RemoveNode",
 		[]raftpb.ConfChangeType{raftpb.ConfChangeRemoveNode},
 		proposeFn,
-		postApplyFn,
 		onAbsent,
 	)
-}
-
-// waitForRemovalApplied bridges the gap between Raft commit and durable FSM
-// apply. The committed entry index is the explicit durability barrier: once
-// WaitForApplied returns, the Pebble batch containing the peer deletion is
-// visible together with the matching RemovedMemberEntry. This avoids a wall-clock timeout whose expiry could
-// incorrectly imply that the already-committed Raft mutation failed.
-//
-// pendingRemovals remains set if the RPC context
-// is cancelled before apply. AddLearner and auto-promotion consult it, so the
-// removed live pod cannot silently rejoin during the post-commit/pre-apply
-// window.
-func (node *Node) waitForRemovalApplied(ctx context.Context, nodeID uint64, instanceID []byte, committedIndex uint64) error {
-	if err := membership.ValidateInstanceID(instanceID); err != nil {
-		return &RemoveNodeCommittedError{
-			NodeID:         nodeID,
-			CommittedIndex: committedIndex,
-			Cause:          fmt.Errorf("invalid removed-member identity: %w", err),
-		}
-	}
-
-	pending, err := node.trackCommittedRemoval(nodeID, instanceID, committedIndex)
-	if err != nil {
-		return &RemoveNodeCommittedError{
-			NodeID:         nodeID,
-			CommittedIndex: committedIndex,
-			Cause:          err,
-		}
-	}
-
-	node.logger.WithFields(map[string]any{
-		"removedNodeID": nodeID,
-		"raftIndex":     committedIndex,
-	}).Infof("RemoveNode committed; waiting for durable FSM application")
-
-	if err := node.fsm.WaitForApplied(ctx, committedIndex); err != nil {
-		node.logger.WithFields(map[string]any{
-			"error":         err,
-			"removedNodeID": nodeID,
-			"raftIndex":     committedIndex,
-		}).Errorf("RemoveNode committed but durable FSM application is still pending")
-
-		return &RemoveNodeCommittedError{
-			NodeID:         nodeID,
-			CommittedIndex: committedIndex,
-			Cause:          err,
-		}
-	}
-
-	if _, err := node.verifyAndClearPendingRemoval(nodeID, pending); err != nil {
-		node.logger.WithFields(map[string]any{
-			"error":         err,
-			"removedNodeID": nodeID,
-			"raftIndex":     committedIndex,
-		}).Errorf("RemoveNode committed and applied but tombstone verification failed")
-
-		return &RemoveNodeCommittedError{
-			NodeID:         nodeID,
-			CommittedIndex: committedIndex,
-			Cause:          err,
-		}
-	}
-
-	node.logger.WithFields(map[string]any{
-		"removedNodeID": nodeID,
-		"raftIndex":     committedIndex,
-	}).Infof("RemoveNode tombstone applied")
-
-	return nil
-}
-
-// trackCommittedRemoval installs the node-local admission barrier at commit
-// observation time and starts lifecycle-bound cleanup immediately. This makes
-// protection independent of whether the originating RPC is still waiting.
-func (node *Node) trackCommittedRemoval(nodeID uint64, instanceID []byte, committedIndex uint64) (*pendingRemoval, error) {
-	pending := &pendingRemoval{
-		instanceID:     bytes.Clone(instanceID),
-		committedIndex: committedIndex,
-	}
-
-	actual, loaded := node.pendingRemovals.loadOrStore(nodeID, pending)
-	if loaded {
-		if actual.committedIndex != committedIndex || !bytes.Equal(actual.instanceID, instanceID) {
-			return nil, fmt.Errorf(
-				"invariant: committed removal for node %d at index %d conflicts with pending removal at index %d",
-				nodeID,
-				committedIndex,
-				actual.committedIndex,
-			)
-		}
-
-		return actual, nil
-	}
-
-	node.schedulePendingRemovalCleanup(nodeID, pending)
-
-	return pending, nil
 }
 
 func (node *Node) verifyRemovalTombstone(nodeID uint64, instanceID []byte) error {
@@ -3683,82 +3522,10 @@ func (node *Node) verifyRemovalTombstone(nodeID uint64, instanceID []byte) error
 		return fmt.Errorf("verifying removed-member tombstone: %w", err)
 	}
 	if !removed {
-		return errors.New("invariant: applied removal is missing its removed-member tombstone")
+		return errors.New("invariant: committed removal is missing its removed-member tombstone")
 	}
 
 	return nil
-}
-
-// verifyAndClearPendingRemoval keeps tombstone verification and barrier
-// release in one operation so neither the foreground nor background path can
-// accidentally clear admission protection based only on an applied index.
-func (node *Node) verifyAndClearPendingRemoval(nodeID uint64, pending *pendingRemoval) (bool, error) {
-	if err := node.verifyRemovalTombstone(nodeID, pending.instanceID); err != nil {
-		return false, err
-	}
-
-	return node.pendingRemovals.compareAndDelete(nodeID, pending), nil
-}
-
-// schedulePendingRemovalCleanup keeps the admission barrier independent from
-// the RPC lifecycle. Once the committed removal is durable, the replicated
-// tombstone becomes authoritative and the node-local guard must be cleared so
-// a later deliberate tombstone removal can re-admit the same identity. Deleting
-// only the exact event pointer prevents older cleanup from releasing another
-// removal's protection at a reused node ID or committed index.
-func (node *Node) schedulePendingRemovalCleanup(nodeID uint64, pending *pendingRemoval) {
-	cleanupCtx, cancel := context.WithCancel(context.Background())
-
-	if node.runDone != nil {
-		go func() {
-			select {
-			case <-node.runDone:
-				cancel()
-			case <-cleanupCtx.Done():
-			}
-		}()
-	}
-
-	go func() {
-		defer cancel()
-
-		if err := node.fsm.WaitForApplied(cleanupCtx, pending.committedIndex); err != nil {
-			node.logger.WithFields(map[string]any{
-				"error":         err,
-				"removedNodeID": nodeID,
-				"raftIndex":     pending.committedIndex,
-			}).Infof("Stopped waiting to clear pending removal barrier")
-
-			return
-		}
-
-		cleared, err := node.verifyAndClearPendingRemoval(nodeID, pending)
-		if err != nil {
-			node.logger.WithFields(map[string]any{
-				"error":         err,
-				"removedNodeID": nodeID,
-				"raftIndex":     pending.committedIndex,
-			}).Errorf("Durable removal applied but background tombstone verification failed")
-
-			return
-		}
-
-		if cleared {
-			node.logger.WithFields(map[string]any{
-				"removedNodeID": nodeID,
-				"raftIndex":     pending.committedIndex,
-			}).Infof("Durable removal applied; cleared pending admission barrier")
-		}
-	}()
-}
-
-// isRemovalPending reports whether the same member identity has a committed
-// removal whose tombstone has not yet become durable. After a cancelled RPC,
-// the entry remains until the background waiter observes the committed index:
-// failing closed is required because an apply delay must never let the removed
-// live pod rejoin. The replicated tombstone is authoritative after that point.
-func (node *Node) isRemovalPending(nodeID uint64, instanceID []byte) bool {
-	return node.pendingRemovals.contains(nodeID, instanceID)
 }
 
 // ForceRemoveNode removes a node from the Raft cluster by directly applying a
@@ -3771,9 +3538,10 @@ func (node *Node) isRemovalPending(nodeID uint64, instanceID []byte) bool {
 // The caller must ensure the removed node will never rejoin with stale state.
 //
 // EN-1045: the removed peer's required instance_id is written to a
-// RemovedMemberEntry atomically with the peer row delete — a still-alive pod
+// RemovedMemberEntry atomically with the WAL configuration and routes — a still-alive pod
 // at that (nodeID, instance_id) cannot silently rejoin even by racing back
-// before the StatefulSet shrinks. Followers converge via the next snapshot.
+// before the StatefulSet shrinks. Followers converge through the confirming
+// commit or a covering snapshot.
 //
 // Must be called on the leader.
 //
@@ -3794,13 +3562,20 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 	if err := node.confChangeMu.LockPreempting(ctx); err != nil {
 		return err
 	}
-	defer node.confChangeMu.Unlock()
-
 	var scan forceRemoveScan
+	var removed bool
+	err := scanLogTail(ctx, func() error {
+		var err error
+		removed, err = node.forceRemoveLocked(ctx, nodeID, &scan)
 
-	return scanLogTail(ctx, func() error {
-		return node.forceRemoveLocked(ctx, nodeID, &scan)
+		return err
 	})
+	node.confChangeMu.Unlock()
+	if removed {
+		node.observer.Emit(ForcedRemovalPersistedEvent{})
+	}
+
+	return err
 }
 
 // scanLogTail calls pass until it stops returning errForceRemoveScanIncomplete
@@ -3833,6 +3608,73 @@ func scanLogTail(ctx context.Context, pass func() error) error {
 	}
 }
 
+// ReplicateForcedRemovals submits at most one logged removal per pass. The
+// emergency operation decides recovery locally. Its durable marker keeps
+// retries independent of the force RPC and of this worker's lifetime.
+func (node *Node) ReplicateForcedRemovals(ctx context.Context) error {
+	if !node.IsLeader() {
+		return nil
+	}
+	cs := node.confState.Load()
+	if !slices.ContainsFunc(node.wal.PendingForcedRemovals(), func(removal *raftcmdpb.RemovedMemberEntry) bool {
+		return !confStateHasMember(cs, removal.GetNodeId())
+	}) {
+		return nil
+	}
+	term := node.lastObservedTerm.Load()
+	// The leader-ready observer can wake this pass before admission opens.
+	if err := node.WaitLeaderReady(ctx); err != nil {
+		return err
+	}
+	if _, err := node.ReadIndexAndWait(ctx); err != nil {
+		return err
+	}
+
+	return node.execClusterCommand(ctx, false, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Emergency scans and other membership calls dispatch to this same
+		// loop. Acquire both membership fences without blocking it.
+		if !node.confChangeMu.TryLockOrdinary() {
+			return nil
+		}
+		defer node.confChangeMu.UnlockOrdinary()
+
+		status := node.rawNode.Status()
+		if status.RaftState != raft.StateLeader || status.GetTerm() != term || !node.isMembershipLeaderReady(status.GetTerm()) {
+			return ErrNotLeader
+		}
+		if node.drainActiveOrPending() || node.confChangeAwaitingReady || node.readyCommitInFlight {
+			return nil
+		}
+
+		// Commit observation can advance while ReadIndex waits. Read the
+		// current durable pending set under the admission fence.
+		for _, removal := range node.wal.PendingForcedRemovals() {
+			// A previous leader may have admitted a replacement before it
+			// learned about the forced removal. Never remove an active ID.
+			if _, present := status.Progress[removal.GetNodeId()]; present {
+				continue
+			}
+
+			payload, err := membership.MarshalConfChangeContext(membership.ConfChangeContext{InstanceID: removal.GetInstanceId()})
+			if err != nil {
+				return err
+			}
+
+			return node.proposeConfChange(&raftpb.ConfChangeV2{
+				Changes: []*raftpb.ConfChangeSingle{{
+					Type: new(raftpb.ConfChangeRemoveNode), NodeId: new(removal.GetNodeId()),
+				}},
+				Context: payload,
+			})
+		}
+
+		return nil
+	})
+}
+
 // confirmRemovedLocked verifies that nodeID is absent from the Raft
 // configuration and that no unapplied entry would add it, while the caller
 // holds confChangeMu. It returns ErrForceRemovePendingConfChange otherwise.
@@ -3840,9 +3682,8 @@ func scanLogTail(ctx context.Context, pass func() error) error {
 // A local check alone could come from a partitioned former leader whose peers
 // have since added the node, so a clean first check is confirmed by a quorum
 // ReadIndex. The call then waits for the read index and every entry committed
-// at the first check to apply locally, so a removal that committed just before
-// has written its tombstone, and checks again on the confirmed log. A pending
-// addition fails fast in the first check, even without a quorum.
+// at the first check to apply locally before checking again on the confirmed
+// log. A pending addition fails fast in the first check, even without a quorum.
 func (node *Node) confirmRemovedLocked(ctx context.Context, nodeID uint64) error {
 	var scan forceRemoveScan
 	check := func() (uint64, error) {
@@ -3927,8 +3768,9 @@ type forceRemoveScan struct {
 // readable yet; ForceRemoveNode retries.
 var errForceRemoveLogUnsettled = errors.New("raft log tail not yet handed to storage")
 
-func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *forceRemoveScan) error {
-	return node.execClusterCommand(ctx, true, func() error {
+func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *forceRemoveScan) (bool, error) {
+	var removed bool
+	err := node.execClusterCommand(ctx, true, func() error {
 		status := node.rawNode.Status()
 		if status.RaftState != raft.StateLeader {
 			return ErrNotLeader
@@ -3936,6 +3778,20 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 
 		if nodeID == node.config.NodeID {
 			return ErrCannotRemoveSelf
+		}
+		if node.readyCommitInFlight {
+			return errForceRemoveLogUnsettled
+		}
+		if node.wal.MembershipIndex() > node.membershipApplied {
+			// A maintenance snapshot can advance coverage without changing
+			// membership. Wait only if the live configuration actually lags.
+			_, persisted, err := node.wal.InitialState()
+			if err != nil {
+				return fmt.Errorf("checking persisted membership before forced removal: %w", err)
+			}
+			if persisted.Equivalent(node.confState.Load()) != nil {
+				return errForceRemoveLogUnsettled
+			}
 		}
 
 		if err := node.forceRemoveConflict(nodeID, status.GetTerm(), scan); err != nil {
@@ -3949,7 +3805,7 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 
 		// Look up the target peer's identity before applying the
 		// ConfChange — Membership.GetInstanceID reads the in-memory
-		// cache populated at boot from Pebble. Validate before mutating
+		// cache populated at boot from the WAL. Validate before mutating
 		// RawNode because an identity-less configured member is an
 		// invariant violation, not a removable compatibility case.
 		instanceID, hasIdentity := node.membership.GetInstanceID(nodeID)
@@ -3960,10 +3816,6 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 			return fmt.Errorf("invariant: raft member %d has invalid identity: %w", nodeID, err)
 		}
 		removedAt := uint64(time.Now().UnixMicro())
-		if err := node.membership.PeerStore().WriteForceRemoveIntent(nodeID, instanceID, removedAt); err != nil {
-			return fmt.Errorf("persisting force-remove intent: %w", err)
-		}
-
 		// Apply the ConfChange directly (bypasses consensus).
 		cc := &raftpb.ConfChangeV2{
 			Changes: []*raftpb.ConfChangeSingle{{
@@ -3974,17 +3826,11 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 		cs := node.rawNode.ApplyConfChange(cc)
 		node.confState.Store(cs)
 
-		// Order matters here. ForceRemoveNode bypasses the Raft log, so
-		// there is no EntryConfChange the FSM replay can re-apply on
-		// restart to reconcile a mismatch between WAL ConfState and the
-		// Pebble peer row. Persist the ConfState first so any crash
-		// between the two durable writes lands on the safe side: the
-		// restored cluster has the peer removed from its voter set,
-		// with a possibly-stale (harmless) Pebble row that LoadAll picks
-		// up but the raft state machine ignores. The opposite order
-		// would leave a configured voter with no dialable address.
-		// EN-1413.
-		err := node.wal.UpdateSnapshotConfState(cs)
+		// Publish configuration, route removal and the retirement fence in one
+		// local WAL record, without advancing HardState or adding a log entry.
+		err := node.wal.PersistForcedConfState(cs, &raftcmdpb.RemovedMemberEntry{
+			NodeId: nodeID, InstanceId: instanceID, RemovedAt: removedAt, Reason: "force",
+		})
 		if err != nil {
 			// ApplyConfChange has already replaced etcd/raft's active tracker
 			// and removed the peer's Progress. The library has no rollback
@@ -3995,42 +3841,37 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 			return &terminalNodeError{cause: fmt.Errorf("persisting confstate after force-remove: %w", err)}
 		}
 
-		// EN-1045: land the blacklist entry atomically with the peer
-		// row delete in a single Pebble batch.
 		node.proposalAdmissionMu.Lock()
 		defer node.proposalAdmissionMu.Unlock()
-		if err := node.membership.CompleteForceRemove(nodeID, instanceID, removedAt); err != nil {
-			// ConfState is already durable and the removed identity has no
-			// tombstone. Stop admission until startup can repair the stale row.
-			return &terminalNodeError{cause: fmt.Errorf("force-remove atomic batch: %w", err)}
-		}
+		node.membership.Remove(nodeID)
 		node.logger.WithFields(map[string]any{
 			"removedNodeID": nodeID,
 			"voters":        cs.GetVoters(),
 			"learners":      cs.GetLearners(),
 			"blacklisted":   true,
 		}).Infof("Force-removed node (bypassed consensus)")
-
-		// UnregisterAndBlacklist above already wired the peer out of
-		// transport / service pool, so no observer event is needed.
+		removed = true
 
 		return nil
 	})
+	if err != nil {
+		return false, err
+	}
+
+	return removed, nil
 }
 
 // forceRemoveConflict rejects a force removal of nodeID while an unapplied
 // ConfChange entry would add or promote it. Such an entry could commit once
 // force removal shrinks the voter set and put the node back into the Raft
 // configuration. The check cannot be made at apply time instead: the
-// force-removal tombstone is local to the leader until a snapshot carries it,
+// force-removal tombstone is initially local to the leader,
 // so followers would apply the same entry differently.
 //
 // Other changes targeting nodeID stay allowed. A late RemoveNode is ignored by
 // Raft for an absent member, and its tombstone fences the same identity. A
-// late UpdateNode leaves the Raft configuration unchanged; it only rewrites the
-// peer row, which finishReady keeps out of the cache and transport and startup
-// drops through ReconcileAgainstConfState, or DropRemovedPeersAbsentFrom when
-// WAL replay rewrites it. Refusing it could block recovery
+// late UpdateNode leaves the Raft configuration and routes unchanged.
+// Refusing it could block recovery
 // forever: a voter refreshes its own row after a restart, and when that voter
 // is needed for the quorum no other removal lets the refresh commit.
 //
@@ -4044,7 +3885,7 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 // only appends to its log within a term, so the index cursor covers both
 // sources. Only
 // the call that reaches the end of the log returns nil, so the caller writes
-// its intent in that same orchestrate pass. Must be called from the
+// its WAL record in that same orchestrate pass. Must be called from the
 // orchestrate goroutine.
 func (node *Node) forceRemoveConflict(nodeID, term uint64, scan *forceRemoveScan) error {
 	if node.confChangeAwaitingReady {
@@ -4221,15 +4062,6 @@ func (node *Node) checkAndPromoteLearners() error {
 				return fmt.Errorf("invariant: learner %d has invalid identity: %w", id, err)
 			}
 
-			if node.isRemovalPending(id, instanceID) {
-				node.logger.WithFields(map[string]any{
-					"node_id":    id,
-					"instanceID": hex.EncodeToString(instanceID),
-				}).Infof("Auto-promote: refusing learner with committed removal pending FSM apply")
-
-				continue
-			}
-
 			removed, checkErr := node.membership.IsRemoved(id, instanceID)
 			if checkErr != nil {
 				node.logger.WithFields(map[string]any{
@@ -4331,33 +4163,29 @@ func initialJoinVoters(peers []Peer, selfID uint64) []uint64 {
 	return voters
 }
 
-// registerInitialPeers writes cfg.Peers (and self when includeSelf is
-// true) into Membership before the WAL snapshot / CLUSTER_JOINED marker
-// lands, so a crash cannot leave a durable ConfState without the
-// matching peer addresses in Pebble (EN-1413).
-//
-// includeSelf is true for Bootstrap and Restore; false for Join
-// (self's address lands later via the AddLearner ConfChange applied
-// through WriteConfChange).
-func registerInitialPeers(m *membership.Membership, cfg NodeConfig, includeSelf bool) error {
-	peers := make([]membership.InitialPeer, 0, len(cfg.Peers)+1)
+// createInitialMembershipSnapshot publishes bootstrap or join routes with the
+// initial configuration. A joining node learns its own committed registration
+// from the leader's AddLearner entry or snapshot.
+func createInitialMembershipSnapshot(storage wal.WAL, cfg NodeConfig, index uint64, cs *raftpb.ConfState, includeSelf bool) error {
+	byID := make(map[uint64]*raftcmdpb.PeerAddress, len(cfg.Peers)+1)
+	for _, peer := range cfg.Peers {
+		if confStateHasMember(cs, peer.ID) && peer.ID != cfg.NodeID {
+			byID[peer.ID] = &raftcmdpb.PeerAddress{
+				NodeId: peer.ID, RaftAddress: peer.Address, ServiceAddress: peer.ServiceAddress,
+				InstanceId: peer.InstanceID, Capabilities: peer.Capabilities,
+			}
+		}
+	}
 	if includeSelf {
-		peers = append(peers, membership.InitialPeer{
-			NodeID: cfg.NodeID, RaftAddress: cfg.AdvertiseAddr,
-			ServiceAddress: cfg.ServiceAdvertiseAddr, InstanceID: cfg.InstanceID,
-			Capabilities: slices.Clone(cfg.AdvertisedCapabilities),
-		})
+		byID[cfg.NodeID] = &raftcmdpb.PeerAddress{
+			NodeId: cfg.NodeID, RaftAddress: cfg.AdvertiseAddr, ServiceAddress: cfg.ServiceAdvertiseAddr,
+			InstanceId: cfg.InstanceID, Capabilities: cfg.AdvertisedCapabilities,
+		}
+	}
+	routes := make([]*raftcmdpb.PeerAddress, 0, len(byID))
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		routes = append(routes, byID[id])
 	}
 
-	// Peer discovery carries the durable identity of every configured member;
-	// never create an address-only membership row.
-	for _, p := range cfg.Peers {
-		peers = append(peers, membership.InitialPeer{
-			NodeID: p.ID, RaftAddress: p.Address,
-			ServiceAddress: p.ServiceAddress, InstanceID: p.InstanceID,
-			Capabilities: p.Capabilities,
-		})
-	}
-
-	return m.RegisterInitialPeers(peers)
+	return storage.CreateSnapshot(index, cs, routes)
 }

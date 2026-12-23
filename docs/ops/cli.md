@@ -2921,8 +2921,8 @@ ledgerctl cluster remove-node <node-id> [flags]
 **Behavior:**
 - The request is forwarded to the current leader if sent to a follower
 - The leader proposes a ConfChange to remove the node from the cluster
-- Once committed, all nodes remove the peer from their transport and service pool
-- The leader waits for the committed Raft index to be durable in the FSM, including the peer-row deletion and its mandatory removed-member tombstone; this uses the caller's `--timeout` rather than a separate fixed five-second wait
+- As each node persists the commit, its Raft WAL records the reduced configuration, remaining peer routes, and the tombstone for the removed incarnation together. The node then unwires the peer from its transport and service pool
+- Before returning success, the leader waits for the FSM to apply the committed index and for publication of a covering Raft snapshot. Both waits use the caller's `--timeout`
 - If the caller timeout expires after the Raft removal committed, the server returns `Unavailable` with reason `RAFT_NODE_REMOVAL_COMMITTED`; confirm the node is absent with `cluster status`
 - Removing an already-absent node succeeds without any change once the leader finds no unapplied configuration change that would add it; otherwise it returns `FailedPrecondition`. Retry after that change applies. Without `--force`, the leader first confirms its leadership with a quorum read, and the call waits for an ordinary membership reservation and for quorum, subject to `--timeout`. Use `--force` for permanently unreachable nodes when quorum is lost. Servers before `v3.0.0-rc.7` returned `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`
 - Cannot remove the leader node; use `cluster transfer-leader` first
@@ -2934,7 +2934,7 @@ ledgerctl cluster remove-node <node-id> [flags]
 - Must be executed on the leader node (not forwarded)
 - Use only for permanently unreachable nodes where consensus-based removal would block
 - Useful when a downed node causes quorum loss (e.g., 3→1 scale-down with a crashed node)
-- The change is persisted to the WAL snapshot and survives leader restarts
+- The leader persists the change in a local WAL membership record. A background reconciler proposes the cluster-wide confirmation after quorum returns. Before confirmation, an accepted Raft snapshot can supersede the local removal if it restores the exact incarnation. Keep the removed process stopped
 - An in-flight consensus-based membership change can continue waiting. If force removal restores quorum, the original call can succeed once its entry commits and applies, provided its deadline still allows it
 - Can preempt a capability activation or drain preflight before it proposes its own entry. A preempted caller receives a retryable error. Force removal waits for an already proposed capability activation to apply
 - Returns `FailedPrecondition` when an unapplied configuration change in the leader's log would add or promote the node. The message names the change and its log index. Force-remove the other unreachable voters first; the change then applies and the retry succeeds

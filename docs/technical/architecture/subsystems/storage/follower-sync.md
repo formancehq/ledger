@@ -175,8 +175,7 @@ and staging-path collisions. See `docs/technical/contributing/testing.md`.
 ## WAL reclamation after restore
 
 After Raft accepts a received snapshot, the node skips the ordinary Ready
-append to the old WAL. `ApplySnapshot` writes the full
-snapshot file. It prepares and syncs `etcd.next/` with the snapshot record,
+append to the old WAL. `ApplySnapshot` prepares and syncs `etcd.next/` with the complete snapshot record,
 HardState, and only the Ready entries after the snapshot index. The old WAL
 remains the recovery source until the directory switch begins. Before the
 switch, the node stops the old WAL purger and closes the old WAL while its
@@ -187,18 +186,16 @@ after each rename.
 The node opens the selected WAL and uses `ReadAll` to check that it is readable.
 It does not compare the recovered HardState or entry suffix with the Ready.
 Only then does it replace the in-memory snapshot, HardState, and cached entries.
-It then removes older snapshot files and inactive WAL directories. A failure
+It then removes inactive WAL directories. A failure
 before the first rename leaves the in-memory state
 unchanged, although the old WAL may already be closed. A failure during or
 after the switch stops Ready processing. Restart selects a complete WAL from
 the durable directories. No received-snapshot path calls `ReleaseLockTo` on
 the replaced WAL.
 
-Every runtime path that creates, updates, or installs a snapshot holds
-`walWriteMu` before the in-memory WAL lock for the complete snapshot-file and
-WAL-record persistence sequence. This prevents concurrent membership updates
-from racing on the deterministic `.snap.tmp` name and keeps the final snapshot
-file aligned with the latest WAL snapshot record.
+Every runtime path that creates or installs a Raft snapshot holds
+`walWriteMu` before the in-memory WAL lock so it cannot interleave with a
+membership write or another snapshot publication.
 
 Normal maintenance remains an independent reclamation trigger: it creates a
 snapshot and calls `Compact`, which releases locks through the compaction index.

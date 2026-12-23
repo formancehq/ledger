@@ -395,7 +395,8 @@ Cross-cluster preparation classifies the checkpoint's Pebble zones as follows:
 | `BucketZoneSettings` / ledger info, signing key/config, audit key, maintenance mode, event sink state, query checkpoint rows/allocator/schedule and idempotency eviction cutoff | Retained; query checkpoint rows are marked as restored | Business, governance and delivery state follows the complete checkpoint. Physical query checkpoint directories are not part of the backup. |
 | `ZoneClusterRetained` / cluster configuration and policy, last applied HLC timestamp and next ledger ID | Retained | The source configuration, policy, clock floor and allocation state are part of the restored business context. |
 | `ZoneClusterPersistent` / applied index | Replaced with the restored genesis boundary | Source Raft indexes do not identify destination log entries. |
-| `ZoneClusterPersistent` / node and cluster identity, peers, removed-member registry and Bloom blocks | Deleted; destination identity and Bloom blocks are rebuilt | These values belong to the source cluster. |
+| `ZoneClusterPersistent` / node and cluster identity and Bloom blocks | Deleted; destination identity and Bloom blocks are rebuilt | These values belong to the source cluster. |
+| Raft WAL configuration, routes and removed-member history | A fresh destination WAL starts with its own membership | Backups contain business checkpoints and omit the source WAL. |
 | `ZoneClusterTransient` / backup jobs, publication records and node SST inventories | Deleted | Source job coordination and physical SST identities do not transfer to the destination. |
 | `BucketZoneCache` | Deleted | The destination re-seeds its own cache from preserved state. |
 

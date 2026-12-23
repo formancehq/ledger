@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
-	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/raftpb"
 
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
@@ -28,8 +30,7 @@ func pathExists(path string) (bool, error) {
 }
 
 // recoverWALReplacement resolves the only two intermediate directory states
-// left by the two-rename switch. The active path remains the legacy etcd/
-// path, so an earlier Ledger binary can read every completed replacement.
+// left by the two-rename switch. The active path remains etcd/.
 func recoverWALReplacement(dataDir string) error {
 	active := filepath.Join(dataDir, etcdWalDir)
 	next := filepath.Join(dataDir, replacementWALDir)
@@ -87,6 +88,70 @@ func cleanupReplacementWALs(dataDir string) error {
 	return syncDirectory(dataDir)
 }
 
+// mkdirSynced creates dir inside an existing parent and fsyncs that parent: a
+// directory entry is only durable once the directory holding it has been
+// fsynced.
+func mkdirSynced(dir string) error {
+	dir = filepath.Clean(dir)
+
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		// An existing directory is usable; anything else occupying the path is not.
+		info, statErr := os.Stat(dir)
+		if statErr != nil || !info.IsDir() {
+			return fmt.Errorf("creating %s: %w", dir, err)
+		}
+	}
+
+	parent := filepath.Dir(dir)
+	if err := syncDirectory(parent); err != nil {
+		return fmt.Errorf("syncing %s: %w", parent, err)
+	}
+
+	return nil
+}
+
+// mkdirAllSynced creates dir and any missing ancestor, outermost first so every
+// new entry is fsynced into a directory that already exists.
+func mkdirAllSynced(dir string) error {
+	missing, err := missingAncestors(dir)
+	if err != nil {
+		return err
+	}
+
+	for _, path := range slices.Backward(missing) {
+		if err := mkdirSynced(path); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// missingAncestors returns dir and each of its ancestors that does not exist,
+// deepest first, stopping at the first one that does.
+func missingAncestors(dir string) ([]string, error) {
+	var missing []string
+
+	for path := filepath.Clean(dir); path != filepath.Dir(path); path = filepath.Dir(path) {
+		info, err := os.Stat(path) // #nosec G703 -- Walks ancestors of a directory selected by local configuration.
+		if err == nil {
+			if !info.IsDir() {
+				return nil, fmt.Errorf("%s is not a directory", path)
+			}
+
+			return missing, nil
+		}
+
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("checking %s: %w", path, err)
+		}
+
+		missing = append(missing, path)
+	}
+
+	return missing, nil
+}
+
 func syncDirectory(path string) error {
 	dir, err := os.Open(path) // #nosec G304 G703 -- Only used to fsync locally configured WAL directories.
 	if err != nil {
@@ -102,10 +167,10 @@ func syncDirectory(path string) error {
 }
 
 // prepareReplacementWAL writes a complete candidate while etcd/ remains the
-// recovery source. The candidate contains all state needed by an older binary.
-func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.HardState, suffix []*raftpb.Entry) error {
+// recovery source. The incoming snapshot supplies the candidate's membership.
+func (s *DefaultWAL) prepareReplacementWAL(snap *walmembershippb.SnapshotRecord, state *raftpb.HardState, suffix []*raftpb.Entry, cs *raftpb.ConfState, routes []*raftcmdpb.PeerAddress, removed removalHistory, membershipIndex uint64) error {
 	dir := filepath.Join(s.dataDir, replacementWALDir)
-	w, err := wal.Create(s.zapLogger, dir, nil)
+	w, err := wal.Create(s.zapLogger, dir, []byte(walFormat))
 	if err != nil {
 		return fmt.Errorf("creating replacement WAL: %w", err)
 	}
@@ -115,14 +180,17 @@ func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.
 
 		return err
 	}
-	walsnap := &walpb.Snapshot{
-		Index: new(snap.GetMetadata().GetIndex()), Term: new(snap.GetMetadata().GetTerm()),
-		ConfState: snap.GetMetadata().GetConfState(),
-	}
-	if err := w.SaveSnapshot(walsnap); err != nil {
+	if err := w.SaveSnapshot(snap); err != nil {
 		return cleanup(fmt.Errorf("saving replacement WAL snapshot: %w", err))
 	}
-	if err := w.Save(state, suffix); err != nil {
+	if cs != nil {
+		err = w.SaveWithMembership(&walmembershippb.MembershipState{
+			HardState: state, MembershipIndex: membershipIndex, ConfState: cs, Peers: routes, RemovedMembers: removed.records,
+		}, suffix)
+	} else {
+		err = w.Save(state, suffix)
+	}
+	if err != nil {
 		return cleanup(fmt.Errorf("saving replacement WAL state and suffix: %w", err))
 	}
 	if err := w.Close(); err != nil {

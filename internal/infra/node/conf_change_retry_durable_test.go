@@ -12,29 +12,27 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
-func TestPromoteLearnerPreservesCommitDuringWALPersistence(t *testing.T) {
+func TestPromoteLearnerPreservesCommitDuringConfStateVerification(t *testing.T) {
 	t.Parallel()
-	testPromoteLearnerDuringWALPersistence(t, false)
+	testPromoteLearnerDuringConfStateVerification(t, false)
 }
 
-func TestPromoteLearnerCancellationDuringWALPersistence(t *testing.T) {
+func TestPromoteLearnerCancellationDuringConfStateVerification(t *testing.T) {
 	t.Parallel()
-	testPromoteLearnerDuringWALPersistence(t, true)
+	testPromoteLearnerDuringConfStateVerification(t, true)
 }
 
-func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) {
+func testPromoteLearnerDuringConfStateVerification(t *testing.T, cancelDuringVerification bool) {
 	t.Helper()
 
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return n.membership.WriteConfChange(entry, session)
-	})
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 	n.fsm = setup.fsm
+	n.applier = setup.applier
 	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelWait()
 	ctx, cancel := context.WithCancel(waitCtx)
@@ -56,7 +54,7 @@ func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) 
 	realWAL := n.wal
 	prefix, err := realWAL.Entries(1, entry.GetIndex(), ^uint64(0))
 	require.NoError(t, err)
-	require.NoError(t, realWAL.Append(nil, []*raftpb.Entry{entry}))
+	require.NoError(t, realWAL.Append(&raftpb.HardState{Term: new(entry.GetTerm()), Vote: new(uint64(1)), Commit: new(entry.GetIndex())}, []*raftpb.Entry{entry}))
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	t.Cleanup(func() {
@@ -67,13 +65,15 @@ func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) 
 		}
 	})
 	blockedWAL := wal.NewMockWAL(gomock.NewController(t))
-	blockedWAL.EXPECT().Snapshot().DoAndReturn(realWAL.Snapshot)
-	blockedWAL.EXPECT().UpdateSnapshotConfState(gomock.Any()).DoAndReturn(func(cs *raftpb.ConfState) error {
+	blockedWAL.EXPECT().VerifyAppliedConfState(gomock.Any(), entry.GetIndex()).DoAndReturn(func(cs *raftpb.ConfState, index uint64) error {
 		close(entered)
 		<-release
 
-		return realWAL.UpdateSnapshotConfState(cs)
+		return realWAL.VerifyAppliedConfState(cs, index)
 	})
+	blockedWAL.EXPECT().MembershipIndex().DoAndReturn(realWAL.MembershipIndex)
+	blockedWAL.EXPECT().SnapshotMetadata().DoAndReturn(realWAL.SnapshotMetadata)
+	blockedWAL.EXPECT().CreateSnapshot(entry.GetIndex(), (*raftpb.ConfState)(nil), nil).DoAndReturn(realWAL.CreateSnapshot)
 	n.wal = blockedWAL
 	finished := make(chan error, 1)
 	go func() {
@@ -82,21 +82,21 @@ func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) 
 	select {
 	case <-entered:
 	case <-waitCtx.Done():
-		t.Fatal("commit did not reach WAL persistence")
+		t.Fatal("commit did not reach ConfState verification")
 	}
 
-	// The observed ConfChange owns the reservation while its WAL update
+	// The observed ConfChange owns the reservation while ConfState verification
 	// is blocked, but emergency admission is free.
 	require.False(t, n.confChangeMu.TryReserveOrdinary())
 	require.True(t, n.confChangeMu.TryLock())
 	n.confChangeMu.Unlock()
-	if cancelDuringWAL {
+	if cancelDuringVerification {
 		cancel()
 		select {
 		case err := <-results:
 			require.ErrorIs(t, err, context.Canceled)
 		case <-time.After(time.Second):
-			t.Fatal("canceled promotion waited for blocked WAL persistence")
+			t.Fatal("canceled promotion waited for blocked ConfState verification")
 		}
 		require.False(t, n.confChangeMu.TryReserveOrdinary(), "canceling the RPC must keep the reservation")
 	}
@@ -105,11 +105,11 @@ func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) 
 	case err := <-finished:
 		require.NoError(t, err)
 	case <-waitCtx.Done():
-		t.Fatal("commit did not finish after releasing WAL persistence")
+		t.Fatal("commit did not finish after releasing ConfState verification")
 	}
 	require.False(t, n.rawNode.Status().Progress[2].IsLearner)
 
-	if !cancelDuringWAL {
+	if !cancelDuringVerification {
 		select {
 		case err := <-results:
 			t.Fatalf("promotion returned before durable local apply: %v", err)
@@ -120,7 +120,7 @@ func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) 
 	_, err = setup.fsm.ApplyEntries(t.Context(), setup.store, append(prefix, entry)...)
 	require.NoError(t, err)
 	require.Equal(t, entry.GetIndex(), setup.fsm.LastPersistedIndex())
-	if !cancelDuringWAL {
+	if !cancelDuringVerification {
 		select {
 		case err := <-results:
 			require.NoError(t, err)
@@ -136,10 +136,10 @@ func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) 
 
 		return true
 	}, time.Second, time.Millisecond, "application must release the reservation")
-	snapshot, err := realWAL.Snapshot()
+	_, confState, err := realWAL.InitialState()
 	require.NoError(t, err)
-	require.ElementsMatch(t, []uint64{1, 2}, snapshot.GetMetadata().GetConfState().GetVoters())
-	require.Empty(t, snapshot.GetMetadata().GetConfState().GetLearners())
+	require.ElementsMatch(t, []uint64{1, 2}, confState.GetVoters())
+	require.Empty(t, confState.GetLearners())
 }
 
 // etcd/raft can replace a second ConfChange with a no-op while the previous
@@ -149,10 +149,9 @@ func TestConfChangeRetriesAfterRaftAppendsNoOp(t *testing.T) {
 
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return n.membership.WriteConfChange(entry, session)
-	})
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 	n.fsm = setup.fsm
+	n.applier = setup.applier
 	n.runDone = make(chan struct{})
 	t.Cleanup(func() { close(n.runDone) })
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -219,6 +218,7 @@ func TestConfChangeRetriesAfterRaftAppendsNoOp(t *testing.T) {
 	pending, err := n.takePendingConfChange(cc, entry.GetIndex())
 	require.NoError(t, err)
 	require.NotNil(t, pending)
+	appendCommittedTestMembership(t, n, entry)
 	prefix, err := n.wal.Entries(1, entry.GetIndex(), ^uint64(0))
 	require.NoError(t, err)
 	_, err = setup.fsm.ApplyEntries(ctx, setup.store, append(prefix, entry)...)

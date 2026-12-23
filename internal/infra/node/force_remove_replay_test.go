@@ -8,6 +8,8 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // TestNewNodeDropsReplayedRefreshOfForceRemovedNode restarts a node that
@@ -37,9 +39,8 @@ func TestNewNodeDropsReplayedRefreshOfForceRemovedNode(t *testing.T) {
 			seedRecoveredClusterConfig(t, setup, 1)
 			// ForceRemoveNode's durable result: the ConfState without node 2,
 			// its row deleted, and a tombstone for the identity it had.
-			require.NoError(t, fixture.membership.Register(2, "peer:7777", "peer:8888", removedIdentity, nil))
-			require.NoError(t, fixture.membership.UnregisterAndBlacklist(2, removedIdentity, 1))
-			require.NoError(t, setup.wal.UpdateSnapshotConfState(&raftpb.ConfState{Voters: []uint64{1}}))
+			require.NoError(t, fixture.membership.Set(2, "peer:7777", "peer:8888", removedIdentity, nil))
+			require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}}, &raftcmdpb.RemovedMemberEntry{NodeId: 2, InstanceId: removedIdentity, Reason: "force"}))
 			require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(1))},
 				[]*raftpb.Entry{historicalRemovalLifecycleEntry(t, 1, tc.kind, newIdentity)}))
 
@@ -50,8 +51,7 @@ func TestNewNodeDropsReplayedRefreshOfForceRemovedNode(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, uint64(1), setup.fsm.LastPersistedIndex(), "the registration must be replayed")
 
-			rows, err := fixture.membership.PeerStore().LoadAll()
-			require.NoError(t, err)
+			rows := fixture.membership.PeerAddresses()
 			if tc.kept {
 				require.Contains(t, n.membership.PeerAddresses(), uint64(2))
 				require.Equal(t, newIdentity, rows[2].InstanceID)

@@ -236,7 +236,7 @@ func newAuditCursorMachine(t *testing.T, b *Builder) *state.Machine {
 	machine, err := state.NewMachine(b.logger, registry, state.NewCacheSnapshotter(b.logger, registry, nil),
 		store, dal.NewSentinelFactory(store, false), meters, keystore.NewKeyStore(), state.NewSharedState(),
 		b.notifications, nil, "audit-cursor", 0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil })
+		func(*raftpb.Entry, *commonpb.CapabilityState) error { return nil })
 	require.NoError(t, err)
 	t.Cleanup(machine.Close)
 	require.NoError(t, state.NewRecovery(machine, store).RecoverState())

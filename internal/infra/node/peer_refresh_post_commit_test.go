@@ -22,7 +22,7 @@ func TestFinishReadyCommittedUpdatePublishesPeerRegistration(t *testing.T) {
 
 	setup := newTestApplierSetup(t)
 	confState := &raftpb.ConfState{Voters: []uint64{1, 2}}
-	require.NoError(t, setup.wal.UpdateSnapshotConfState(confState))
+	require.NoError(t, setup.wal.PersistForcedConfState(confState, nil))
 
 	rawNode, err := raft.NewRawNode(&raft.Config{
 		ID:              1,
@@ -69,6 +69,8 @@ func TestFinishReadyCommittedUpdatePublishesPeerRegistration(t *testing.T) {
 		Type:  new(raftpb.EntryConfChangeV2),
 		Data:  data,
 	}
+
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(1))}, []*raftpb.Entry{entry}))
 
 	require.NoError(t, n.finishReady(readyResult{
 		rd: raft.Ready{CommittedEntries: []*raftpb.Entry{entry}},

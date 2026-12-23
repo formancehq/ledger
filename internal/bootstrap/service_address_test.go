@@ -68,11 +68,11 @@ func TestServiceAdvertiseAddr_IPv6RemoteRPC(t *testing.T) {
 
 	pool := transport.NewConnectionPool(transport.TLSPolicy{}, transport.PoolConfig{})
 	t.Cleanup(func() { require.NoError(t, pool.Close()) })
-	peerStore := membership.NewPeerStore(newTestStore(t))
-	remote, err := membership.NewMembership(peerStore, serviceAddressRaftTransport{}, pool,
-		1, "", "", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+
+	remote, err := membership.NewMembership(nil, serviceAddressRaftTransport{}, pool,
+		1, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
-	require.NoError(t, remote.Register(published.NodeID, published.AdvertiseAddr,
+	require.NoError(t, remote.Set(published.NodeID, published.AdvertiseAddr,
 		published.ServiceAdvertiseAddr, published.InstanceID, nil))
 	remote.Start()
 	conn := pool.GetConnection(published.NodeID)
@@ -87,7 +87,5 @@ func TestServiceAdvertiseAddr_IPv6RemoteRPC(t *testing.T) {
 	require.Equal(t, healthpb.HealthCheckResponse_SERVING, response.GetStatus())
 	require.Equal(t, listener.Addr().String(), reached.Addr.String())
 	require.Equal(t, listener.Addr().String(), pool.GetPeerAddress(published.NodeID))
-	stored, err := peerStore.LoadAll()
-	require.NoError(t, err)
-	require.Equal(t, listener.Addr().String(), stored[published.NodeID].ServiceAddress)
+	require.Equal(t, listener.Addr().String(), remote.PeerAddresses()[published.NodeID].ServiceAddress)
 }

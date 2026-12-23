@@ -71,8 +71,8 @@ func newMembershipServiceNodeWithPool(t *testing.T) (*Service, *transport.Connec
 			t.Error("membership transport did not stop")
 		}
 	})
-	m, err := inframembership.NewMembership(inframembership.NewPeerStore(store), raftTransport, pool,
-		1, "self:7777", "self:8888", []byte("self-instance-id"), logger, inframembership.NoopClusterPolicyProvider)
+	m, err := inframembership.NewMembership(w, raftTransport, pool,
+		1, []byte("self-instance-id"), logger, inframembership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 
 	c, err := cache.New(1000, nil)
@@ -81,7 +81,7 @@ func newMembershipServiceNodeWithPool(t *testing.T) (*Service, *transport.Connec
 	fsm, err := state.NewMachine(logger, registry, state.NewCacheSnapshotter(logger, registry, nil),
 		store, dal.NewSentinelFactory(store, false), meters, nil, state.NewSharedState(),
 		signal.NewNotifications(), nil, "membership-service-test", 0,
-		func(entry *raftpb.Entry, session *dal.WriteSession) error { return m.WriteConfChange(entry, session) })
+		inframembership.ValidateConfChange)
 	require.NoError(t, err)
 	recovery := state.NewRecovery(fsm, store)
 	require.NoError(t, recovery.RecoverState())

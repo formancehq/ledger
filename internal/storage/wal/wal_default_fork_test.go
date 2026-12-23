@@ -57,7 +57,6 @@ func TestNew_FreshWALSurvivesConcurrentForks(t *testing.T) {
 					continue
 				}
 				errs <- w.Close()
-				errs <- w.snapshotter.Close()
 			}
 		})
 	}

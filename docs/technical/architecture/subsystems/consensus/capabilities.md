@@ -69,18 +69,12 @@ log and registry without reading local state.
 
 ## Local membership recovery
 
-The force-removal recovery intent is a dedicated local Pebble key in the
-`ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
-It is synced before the live Raft mutation. On startup, it selects repair for
-an identity whose force removal persisted in ConfState but whose Pebble
-tombstone batch failed. Startup deletes the intent in the repair or cleanup
-batch, then syncs Pebble's WAL. The intent survives local restart and
-in-cluster snapshots but is discarded on cross-cluster restore with the source
-cluster membership.
-It changes no FSM apply result, wire payload, or capability declaration, so it
-is backward-compatible with existing Raft entries and needs no capability ID.
-An older binary does not perform this repair; operators must upgrade the node
-before restarting it after a failed force-removal batch.
+Capability evidence attached to an incarnation is part of the WAL peer route.
+A forced removal first changes the live tracker, then synchronizes the
+configuration, remaining routes, and retirement fence in one local WAL
+record. A persistence error stops the node. Restart recovers membership and
+its capability evidence from the durable WAL. See
+[force-removal recovery](removed-member-registry.md#force-removal).
 
 ## Local checkpoint maintenance
 
@@ -172,17 +166,15 @@ same declaration to the admission gate.
 
 ## Admission and membership
 
-During bootstrap, restored bootstrap, and initial join, Pebble syncs the
-peer directory before the initial WAL ConfState snapshot makes its node IDs
-durable. A new genesis includes the local member's validated capability
-evidence in that batch. Restart reconciliation also
-syncs local address refreshes and stale peer deletions against the recovered
-ConfState. Force removal has a different order. It syncs the intent, persists
-the reduced ConfState, then syncs the Pebble cleanup batch.
+During bootstrap and restored bootstrap, the initial WAL snapshot publishes
+the local member's validated capability evidence with the peer directory and
+ConfState. A restart or snapshot install can refresh the local endpoints in
+memory and retain support evidence already committed for this incarnation.
+Raft persists changes to the evidence with the commit that carries them.
 
 These changes preserve the membership payload and Raft/FSM semantics, so they
-require no new capability ID or coordinated activation. Writes in FSM apply
-remain replayable from the committed WAL and continue to use NoSync.
+require no new capability ID or coordinated activation. The FSM still validates
+committed membership evidence against the policy at the entry's position.
 
 The pure decision contract in `internal/infra/capabilities` evaluates every
 current voter and learner. A member is represented by `(node_id, instance_id)`;
@@ -214,6 +206,10 @@ inspection: a node can only cause activation for IDs in the leader's local
 registry, and malformed (zero, duplicate, or unsorted) declarations are
 rejected. Operators must therefore treat a compromised binary as outside the
 trust model of this barrier.
+
+[Raft membership recovery](raft-consensus.md#recovering-committed-membership-after-restart)
+does not require capability activation. Configuration entries and their FSM
+application retain their existing wire encoding.
 
 ## Capabilities that change FSM semantics
 
@@ -722,8 +718,7 @@ policy, then proposes a
 `ConfChangeUpdateNode` containing the current endpoints and capabilities.
 
 Only the committed change is authoritative. The update is replicated through
-Raft and applied to every member's peer store; a local restart-time upsert is
-not sufficient to activate a capability for admission. A fresh WAL instead
+Raft and persisted to every member's WAL. Activation requires committed support evidence. A fresh WAL instead
 uses `JoinAsLearner` and `ConfChangeAddLearnerNode`.
 
 The cluster-policy reconciler cannot write capability activations while

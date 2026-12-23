@@ -10,6 +10,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
@@ -40,7 +41,7 @@ func newConfiguredPeersTestNode(t *testing.T) *Node {
 		rawNode.Advance(ready)
 	}
 	require.Equal(t, raft.StateLeader, rawNode.Status().RaftState)
-	m := newTestMembership(t)
+	m := newTestMembershipWithRegistry(t, w)
 	require.NoError(t, m.Set(1, "self:7777", "self:8888", []byte("self-instance-id"), nil))
 	require.NoError(t, m.Set(2, "old:7777", "old:8888", []byte("peer-instance-id"), nil))
 	// A cached row alone is not evidence of a configured member.
@@ -138,13 +139,13 @@ func TestGetConfiguredPeers_RejectsMissingConfiguredIdentity(t *testing.T) {
 	cmd.errCh <- cmd.fn()
 	require.ErrorContains(t, <-results, "invariant: cluster member 2 has no membership row")
 }
-func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRehydrate(t *testing.T) {
+func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRouteUpdate(t *testing.T) {
 	t.Parallel()
 	// Regression test for the concurrency window between rawNode.Status() and
 	// membership.PeerAddresses() in the pre-fix GetConfiguredPeers. The fix
 	// wraps both reads inside membership.WithPeerAddresses (which holds m.mu.RLock
-	// for the duration), so a concurrent Rehydrate / OnSnapshotInstalled calling
-	// m.mu.Lock cannot interleave and produce a mixed snapshot.
+	// for the duration), so a concurrent route update holding the write lock
+	// cannot interleave and produce a mixed snapshot.
 	//
 	// This test runs a concurrent Set() that races with cmd.fn(). Either:
 	//   • Set() wins: fn() sees the new addresses (new:7777 / next-instance-id).
@@ -199,22 +200,12 @@ func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRehydrate(t *t
 		t.Fatalf("unexpected address for peer 2: %q", peer2.Address)
 	}
 }
-func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRehydrate_DeterministicOracle(t *testing.T) {
+func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRouteReplacement(t *testing.T) {
 	t.Parallel()
-	// This test exercises the Rehydrate path to ensure that after Rehydrate completes
-	// and replaces the entire cache, a subsequent GetConfiguredPeers call reads the
-	// post-Rehydrate state consistently. The test asserts internal consistency: for
-	// peer 2, address and identity must belong to the same generation (both old or
-	// both new), never a mix. It does not claim to reproduce a specific failure
-	// interleaving; it verifies that Rehydrate-then-query produces a coherent result.
+	// Race topology capture with publication of a complete replacement
+	// routing map. Peer 2's address and identity must describe the same
+	// incarnation whichever operation acquires the membership lock first.
 	n := newConfiguredPeersTestNode(t)
-	// Persist all configured members to Pebble so Rehydrate does not drop
-	// voter 1 from the cache. Set() updates only the in-memory cache;
-	// Rehydrate replaces the whole cache from LoadAll.
-	require.NoError(t, n.membership.PeerStore().Put(1, "self:7777", "self:8888", []byte("self-instance-id"), nil))
-	// Persist the new incarnation for peer 2 so Rehydrate loads it.
-	// The in-memory Membership cache still holds the old row.
-	require.NoError(t, n.membership.PeerStore().Put(2, "new:7777", "new:8888", []byte("next-instance-id"), nil))
 	type result struct {
 		peers []Peer
 		err   error
@@ -225,16 +216,19 @@ func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRehydrate_Dete
 		results <- result{peers: peers, err: err}
 	}()
 	cmd := <-n.clusterCommandCh
-	// Run Rehydrate concurrently with cmd.fn(). WithPeerAddresses serialises
-	// the two operations so only one complete view is observable.
-	rehydrateDone := make(chan error, 1)
+	// Install routes for both configured IDs because ReplaceRoutes publishes
+	// the entire map under the same lock used by WithPeerAddresses.
+	replacementDone := make(chan error, 1)
 	go func() {
-		rehydrateDone <- n.membership.Rehydrate()
+		replacementDone <- n.membership.ReplaceRoutes(map[uint64]membership.ConfChangeContext{
+			1: {RaftAddress: "self:7777", ServiceAddress: "self:8888", InstanceID: []byte("self-instance-id")},
+			2: {RaftAddress: "new:7777", ServiceAddress: "new:8888", InstanceID: []byte("next-instance-id")},
+		})
 	}()
 	err := cmd.fn()
 	require.NoError(t, err)
 	cmd.errCh <- err
-	require.NoError(t, <-rehydrateDone)
+	require.NoError(t, <-replacementDone)
 	got := <-results
 	require.NoError(t, got.err)
 	var peer2 *Peer
@@ -246,8 +240,7 @@ func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRehydrate_Dete
 		}
 	}
 	require.NotNil(t, peer2, "peer 2 must be present in the topology snapshot")
-	// The snapshot must be one consistent incarnation: address and identity
-	// must belong to the same Rehydrate generation.
+	// The address and identity must come from the same routing map.
 	switch peer2.Address {
 	case "old:7777":
 		require.Equal(t, []byte("peer-instance-id"), peer2.InstanceID,
@@ -260,25 +253,16 @@ func TestGetConfiguredPeers_TopologySnapshotIsAtomicWithConcurrentRehydrate_Dete
 	}
 }
 
-func TestGetConfiguredPeers_RehydrateBeforeSnapshotIsVisibleInCapture(t *testing.T) {
+func TestGetConfiguredPeers_RouteReplacementBeforeSnapshotIsVisibleInCapture(t *testing.T) {
 	t.Parallel()
 
-	// This test proves the post-Rehydrate view: Rehydrate completes in full
-	// before cmd.fn() is driven. Without the WithPeerAddresses fix, a prior
-	// non-atomic implementation could snapshot rawNode.Status() on the
-	// orchestrate goroutine but copy PeerAddresses() before WithPeerAddresses
-	// re-reads the map; here Rehydrate has already published the new cache so
-	// PeerAddresses() must return "new:7777" / "next-instance-id" regardless
-	// of implementation order. With the fix, cmd.fn() reads both Status and the
-	// address map under the same RLock and sees the post-Rehydrate state.
 	n := newConfiguredPeersTestNode(t)
 
-	// Persist all configured members to Pebble before Rehydrate.
-	// Set() updates only the in-memory cache; Rehydrate reloads from Pebble.
-	// Both voter-1 (self) and the updated peer-2 row must be present.
-	require.NoError(t, n.membership.PeerStore().Put(1, "self:7777", "self:8888", []byte("self-instance-id"), nil))
-	require.NoError(t, n.membership.PeerStore().Put(2, "new:7777", "new:8888", []byte("next-instance-id"), nil))
-	require.NoError(t, n.membership.Rehydrate())
+	// Publish both configured routes before requesting a topology snapshot.
+	require.NoError(t, n.membership.ReplaceRoutes(map[uint64]membership.ConfChangeContext{
+		1: {RaftAddress: "self:7777", ServiceAddress: "self:8888", InstanceID: []byte("self-instance-id")},
+		2: {RaftAddress: "new:7777", ServiceAddress: "new:8888", InstanceID: []byte("next-instance-id")},
+	}))
 
 	results := make(chan []Peer, 1)
 	errors := make(chan error, 1)
@@ -304,9 +288,9 @@ func TestGetConfiguredPeers_RehydrateBeforeSnapshotIsVisibleInCapture(t *testing
 			break
 		}
 	}
-	require.NotNil(t, peer2, "peer 2 must be present after Rehydrate")
+	require.NotNil(t, peer2, "peer 2 must be present after route replacement")
 	require.Equal(t, "new:7777", peer2.Address,
-		"snapshot captured after Rehydrate must reflect the reloaded raft address")
+		"snapshot must reflect the replacement Raft address")
 	require.Equal(t, []byte("next-instance-id"), peer2.InstanceID,
-		"snapshot captured after Rehydrate must reflect the reloaded identity")
+		"snapshot must reflect the replacement identity")
 }

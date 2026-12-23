@@ -20,7 +20,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
-	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/pkg/worker"
@@ -74,19 +73,12 @@ type gatingResult struct {
 // Applier to the storage and transport details owned by Membership.
 type SnapshotMembership interface {
 	SnapshotDonorCandidates() []uint64
-	OnSnapshotInstalled()
 }
 
 // Applier owns all FSM application logic and gating/spool lifecycle.
 // It runs as a dedicated goroutine, decoupling WAL writes (processReadies)
 // from FSM application so they can overlap across consecutive Ready cycles.
 type Applier struct {
-	// replayedAdditions holds the nodes that an AddNode or AddLearnerNode
-	// in the committed WAL entries replayed at startup registered. NewNode
-	// reads it after recoverAndReplay to tell a replayed addition from a
-	// replayed refresh of a removed node.
-	replayedAdditions map[uint64]struct{}
-
 	fsm                     *state.Machine
 	recovery                *state.Recovery
 	synchronizer            *state.Synchronizer
@@ -104,8 +96,7 @@ type Applier struct {
 	// its node-local threshold to derive the cache epoch.
 	requireJoinConfig bool
 
-	// snapshotMembership resolves donor candidates and refreshes the membership
-	// cache after a checkpoint has been installed.
+	// snapshotMembership resolves checkpoint donors from the live peer routes.
 	snapshotMembership SnapshotMembership
 
 	status           *atomic.Int32
@@ -596,10 +587,7 @@ func (a *Applier) recoverAndReplay(ctx context.Context, forceJoinCheckpoint bool
 
 	storeCheckStart := time.Now()
 	a.logger.Infof("Checking startup store against WAL snapshot")
-	isStoreUpToDate, err := a.synchronizer.IsStoreUpToDate(ctx)
-	if err != nil {
-		return false, fmt.Errorf("checking if store is up to date: %w", err)
-	}
+	isStoreUpToDate := a.synchronizer.IsStoreUpToDate()
 	a.logger.WithFields(map[string]any{
 		"duration":      time.Since(storeCheckStart).String(),
 		"storeUpToDate": isStoreUpToDate,
@@ -1160,18 +1148,12 @@ func (a *Applier) startSyncSnapshot(ctx context.Context, leader uint64) {
 
 		a.syncProgress.Store(nil)
 
-		// A donor snapshot can end at a query checkpoint's creation without
-		// including its local directory. Recover that exact primary image
-		// while the applier is still gated, before replay advances the store.
+		// Recover query checkpoint directories while the store is still gated
+		// at the donor's checkpoint index.
 		if err := recoverQueryCheckpointMainStores(a.store, a.logger, syncedIndex); err != nil {
 			return maintenanceTaskResult{}, fmt.Errorf("recovering query checkpoints after follower sync: %w", err)
 		}
 
-		// The snapshot membership hook is deliberately NOT fired here.
-		// The outer maintenance wrapper fires it AFTER replaySpool so
-		// any post-snapshot ConfChange sitting in the spool has landed
-		// in Pebble before Rehydrate reads it (EN-1413). See
-		// maintenanceTaskResult.snapshotInstalled.
 		return maintenanceTaskResult{
 			frozenAtIndex:     syncedIndex,
 			snapshotInstalled: true,
@@ -1847,14 +1829,9 @@ func slicesEqual(a, b []uint64) bool {
 type maintenanceTaskResult struct {
 	frozenAtIndex uint64
 	syncFailed    bool // if true, skip spool replay and mark node out-of-sync
-	// snapshotInstalled is set by startSyncSnapshot when a leader
-	// checkpoint has just replaced our Pebble. The outer wrapper fires
-	// The snapshot membership hook fires AFTER replaySpool has drained the spool onto
-	// the fresh Pebble — if the hook fired inside the sync task
-	// (i.e., BEFORE replaySpool), Rehydrate would see leader's Pebble
-	// without the post-snapshot ConfChanges still sitting in the spool
-	// and would remove those peers from the cache, leaving the node
-	// unable to dial them until the next rehydrate. (EN-1413)
+	// snapshotInstalled indicates that a donor checkpoint replaced Pebble.
+	// The wrapper validates restored capabilities after replaying the spool
+	// so it sees the policy through the latest applied entry.
 	snapshotInstalled bool
 }
 
@@ -1904,15 +1881,10 @@ func (a *Applier) startMaintenanceTask(
 			return err
 		}
 
-		// Fire the snapshot-installed hook now — post-replaySpool — so
-		// the node's rehydrate sees a Pebble that already reflects any
-		// post-snapshot ConfChanges we spooled during the sync. Firing
-		// before the spool drained would remove those peers from the
-		// cache (Rehydrate treats Pebble as authoritative and finds
-		// them missing), leaving the node with a stale transport view
-		// until the next rehydrate. (EN-1413)
+		// Validate the restored capability policy and its replayed updates.
+
 		if taskResult.snapshotInstalled {
-			a.snapshotMembership.OnSnapshotInstalled()
+			a.fsm.ValidateRestoredCapabilities()
 		}
 
 		a.maintenanceReplaySpoolHistogram.Record(context.Background(), time.Since(replayStart).Seconds())
@@ -2050,22 +2022,6 @@ func (a *Applier) replayWAL(ctx context.Context, afterIndex uint64) error {
 
 	if len(entries) == 0 {
 		return nil
-	}
-
-	a.replayedAdditions = make(map[uint64]struct{})
-	for _, entry := range entries {
-		cc, ok, err := membership.UnmarshalConfChangeV2(entry)
-		if err != nil {
-			return fmt.Errorf("decoding replayed raft log entry %d: %w", entry.GetIndex(), err)
-		}
-		if !ok {
-			continue
-		}
-		for _, change := range cc.GetChanges() {
-			if change.GetType() == raftpb.ConfChangeAddNode || change.GetType() == raftpb.ConfChangeAddLearnerNode {
-				a.replayedAdditions[change.GetNodeId()] = struct{}{}
-			}
-		}
 	}
 
 	replayStart := time.Now()

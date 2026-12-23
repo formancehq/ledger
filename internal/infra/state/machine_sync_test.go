@@ -8,9 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
-	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -54,7 +52,7 @@ func TestSynchronizeWithLeaderRestoresCommittedBloomBeforeReplay(t *testing.T) {
 	follower.cacheSnapshotter.bloomFilters = followerFilters
 	recovery := NewRecovery(follower, followerStore)
 	syncer := NewSynchronizer(follower, recovery, dal.NewIncomingRestoreFactory(followerStore))
-	require.NoError(t, syncer.InstallSnapshot(t.Context(), &raftpb.Snapshot{Metadata: &raftpb.SnapshotMetadata{Index: proto.Uint64(100)}}))
+	syncer.InstallSnapshot(100)
 
 	index, err := syncer.SynchronizeWithLeader(t.Context(), &copyDirFetcher{srcDir: checkpoint}, nil)
 	require.NoError(t, err)
@@ -130,10 +128,7 @@ func TestSynchronizeWithLeader(t *testing.T) {
 	// --- Leader sends a Raft snapshot at index 100 (no FSM data) ---
 	followerRecovery := NewRecovery(followerMachine, followerStore)
 	followerSync := NewSynchronizer(followerMachine, followerRecovery, dal.NewIncomingRestoreFactory(followerStore))
-	err = followerSync.InstallSnapshot(ctx, &raftpb.Snapshot{
-		Metadata: &raftpb.SnapshotMetadata{Index: proto.Uint64(100)},
-	})
-	require.NoError(t, err)
+	followerSync.InstallSnapshot(100)
 
 	// --- Synchronize: fetch leader's checkpoint, read lastAppliedIndex from Pebble ---
 	appliedIndex, err := followerSync.SynchronizeWithLeader(ctx, &copyDirFetcher{srcDir: leaderCheckpointPath}, nil)
@@ -217,7 +212,7 @@ func TestSynchronizeWithLeaderDrainsBackgroundChannels(t *testing.T) {
 
 	followerRecovery := NewRecovery(followerMachine, followerStore)
 	followerSync := NewSynchronizer(followerMachine, followerRecovery, dal.NewIncomingRestoreFactory(followerStore))
-	require.NoError(t, followerSync.InstallSnapshot(ctx, &raftpb.Snapshot{Metadata: &raftpb.SnapshotMetadata{Index: proto.Uint64(50)}}))
+	followerSync.InstallSnapshot(50)
 
 	_, err = followerSync.SynchronizeWithLeader(ctx, &copyDirFetcher{srcDir: leaderCheckpointPath}, nil)
 	require.NoError(t, err)

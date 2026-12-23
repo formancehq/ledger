@@ -14,7 +14,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // requireCompletePromotion inspects the actual entry emitted by RawNode, so
@@ -50,10 +49,9 @@ func TestPromoteLearner_ProposesCompleteRegisteredIdentity(t *testing.T) {
 	t.Parallel()
 	n := newConfiguredPeersTestNode(t)
 	n.logger = logging.Testing()
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return n.membership.WriteConfChange(entry, session)
-	})
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), membership.ValidateConfChange)
 	n.fsm = setup.fsm
+	n.applier = setup.applier
 	results := make(chan error, 1)
 	go func() {
 		results <- n.PromoteLearner(t.Context(), 2)
@@ -72,6 +70,7 @@ func TestPromoteLearner_ProposesCompleteRegisteredIdentity(t *testing.T) {
 	require.NotNil(t, pending)
 	// The new success boundary requires durable FSM application as well as
 	// commit correlation. Replay the election prefix and the captured change.
+	appendCommittedTestMembership(t, n, entry)
 	prefix, err := n.wal.Entries(1, entry.GetIndex(), ^uint64(0))
 	require.NoError(t, err)
 	_, err = setup.fsm.ApplyEntries(t.Context(), setup.store, append(prefix, entry)...)
@@ -109,11 +108,11 @@ func TestCheckAndPromoteLearnersMissingRowStopsRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setup := newTestApplierSetup(t)
 		seedRecoveredClusterConfig(t, setup, 1)
-		require.NoError(t, setup.wal.UpdateSnapshotConfState(&raftpb.ConfState{
+		require.NoError(t, setup.wal.PersistForcedConfState(&raftpb.ConfState{
 			Voters: []uint64{1}, Learners: []uint64{2},
-		}))
+		}, nil))
 		m := newTestMembership(t)
-		require.NoError(t, m.Register(2, "node-2:7000", "node-2:8000", []byte("0000000000000002"), nil))
+		require.NoError(t, m.Set(2, "node-2:7000", "node-2:8000", []byte("0000000000000002"), nil))
 		n, err := NewNode(
 			NodeConfig{
 				NodeID:                 1,
