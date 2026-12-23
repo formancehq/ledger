@@ -344,13 +344,13 @@ func TestQueryFilterMatchOnBuiltinUintIsEquality(t *testing.T) {
 
 	got := &QueryFilter{}
 	require.NoError(t, json.Unmarshal([]byte(`{"$match":{"id":3}}`), got))
-	bu := got.GetBuiltinUint()
-	require.NotNil(t, bu)
-	require.Equal(t, TransactionBuiltinIndex_TX_BUILTIN_INDEX_ID, bu.GetField())
-	require.Equal(t, uint64(3), bu.GetCond().GetMin())
-	require.Equal(t, uint64(3), bu.GetCond().GetMax())
-	require.False(t, bu.GetCond().GetMinExclusive())
-	require.False(t, bu.GetCond().GetMaxExclusive())
+	builtinUint := got.GetBuiltinUint()
+	require.NotNil(t, builtinUint)
+	require.Equal(t, TransactionBuiltinIndex_TX_BUILTIN_INDEX_ID, builtinUint.GetField())
+	require.Equal(t, uint64(3), builtinUint.GetCond().GetMin())
+	require.Equal(t, uint64(3), builtinUint.GetCond().GetMax())
+	require.False(t, builtinUint.GetCond().GetMinExclusive())
+	require.False(t, builtinUint.GetCond().GetMaxExclusive())
 
 	got = &QueryFilter{}
 	require.NoError(t, json.Unmarshal([]byte(`{"$match":{"logId":{"$param":"l"}}}`), got))
@@ -428,11 +428,11 @@ func TestQueryFilterClosedRangeFolding(t *testing.T) {
 	// Closed timestamp range -> single BuiltinUintCondition.
 	got := &QueryFilter{}
 	require.NoError(t, json.Unmarshal([]byte(`{"$and":[{"$gte":{"timestamp":"1"}},{"$lte":{"timestamp":"9"}}]}`), got))
-	bu := got.GetBuiltinUint()
-	require.NotNil(t, bu, "closed range must fold into a single BuiltinUintCondition")
-	require.Equal(t, TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP, bu.GetField())
-	require.Equal(t, uint64(1), bu.GetCond().GetMin())
-	require.Equal(t, uint64(9), bu.GetCond().GetMax())
+	builtinUint := got.GetBuiltinUint()
+	require.NotNil(t, builtinUint, "closed range must fold into a single BuiltinUintCondition")
+	require.Equal(t, TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP, builtinUint.GetField())
+	require.Equal(t, uint64(1), builtinUint.GetCond().GetMin())
+	require.Equal(t, uint64(9), builtinUint.GetCond().GetMax())
 
 	// Different fields -> stays an AND (no fold).
 	got2 := &QueryFilter{}
@@ -491,4 +491,32 @@ func TestPreparedQueryMarshalJSON(t *testing.T) {
 	rt := &QueryFilter{}
 	require.NoError(t, json.Unmarshal(out.Filter, rt))
 	require.True(t, proto.Equal(pq.GetFilter(), rt))
+}
+
+func TestDecodeQueryFilterJSONPreservesIntegerTokens(t *testing.T) {
+	t.Parallel()
+	filter, err := DecodeQueryFilterJSON([]byte(`{"$not":{"$and":[{"$gte":{"id":9007199254740993}},{"$lte":{"id":18446744073709551615}}]}}`), QueryTarget_QUERY_TARGET_TRANSACTIONS)
+	require.NoError(t, err)
+	bounds := filter.GetNot().GetFilter().GetBuiltinUint().GetCond()
+	require.NotNil(t, bounds)
+	require.Equal(t, uint64(9007199254740993), bounds.GetMin())
+	require.Equal(t, uint64(18446744073709551615), bounds.GetMax())
+
+	filter, err = DecodeQueryFilterJSON([]byte(`{"$gte":{"metadata[n]":-9223372036854775808}}`), QueryTarget_QUERY_TARGET_ACCOUNTS)
+	require.NoError(t, err)
+	require.Equal(t, int64(-9223372036854775808), filter.GetField().GetIntCond().GetMin())
+}
+
+func TestDecodeQueryFilterJSONDocumentBoundary(t *testing.T) {
+	t.Parallel()
+	const valid = `{"$match":{"id":7}}`
+	_, err := DecodeQueryFilterJSON([]byte(valid+" \n\t"), QueryTarget_QUERY_TARGET_TRANSACTIONS)
+	require.NoError(t, err)
+	for _, raw := range []string{valid + valid, valid + " null", valid + " garbage", `null`, `[]`, `{"$not":7}`, `{"$and":[7]}`, `{"$match":[]}`, `{"$match":{"id":18446744073709551616}}`, `{"$match":{"id":1.5}}`} {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+			_, err := DecodeQueryFilterJSON([]byte(raw), QueryTarget_QUERY_TARGET_TRANSACTIONS)
+			require.Error(t, err)
+		})
+	}
 }

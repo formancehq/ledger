@@ -65,6 +65,12 @@ The RC.7 fresh-storage scope does not require recovery of invalid logs from
 earlier releases or development builds; general sink retry, cursor durability
 and process recovery retain their existing subsystem owners.
 
+Include large literals beneath deep combinators when assessing admission cost.
+`TestPreparedQueryJSONAdmissionNestedLiteralMemory` and
+`BenchmarkPreparedQueryJSONAdmissionNestedLiteral` guard against copying and
+reparsing descendant JSON at every ancestor: memory and work must scale with
+encoded bytes and tree nodes rather than depth multiplied by literal size.
+
 ## Evidence contract
 
 For a new transaction, exercise the registered HTTP create route, atomic HTTP

@@ -391,7 +391,7 @@ func ValidateFilterLeaf(f *commonpb.QueryFilter) Describable {
 // This request-only check also preserves textual parameter names. It does not
 // compile against mutable schema or indexes, and is not part of FSM apply.
 // The depth gate precedes serialization. Codec work is bounded by the encoded
-// size and MaxFilterDepth, with no storage reads or persisted copies.
+// size, with a single JSON parse and no storage reads or persisted copies.
 func ValidateFilterAdmissionShape(f *commonpb.QueryFilter, target commonpb.QueryTarget) Describable {
 	if err := ValidateFilterForTarget(f, target); err != nil {
 		return err
