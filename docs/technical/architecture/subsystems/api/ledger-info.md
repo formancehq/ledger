@@ -73,8 +73,9 @@ by the schema.
 The original object, nested maps/slices and stored bytes remain unchanged.
 
 Do not apply this projection to controller/worker configuration, persistence,
-accepted orders, signed bytes, or audit-chain material. This change does not
-close EN-1634 (historical audit/log credentials) or EN-1632 (sink read boundaries).
+accepted orders, signed bytes, or audit-chain material. Historical audit and log
+reads use their own [public projections](historical-secret-projection.md).
+Sink reads follow the [sensitive projection contract](sensitive-projection.md).
 The external gRPC projection was introduced before the first RC at protocol
 revision 27. The [service protocol contract](protocol-compatibility.md) owns the
 current revision and upgrade rules.

@@ -1,11 +1,14 @@
 # Technical-update composition
 
-Operational updates (event-sink progress, configuration, idempotency eviction,
+Operational technical updates (event-sink progress, idempotency eviction,
 audit-key initialization, and backup lifecycle) write directly to the shared
 apply batch and can change in-memory operational state before durable commit.
 They are submitted separately from business orders. MirrorSync is different:
 it queues source-head/status changes in the business WriteSet, so rejected
 mirror ingestion must not publish that progress.
+
+Cluster policy changes use the separate `Proposal.set_cluster_policy` payload,
+outside the technical-update envelope.
 
 ## Submission boundary
 

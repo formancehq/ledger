@@ -230,7 +230,12 @@ The guard's job is to make sure the cache state observed during preload is the s
 
 ### 10. Wait for commit
 
-`proposal.Wait(ctx)` blocks until the FSM has applied the proposal and the committer has resolved the future. The result is the per-order `ApplyResult` — either a successful log range or a `Failure` with the reason. Admission then assembles the per-request response and returns up the stack.
+`proposal.Wait(ctx)` waits for Raft acceptance. Admission then waits on the
+separate `FSMFuture` in `resolveAdmissionResult` until the FSM has applied the
+proposal and the committer has resolved that future. The result is the
+per-order `ApplyResult` — either a successful log range or a `Failure` with the
+reason. Admission then assembles the per-request response and returns up the
+stack.
 
 A response signature (`SignedLog`) is attached at the gRPC layer on the way out — see [signing.md](signing.md).
 

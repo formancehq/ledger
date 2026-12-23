@@ -57,7 +57,8 @@ thresholds.
 | `raft-membership-leadership` | Quorum, elections, membership, transport and correctness of leader-ready progress/forwarding. This domain consumes those signals without re-auditing how consensus establishes them. |
 | `operator-reconciliation-durability` | Owns annotation intent, persisted phase and all-member completion status. This domain owns the write-admission verdict and error seen by a client at each applied cutoff or release. |
 | `read-consistency-projections` | Read horizons, query results, projection/certificate correctness and reconstruction. This domain checks that projection availability cannot gate admission. |
-| `persistence-restore-replay` | FSM/cache coverage, deterministic apply and persistence/recovery correctness. This domain traces the operational cache-horizon refusal and retry release; it does not re-prove coverage or replay. |
+| `fsm-determinism-cache-coverage` | FSM/cache coverage and deterministic apply. This domain traces the operational cache-horizon refusal and retry release; it does not re-prove coverage. |
+| `persistence-restore-replay` | Durable persistence and recovery correctness. This domain consumes readiness signals without re-proving replay or restore. |
 | `api-boundary-contracts` | General request validation and error classification/wire conversion. This domain follows health errors to prove a consumer outcome; a generic mapper defect belongs to the API domain. |
 | `process-boundary-recovery` | Real process startup/exit, listener sequencing and durable reopen. This domain checks steady-runtime probe predicates and transitions, not OS lifecycle proof. |
 | `idempotency-retries-partial-failures` / `test-reachability-enforcement` | Generic retry outcomes and test discovery/gates respectively. Recovery probes and missing tests are supporting evidence here, not duplicate findings about those mechanisms. |

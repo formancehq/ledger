@@ -190,7 +190,7 @@ When a setting must influence FSM apply identically on every node — not merely
 
 The idempotency TTL is applied without ever re-reading the policy in the expiry check: each apply freezes the outcome's absolute `expires_at` once, as `created_at + IdempotencyTtlMicros` from the policy committed *before* that proposal, and stores it on the outcome (and chain-binds it in the audit header). Every later decision reads only committed state — `IsExpired` and the leader eviction scan compare the stored `expires_at` against the HLC / the eviction cutoff — so a node whose desired TTL differs (mid-rollout, or misconfigured) cannot diverge a committed outcome's lifetime. Reading the live policy TTL inside the expiry check instead would let two nodes disagree on whether the same committed outcome is still live (EN-1797).
 
-The preload re-injection gate is the one place that must not use the HLC. An `IdempotencyEviction` is a technical-only proposal, so it never advances `LastAppliedTimestamp`; on an idle cluster the HLC lags the eviction's wall-clock cutoff, and a proposal whose plan predates the eviction would re-inject the already-removed outcome into the cache (map ahead of Pebble). The gate therefore consults a separate committed high-water mark, `FSMState.LastIdempotencyEvictionCutoff` (advanced by `applyIdempotencyEviction`, persisted at `ZoneClusterRetained`/`SubBucketLastIdempotencyEvictionCutoff`): the gate skips re-injecting any outcome whose `expires_at` is at or below it. This cutoff is a scan horizon, not a proof that every such outcome is already gone — a tick that finds more than `maxEvictionBatchSize` expired entries advances it to the full wall-clock now while removing only the first batch, leaving the rest live below the cutoff until a later tick. Correctness rests on the map-superset invariant, not on the cutoff being exact: a still-live outcome is always present in the in-memory map (eviction removes its map and Pebble entries in one atomic batch; restart and snapshot restore rebuild the map from Pebble), so skipping its re-injection is a no-op. Because the cutoff is committed FSM state, replay and snapshot restore reach the same decision on every node.
+The preload re-injection gate is the one place that must not use the HLC. An `IdempotencyEviction` is a technical-only proposal, so it never advances `LastAppliedTimestamp`; on an idle cluster the HLC lags the eviction's wall-clock cutoff, and a proposal whose plan predates the eviction would re-inject the already-removed outcome into the cache (map ahead of Pebble). The gate therefore consults a separate committed high-water mark, `FSMState.LastIdempotencyEvictionCutoff` (advanced by `applyIdempotencyEviction`, persisted in the default bucket at `BucketZoneSettings`/`SubBucketLastIdempotencyEvictionCutoff`): the gate skips re-injecting any outcome whose `expires_at` is at or below it. This cutoff is a scan horizon, not a proof that every such outcome is already gone — a tick that finds more than `maxEvictionBatchSize` expired entries advances it to the full wall-clock now while removing only the first batch, leaving the rest live below the cutoff until a later tick. Correctness rests on the map-superset invariant, not on the cutoff being exact: a still-live outcome is always present in the in-memory map (eviction removes its map and Pebble entries in one atomic batch; restart and snapshot restore rebuild the map from Pebble), so skipping its re-injection is a no-op. Because the cutoff is committed FSM state, replay and snapshot restore reach the same decision on every node.
 
 Every policy carries a monotonic `revision`. Node-local configuration still names the *desired* policy — the admission-side use the boundary permits — but the FSM alone decides whether a committed update applies, purely from committed state (`FSMState.ClusterPolicy`) and the committed proposal:
 
@@ -312,7 +312,7 @@ and committed intervening writes remain represented in the deterministic cache.
 
 ## 7. Admission (Leader-side, Parallel)
 
-Admission must ensure that the entry is applyable everywhere.
+Admission must ensure that the entry can be applied everywhere.
 
 ### 7.1 Parallel path and locking
 
@@ -526,8 +526,10 @@ in Gen0 for a proposal in the next generation (`CheckCache` case 1).
 
 A cluster configuration entry that changes the rotation threshold resets the
 cache. The applier waits for the previous commit before preparing that entry,
-then uses the new threshold for subsequent entries. A configuration update
-that keeps the threshold follows the normal pipelined path.
+then uses the new threshold for subsequent entries. Every native cluster-policy
+entry carrying technical configuration is isolated behind this commit barrier,
+even when the threshold is unchanged, so a Bloom rebuild also sees all earlier
+writes.
 
 Admission separately rejects a proposal predicted to land two or more
 generations ahead of the applied cache; such a proposal must be rebuilt after
@@ -559,7 +561,7 @@ There is exactly one entry per canonical key, so there is no attribute compactio
 All attributes use a unified key format:
 
 ```
-[KeyPrefixAttributes(1B)][attr type(1B)][canonical key(NB)]
+[0x09][bucketID BE8][BucketZoneAttributes(1B)][attr type(1B)][canonical key(NB)]
 ```
 
 Each canonical key has exactly one Pebble entry, overwritten in place. Reads are simple point lookups via `Get`.
@@ -611,8 +613,8 @@ flowchart LR
 
 ## 15. Checkpoint orders and the "single committer" invariant
 
-The Pebble main store has exactly one writer: the `runCommitter` goroutine
-owned by the applier. Every write goes through `Machine.CommitPreparedBatch`,
+During normal FSM apply, the Pebble main store has one committer: the
+`runCommitter` goroutine owned by the applier. Every prepared apply batch goes through `Machine.CommitPreparedBatch`,
 which `runCommitter` calls sequentially — one batch in flight at any time.
 
 To preserve this invariant in the presence of orders that require a Pebble

@@ -22,8 +22,8 @@ For operator-managed clusters, remove both `spec.pebble.disableWAL` and
 `spec.readIndex.pebble.disableWAL` from Cluster manifests before applying the
 new CRD. Both paths use the same `PebbleConfig` schema, so strict field
 validation rejects either removed property. Keep the main Pebble WAL enabled:
-initial peer-directory writes must be durable before the Raft ConfState snapshot
-advances. The disposable audit replay store remains ephemeral.
+committed FSM writes must be durable before the Raft WAL snapshot advances.
+The disposable audit replay store remains ephemeral.
 
 This change can use existing volumes. It requires no storage migration or
 fresh-volume cutover of its own. Persisted, Raft, snapshot, backup, and audit
@@ -331,7 +331,7 @@ downgrade to a binary without that predicate is unsupported. Deleting the
 prepared query does not remove its audited history. Upgrade every replica before
 storing these filters; see the [capability rationale](../technical/architecture/subsystems/consensus/capabilities.md#account-balance-query-index). See the [balance index contract](../technical/architecture/subsystems/indexer/indexes.md#account-balance-index).
 
-### Account-by-asset index in RC.7
+### Backup artifact and release transition rules
 
 **Maintainer-approved backup artifact exception (PR #2600):** the
 checkpoint-only backup release does not restore incremental export manifests
@@ -1444,8 +1444,9 @@ must drain and stop every member before starting any `rc.4` member. See
 [asset mappings](../technical/architecture/subsystems/events-mirror/mirror.md#asset-mappings).
 
 A worker that finds assets v3 cannot represent among a mirror's stored volumes
-stops ingesting that mirror after the upgrade. Delete the mirror ledger and
-recreate it with the needed mappings.
+stops ingesting that mirror after the upgrade. Create a replacement mirror under
+a new ledger name with the needed mappings and the original source ledger name.
+Deleting the old mirror does not make its ledger name reusable.
 
 ### Numscript version selectors
 

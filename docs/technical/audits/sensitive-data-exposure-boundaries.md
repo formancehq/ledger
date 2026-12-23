@@ -317,6 +317,10 @@ When one failure crosses several rows, report one root cause here only if
 confidentiality is violated. Cite the neighboring effect as impact or evidence
 and let the challenge pass reject duplicate ownership.
 
+For current RC.7 artifact inspection, take a complete checkpoint, commit the
+configuration change, then take a second complete checkpoint. Inspect that
+second capture; RC.7 does not emit a post-checkpoint export delta.
+
 ## EN-2479 audit-key secret boundary
 
 Classify `SubBucketAuditKey` and `TechnicalUpdate_AuditKey` as secret material.

@@ -50,7 +50,7 @@ rebuildable side-store. "Genuinely discarded and rebuilt" is narrow:
 bloom filters qualify on the backup/restore path
 (`internal/infra/attributes/prepare.go` deletes the persisted blocks so restore
 rebuilds them from a full attribute scan) and on a bloom-config change applied
-through cluster config (`applyClusterConfigUpdate` in
+through cluster config (`applyClusterConfig` in
 `internal/infra/state/machine_technical_updates.go` purges the `SubGlobBloom`
 blocks, calls `BloomFilters.Rebuild`, and signals `StartAsyncBloomPopulate`). On the normal restart / follower-sync
 path bloom blocks are instead *restored from the persisted Pebble blocks*

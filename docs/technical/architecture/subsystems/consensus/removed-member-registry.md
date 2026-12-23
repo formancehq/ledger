@@ -189,5 +189,4 @@ Rejected as too invasive. etcd derives `memberID` from a hash of `(cluster-name,
 
 - [EN-1045](https://formance-team.atlassian.net/browse/EN-1045) — the ticket this design closes.
 - [EN-1436 / PR #1478](https://github.com/formancehq/ledger/pull/1478) — orthogonal fail-fast path for `JoinAsLearner` when the leader's Progress carries a stale nodeID after WAL reprovisioning. This design and EN-1436 both extend `JoinAsLearner` admission; the two checks compose (blacklist check first, stale-Progress check second).
-- [EN-1413](https://formance-team.atlassian.net/browse/EN-1413) — Pebble-persisted membership, whose ordering guarantees this design relies on (`ForceRemoveNode` persisting ConfState before peer delete).
 - [`raft-consensus.md`](raft-consensus.md) — the surrounding consensus mechanics.

@@ -19,6 +19,9 @@ death case, use process death that cannot invoke shutdown hooks. Verify the
 sentinel directly on the replacement node with forwarding or peer repair
 excluded where the test claims local recovery.
 
+Endpoint reuse covers HTTP, public gRPC, peer gRPC and Raft listeners; do not
+omit the separate peer gRPC endpoint from the restart observation.
+
 For a received snapshot that replaces `raft/etcd/`, capture the snapshot record in the selected WAL,
 complete candidate WAL, retired directory and published directory boundaries.
 After each interruption, a new process must select the old complete WAL or the

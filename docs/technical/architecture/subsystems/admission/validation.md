@@ -9,9 +9,9 @@ Every write request is validated **twice**: once at admission (before consensus)
 | **Admission** | Structural correctness of the *request* — shapes, sizes, allowed character sets, well-formed identifiers, parsing of inline scripts. | UX — reject malformed input fast, give the client a clear error before paying for consensus. |
 | **FSM** | Behavioural invariants of the *execution* — balance sufficiency, account-type rules, overflow, already-reverted transactions, script runtime errors. | Audit trail — once the proposal is in the chain, any rejection is itself hash-bound and replayable. |
 
-The rule is in [`feedback_validation_defense_in_depth`](../../../../../AGENTS.md): **do not move validators out of the FSM "for replay determinism" — FSM rejects are a feature**. They are how the audit chain records the fact that some specific batch was attempted and refused, and how the checker can later re-derive the same conclusion from the audit alone.
+**Do not move validators out of the FSM "for replay determinism" — FSM rejects are a feature**. They are how the audit chain records the fact that some specific batch was attempted and refused, and how the checker can later re-derive the same conclusion from the audit alone.
 
-The complementary rule is in [`feedback_admission_structural_fsm_invariant`](../../../../../AGENTS.md): **admission validates that the order is well-constructed (structural); FSM validates that execution respects invariants (behavioural, post-producer).** Where both layers could detect the same end-state, they share a single sentinel rather than minting two parallel error types.
+**Admission validates that the order is well-constructed (structural); FSM validates that execution respects invariants (behavioural, post-producer).** Where both layers could detect the same end-state, they share a single sentinel rather than minting two parallel error types.
 
 ### Replicated-policy refusals
 
@@ -65,9 +65,9 @@ not move any validator or change client behavior.
 | Numscript library reference exists | — | ✅ | `processCreateTransaction` resolves the selector after idempotency lookup. Admission forwards an unresolved reference with its resolution coverage, so a fresh `NUMSCRIPT_NOT_FOUND` is audited and a retained outcome replays after the library changes. |
 | Numscript parsing, compilation, and preparation | ✅ | ✅ for deferred planning | Admission can forward `REPLAN` for a keyed library reference or an order whose reference can skip execution. A storage read error can leave a retryable `PRELOAD_UNAVAILABLE` gap under a key or when admission predicts a reference skip. See [the preparation failure rules](idempotency.md#numscript-dependency-resolution-failures). |
 | Numscript runtime verdict | — | ✅ | Admission forwards completed-read VM business failures as `EXECUTION_READY`. The FSM executes on current covered inputs, audits definitive refusals, and retains them under an idempotency key when present. |
-| Account balance sufficient for posting | — | ✅ | Requires committed state — admission can't know. `processPosting`. |
-| Account-type constraints (SOURCE_ONLY, DEST_ONLY) | — | ✅ | Per-ledger account-type schema. |
-| Uint256 overflow on posting deltas | — | ✅ | `calculateAmountDelta`. |
+| Account balance sufficient for posting | — | ✅ | Requires committed state — admission can't know. `applyPosting`. |
+| Account-type address patterns and segment constraints | — | ✅ | `validatePostingsAgainstAccountTypes` applies the ledger's STRICT or AUDIT enforcement mode. |
+| Uint256 overflow on posting deltas | — | ✅ | `applyPosting` checks both volume additions with `uint256.Int.AddOverflow`. |
 | Already-reverted transaction | — | ✅ | Requires the reversion bitset. `processRevertTransaction`. |
 | Existing-ledger / unknown-ledger checks | — | ✅ | The set of ledgers is committed state. |
 
@@ -109,7 +109,9 @@ idempotency outcome still belongs to the whole proposal. See
 
 ## The domain package
 
-`internal/domain/validation.go` is where the structural validators live and is the natural home for new ones today. The longer-term direction (see [`feedback_formance_domain_repo`](../../../../../AGENTS.md)) is to migrate cross-SDK rules — anything that needs to behave identically in Go, in client SDKs, and in offline tooling — into a shared `formancehq/invariants` repository, leaving Go-only rules under `internal/domain/validation.go`. That repository is **not currently consumed** by this codebase; new shared rules should still land in `internal/domain/validation.go` for now, with the understanding that they may move once the shared package exists.
+`internal/domain/validation.go` owns the shared structural validators used by
+admission and processing. Add validators there when they belong to the same
+domain contract, and reuse them across entry points.
 
 ## Reading the error in tests
 

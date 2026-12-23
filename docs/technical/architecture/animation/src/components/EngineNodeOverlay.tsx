@@ -80,9 +80,9 @@ function formatState(id: NodeId, state: unknown): ReactNode {
     case NODE.fsmL: {
       const pending   = s.pending as { upTo: number; phase: string; awaiting?: Set<string> } | null;
       const gestating = s.gestating as { upTo: number } | null;
-      rows.push(["appliedIdx", String(s.appliedIdx ?? 0)]);
+      rows.push(["preparedThrough", String(s.appliedIdx ?? 0)]);
       // Two-slot stager: inflight (= pending phase) + gestating slot.
-      // Overflow is held by the leader (see LeaderState.pendingApply).
+      // The leader tracks undispatched work through dispatchedApplyUpTo.
       if (pending) {
         const waiting = pending.awaiting ? ` waiting=${[...pending.awaiting].join("+")}` : "";
         rows.push(["inflight",    `phase=${pending.phase}, upTo=${pending.upTo}${waiting}`]);

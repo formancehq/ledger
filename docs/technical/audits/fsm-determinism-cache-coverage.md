@@ -606,7 +606,7 @@ See TestValidateOrder_TransactionAccountMetadataAddresses,
 TestProcessOrder_AccountMetadataAddressFailure and
 TestAccountMetadataAddressFailureSameAuditOnReplicas.
 
-The source RC binary selects errors through unordered traversal, so a normal
+The earlier source RC binary selects errors through unordered traversal, so a normal
 write-enabled mixed-binary rollout is unsafe. The
 [upgrade procedure](../../ops/upgrades.md#account-metadata-address-validation)
 requires maintenance committed and durably applied by every old voter before
@@ -615,6 +615,9 @@ TestAccountMetadataMaintenanceBarrierSurvivesRecovery proves the FSM/recovery
 gate, not a real mixed-binary deployment. Release validation must prove that
 deployment separately. Historical audit failures and frozen outcomes retain
 their stored details; already-diverged audit chains are not repaired by this fix.
+That maintenance rollout describes the pre-RC.7 correction. Moving from RC.6
+to RC.7 instead requires the explicit stopped fresh-volume cutover; maintenance
+alone does not make earlier volumes or mixed-epoch voters supported.
 
 ## Technical-update submission boundary
 

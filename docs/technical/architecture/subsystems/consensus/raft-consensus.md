@@ -299,7 +299,12 @@ cancelled. Leadership loss separately wakes existing waiters with
 
 2. **Prepare ↔ Commit pipeline**: Within the FSM, batch processing is split into `PrepareEntries()` (CPU-bound: unmarshal, execute business logic, merge WriteSet, build Pebble batch) and `CommitPreparedBatch()` (I/O-bound: `batch.Commit()` to Pebble). A dedicated committer goroutine (`runCommitter`) reads from a buffered(1) `commitCh` channel, so batch N's commit runs concurrently with batch N+1's prepare. The committer also owns the ordered completion of each batch.
 
-Cache rotation and threshold changes interrupt this overlap. The applier isolates a legacy cluster-config update or a `SetClusterPolicy` control with `technical_config_present=true` when its threshold differs from the current cache threshold. It waits for the preceding Pebble commit before preparing that entry, because resetting both cache generations while the prior batch is still pending would expose stale Pebble values to admission preload.
+Cache rotation and technical policy controls interrupt this overlap. The
+applier isolates every `SetClusterPolicy` control carrying
+`technical_config_present=true` and waits for the preceding Pebble commit
+before preparing it. A threshold change can reset both cache generations, and
+a Bloom change can scan the attribute store, so both require earlier writes to
+be visible in Pebble before preparation.
 
 ```go
 type Applier struct {
@@ -309,7 +314,7 @@ type Applier struct {
     wal                     wal.WAL
     futures                 *SyncMap[uint64, *futures.Future[state.ApplyResult]]
     taskExecutor            *worker.SingleTaskExecutor
-    status                  *atomic.Int32       // statusNormal, statusSyncing, etc.
+    status                  *atomic.Int32       // statusNormal, statusGated, etc.
     ch                      chan applyWork       // buffered(1), read by Run goroutine
     commitCh                chan commitWork      // buffered(1), read by committer goroutine
     pending                 *pendingCommit       // at most one in-flight commit

@@ -233,9 +233,9 @@ through the managed Go cache. Business keeps the Go test result cache.
 var _ = Describe("Simple cluster", func() {
     It("should start successfully", func() {
         Eventually(func(g Gomega) bool {
-            state, err := servers[0].client.Cluster.GetClusterState(ctx)
+            state, err := servers[0].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
             g.Expect(err).To(Succeed())
-            return state.ClusterStateResponse.Data.Leader != nil
+            return state.GetLeader() != 0
         }).Within(5 * time.Second).Should(BeTrue())
     })
 })

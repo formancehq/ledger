@@ -15,7 +15,7 @@ import { BOXES } from "../lib/layout";
 // `Edge` instances (see edges/{base,direct,queue,reverse}.ts):
 //   - DirectEdge "send": async network/queue hop (default). One-way
 //     forward anim.
-//   - DirectEdge "call": synchronous RPC. The scheduler invokes the
+//   - DirectEdge "call": synchronous modeled call. The scheduler invokes the
 //     callee inline and the dot animates forward + reverse along the
 //     same path, landing back at the caller with the response.
 //   - QueueEdge:        bounded FIFO sitting on the wire. Drains
@@ -26,7 +26,7 @@ import { BOXES } from "../lib/layout";
 // NOTE: the proposeCh / qLeaderFsmL / qFollower*FsmF* / qFsmLPebble
 // entries used to be node ids; they survive here as STABLE EDGE IDS
 // so the diagram + diagnostic tooling can address each queue by name
-// (e.g., ctx.peekEdge("nodeL→applierL")). The edges' `id` field uses
+// (for example, the leader-to-applier edge). The edges' `id` field uses
 // the canonical "src→dst" form which matches the EDGE map's keys.
 
 export const NODE = {
@@ -67,7 +67,7 @@ export const EDGE_ID = {
 } as const;
 
 // proposeCh capacity (admission → leader). Preserved from the legacy
-// proposeCh node — etcd/raft's buffered proposal channel.
+// proposeCh node. This is a teaching capacity, not a server default.
 export const PROPOSE_CH_CAPACITY = 8;
 
 // Helpers — keep the topology declaration terse.
@@ -84,7 +84,7 @@ export function makeEdges(): Map<string, Edge> {
     send(`${NODE.grpc}→${NODE.client}`,          { id: "e-client-grpc", reverse: true }),
     send(`${NODE.controller}→${NODE.grpc}`,      { id: "e-grpc-ctrl",   reverse: true }),
     send(`${NODE.admission}→${NODE.controller}`, { id: "e-ctrl-adm",    reverse: true }),
-    // Admission peripherals — function-call edges (RPC)
+    // Admission peripherals — modeled local function-call edges.
     call(`${NODE.admission}→${NODE.tracker}`,  "e-adm-tracker"),
     call(`${NODE.admission}→${NODE.cache}`,    "e-consult-cache"),
     call(`${NODE.admission}→${NODE.pebble}`,   "e-consult-pebble"),
@@ -259,9 +259,7 @@ export function junctionEdges(edges: Map<string, Edge>): ReadonlyArray<QueueEdge
   return out;
 }
 
-// NodeMarkers — vide. Tous les markers précédents (held proposes,
-// leader/F1/F2 apply backlog) ont été absorbés par `Junction.held` sur
-// les buffering edges correspondantes. La déclaration reste exportée
-// pour préserver l'interface au cas où on rajoute un marker vraiment
-// non-edge-lié plus tard ; EngineDiagram itère dessus tel quel.
+// NodeMarkers is empty. Junction.held on each buffering edge represents
+// held proposals and leader/follower apply backlog. Keep this export for
+// markers that belong to nodes; EngineDiagram iterates it directly.
 export const NODE_MARKERS: ReadonlyArray<NodeMarker> = [];

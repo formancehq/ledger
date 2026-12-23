@@ -10,7 +10,7 @@ The Raft transport layer and ledger service use gRPC for communication. Protocol
 |------|----------|
 | `raft_transport.proto` | Raft transport messages |
 | `common.proto` | Common types (Posting, Transaction, Log, Uint256, etc.) |
-| `raft_cmd.proto` | FSM command types (CreateLedger, DeleteLedger, CreateLog, etc.) |
+| `raft_cmd.proto` | FSM proposals, business orders, and technical updates |
 | `bucket.proto` | gRPC service definitions (BucketService), includes mirror sync, promote |
 | `cluster.proto` | Cluster management (ClusterService) |
 | `snapshot.proto` | Snapshot service definitions |
@@ -121,7 +121,8 @@ PR that introduces the change if needed.
    adding a new field — see below.
 4. Run `just generate-proto` **immediately**
 5. Update Go code that uses the generated types
-6. Rebuild: `go build ./...`
+6. Rebuild through the pinned environment:
+   `bash scripts/agent-validation-env --ephemeral nix develop --command go build ./...`
 
 ### Wire changes: audit the hand-rolled wire sites first
 
@@ -263,8 +264,12 @@ Mirror mode introduces several protobuf types across multiple files:
 2. Run `just generate-proto`
 3. Use the generic `NewCommand` function in `internal/pkg/commands/command.go`, which accepts variadic `*raftcmdpb.Order` args, to build proposals containing the new order type
 4. Command data is unmarshaled via vtprotobuf's generated `UnmarshalVT` on the `Proposal` type, then dispatched through the `Order.Type` oneof in the FSM
-5. Add a handler method in `internal/infra/state/machine.go`
-6. Rebuild and test: `go build ./... && go test ./...`
+5. Add the business-order dispatch in `internal/domain/processing/processor.go`
+   and its handler alongside the existing processors. Integrate admission,
+   coverage/preload, audit and replay according to the
+   [FSM contract](../architecture/subsystems/fsm/).
+6. Rebuild and run the focused tests through the
+   [pinned validation environment](local-validation.md#shared-external-caches).
 
 ### Technical Update Fields (Non-Order Pattern)
 
@@ -274,9 +279,12 @@ Examples of this pattern:
 - `MirrorSyncUpdate`
 - `EventsSinkUpdate`
 - `BackupOrder`
-- `common.ClusterConfig`
+- `IdempotencyEviction`
 
 These updates are processed by the FSM alongside orders but do not produce ledger `Log` entries and do not carry client idempotency keys.
+
+Cluster policy changes use the separate `Proposal.set_cluster_policy` payload;
+they are not `TechnicalUpdate` variants.
 
 ## Read-only protobuf views
 

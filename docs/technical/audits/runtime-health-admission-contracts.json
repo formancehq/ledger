@@ -52,6 +52,7 @@
     "docs/ops/cli.md",
     "docs/ops/deployment.md",
     "docs/technical/audits/persistence-restore-replay.json",
+    "docs/technical/audits/fsm-determinism-cache-coverage.json",
     "docs/technical/audits/idempotency-retries-partial-failures.json",
     "docs/technical/audits/test-reachability-enforcement.json",
     "docs/technical/architecture/subsystems/consensus/controlled-shutdown.md"

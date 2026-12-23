@@ -6,6 +6,14 @@ serialization path that preserves Ledger's public JSON contract. The preferred
 this ADR does not implement or approve the migration. Refreshed against
 `release/v3.0` at `47ae5b0482d5c58ad70b1bebb72da23818d5d1a7` and Sonic v1.15.3.
 
+The discussion below records that revision. The current adapter retains Sonic
+for ordinary calls and provides scoped `MarshalWithOptions` and
+`MarshalWriteWithOptions` paths using `encoding/json/v2`. Public nested
+projections implement `MarshalJSONTo` so options reach their values. The root
+module now requires Go 1.27. See the
+[current large-integer HTTP contract](../architecture/subsystems/api/http-api.md#large-integers-and-the-string-opt-in)
+and the [updated evidence fixture](evidence/sonic-1.15.3.md#fixture-with-option-aware-projections).
+
 ## Context and requirement
 
 EN-1779 (opt-in string `Uint256` amounts) exposes the remaining need: clients

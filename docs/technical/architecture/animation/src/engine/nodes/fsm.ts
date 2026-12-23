@@ -9,14 +9,11 @@ import { Node } from "./base";
 // appliedIdx, acks immediately. No consult round-trips — the follower
 // FSMs in the diagram have no paths to cache/pebble/processing.
 //
-// FsmPipelinedNode (leader): full apply pipeline modelling the real
-// machine.go flow. Three phases gate the work:
-//   1. "cache"      — MirrorPreload: ConsultCache (RPC call to cache)
-//   2. "processing" — applyOrder: ConsultProcessing (RPC call)
-//   3. "commit"    — batch.Commit: PARALLEL calls to cache (audit
-//                     trail of the mirror writes) AND pebble (the
-//                     durable batch). The FSM waits for BOTH responses
-//                     before emitting FsmAck + NotifyLogs.
+// FsmPipelinedNode (leader): models the prepare stage as cache preload
+// followed by processing. These animated calls represent local Go
+// function calls, not RPCs. The FSM emits PreparedBatch to the applier,
+// which sends it to the modeled Pebble committer and emits FsmAck and
+// NotifyLogs after PebbleAck.
 //
 // ApplyTriggers arriving mid-pipeline queue and chain on completion.
 
@@ -39,14 +36,11 @@ type Pending =
   | { upTo: number; entries: Entry[]; phase: "processing-pending" }  // will emit ConsultProcessing on next tick
   | { upTo: number; entries: Entry[]; phase: "processing" };          // awaiting ProcessingResp
 
-// Two-slot ApplyStager (back-pressure between Ready loop and applier):
-//   inflight   — fsm.pending, currently walking cache → processing → commit.
-//   gestating  — single slot, next upTo to start once inflight finishes.
-//                Modelled as a capacity-1 channel slot.
-// Anything beyond these two slots is back-pressured to the leader, which
-// holds the overflow in LeaderState.pendingApply and only releases the
-// next ApplyTrigger once an FsmAck frees a slot. So this FSM never sees
-// more than two ApplyTriggers in flight at once.
+// Two prepare slots provide back-pressure inside this teaching model:
+//   pending   — the batch walking cache → processing.
+//   gestating — the next batch waiting for preparation to finish.
+// The topology's canDrain gate holds further work while both are occupied.
+// The leader retains undispatched work through dispatchedApplyUpTo.
 export interface PendingEntries {
   upTo:    number;
   entries: Entry[];
@@ -126,7 +120,7 @@ export class FsmSimpleNode extends Node<FsmSimpleState> {
   }
 }
 
-// Pipelined FSM for the leader — chains cache → processing → (cache + pebble in parallel).
+// Pipelined FSM for the leader — chains cache → processing → PreparedBatch.
 export class FsmPipelinedNode extends Node<FsmState> {
   readonly id: NodeId;
 

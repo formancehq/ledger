@@ -43,6 +43,7 @@
     "docs/technical/contributing/ai-audit.md",
     "docs/technical/contributing/ai-audit-challenge.md",
     "docs/technical/audits/api-boundary-contracts.md",
+    "docs/technical/audits/query-semantic-equivalence.md",
     "docs/technical/architecture/subsystems/api/README.md",
     "docs/technical/architecture/subsystems/api/http-api.md",
     "docs/technical/architecture/subsystems/api/grpc-api.md",

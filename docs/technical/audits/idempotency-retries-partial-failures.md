@@ -229,7 +229,8 @@ the limit returns terminal `EXECUTION_PLAN_TOO_LARGE` without freezing the
 key. Grow the serialized plan of a keyed retry while keeping its intent
 unchanged. The reduced batch must replay a live key, preserve key-conflict
 semantics, and refuse a fresh key without executing any order. The
-marker relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution
+marker relies on the stopped RC.6-to-RC.7 fresh-volume cutover, which excludes
+earlier RC orders from replay. It is Raft-only execution
 metadata: audit items keep the business order. See
 [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction).
 
@@ -313,7 +314,9 @@ For a forwarded row, also show the fresh-key outcome: an audited FSM verdict or 
 retryable refusal, never a loop on `PRELOAD_UNAVAILABLE` for a request that can
 never succeed. Error presentation remains owned by `api-boundary-contracts`;
 signing authority by `authentication-authorization-boundaries`; node-local gates
-by `runtime-health-admission-contracts`. Deduplicate findings by root cause.
+by `runtime-health-admission-contracts`. Auditing cannot be disabled in the
+current server configuration; do not propose an audit-disabled-node scenario.
+Deduplicate findings by root cause.
 
 Formal proofs and bounded design models under `tests/formal/` (Gobra contracts
 on `internal/infra/state/idempotency_rules.go` and the bounded TLA+ model in

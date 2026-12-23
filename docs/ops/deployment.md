@@ -155,7 +155,7 @@ export DATA_DIR=./data/node-1
 export HTTP_PORT=9000
 export BOOTSTRAP=true
 
-go run . run
+bash scripts/agent-validation-env --ephemeral nix develop --command go run . run
 ```
 
 ## Kubernetes Deployment with Operator
@@ -221,7 +221,7 @@ spec:
     tag: v3.0.0-rc.1
 ```
 
-The operator creates and manages all sub-resources: StatefulSet, Services, Ingresses, ServiceAccount, PDB, etc.
+The operator creates and manages the configured StatefulSet, Services, Ingresses, ServiceAccount, and supporting resources. Create a PodDisruptionBudget separately.
 
 The WAL and data storage backends are fixed when a `Cluster` is created. Each
 volume can normally start with a PVC or `hostPath`. **RC.7 requires PVCs
@@ -728,7 +728,7 @@ Notes:
   `app.kubernetes.io/name=ledger` to `app.kubernetes.io/name=ledger-v3`).
 - `app.kubernetes.io/managed-by` is operator-owned and dropped from the merge
   on both top-level object labels and pod-template labels.
-- Selector fields on `Service` and `StatefulSet` are immutable. Changing
+- The operator treats selectors on `Service` and `StatefulSet` as immutable. Changing
   `additionalLabels` on an existing cluster surfaces a
   `SelectorImmutable=False` condition listing the drifting objects; the
   reconcile pauses (no requeue) until the spec is reverted or the affected
@@ -754,11 +754,11 @@ ServiceAccount you manage, set `create: false` and `name`.
 spec:
   resources:
     limits:
-      cpu: 1000m
-      memory: 512Mi
+      cpu: 4000m
+      memory: 4Gi
     requests:
-      cpu: 100m
-      memory: 128Mi
+      cpu: 2000m
+      memory: 4Gi
 ```
 
 #### Pod Scheduling
@@ -780,13 +780,13 @@ spec:
 
 ##### Pod Anti-Affinity
 
-By default, the operator configures **soft pod anti-affinity** to prefer scheduling pods on different Kubernetes nodes. This improves high availability by reducing the risk of multiple replicas failing simultaneously if a node goes down.
+The operator adds no pod anti-affinity when `spec.podAntiAffinity` is omitted. Enable it explicitly to spread replicas. Once enabled, the default type is **soft**, which prefers different Kubernetes nodes without requiring them.
 
 **Configuration options**:
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `podAntiAffinity.enabled` | Enable pod anti-affinity | `true` |
+| `podAntiAffinity.enabled` | Enable pod anti-affinity | `true` when the object is present; omitted object adds none |
 | `podAntiAffinity.type` | `"soft"` (preferred) or `"hard"` (required) | `"soft"` |
 | `podAntiAffinity.weight` | Weight for soft anti-affinity (1-100) | `100` |
 | `podAntiAffinity.topologyKey` | Topology key for spreading pods | `"kubernetes.io/hostname"` |
@@ -801,12 +801,7 @@ By default, the operator configures **soft pod anti-affinity** to prefer schedul
 
 #### Pod Disruption Budget
 
-```yaml
-spec:
-  podDisruptionBudget:
-    enabled: false
-    minAvailable: 1
-```
+The Cluster API has no `podDisruptionBudget` field, and this operator does not create one. Apply a separate Kubernetes `policy/v1` PodDisruptionBudget, using the Cluster's actual Pod selector. See the [three-voter example](deployment-profiles.md#kubernetes-operator-specifics).
 
 ### Kubernetes Architecture
 
@@ -818,27 +813,27 @@ graph TB
             Pod2[Pod 1<br/>Node ID: 2]
             Pod3[Pod 2<br/>Node ID: 3]
         end
-        
+
         subgraph "Services"
             SVC[Service<br/>Load Balancer]
             Headless[Headless Service<br/>DNS Discovery]
         end
-        
+
         subgraph "Storage"
             PV1[PV 1]
             PV2[PV 2]
             PV3[PV 3]
         end
     end
-    
+
     Pod1 --> Headless
     Pod2 --> Headless
     Pod3 --> Headless
-    
+
     SVC --> Pod1
     SVC --> Pod2
     SVC --> Pod3
-    
+
     Pod1 --> PV1
     Pod2 --> PV2
     Pod3 --> PV3
@@ -865,7 +860,7 @@ Once a learner has caught up with the leader's log (within the threshold configu
 The operator configures the `ledgerctl` binary shipped in every Ledger pod with
 the pod's own headless DNS address and the transport settings matching the
 current TLS mode. In an unauthenticated cluster, an interactive shell can use
-`ledgerctl` directly without connection flags when the operator-managed
+`ledgerctl` directly without connection flags through the operator-managed
 headless Service:
 
 ```bash
@@ -896,8 +891,8 @@ The cluster monitors disk usage across all nodes and rejects write operations wh
 spec:
   health:
     interval: "30s"       # Health check interval
-    walThreshold: 0.8     # WAL volume threshold (80%)
-    dataThreshold: 0.8    # Data volume threshold (80%)
+    walThreshold: "0.8"   # WAL volume threshold (80%)
+    dataThreshold: "0.8"  # Data volume threshold (80%)
 ```
 
 When a threshold is exceeded, all write operations (create ledger, create transaction, metadata updates) are rejected. Read operations remain available.
@@ -966,7 +961,7 @@ The operator supports comprehensive OpenTelemetry integration via the CR spec:
 spec:
   monitoring:
     serviceName: "ledger"
-    
+
     # Traces configuration
     traces:
       enabled: true
@@ -977,7 +972,7 @@ spec:
       mode: "grpc"  # or "http"
       batch: "false"
 
-    
+
     # Metrics configuration
     metrics:
       enabled: false
@@ -990,7 +985,7 @@ spec:
       exporterPushInterval: "15s"
       runtime: true
       runtimeMinimumReadMemStatsInterval: "15s"
-    
+
     # Logs configuration
     logs:
       enabled: true
@@ -1001,10 +996,10 @@ spec:
       insecure: "false"
       mode: "grpc"
       # format: "json"  # Optional
-    
+
     # Additional resource attributes
     attributes: ""
-    
+
     # Pyroscope continuous profiling
     pyroscope:
       enabled: false
@@ -1175,21 +1170,14 @@ install a collector pipeline automatically.
 See the [sampling contract and EN-1588 acceptance experiment](../technical/architecture/subsystems/monitoring/trace-sampling.md)
 for delivery limits and the required end-to-end performance/completeness checks.
 
-#### ServiceMonitor (Prometheus)
+#### Prometheus collection
 
-If Prometheus Operator is installed:
-
-```yaml
-serviceMonitor:
-  enabled: false
-  interval: 30s
-  scrapeTimeout: 10s
-  labels: {}
-  relabelings: []
-  metricRelabelings: []
-```
-
-The ServiceMonitor scrapes metrics from the `/metrics` endpoint on the HTTP port.
+Export metrics over OTLP to a collector or backend that supports the desired
+Prometheus translation. The operator chart and Cluster API do not create a
+ServiceMonitor. Ledger's optional in-memory `/metrics` handler returns JSON
+OpenTelemetry metric data, not Prometheus exposition, and is available only
+when in-memory metric retention is enabled. Point Prometheus scraping at the
+collector's Prometheus exporter instead. See [monitoring](monitoring.md#enabling-metrics-export).
 
 ## Advanced Configuration
 
@@ -1246,7 +1234,7 @@ spec:
     compactionMargin: 1000      # Minimum WAL entries retained after compaction (default: 1000)
 ```
 
-> **Tuning maintenance interval**: The `maintenanceInterval` controls how often the background maintenance cycle runs. Each cycle creates a WAL snapshot (if new entries were applied), compacts old WAL entries, and creates a Pebble checkpoint. Shorter intervals reduce recovery time but increase I/O overhead. The default of 30s is suitable for most workloads.
+> **Tuning maintenance interval**: The `maintenanceInterval` controls how often the background maintenance cycle runs. When persisted apply progress advances, the cycle syncs the Pebble WAL before publishing the Raft WAL snapshot. Compaction also waits for Raft to acknowledge the applied entries and retains the configured margin. This cycle does not create a Pebble checkpoint; backups and follower transfers create their own temporary checkpoints. Shorter intervals can reduce replay work but increase I/O overhead. The default is 30s.
 >
 > **Tuning compaction margin**: The `compactionMargin` controls how many WAL entries are retained after compaction, allowing followers that are slightly behind to catch up without needing a full snapshot transfer. Increase this value if followers frequently fall behind.
 
@@ -1404,9 +1392,7 @@ resources:
     memory: 4Gi
 ```
 
-**Default resources**:
-- Requests: `cpu: 100m`, `memory: 128Mi`
-- Limits: `cpu: 1000m`, `memory: 512Mi`
+The Operator passes `spec.resources` to the Ledger container without injecting default requests or limits. The values above are examples; size them using the [deployment profiles](deployment-profiles.md#initial-resource-profiles).
 
 ## Maintenance
 
@@ -1527,7 +1513,7 @@ Follow the [restore procedure](backup-restore.md#restore), then run the [post-re
 
 ### Storage Recommendations
 
-1. **Fast disk for WAL**: The Raft WAL directory (`data/raft/`) should be on a fast SSD/NVMe disk. WAL writes are synchronous and on the critical path of every write operation.
+1. **Fast disk for WAL**: Place the configured `--wal-dir` (default `./wal`) on a fast SSD/NVMe disk. WAL writes are synchronous and on the critical path of every write operation.
 2. **Separate disks**: For high-throughput workloads, consider using separate disks for WAL and data directories to avoid I/O contention.
 3. **Persistent volumes**: In Kubernetes, use fast storage classes (e.g., `gp3` on AWS, `pd-ssd` on GCP) for persistent volume claims.
 4. **IOPS provisioning**: For cloud deployments, provision sufficient IOPS for the storage volumes based on expected write throughput.
@@ -1622,150 +1608,24 @@ Raft snapshots are stored in the WAL.
 3. Check storage performance
 4. Consider horizontal scaling
 
-## Development Environment (Pulumi)
+## Development dashboards and load tests
 
-The project includes a Pulumi-based development environment in `misc/devenv/` that deploys a complete observability stack and development tools to a Kubernetes cluster.
+The repository's Pulumi project under
+[`misc/devenv/monitoring-dashboards/`](../../misc/devenv/monitoring-dashboards/)
+creates `GrafanaDashboard` custom resources from the committed JSON files. It
+requires an existing Kubernetes cluster and Grafana Operator, and reads
+`k8s-context`, optional `namespace` (default: Pulumi stack name), and optional
+`grafana-instance-selector` (default: `grafana`). It does not install Ledger,
+Grafana, a telemetry collector, or the rest of an observability stack.
 
-### Components Deployed
+Choose the dashboard variant for your metrics prefix, Prometheus name
+translation, and histogram representation using the
+[dashboard guide](monitoring.md#naming-convention). The JSON sources are under
+`misc/devenv/monitoring-dashboards/config/dashboards/`.
 
-| Component | Purpose | Namespace |
-|-----------|---------|-----------|
-| **VictoriaMetrics** | Metrics storage and querying (Prometheus-compatible) | `monitoring` |
-| **Grafana** | Dashboards and visualization | `monitoring` |
-| **Loki** | Log aggregation | `monitoring` |
-| **Tempo** | Distributed tracing backend | `monitoring` |
-| **Pyroscope** | Continuous profiling (CPU, memory, goroutines) | `monitoring` |
-| **OpenTelemetry Collector** | Metrics, traces, and logs collection | `monitoring` |
-| **k6-operator** | Kubernetes operator for running k6 load tests | `bench` |
-| **Benchmark Operator** | Automated test reporting and Grafana snapshots | `bench` |
-| **Ledger Operator** | Kubernetes operator managing Ledger clusters | `ledger` |
-| **Ledger v3** | The application itself (deployed via operator CR) | `ledger` |
-
-### Quick Start
-
-```bash
-cd misc/devenv
-
-# Install dependencies
-go mod download
-
-# Configure Pulumi stack
-pulumi stack init dev
-pulumi config set formance-dev-registry-username <username>
-pulumi config set formance-dev-registry-password <password> --secret
-
-# Deploy
-pulumi up
-```
-
-### Pre-configured Dashboards
-
-The environment includes pre-configured Grafana dashboards:
-
-- **Ledger Metrics Dashboard**: Shows Raft metrics, transaction
-  rates, latencies. Ships in **eight variants** — one per
-  combination of *(server `--otel-metrics-prefix`, OTel→Prom collector
-  normalisation, histogram representation)*. The most common pick on
-  a default modern stack is `ledger-metrics-prom-normalized.json`
-  (default `formance.ledger` prefix + collector with normalisation
-  enabled + classic histograms) or
-  `ledger-metrics-prom-normalized-native.json` if you use
-  Prometheus 3.x native histograms. See
-  [`misc/devenv/monitoring-dashboards/README.md`](../../misc/devenv/monitoring-dashboards/README.md)
-  for the full matrix.
-- **k6 Dashboard**: Displays load test results in real-time
-
-All eight ledger variants are generated from the same Jsonnet source.
-Dashboards are automatically provisioned via ConfigMaps with the `grafana_dashboard: "1"` label.
-
-### Accessing Services
-
-After deployment:
-
-```bash
-# Grafana (default credentials: admin/admin)
-kubectl port-forward -n monitoring svc/grafana 3000:80
-
-# VictoriaMetrics
-kubectl port-forward -n monitoring svc/vm-victoria-metrics-single-server 8428:8428
-
-# Ledger HTTP API
-kubectl port-forward -n ledger svc/ledger-exp 9000:9000
-
-# OpenTelemetry Collector (OTLP gRPC)
-kubectl port-forward -n monitoring svc/otel-opentelemetry-collector 4317:4317
-
-# Pyroscope (continuous profiling)
-kubectl port-forward -n monitoring svc/pyroscope 4040:4040
-```
-
-### k6 Operator
-
-The k6 operator allows running load tests as Kubernetes-native resources:
-
-```yaml
-apiVersion: k6.io/v1alpha1
-kind: TestRun
-metadata:
-  name: my-test
-  namespace: bench
-spec:
-  parallelism: 4
-  script:
-    configMap:
-      name: test-script
-      file: script.js
-```
-
-Pre-built k6 test scripts are available in `misc/k6/scripts/`.
-
-### Benchmark Operator
-
-The benchmark operator automates post-test reporting:
-
-1. Watches for `TestRun` completions
-2. Creates Grafana dashboard snapshots
-3. Generates Markdown reports with metrics
-
-Enable it in the Pulumi configuration:
-
-```yaml
-# Pulumi.dev.yaml
-config:
-  devenv:benchmarkOperator:
-    file: values/benchmark-operator.yaml
-```
-
-Configure in `values/benchmark-operator.yaml`:
-```yaml
-enabled: true
-grafana:
-  url: http://grafana.monitoring:80
-  username: admin
-  password: admin
-```
-
-### Configuration Files
-
-| File | Description |
-|------|-------------|
-| `values/ledger.yaml` | Ledger CR spec values |
-| `values/victoriametrics.yaml` | VictoriaMetrics configuration |
-| `values/grafana.yaml` | Grafana configuration |
-| `values/loki.yaml` | Loki configuration |
-| `values/tempo.yaml` | Tempo configuration |
-| `values/otlp.yaml` | OpenTelemetry Collector configuration |
-| `values/pyroscope.yaml` | Pyroscope continuous profiling configuration |
-| `values/k6operator.yaml` | k6 operator configuration |
-| `values/benchmark-operator.yaml` | Benchmark operator configuration |
-| `config/grafana/provisioning/dashboards/` | Grafana dashboard JSON files |
-| `config/grafana/provisioning/datasources/` | Grafana datasource configurations |
-
-### Destroying the Environment
-
-```bash
-pulumi destroy
-```
+Load-test scripts live under [`tests/perf/scripts/`](../../tests/perf/scripts/).
+Use the [performance benchmark workflow](../technical/contributing/performance-benchmarks.md)
+for the supported harness and required run evidence.
 
 ## Next Steps
 

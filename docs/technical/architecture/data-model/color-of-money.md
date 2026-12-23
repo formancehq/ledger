@@ -139,9 +139,10 @@ isolated.
 
 ## What this does NOT do
 
-- **No color filtering on list queries.** This iteration does not surface a
-  native `WHERE color = "GRANTS"` filter on `ListAccounts` / `ListTransactions`.
-  Filter client-side, or rely on the generic `filterexpr` engine.
+- **No standalone color predicate on list queries.** Account balance filters
+  can select a bucket with `balance[USD/2,GRANTS] > 0`; they do not sum colors.
+  This does not provide a standalone `color = "GRANTS"` predicate for accounts
+  or transactions. See [account balance predicates](../subsystems/read-path/query-filter.md#account-balance-predicates).
 - **No re-coloring primitive.** Numscript does not (yet) expose a syntax to
   mutate the color of funds in-place. The composition pattern (clearing
   account + mint from `@world`) is the supported path.

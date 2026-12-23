@@ -14,17 +14,17 @@ trusting its potentially incomplete tail.
 type Spool interface {
     // AppendCommittedEntries appends committed Raft entries to the spool
     AppendCommittedEntries(ctx context.Context, entries ...*raftpb.Entry) error
-    
+
     // End returns the current write position (watermark) for replay bounds
     End() (*Position, error)
-    
+
     // ReplayUntil replays entries from the cached position to 'end'
     // Only entries with Index > lastApplied are passed to applyFn
     ReplayUntil(ctx context.Context, end Position, lastApplied uint64, applyFn func(*raftpb.Entry) error) error
-    
+
     // Prune removes segments where all entries have been applied
     Prune(lastApplied uint64) (PruneStats, error)
-    
+
     // Reset discards prior spool segments (used at process startup)
     Reset() error
 
@@ -262,9 +262,9 @@ The Spool is used by the **Applier** component (owned by the Node). The Applier 
 │       - spool.ReplayUntil(end, lastApplied, fsm.Apply)          │
 │       - spool.Prune(lastApplied)                                │
 │    4. Background maintenance (periodic timer):                  │
+│       - Sync Pebble WAL before advancing the Raft snapshot       │
 │       - Create WAL snapshot if lastPersistedIndex advanced      │
 │       - wal.Compact() with compaction margin                    │
-│       - Create Pebble checkpoint                                │
 │                                                                  │
 └─────────────────────────────────────────────────────────────────┘
 ```

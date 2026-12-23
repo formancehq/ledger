@@ -50,9 +50,10 @@ The helper boundaries preserve the existing order of cache mutations and Pebble 
 
 Execution batches carry `TechnicalUpdate` messages, each with its own
 `coverage_bits`. Current variants cover mirror sync, event-sink progress,
-idempotency eviction, cluster configuration, backup lifecycle, audit-key
+idempotency eviction, backup lifecycle, audit-key
 initialization, and drain marker/release. Metadata conversion and index-ready
-updates are not current variants. Use
+updates are not current variants. Cluster policy uses the separate
+`Proposal.set_cluster_policy` payload. Use
 [the schema](../../../../../misc/proto/raft_cmd.proto) for exact tags.
 The FSM builds a scope narrowed to each update's bits before dispatch.
 
@@ -60,7 +61,7 @@ Two consequences fall out of the envelope:
 
 1. **Per-update isolation, like orders.** A `MirrorSyncUpdate` on ledger `A` whose bits flag only `A` cannot read `Ledgers[B]` even if `B` is declared elsewhere in the same proposal's `ExecutionPlan`. The proposal-wide loophole the old asymmetry left open is structurally gone — proposers must declare what each update reads.
 
-2. **Uniform shape for non-reading payloads.** `EventsSinkUpdate`, `IdempotencyEviction`, `ClusterConfig` ship with empty `coverage_bits` because their handlers consult no cache state; the scope they get back has every slot empty, so any cache read would miss — and these handlers consult no cache state, so the gate is never invoked. No special-case branch in the loop.
+2. **Uniform shape for non-reading payloads.** `EventsSinkUpdate` and `IdempotencyEviction` ship with empty `coverage_bits` because their handlers consult no cache state; the scope they get back has every slot empty, so any cache read would miss — and these handlers consult no cache state, so the gate is never invoked. No special-case branch in the loop.
 
 Coverage bits for technical updates are computed by the runner's per-`WriteOperation` `bitsForNeeds` (same lifecycle hook as for orders) — the `ExecutionPlan` is finalized only after `Build`, and may be swapped on rebuild, so bit positions are re-resolved at marshal time.
 
@@ -147,7 +148,7 @@ Each layer enforces exactly one invariant that the layer above doesn't have to t
 | `state.WriteSet` (engine) | One proposal = one read/write context. Overlay/Merge mechanics, counters. No gate logic — pure engine. |
 | `DerivedKeyStore` | Same-batch read-your-own-writes. Handler *N* sees what handler *N-1* wrote without going through the view. |
 | `KeyStore` | Collision safety + tombstone visibility. `Entry.Tag` distinguishes U128 collisions; `Entry.Deleted` propagates deletes. |
-| `AttributeCache` | Generation isolation. Gen0 = current epoch, Gen1 = previous epoch retained for in-flight proposals. |
+| `AttributeCache` | Generation isolation. Gen0 = current generation, Gen1 = previous generation retained for in-flight proposals. |
 
 If you find yourself wanting to bypass a layer (e.g. read from Pebble inside a handler, or skip Scope "just for this one read"), the answer is always to declare the key in the ExecutionPlan upstream and let the existing layering carry the read. The layers are not optional — every one of them is load-bearing for at least one safety property.
 

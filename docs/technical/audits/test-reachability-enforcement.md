@@ -207,6 +207,8 @@ and `TestTraceSampling`. Preserve the existing Ledger target tests while
 collecting `TestTraceSamplingAdmission` and
 `TestTraceSamplingReconcileConflictThenFix`: they prove generated CRD admission
 and corrected sampler conflicts through the actual controller/StatefulSet path.
+Those name prefixes are part of the recipe's broader admission and recovery
+selector, not its complete expression.
 The nested module's untagged unit suite cannot execute these tests. Envtest
 assets and a running API server are prerequisites; a build-only pass or the
 presence of generated schemas does not prove admission assertions ran.

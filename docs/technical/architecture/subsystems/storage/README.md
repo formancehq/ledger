@@ -5,7 +5,7 @@ rebuildable projections). The spool sits between Raft commit and FSM apply.
 
 The [main-store key map](storage-drivers.md#key-schema) separates the bucket
 zone (`0x09`) from `ZoneClusterRetained` (`0x06`, governance and allocation state), `ZoneClusterTransient` (`0x07`, backup jobs), and
-`ZoneClusterPersistent` (`0x08`, durable cluster-local identity, topology,
+`ZoneClusterPersistent` (`0x08`, persisted boot configuration,
 applied index and Bloom blocks). Cross-cluster restore clears the transient and persistent
 zones and re-seeds the persistent zone for the destination; ordinary restart and
 in-cluster snapshot installation retain it. See the [restore classification](../backup/README.md#global-key-lifetimes).

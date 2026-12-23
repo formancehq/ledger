@@ -54,7 +54,7 @@ when validating a script against the current runtime.
 | Store metrics (Pebble) | ✅ | |
 | Store integrity check | ✅ | Hash chain + derived data verification |
 | Point-in-time backup | ✅ | Flushed Pebble checkpoint in the supported backup archive |
-| Restore pipeline | ✅ | Upload, validate, preview, finalize |
+| Restore pipeline | ✅ | Download, preview, finalize; run the store checker after normal startup when required |
 | Cluster management | ✅ | Transfer leader, add/promote learner |
 | Disk space monitoring | ✅ | Auto-reject writes when storage full |
 

@@ -267,7 +267,7 @@ can observe its credentials. A per-call transport observer detects this parse
 failure without changing the response or redirect policy. When the client
 returns that failure, the adapter discards its unsafe error chain and emits
 `invalid mirror redirect URL`. The diagnostic retains the fetch operation and
-ledger identity, while omitting the unparseable target and its parser cause.
+ledger identity, while omitting the unparsable target and its parser cause.
 
 `TestHTTPSource_TransportDiagnostics` exercises both head and batch calls with
 a deterministic failing transport, raw/escaped tokens and password controls,
@@ -323,7 +323,7 @@ chain-bound value for the resulting transaction's `insertedAt` and `updatedAt`
 and does not substitute the v3 apply time. This preserves the source insertion
 chronology during a long-running migration while keeping the transaction's
 business `timestamp` as a distinct field. A created or reverted transaction
-without a source date is rejected before mutation. Under `TransactionUpdatedAt` the same
+without a source date is rejected before mutation. In RC.7 the same
 source date stamps `updatedAt` on a transaction whose metadata a SavedMetadata
 or DeletedMetadata entry changes (a new key, a different value, a removed key),
 or that a RevertedTransaction entry reverts;

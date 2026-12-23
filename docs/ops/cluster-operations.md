@@ -247,44 +247,34 @@ cannot reach quorum.
 
 ## Synchronization
 
-After joining, a node may need to catch up with the cluster's state. The synchronization process is managed through a four-state machine.
+After joining, a node may need to catch up with the cluster's state. The applier distinguishes normal operation, gated work, an out-of-sync store, and snapshot installation. Gated work carries a separate reason, such as follower synchronization or query-checkpoint creation.
 
 ### Node Status States
 
 | Status | Value | Description |
 |--------|-------|-------------|
 | `statusNormal` | 0 | Normal operation: committed entries applied directly to FSM |
-| `statusSyncing` | 1 | Checkpoint fetch in progress: entries spooled |
-| `statusSnapshotting` | 2 | Local snapshot creation in progress: entries spooled |
-| `statusOutOfSync` | 3 | Store behind the WAL snapshot, or fresh member without a durable cluster configuration: waiting for the next donor attempt |
+| `statusGated` | 1 | Follower synchronization or query-checkpoint creation in progress: entries spooled |
+| `statusOutOfSync` | 2 | Store behind the WAL snapshot, or fresh member without a durable cluster configuration: waiting for the next donor attempt |
+| `statusInstallingSnapshot` | 3 | Raft snapshot installation; the Raft run loop pauses access to the FSM |
 
 ### State Transitions
 
+```mermaid
+stateDiagram-v2
+    [*] --> statusNormal: store ready
+    [*] --> statusOutOfSync: donor checkpoint required
+    statusNormal --> statusGated: create query checkpoint
+    statusOutOfSync --> statusGated: select donor and fetch checkpoint
+    statusGated --> statusNormal: task and spool replay complete
+    statusGated --> statusOutOfSync: donor unavailable or sync failed
+    statusNormal --> statusInstallingSnapshot: install Raft snapshot
+    statusInstallingSnapshot --> statusNormal: store covers snapshot
+    statusInstallingSnapshot --> statusOutOfSync: store needs donor
 ```
-                    ┌────────────────────────────────────────────┐
-                    │                                            │
-                    ▼                                            │
-             ┌─────────────┐                                    │
-  startup ──►│ statusNormal │◄──────────────────────┐           │
-             └──────┬───────┘                       │           │
-                    │                               │           │
-        snapshot    │                    replay      │           │
-        threshold   │                    complete    │           │
-        reached     │                               │           │
-                    ▼                               │           │
-           ┌─────────────────┐               ┌──────┴──────┐   │
-           │statusSnapshotting│──── done ────►│ unspool &   │   │
-           └─────────────────┘               │ resume      │   │
-                                             └─────────────┘   │
-                                                    ▲           │
-  startup ──►┌──────────────┐  donor     ┌─────────────────┐   │
-  (store     │statusOutOfSync│──picked──►│  statusSyncing   │──┘
-   behind)   └──────────────┘            └────────┬────────┘
-                    ▲                             │
-                    │   donor unavailable or       │
-                    │   resynchronizing itself     │
-                    └─────────────────────────────┘
-```
+
+Periodic Raft WAL snapshot maintenance runs in the background without this
+checkpoint-creation gate.
 
 ### Startup Check
 
@@ -295,51 +285,35 @@ When the node starts, `NewNode` compares the store's last applied index with the
 
 ### Out-of-Sync State
 
-In `statusOutOfSync`, the node keeps ticking: its Raft log is complete, so it votes and may campaign on it (see [Elections While Out of Sync](#elections-while-out-of-sync)). On the next Ready it picks a checkpoint donor, the known leader first, then the other voters in turn, never itself, transitions to `statusSyncing` and begins the checkpoint fetch. See [Donor Selection](../technical/architecture/data-flows.md#donor-selection).
+In `statusOutOfSync`, the node keeps ticking: its Raft log is complete, so it votes and may campaign on it (see [Elections While Out of Sync](#elections-while-out-of-sync)). On the next Ready it picks a checkpoint donor, the known leader first, then the other voters in turn, never itself, transitions to `statusGated` with reason `gatingReasonSyncing` and begins the checkpoint fetch. See [Donor Selection](../technical/architecture/data-flows.md#donor-selection).
 
 ### Syncing State (Checkpoint Fetch)
 
 The synchronization fetches a Pebble checkpoint from a donor:
 
-```
+```text
 statusOutOfSync
-    │
-    │  Ready picks a donor (leader first)
-    ▼
-statusSyncing
-    │
-    │  Background task starts:
-    │
-    │  1. snapshotFetcher.GetForPeer(donorID)
-    │     → gRPC-based fetcher for the donor
-    │
-    │  2. fsm.SynchronizeWithLeader(fetcher)
-    │     → Compare lastCheckpointID vs currentCheckpointID
-    │     → If behind: restoreCheckpoint()
-    │        → Stream checkpoint via SnapshotService gRPC
-    │        → Restore Pebble database from checkpoint
-    │     → Set lastAppliedIndex = snapshotIndex
-    │
-    │  3. replaySpool(frozenAtIndex)
-    │     → Apply spooled entries accumulated during fetch
-    │
-    ▼
-statusNormal
+    → select ordered donors (leader first, then other voters)
+    → statusGated / gatingReasonSyncing
+    → snapshotFetcherProvider.GetForPeers(candidateIDs)
+    → SynchronizeWithLeader: fetch and install donor checkpoint
+    → replay entries spooled during transfer
+    → statusNormal
 ```
 
-While in `statusSyncing`:
+While gated for synchronization:
 - All new committed Raft entries are **spooled** (buffered), not applied to the FSM
 - Ticks keep firing: the node votes and may campaign on its log, while ReadIndex refuses and admission waits for `leaderReady`
 - `MsgTimeoutNow` messages are **rejected** (prevents forced leadership transfer to this node)
 
-If the donor is unreachable, or refuses with `FailedPrecondition` because it is resynchronizing itself, the node falls back to `statusOutOfSync` and tries the next donor.
+If the donor is unreachable, or refuses with `FailedPrecondition` because it is resynchronizing itself, the fetcher can try another donor; an unsuccessful synchronization returns the node to `statusOutOfSync`.
 
 ### Entry Spooling During Sync
 
 The **spool** is a durable buffer that stores committed Raft entries while the node cannot apply them (during sync or snapshot creation):
 
 ```
-                  statusNormal              statusSyncing
+                  statusNormal              statusGated (sync)
                   ───────────               ─────────────
 Committed    ──► FSM.Apply()          ──► Spool.Append()
 Entries                                        │
@@ -360,8 +334,8 @@ This ensures no committed entries are lost during synchronization, regardless of
 
 When the background task completes:
 
-1. A `gatingTerminated` channel is closed
-2. The `processReadies` goroutine detects this and calls `unspoolAndResume`:
+1. The background task sends its result on `gatingTerminated` and closes the channel
+2. The applier's `Run` loop receives the result and, on success, calls `unspoolAndResume`:
    - Gets the last applied index from the store
    - Replays remaining spool entries from that index
    - Sets status to `statusNormal`
@@ -369,13 +343,13 @@ When the background task completes:
 
 ### Elections While Out of Sync
 
-A node whose store is behind still holds a complete, durable Raft log, and elections are decided on the log alone. The node keeps ticking in `statusSyncing` and `statusOutOfSync`: it times out, votes, may campaign, and may win. Withholding its ticks would leave the cluster leaderless whenever the voters holding the newest log are the resynchronizing ones, since no candidate with an older log can collect their votes. Only `statusInstallingSnapshot`, the short window in which the WAL snapshot is rewritten, pauses the clock.
+A node whose store is behind still holds a complete, durable Raft log, and elections are decided on the log alone. The node keeps ticking in gated synchronization and `statusOutOfSync`: it times out, votes, may campaign, and may win. Withholding its ticks would leave the cluster leaderless whenever the voters holding the newest log are the resynchronizing ones, since no candidate with an older log can collect their votes. Only `statusInstallingSnapshot`, the short window in which the WAL snapshot is rewritten, pauses the clock.
 
 What needs the store waits for the store instead:
 
 1. **Write admission** waits for `leaderReady`, which completes only once the FSM has applied the new leader's no-op entry. On an out-of-sync leader that happens after its checkpoint sync and spool replay.
 2. **ReadIndex** refuses while the node is syncing or out of sync.
-3. **Membership changes** (`AddLearner`, `JoinAsLearner`, `PromoteLearner`, `RemoveNode`, automatic promotion) wait for the same readiness, so removed-member tombstones and instance identities are read from a current store.
+3. **Membership changes** (`AddLearner`, `JoinAsLearner`, `PromoteLearner`, `RemoveNode`, automatic promotion) wait for the same readiness, so membership operations wait for the leadership readiness boundary; their identity and retirement data comes from the WAL-owned membership state.
 4. **Event sinks and mirrors** start on `LeaderReadyEvent`.
 5. **Leadership transfer** to such a node is still refused: the `MsgTimeoutNow` that `TransferLeadership` sends is dropped outside `statusNormal`. An operator cannot hand leadership to a node that is still restoring its checkpoint; it can only win an election on its own log.
 
@@ -448,7 +422,7 @@ else
 fi
 ```
 
-- **Pod management policy**: `Parallel` (all pods start simultaneously)
+- **Pod management policy**: `OrderedReady` (each Pod must become Ready before the next ordinal starts)
 - **Pod-0**: bootstraps the cluster
 - **Other pods**: join via pod-0, retrying peer discovery with backoff until pod-0 answers (no deadline)
 - **Auto-promotion**: controlled by `spec.raft.learnerPromotionThreshold` on the `Cluster` resource
@@ -502,7 +476,7 @@ Nodes can be removed from the cluster using the `RemoveNode` RPC or the CLI comm
 ### Prerequisites
 
 - The node to remove must **not** be the current leader. Transfer leadership first with `cluster transfer-leader`.
-- The node must be a current member of the cluster.
+- Identify the target from current cluster membership. Retrying removal after it is already absent is supported as described below.
 
 ### Procedure
 
@@ -525,14 +499,14 @@ ledgerctl cluster status
 ### What Happens
 
 1. The `RemoveNode` request is forwarded to the current leader (if sent to a follower)
-2. The leader validates that the target is not itself and is a cluster member
+2. The leader validates that the target is not itself; an already absent target succeeds unless an unapplied configuration change would add it
 3. The leader proposes a `ConfChangeRemoveNode` through Raft consensus
-4. Once committed, all remaining nodes:
-   - Apply the configuration change (node is removed from the Raft group)
-   - Delete the peer row and atomically persist its mandatory removed-member tombstone
+4. As each remaining node observes the committed change, it:
+   - Persists the configuration, filtered routes, and removed-member tombstone together in the WAL
+   - Applies the configuration change (node is removed from the Raft group)
    - Close the transport connection to the removed peer
    - Remove the peer from the service connection pool
-5. The serving leader waits for the committed Raft index to become durable in the FSM; there is no fixed tombstone polling timeout
+5. The serving leader waits for local FSM progress and covering snapshot publication; there is no fixed tombstone polling timeout
 6. The removed node is **not** automatically shut down; the operator must stop it manually
 
 ### Important Notes
@@ -583,14 +557,13 @@ ledgerctl cluster status
 When a node is permanently unreachable (crashed, OOMKilled, etc.) and removing it through normal Raft consensus would block due to quorum loss, use `--force` to bypass consensus:
 
 ```bash
-# Starting state: 3 voters (nodes 1, 2, 3), node 1 is leader, node 3 is crashed
-
-# Normal remove would block because {1,2} can't reach quorum=2 after node 2 is also
-# down, but even removing node 3 normally requires it to be reachable for quorum.
-# Force-remove bypasses consensus entirely:
+# Starting state: 3 voters (nodes 1, 2, 3); node 1 still considers itself leader.
+# Nodes 2 and 3 are permanently lost and have been fenced.
+# A normal removal cannot commit without the old majority of 2 voters.
 ledgerctl cluster remove-node 3 --force
+ledgerctl cluster remove-node 2 --force
 
-# Now the cluster is {1, 2} with quorum=2, both alive → cluster operational
+# Now node 1 is the sole voter and can commit; rebuild redundancy immediately.
 ledgerctl cluster status
 ```
 
@@ -901,8 +874,8 @@ the pod.
 
 ## Cluster Configuration Updates
 
-Flag-derived cluster settings use one replicated policy revision. After the
-unified-config capability is active, change a setting by raising
+Flag-derived cluster settings use one replicated policy revision. In RC.7,
+change a setting by raising
 `--cluster-policy-revision` and rolling the new flags to every node. The leader
 retries reconciliation until the desired revision commits. Capability
 activation itself does not consume a revision.
@@ -926,7 +899,7 @@ These parameters are validated at boot and cannot be changed without `--unsafe-s
 
 ### How It Works
 
-Mutable config parameters are propagated through the Raft log to ensure all nodes apply the change at the same index. After capability activation:
+Mutable config parameters are propagated through the Raft log to ensure all nodes apply the change at the same index:
 
 1. The leader compares its desired policy revision and full flag-derived config
    with the committed policy on every reconciliation tick.
@@ -934,12 +907,13 @@ Mutable config parameters are propagated through the Raft log to ensure all node
 3. All nodes apply the policy and technical effects at the same Raft index.
 4. A former leader with an older revision cannot restore its local settings.
 
-During the binary rollout from a version without unified configuration, the
-new binary continues to use the released technical update. The capability
+During the historical RC.4–RC.6 binary rollout from a version without unified configuration, the
+new binary continued to use the released technical update. The capability
 activates only after every voter and learner advertises support; its apply
 copies the last committed technical config into the current policy revision.
-Keep the existing configuration flags unchanged during this binary rollout.
-After activation, raise the revision when changing a technical setting.
+That rollout required keeping the existing configuration flags unchanged.
+RC.7 instead starts on fresh storage with unified configuration active; no
+capability activation is required. Raise the revision when changing a technical setting.
 
 The leader resolves the local zero sentinel to the effective default of 1000
 before comparing or serializing the desired cache rotation threshold. Omitted

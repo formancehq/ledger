@@ -15,5 +15,5 @@ The projections it maintains are exposed by the API — `GET /v3/{ledger}/stats`
 ## Related
 
 - [Indexer](../indexer/) — sibling subsystem with the same audit-tailing shape, but writes to a different secondary store (`readstore`).
-- [Checker](../checker/) — verifies primary-store projections against the audit chain (`compareExclusionProjections` for exclusion tuples); it does not verify usagestore counters.
+- [Checker](../checker/) — verifies primary-store projections against the audit chain; it does not verify usagestore counters.
 - [Storage](../storage/) — the usage store is a peer Pebble instance to the readstore, with its WAL disabled and durability established by explicit flush watermarks.

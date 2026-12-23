@@ -23,10 +23,10 @@ attribution, idempotency and [public per-order summaries](../api/historical-secr
 order with their own log sequences. An envelope with no committed logs uses
 `logs: []` in JSON. Protobuf consumers decode `events.AuditEvent` with its `AuditEntryView` payload.
 
-The sink uses the same sensitive projection as the audit API, including its
-handling of credentials in serialized orders and signed payloads. The
-projection masks the outbound copy and retains the original audit chain in
-storage. See [sensitive projection](../api/sensitive-projection.md).
+The audit view omits serialized orders, signed request payloads and signature
+bytes, as the audit API does. Attached logs use detached credential-safe
+projections. The original audit chain remains in storage. See
+[historical secret projection](../api/historical-secret-projection.md).
 
 ## Architecture
 
@@ -377,10 +377,10 @@ message HttpSinkConfig {
 message DatabricksSinkConfig {
   string server_hostname = 1;    // e.g. "adb-123456.azuredatabricks.net"
   string http_path = 2;          // SQL Warehouse HTTP path (e.g. "/sql/1.0/warehouses/abc123")
-  string catalog = 4;            // Unity Catalog name (e.g. "main")
-  string schema = 5;             // Schema name (e.g. "default")
-  string table = 6;              // Table name (default: "ledger_audit_events")
-  int32 port = 7;                // Port number (default: 443)
+  string catalog = 3;            // Unity Catalog name (e.g. "main")
+  string schema = 4;             // Schema name (e.g. "default")
+  string table = 5;              // Table name (default: "ledger_audit_events")
+  int32 port = 6;                // Port number (default: 443)
   oneof auth {                   // Exactly one auth method must be set
     string token = 7;                  // Personal Access Token (PAT)
     DatabricksOAuthM2M oauth_m2m = 8;  // OAuth M2M / service principal
@@ -556,9 +556,9 @@ internal/application/events/
   sink_kafka.go                         # Apache Kafka sink
   sink_http.go                          # HTTP webhook sink
   sink_databricks.go                    # Databricks SQL Warehouse sink
-  sink_data_common.go                   # Shared data sink utilities (ClickHouse/Databricks)
   registry.go                           # Sink registry (maps config type to constructor)
-  event.go                              # Event type, conversion from Log, serialization
+  event.go                              # Event format constants
+  audit_event.go                        # Audit envelope construction and serialization
   manager_test.go                       # Manager lifecycle and config change tests
   emitter_test.go                       # Emitter lifecycle tests
   emitter_integration_test.go           # Emitter integration tests with PebbleDB

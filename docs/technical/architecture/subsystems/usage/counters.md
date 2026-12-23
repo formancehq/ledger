@@ -13,9 +13,9 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | ID | Name | Source | Delta per event |
 |----|------|--------|-----------------|
 | `0x01` | `CounterPosting` | `Transaction.Postings` (`CreatedTransaction`) + `RevertTransaction.Postings` (`RevertedTransaction`) | `+len(Postings)` per applicable log |
-| `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
+| `0x02` | `CounterRevert` | Native `RevertTransactionOrder` or mirror-ingested `MirrorLogEntry.RevertedTransaction` | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
 | `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
-| `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
+| `0x04` | `CounterReference` | Non-empty reference on `CreateTransactionOrder`, `ExecuteNumscriptOrder`, or mirror-ingested `MirrorCreatedTransaction` | `+1` per **successful** transaction creation (gated on a produced `CreatedTransaction`; metadata-only executions and skips count nothing) |
 | `0x07` | `CounterVolume` | `AuditSuccess.new_volume_counts` per ledger | net change in live volume-key cardinality |
 
 Missing keys read as `0`. Counter increments use unsigned arithmetic with checked addition both during batch accumulation and against the stored baseline. Overflow fails the batch without advancing its cursor or publishing partial counter changes.

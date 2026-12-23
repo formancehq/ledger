@@ -1,5 +1,5 @@
-// Single source of truth for box geometry. Coords used by Diagram.tsx
-// AND by geometry.ts's ANCHOR table — keeps the two in sync by construction
+// Single source of truth for box geometry, used by EngineDiagram.tsx
+// and engine/topology.ts — keeps the two in sync by construction
 // (move a box here, all its anchor edges follow).
 //
 // Each box has helper methods that return {x, y} points on its perimeter.
@@ -52,11 +52,11 @@ export const BOXES = {
   // server-side trio (gRPC Server / Routed Controller / Admission) is
   // shifted ~30px down to surface the cross-machine hop visually — the
   // wider gap from client signals "this leaves the caller's process".
-  client:    box("box-client",   220, 120, 160, 60, { title: "gRPC Client",      sub: "Apply(CreateLog)" }),
+  client:    box("box-client",   220, 120, 160, 60, { title: "gRPC Client",      sub: "Apply(CreateTransaction)" }),
   grpc:      box("box-grpc",     220, 230, 160, 60, { title: "gRPC Server",      sub: "BucketService :8888" }),
   ctrl:      box("box-ctrl",     220, 310, 160, 60, { title: "Routed Controller", sub: "forward to leader" }),
   adm:       box("box-adm",      220, 390, 160, 60, { title: "Admission",         sub: "preload volumes" }),
-  // Mirrors internal/infra/preload/preloader.go's tracker — predicts the
+  // Models internal/infra/node/index_tracker.go — predicts the
   // next-entry index admission uses to pick a cache generation. Sits at the
   // bottom of the ingress column, vertically aligned with the compactor.
   // Title + sub left empty so Diagram.tsx can render a dynamic counter
@@ -71,8 +71,8 @@ export const BOXES = {
   leader:    box("nodeL",        470, 380, 220, 100),
   walL:      box("walL",         470, 495, 220, 42),
   // Background compactor in the consensus column — truncates the leader's
-  // WAL once entries are safely applied + snapshotted. Behaviour wires up
-  // in a follow-up; the box exists now so the layout is final.
+  // WAL using the model's Pebble watermark. Production also requires
+  // synchronization, snapshot and Raft apply-acknowledgement gates.
   compactor: box("compactor",    470, 590, 220, 42, { title: "Compactor", sub: "wal.Truncate(<firstIdx)" }),
 
   // ─── Applier (small inline boxes between each cap-1 channel and FSM) ─
@@ -99,6 +99,6 @@ export const BOXES = {
 
   // ─── Notifier + subscribers ────────────────────────────────────────
   notifier:  box("box-notifier", 958, 200,  28, 230),
-  workerIndex:    box("box-worker-index",    1000, 120, 180, 50, { title: "Index Builder",    sub: "tail log → ReadStore · batch ~1000" }),
+  workerIndex:    box("box-worker-index",    1000, 120, 180, 50, { title: "Index Builder",    sub: "tail audit → ReadStore" }),
   workerSinks:    box("box-worker-sinks",    1000, 200, 180, 50, { title: "Event Sinks",       sub: "Kafka · NATS · batch ~64" }),
 };

@@ -2,7 +2,7 @@ import { NODE } from "../topology";
 import type { Emit, Msg, Order, TickCtx } from "../types";
 import { Node } from "./base";
 
-// Client — the application calling Apply(CreateLog) over gRPC. Holds
+// Client — the application calling Apply(CreateTransaction) over gRPC. Holds
 // pending and done maps keyed by txId, each carrying the order so the
 // Inflight / History side panels can render the full request shape
 // without re-deriving it from the log.

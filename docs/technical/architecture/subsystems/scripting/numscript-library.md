@@ -325,11 +325,11 @@ Given a library with versions `1.0.0`, `1.0.5`, `1.2.0`, `2.0.0`:
 | Both `script` and `scriptReference` set | `INVALID_ARGUMENT` | `SCRIPT_AND_REFERENCE_CONFLICT` |
 | `version` empty, partial, or not a semver | `INVALID_ARGUMENT` | `NUMSCRIPT_INVALID_VERSION` |
 | Script name not found / version not found | `NOT_FOUND` | `NUMSCRIPT_NOT_FOUND` |
-| Latest advanced between admission and apply | `UNAVAILABLE` | `ErrStaleProposal` (client retries) |
+| Latest advanced between admission and apply | `UNAVAILABLE` | `STALE_INPUTS_RESOLUTION` (client retries) |
 
 ## Storage
 
-Numscript data lives in the attributes zone as two projections, both keyed by ledger-scoped keys (`internal/domain/keys.go`) and codified by sub-attribute codes (`internal/storage/dal/store.go`):
+Numscript data lives in the attributes zone as two projections, both keyed by ledger-scoped keys (`internal/domain/keys.go`) and codified by sub-attribute codes (`internal/storage/dal/keyspace.go`):
 
 | Sub-attribute | Key | Value | Purpose |
 |---|---|---|---|
@@ -378,7 +378,7 @@ HTTP PUT /numscripts/{name}
 HTTP Handler → backend.Apply(SaveNumscriptRequest)
     │
     ▼
-Controller → Raft Propose(SaveNumscriptOrder)
+Controller → Admission.Admit(SaveNumscriptRequest)
     │
     ▼
 Admission: extractLedgerScopedNeeds()
@@ -445,7 +445,7 @@ Controller → query.ReadNumscript(versionAttr, contentAttr, reader, ledger, nam
 | Checker | `internal/application/check/checker.go` | `compareNumscripts` projection verification |
 | Semver | `internal/pkg/semver/semver.go` | `Version`, `Parse`, `ParsePartial`, `Compare` |
 | DAL keys | `internal/domain/keys.go` | `NumscriptVersionKey`, `NumscriptEntryKey` |
-| DAL codes | `internal/storage/dal/store.go` | `SubAttrNumscriptVersion`, `SubAttrNumscriptContent` |
+| DAL codes | `internal/storage/dal/keyspace.go` | `SubAttrNumscriptVersion`, `SubAttrNumscriptContent` |
 | Proto | `misc/proto/common.proto` | `NumscriptInfo`, `NumscriptVersionValue`, `NumscriptVersionEntry` |
 | Proto | `misc/proto/raft_cmd.proto` | `SaveNumscriptOrder` |
 | Proto | `misc/proto/bucket.proto` | gRPC service methods, `ScriptReference` |
