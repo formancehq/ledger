@@ -456,7 +456,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 
 	// A save earlier in the same bulk. Nothing is written to Pebble.
 	overlay := newNumscriptLibraryOverlay()
-	overlay.recordNumscriptSave(testLedgerName, "pay", "1.0.0", refScript)
+	overlay.numscriptEntries[domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}] = refScript
 
 	batch := []*raftcmdpb.Order{referenceOrder(testLedgerName, "pay", "1.0.0")}
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), batch, overlay)

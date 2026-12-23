@@ -17,10 +17,7 @@ func newNumscriptLibraryOverlay() *numscriptLibraryOverlay {
 	}
 }
 
-func (o *numscriptLibraryOverlay) recordNumscriptSave(ledger, name, version, content string) {
-	o.numscriptEntries[domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version}] = content
-	key := domain.NumscriptVersionKey{LedgerName: ledger, Name: name}
-	if current, ok := o.numscriptLatest[key]; !ok || numscript.GreaterVersion(version, current) {
-		o.numscriptLatest[key] = version
-	}
+func (o *numscriptLibraryOverlay) recordNumscriptSave(effect numscript.SaveEffect) {
+	o.numscriptEntries[effect.Entry] = effect.Content
+	o.numscriptLatest[effect.Pointer] = effect.LatestVersion
 }

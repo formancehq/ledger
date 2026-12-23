@@ -162,8 +162,8 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 
 		// A reference resolves against the saves before it in the batch, as
 		// the FSM applies them. A later save must not hide an absence.
-		if save := ls.GetSaveNumscript(); save != nil {
-			if err := view.prepareNumscriptSave(order, batch.library, &batch.readBudget); err != nil {
+		if ls.GetSaveNumscript() != nil {
+			if err := view.prepareNumscriptSave(order, batch.library, &batch.readBudget, perOrder[orderIdx]); err != nil {
 				return err
 			}
 

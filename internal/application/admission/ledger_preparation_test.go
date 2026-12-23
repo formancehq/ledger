@@ -7,7 +7,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
-	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -46,11 +45,12 @@ func TestLedgerPrerequisiteAndSaveReadParity(t *testing.T) {
 	require.Equal(t, withBoundary.Reads(), prerequisiteReads(orders[3]))
 
 	var saved domain.PreparationReadJournal
-	_, _, failure, err := numscript.ReadSaveInputs(&saved, domain.NumscriptEntryKey{LedgerName: ledger, Name: library, Version: "1.0.0"},
-		func(domain.NumscriptEntryKey) (bool, error) { return false, nil },
-		func(domain.NumscriptVersionKey) (string, error) { return "2.0.0", nil })
-	require.NoError(t, err)
+	slot, failure := saved.Begin(attrcode.NumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: library, Version: "1.0.0"})
 	require.Nil(t, failure)
+	require.Nil(t, slot.Observe("", false))
+	pointer, failure := saved.Begin(attrcode.NumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: library})
+	require.Nil(t, failure)
+	require.Nil(t, pointer.Observe("2.0.0", true))
 	require.Equal(t, saved.Reads(), handlerReads(orders[2]))
 
 	_, err = h.admission.Admit(ctx, numscriptReplayBatch("duplicate-save", save("2.0.0")))

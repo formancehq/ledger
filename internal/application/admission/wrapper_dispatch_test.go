@@ -264,14 +264,9 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 				},
 			},
 			assert: func(t *testing.T, n *plan.Coverage) {
-				// Save reads the latest pointer (max maintenance) and the target
-				// version's content (immutability check).
-				require.True(t, n.Has(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: wrapperTestLedger, Name: "tx"}.Bytes()))
-				require.True(t, n.Has(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{
-					LedgerName: wrapperTestLedger,
-					Name:       "tx",
-					Version:    "1.2.3",
-				}.Bytes()))
+				require.True(t, n.Has(dal.SubAttrLedger, ledgerKey.Bytes()))
+				require.Zero(t, n.Count(dal.SubAttrNumscriptContent), "the ordered save pass collects the slot")
+				require.Zero(t, n.Count(dal.SubAttrNumscriptVersion), "the ordered save pass collects the pointer")
 			},
 		},
 		{

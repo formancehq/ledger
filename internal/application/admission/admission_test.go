@@ -1093,7 +1093,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		}
 
 		overlay := newNumscriptLibraryOverlay()
-		overlay.recordNumscriptSave(testLedgerName, "pay", "v1", `
+		overlay.numscriptLatest[domain.NumscriptVersionKey{LedgerName: testLedgerName, Name: "pay"}] = "v1"
+		overlay.numscriptEntries[domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "v1"}] = `
 #![feature("experimental-account-interpolation")]
 				vars {
 					string $account
@@ -1103,7 +1104,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 					source = @world
 					destination = @$account
 				)
-			`)
+			`
 
 		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)

@@ -47,8 +47,7 @@ func processSaveNumscript(ledger string, order *raftcmdpb.SaveNumscriptOrder, ct
 	if journal != nil {
 		journal.VerifyCoveredReads(s.IsCovered)
 	}
-	key := domain.NumscriptEntryKey{LedgerName: ledger, Name: order.GetName(), Version: order.GetVersion()}
-	exists, current, journalErr, readErr := numscript.ReadSaveInputs(journal, key,
+	effect, failure, readErr := numscript.DecideSave(ledger, order.AsReader(), journal,
 		func(key domain.NumscriptEntryKey) (bool, error) {
 			return s.NumscriptVersionExists(key.LedgerName, key.Name, key.Version)
 		},
@@ -58,30 +57,24 @@ func processSaveNumscript(ledger string, order *raftcmdpb.SaveNumscriptOrder, ct
 	if readErr != nil {
 		return nil, domain.StoreFailure("reading numscript library for save", readErr)
 	}
-	if journalErr != nil {
-		return nil, journalErr
-	}
-	if exists {
-		return nil, &domain.ErrNumscriptVersionAlreadyExists{Name: order.GetName(), Version: order.GetVersion()}
+	if failure != nil {
+		return nil, failure
 	}
 
 	info := &commonpb.NumscriptInfo{
-		Name:        order.GetName(),
-		Content:     order.GetContent(),
-		Version:     order.GetVersion(),
+		Name:        effect.Entry.Name,
+		Content:     effect.Content,
+		Version:     effect.Entry.Version,
 		CreatedAt:   s.GetDate().Mutate(),
-		Ledger:      ledger,
-		Description: order.GetDescription(),
+		Ledger:      effect.Entry.LedgerName,
+		Description: effect.Description,
 	}
 
-	// Write the immutable content and advance the latest pointer to the greatest
-	// stored semver. Any unused semver may be added out of order, so the pointer
-	// is max(current, new): PutNumscript sets it to the new version, then we
-	// restore a greater pre-existing pointer if one existed.
-	s.PutNumscript(ledger, info)
-
-	if current != "" && numscript.GreaterVersion(current, order.GetVersion()) {
-		s.SetNumscriptLatestVersion(ledger, order.GetName(), current)
+	// PutNumscript sets the pointer to the inserted version. Restore the
+	// decided pointer when the new version is older.
+	s.PutNumscript(effect.Entry.LedgerName, info)
+	if effect.LatestVersion != effect.Entry.Version {
+		s.SetNumscriptLatestVersion(effect.Pointer.LedgerName, effect.Pointer.Name, effect.LatestVersion)
 	}
 
 	return &commonpb.LogPayload{

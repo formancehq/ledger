@@ -457,6 +457,15 @@ deletion still wins over boundaries and handler preparation. The prerequisite re
 prerequisite values do not relax subsequent checks. A read-limit journal
 retains the prerequisite prefix and has no handler observations.
 
+For SaveNumscript, run `TestNumscriptSaveProjectsLatestAcrossOrders`,
+`TestNumscriptSaveIntraBatchDuplicateRollsBack`, and
+`TestNumscriptSaveUsesChangedCoveredPointer`. Compare the projected latest
+selector with applied logs and persisted entries when saves arrive out of
+order. A duplicate journals only the slot and declares the bounded pointer
+read in case that slot becomes absent. An intra-batch duplicate rolls back
+the earlier save and retains the failure audit. An intervening save can
+advance the covered pointer before apply, and apply preserves that maximum.
+
 An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
 before proposal submission. Verify that a failed read followed by a
 successful retry leaves the audit horizon and idempotency result unchanged
