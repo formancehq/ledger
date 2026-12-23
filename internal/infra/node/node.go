@@ -3567,15 +3567,15 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 	if err != nil {
 		return err
 	}
-	defer release()
 	var scan forceRemoveScan
 	var removed bool
-	err := scanLogTail(ctx, func() error {
+	err = scanLogTail(ctx, func() error {
 		var err error
 		removed, err = node.forceRemoveLocked(ctx, nodeID, &scan)
 
 		return err
 	})
+	release()
 	if removed {
 		node.observer.Emit(ForcedRemovalPersistedEvent{})
 	}
