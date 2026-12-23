@@ -437,7 +437,8 @@ and metadata reads. Predicted writes from the same batch still appear in
 that view.
 
 `TestCatalogReadParityAcrossBatch` checks journal presence for index, prepared
-query, and sink lookups against ordered batch effects. Verify that apply binds
+query, and sink lookups against ordered batch effects. The sink and query
+target rules are shared by prediction and apply. Verify that apply binds
 the lookup identity, preserves prerequisites and coverage, and decides from
 the current row even if presence changed. Index drops retain coverage for
 their tombstone.

@@ -7,15 +7,50 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-func lookupPreparedQuery(ctx *Context, ledger, name string) (commonpb.PreparedQueryReader, domain.Describable) {
-	key := domain.PreparedQueryKey{LedgerName: ledger, Name: name}
-	pq, journalErr, err := domain.ReadCatalogPresence(ctx.currentReadJournal(), attrcode.PreparedQuery, key,
+// ReadPreparedQueryTarget observes the key and checks whether the operation
+// requires an existing query or a free slot.
+func ReadPreparedQueryTarget(journal *domain.PreparationReadJournal, key domain.PreparedQueryKey, creating bool, load func() (commonpb.PreparedQueryReader, error)) (commonpb.PreparedQueryReader, domain.Describable, error) {
+	query, failure, err := domain.ReadCatalogPresence(journal, attrcode.PreparedQuery, key, load)
+	if err != nil || failure != nil {
+		return nil, failure, err
+	}
+	if creating && query != nil {
+		return nil, &domain.ErrPreparedQueryAlreadyExists{Ledger: key.LedgerName, Name: key.Name}, nil
+	}
+	if !creating && query == nil {
+		return nil, &domain.ErrPreparedQueryNotFound{Ledger: key.LedgerName, Name: key.Name}, nil
+	}
+
+	return query, nil, nil
+}
+
+func lookupPreparedQuery(ctx *Context, key domain.PreparedQueryKey, creating bool) (commonpb.PreparedQueryReader, domain.Describable) {
+	query, failure, err := ReadPreparedQueryTarget(ctx.currentReadJournal(), key, creating,
 		func() (commonpb.PreparedQueryReader, error) { return ctx.Scope.PreparedQueries().Get(key) })
 	if err != nil {
 		return nil, domain.StoreFailure("getting prepared query", err)
 	}
 
-	return pq, journalErr
+	return query, failure
+}
+
+// UpdatedPreparedQuery evaluates the requested update and computes its new
+// value. The caller still owns persistence and the audit log.
+func UpdatedPreparedQuery(existing commonpb.PreparedQueryReader, order *raftcmdpb.UpdatePreparedQueryOrder) (*commonpb.PreparedQuery, *commonpb.QueryFilter, domain.Describable) {
+	target := order.GetTarget()
+	if !domain.IsPreparedQueryExecutableTarget(target) {
+		return nil, nil, domain.ErrPreparedQueryTargetUnsupported
+	}
+	if err := domain.ValidateFilterForTarget(order.GetFilter(), target); err != nil {
+		return nil, nil, err
+	}
+
+	updated := existing.Mutate()
+	previousFilter := updated.GetFilter()
+	updated.Filter = order.GetFilter()
+	updated.Target = target
+
+	return updated, previousFilter, nil
 }
 
 func processCreatePreparedQuery(ledger string, order *raftcmdpb.CreatePreparedQueryOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
@@ -51,19 +86,11 @@ func processCreatePreparedQuery(ledger string, order *raftcmdpb.CreatePreparedQu
 		return nil, loadErr
 	}
 
-	existing, lookupErr := lookupPreparedQuery(ctx, ledger, q.GetName())
-	if lookupErr != nil {
-		return nil, lookupErr
+	key := domain.PreparedQueryKey{LedgerName: ledger, Name: q.GetName()}
+	if _, failure := lookupPreparedQuery(ctx, key, true); failure != nil {
+		return nil, failure
 	}
-
-	if existing != nil {
-		return nil, &domain.ErrPreparedQueryAlreadyExists{
-			Ledger: ledger,
-			Name:   q.GetName(),
-		}
-	}
-
-	s.PreparedQueries().Put(domain.PreparedQueryKey{LedgerName: ledger, Name: q.GetName()}, q)
+	s.PreparedQueries().Put(key, q)
 
 	return &commonpb.LogPayload{
 		Type: &commonpb.LogPayload_CreatedPreparedQuery{
@@ -76,90 +103,55 @@ func processCreatePreparedQuery(ledger string, order *raftcmdpb.CreatePreparedQu
 }
 
 func processUpdatePreparedQuery(ledger string, order *raftcmdpb.UpdatePreparedQueryOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
-	s := ctx.Scope
-	if err := domain.ValidatePreparedQueryName(order.GetName()); err != nil {
+	key := domain.PreparedQueryKey{LedgerName: ledger, Name: order.GetName()}
+	if err := domain.ValidatePreparedQueryName(key.Name); err != nil {
 		return nil, err
 	}
-
-	if _, loadErr := loadLiveLedgerReader(ctx, ledger); loadErr != nil {
-		return nil, loadErr
+	if _, failure := loadLiveLedgerReader(ctx, ledger); failure != nil {
+		return nil, failure
 	}
-
-	existing, lookupErr := lookupPreparedQuery(ctx, ledger, order.GetName())
-	if lookupErr != nil {
-		return nil, lookupErr
+	existing, failure := lookupPreparedQuery(ctx, key, false)
+	if failure != nil {
+		return nil, failure
 	}
-
-	if existing == nil {
-		return nil, &domain.ErrPreparedQueryNotFound{
-			Ledger: ledger,
-			Name:   order.GetName(),
-		}
+	updated, previousFilter, failure := UpdatedPreparedQuery(existing, order)
+	if failure != nil {
+		return nil, failure
 	}
-
-	updated := existing.Mutate()
-	previousTarget := updated.GetTarget()
-	target := order.GetTarget()
-	if !domain.IsPreparedQueryExecutableTarget(target) {
-		return nil, domain.ErrPreparedQueryTargetUnsupported
-	}
-
-	if err := domain.ValidateFilterForTarget(order.GetFilter(), target); err != nil {
-		return nil, err
-	}
-
-	previousFilter := updated.GetFilter().CloneVT()
-	updated.Filter = order.GetFilter()
-	updated.Target = target
-	s.PreparedQueries().Put(domain.PreparedQueryKey{LedgerName: ledger, Name: updated.GetName()}, updated)
-	log := &commonpb.UpdatedPreparedQueryLog{
-		Ledger:         ledger,
-		Name:           order.GetName(),
-		PreviousFilter: previousFilter,
-		NewFilter:      order.GetFilter(),
-		PreviousTarget: previousTarget.Enum(),
-		NewTarget:      target.Enum(),
-	}
+	ctx.Scope.PreparedQueries().Put(domain.PreparedQueryKey{LedgerName: ledger, Name: updated.GetName()}, updated)
 
 	return &commonpb.LogPayload{
 		Type: &commonpb.LogPayload_UpdatedPreparedQuery{
-			UpdatedPreparedQuery: log,
+			UpdatedPreparedQuery: &commonpb.UpdatedPreparedQueryLog{
+				Ledger:         ledger,
+				Name:           key.Name,
+				PreviousFilter: previousFilter,
+				NewFilter:      order.GetFilter(),
+				PreviousTarget: existing.GetTarget().Enum(),
+				NewTarget:      updated.GetTarget().Enum(),
+			},
 		},
 	}, nil
 }
 
 func processDeletePreparedQuery(ledger string, order *raftcmdpb.DeletePreparedQueryOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
-	s := ctx.Scope
-	if err := domain.ValidatePreparedQueryName(order.GetName()); err != nil {
+	key := domain.PreparedQueryKey{LedgerName: ledger, Name: order.GetName()}
+	if err := domain.ValidatePreparedQueryName(key.Name); err != nil {
 		return nil, err
 	}
-
-	if _, loadErr := loadLiveLedgerReader(ctx, ledger); loadErr != nil {
-		return nil, loadErr
+	if _, failure := loadLiveLedgerReader(ctx, ledger); failure != nil {
+		return nil, failure
 	}
-
-	existing, lookupErr := lookupPreparedQuery(ctx, ledger, order.GetName())
-	if lookupErr != nil {
-		return nil, lookupErr
+	if _, failure := lookupPreparedQuery(ctx, key, false); failure != nil {
+		return nil, failure
 	}
-
-	if existing == nil {
-		return nil, &domain.ErrPreparedQueryNotFound{
-			Ledger: ledger,
-			Name:   order.GetName(),
-		}
-	}
-
-	if err := s.PreparedQueries().Delete(domain.PreparedQueryKey{LedgerName: ledger, Name: order.GetName()}); err != nil {
+	if err := ctx.Scope.PreparedQueries().Delete(key); err != nil {
 		return nil, domain.StoreFailure("deleting prepared query", err)
 	}
 
 	return &commonpb.LogPayload{
 		Type: &commonpb.LogPayload_DeletedPreparedQuery{
-			DeletedPreparedQuery: &commonpb.DeletedPreparedQueryLog{
-				Ledger: ledger,
-				Name:   order.GetName(),
-			},
+			DeletedPreparedQuery: &commonpb.DeletedPreparedQueryLog{Ledger: ledger, Name: key.Name},
 		},
 	}, nil
 }

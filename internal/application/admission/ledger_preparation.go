@@ -1,6 +1,8 @@
 package admission
 
 import (
+	"time"
+
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -30,7 +32,11 @@ func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Orde
 		if err != nil {
 			return preparationReadFailure(err)
 		}
+		start := view.measurements.start()
 		info, err := view.admission.attrs.Ledger.Get(handle, domain.LedgerKey{Name: name}.Bytes())
+		if view.measurements != nil {
+			view.measurements.ledgerStorage += time.Since(start)
+		}
 		if err != nil {
 			return preparationReadFailure(err)
 		}
@@ -52,7 +58,11 @@ func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Orde
 			if err != nil {
 				return preparationReadFailure(err)
 			}
+			start := view.measurements.start()
 			value, err := view.admission.attrs.Boundary.Get(handle, domain.LedgerKey{Name: name}.Bytes())
+			if view.measurements != nil {
+				view.measurements.ledgerStorage += time.Since(start)
+			}
 			if err != nil {
 				return preparationReadFailure(err)
 			}

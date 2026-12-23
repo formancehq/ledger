@@ -183,6 +183,13 @@ current greatest version before updating the pointer. The latest pointer
 key is covered even when admission observed a duplicate because apply can
 reach that key on a changed observation.
 
+Request conversion constructs the order without a speculative state. The ordered
+preparation pass owns the snapshot, projected effects, and read budget.
+Admission and apply reuse the sink registry and prepared query target checks.
+Only predicted successes update the admission projection. Apply repeats the
+checks with current state after its gates and remains responsible for the
+authoritative verdict and audit.
+
 For index creation and metadata schema changes, prepared query mutations, and
 sink mutations, the journal records the presence of the target attribute.
 Admission layers earlier creates and deletes over the snapshot. Apply checks

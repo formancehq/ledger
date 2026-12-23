@@ -128,7 +128,7 @@ func writeVolume(t *testing.T, admission *Admission, ledger, account, asset stri
 	require.NoError(t, batch.Commit())
 }
 
-func resolveJournalFor(t *testing.T, admission *Admission, overlay *bulkOverlay, orders []*raftcmdpb.Order, idx int) [][]byte {
+func resolveJournalFor(t *testing.T, admission *Admission, overlay *numscriptLibraryOverlay, orders []*raftcmdpb.Order, idx int) [][]byte {
 	t.Helper()
 
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
@@ -151,7 +151,7 @@ send [USD/2 100] (source = $src destination = @merchant)`
 	prepare := func(account string) *raftcmdpb.Order {
 		order := scriptOrder(testLedgerName, script)
 		orders := []*raftcmdpb.Order{order}
-		overlay := newBulkOverlay()
+		overlay := newNumscriptLibraryOverlay()
 		needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 		require.NoError(t, err)
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
@@ -195,7 +195,7 @@ send $all (source = @bulk:source destination = @bulk:dest)
 
 	storeBatch := createTestStore(t)
 	admissionBatch, _ := createTestAdmission(t, storeBatch)
-	batchReads := resolveJournalFor(t, admissionBatch, newBulkOverlay(), batch, 1)
+	batchReads := resolveJournalFor(t, admissionBatch, newNumscriptLibraryOverlay(), batch, 1)
 	require.NotEmpty(t, batchReads, "order 1 reads a balance, so it must carry a preparation journal")
 
 	// Reference: the same order 1 resolved standalone against a store where
@@ -205,7 +205,7 @@ send $all (source = @bulk:source destination = @bulk:dest)
 	storeRef := createTestStore(t)
 	admissionRef, _ := createTestAdmission(t, storeRef)
 	writeVolume(t, admissionRef, testLedgerName, "bulk:source", "USD/2", 100, 0)
-	referenceReads := resolveJournalFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
+	referenceReads := resolveJournalFor(t, admissionRef, newNumscriptLibraryOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, `
 vars {
   monetary $all = balance(@bulk:source, USD/2)
@@ -222,7 +222,7 @@ send $all (source = @bulk:source destination = @bulk:dest)
 	// the resolved balance.
 	storeEmpty := createTestStore(t)
 	admissionEmpty, _ := createTestAdmission(t, storeEmpty)
-	emptyReads := resolveJournalFor(t, admissionEmpty, newBulkOverlay(), []*raftcmdpb.Order{
+	emptyReads := resolveJournalFor(t, admissionEmpty, newNumscriptLibraryOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, `
 vars {
   monetary $all = balance(@bulk:source, USD/2)
@@ -255,7 +255,7 @@ send [USD/2 5] (source = @world destination = $dst)
 	store := createTestStore(t)
 	admission, _ := createTestAdmission(t, store)
 
-	overlay := newBulkOverlay()
+	overlay := newNumscriptLibraryOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), batch, overlay)
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, false))
@@ -276,7 +276,7 @@ send [USD/2 1] (source = @world destination = @posting:only)
 	store := createTestStore(t)
 	admission, _ := createTestAdmission(t, store)
 	orders := []*raftcmdpb.Order{order}
-	overlay := newBulkOverlay()
+	overlay := newNumscriptLibraryOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
@@ -298,7 +298,7 @@ func TestResolveScripts_IntraBatchRevertBalanceDependency(t *testing.T) {
 	// whose original posting sent 100 world->rev:acct; the reversed posting
 	// sends 100 rev:acct->world, so rev:acct ends at 150. Order 1 sends
 	// balance(@rev:acct) onward and must resolve against 150.
-	overlay := newBulkOverlay()
+	overlay := newNumscriptLibraryOverlay()
 	batch := []*raftcmdpb.Order{
 		revertOrder(testLedgerName, 1),
 		scriptOrder(testLedgerName, `
@@ -322,7 +322,7 @@ send $all (source = @rev:acct destination = @rev:dest)
 	storeRef := createTestStore(t)
 	admissionRef, _ := createTestAdmission(t, storeRef)
 	writeVolume(t, admissionRef, testLedgerName, "rev:acct", "USD/2", 150, 0)
-	referenceReads := resolveJournalFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
+	referenceReads := resolveJournalFor(t, admissionRef, newNumscriptLibraryOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, `
 vars {
   monetary $all = balance(@rev:acct, USD/2)
@@ -338,7 +338,7 @@ send $all (source = @rev:acct destination = @rev:dest)
 	storePre := createTestStore(t)
 	admissionPre, _ := createTestAdmission(t, storePre)
 	writeVolume(t, admissionPre, testLedgerName, "rev:acct", "USD/2", 250, 0)
-	preRevertReads := resolveJournalFor(t, admissionPre, newBulkOverlay(), []*raftcmdpb.Order{
+	preRevertReads := resolveJournalFor(t, admissionPre, newNumscriptLibraryOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, `
 vars {
   monetary $all = balance(@rev:acct, USD/2)
@@ -369,7 +369,7 @@ send [USD/2 5] (source = @world destination = $dst)
 	store := createTestStore(t)
 	admission, _ := createTestAdmission(t, store)
 
-	overlay := newBulkOverlay()
+	overlay := newNumscriptLibraryOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), batch, overlay)
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, false))
@@ -407,7 +407,7 @@ vars {
 send [USD/2 1] (source = @world destination = $dst)
 `),
 	}
-	okOverlay := newBulkOverlay()
+	okOverlay := newNumscriptLibraryOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), okBatch, okOverlay)
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), okBatch, okOverlay, needs, perOrder, false))
@@ -423,7 +423,7 @@ vars {
 send [USD/2 1] (source = @world destination = $dst)
 `),
 	}
-	delOverlay := newBulkOverlay()
+	delOverlay := newNumscriptLibraryOverlay()
 	needs, perOrder, err = admission.extractPreloadNeeds(context.Background(), delBatch, delOverlay)
 	require.NoError(t, err)
 
@@ -455,7 +455,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 	admission, _ := createTestAdmission(t, store)
 
 	// A save earlier in the same bulk. Nothing is written to Pebble.
-	overlay := newBulkOverlay()
+	overlay := newNumscriptLibraryOverlay()
 	overlay.recordNumscriptSave(testLedgerName, "pay", "1.0.0", refScript)
 
 	batch := []*raftcmdpb.Order{referenceOrder(testLedgerName, "pay", "1.0.0")}
@@ -480,7 +480,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 
 	// Same reference, no same-bulk save: nothing to resolve from either source.
 	bare := []*raftcmdpb.Order{referenceOrder(testLedgerName, "pay", "1.0.0")}
-	bareOverlay := newBulkOverlay()
+	bareOverlay := newNumscriptLibraryOverlay()
 	needs, perOrder, err = admission.extractPreloadNeeds(context.Background(), bare, bareOverlay)
 	require.NoError(t, err)
 
@@ -523,8 +523,9 @@ func TestResolveScripts_ReferenceSeesOnlyEarlierSaves(t *testing.T) {
 				requests, refIdx = []*servicepb.Request{numscriptReplaySave("pay", "1.0.0"), numscriptReplayReference("pay", tc.selector)}, 1
 			}
 
-			batch, overlay, err := admission.requestsToOrders(t.Context(), requests, nil)
+			batch, err := admission.requestsToOrders(t.Context(), requests, nil)
 			require.NoError(t, err)
+			overlay := newNumscriptLibraryOverlay()
 			needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), batch, overlay)
 			require.NoError(t, err)
 			require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), batch, overlay, needs, perOrder, false))
@@ -561,7 +562,7 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 				store := createTestStore(t)
 				admission, _ := createTestAdmission(t, store)
 				batch := []*raftcmdpb.Order{referenceOrder(testLedgerName, "missing", version)}
-				overlay := newBulkOverlay()
+				overlay := newNumscriptLibraryOverlay()
 				needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), batch, overlay)
 				require.NoError(t, err)
 				require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, keyed))

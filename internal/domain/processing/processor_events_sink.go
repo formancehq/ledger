@@ -7,14 +7,38 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-func readOrderSink(ctx *Context, name string) (commonpb.SinkConfigReader, domain.Describable) {
-	sink, journalErr, err := domain.ReadCatalogPresence(ctx.currentReadJournal(), attrcode.SinkConfig, domain.SinkConfigKey{Name: name},
-		func() (commonpb.SinkConfigReader, error) { return ctx.Scope.GetSinkConfig(name) })
-	if err != nil {
-		return nil, domain.StoreFailure("checking existing sink "+name, err)
+// ReadEventsSinkTarget observes the sink and evaluates the registry rule
+// shared by prediction and apply. Additions require an empty slot.
+func ReadEventsSinkTarget(journal *domain.PreparationReadJournal, key domain.SinkConfigKey, adding bool, controllerID string, load func() (commonpb.SinkConfigReader, error)) (domain.Describable, error) {
+	existing, failure, err := domain.ReadCatalogPresence(journal, attrcode.SinkConfig, key, load)
+	if err != nil || failure != nil {
+		return failure, err
+	}
+	if adding {
+		if existing != nil {
+			return &domain.ErrSinkAlreadyExists{Name: key.Name}, nil
+		}
+
+		return nil, nil
+	}
+	if existing == nil {
+		return &domain.ErrSinkNotFound{Name: key.Name}, nil
+	}
+	if controllerID != "" && existing.GetControllerId() != controllerID {
+		return &domain.ErrSinkControllerMismatch{Name: key.Name, ControllerID: controllerID}, nil
 	}
 
-	return sink, journalErr
+	return nil, nil
+}
+
+func checkEventsSinkTarget(ctx *Context, name string, adding bool, controllerID string) domain.Describable {
+	failure, err := ReadEventsSinkTarget(ctx.currentReadJournal(), domain.SinkConfigKey{Name: name}, adding, controllerID,
+		func() (commonpb.SinkConfigReader, error) { return ctx.Scope.GetSinkConfig(name) })
+	if err != nil {
+		return domain.StoreFailure("checking existing sink "+name, err)
+	}
+
+	return failure
 }
 
 func processAddEventsSink(order *raftcmdpb.AddEventsSinkOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
@@ -28,13 +52,8 @@ func processAddEventsSink(order *raftcmdpb.AddEventsSinkOrder, ctx *Context) (*c
 		}
 	}
 
-	existing, err := readOrderSink(ctx, cfg.GetName())
-	if err != nil {
-		return nil, err
-	}
-
-	if existing != nil {
-		return nil, &domain.ErrSinkAlreadyExists{Name: cfg.GetName()}
+	if failure := checkEventsSinkTarget(ctx, cfg.GetName(), true, ""); failure != nil {
+		return nil, failure
 	}
 
 	return &commonpb.LogPayload{
@@ -47,18 +66,8 @@ func processAddEventsSink(order *raftcmdpb.AddEventsSinkOrder, ctx *Context) (*c
 }
 
 func processRemoveEventsSink(order *raftcmdpb.RemoveEventsSinkOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
-	existing, err := readOrderSink(ctx, order.GetName())
-	if err != nil {
-		return nil, err
-	}
-
-	if existing == nil {
-		return nil, &domain.ErrSinkNotFound{Name: order.GetName()}
-	}
-	if order.GetControllerId() != "" && existing.GetControllerId() != order.GetControllerId() {
-		return nil, &domain.ErrSinkControllerMismatch{
-			Name: order.GetName(), ControllerID: order.GetControllerId(),
-		}
+	if failure := checkEventsSinkTarget(ctx, order.GetName(), false, order.GetControllerId()); failure != nil {
+		return nil, failure
 	}
 
 	return &commonpb.LogPayload{

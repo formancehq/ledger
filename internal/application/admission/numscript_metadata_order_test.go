@@ -32,7 +32,7 @@ func TestExecuteNumscriptOrderIsPlannedAndValidated(t *testing.T) {
 	}}}
 	require.NoError(t, validateOrder(order))
 	orders := []*raftcmdpb.Order{order}
-	overlay := newBulkOverlay()
+	overlay := newNumscriptLibraryOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), orders, overlay)
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
@@ -56,7 +56,7 @@ func TestExecuteNumscriptReferenceIsPlanned(t *testing.T) {
 		Ledger:  testLedgerName,
 		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: apply},
 	}}}
-	needs, _, err := admission.extractPreloadNeeds(t.Context(), []*raftcmdpb.Order{order}, newBulkOverlay())
+	needs, _, err := admission.extractPreloadNeeds(t.Context(), []*raftcmdpb.Order{order}, newNumscriptLibraryOverlay())
 	require.NoError(t, err)
 	require.True(t, needs.Has(dal.SubAttrReference, domain.TransactionReferenceKey{LedgerName: testLedgerName, Reference: "ref-1"}.Bytes()))
 }
@@ -74,7 +74,7 @@ func TestExecuteNumscriptCoversCallerMetadataOutsideScript(t *testing.T) {
 			},
 		}}},
 	}
-	overlay := newBulkOverlay()
+	overlay := newNumscriptLibraryOverlay()
 	apply, err := admission.convertApplyRequest(t.Context(), request)
 	require.NoError(t, err)
 	orders := []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
@@ -111,7 +111,7 @@ func TestNumscriptCompetingMetadataErrorsReachProposalPreparation(t *testing.T) 
 		}},
 	}}}
 	orders := []*raftcmdpb.Order{order}
-	overlay := newBulkOverlay()
+	overlay := newNumscriptLibraryOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, true))

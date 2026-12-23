@@ -57,7 +57,7 @@ func TestAdmissionRejectsNodeLocalCheckpointScheduleTimezone(t *testing.T) {
 				Type: &servicepb.Request_SetQueryCheckpointSchedule{
 					SetQueryCheckpointSchedule: &servicepb.SetQueryCheckpointScheduleRequest{Cron: tc.cron},
 				},
-			}, nil, newBulkOverlay())
+			}, nil)
 			if tc.accepted {
 				require.NoError(t, err)
 				require.Equal(t, tc.cron, order.GetSystemScoped().GetSetQueryCheckpointSchedule().GetCron())

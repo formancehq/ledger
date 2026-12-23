@@ -181,7 +181,7 @@ func TestExtractNeededVolumes(t *testing.T) {
 			},
 		}
 
-		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		// Should have 2 volume keys: both source (world) and destination (user:alice) are preloaded
@@ -211,7 +211,7 @@ func TestExtractNeededVolumes(t *testing.T) {
 		// Original: world -> alice
 		// Revert: alice -> world (alice needs balance check, world receives credit).
 		// Admission reads the original postings during preparation.
-		overlay := newBulkOverlay()
+		overlay := newNumscriptLibraryOverlay()
 		writeRevertTarget(t, admission, testLedgerName, 1, []*commonpb.Posting{
 			{
 				Source:      "world",
@@ -264,7 +264,7 @@ func TestExtractNeededVolumes(t *testing.T) {
 		store := createTestStore(t)
 		admission, _ := createTestAdmission(t, store)
 
-		overlay := newBulkOverlay()
+		overlay := newNumscriptLibraryOverlay()
 		writeRevertTarget(t, admission, testLedgerName, 1, []*commonpb.Posting{
 			{
 				Source:      "world",
@@ -352,7 +352,7 @@ func TestExtractNeededVolumes(t *testing.T) {
 			},
 		}
 
-		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		require.True(t, needs.Has(dal.SubAttrTransaction, domain.TransactionKey{LedgerName: "test-ledger", ID: 7}.Bytes()), "transaction key should be preloaded when id is used")
@@ -508,7 +508,7 @@ func TestExtractNeededVolumes_Force(t *testing.T) {
 			},
 		}
 
-		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		// Should have 2 volume keys: both source and destination are always preloaded
@@ -558,7 +558,7 @@ func TestExtractNeededVolumes_Force(t *testing.T) {
 			},
 		}
 
-		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		// Should have 2 volume keys: both source and destination are always preloaded
@@ -633,7 +633,7 @@ func TestExtractNeededVolumes_Force(t *testing.T) {
 			},
 		}
 
-		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		// Should have 4 volume keys: source+dest from both orders
@@ -670,7 +670,7 @@ func TestExtractNeededVolumes_Force(t *testing.T) {
 		admission, _ := createTestAdmission(t, store)
 
 		// force=true on revert still preloads all volumes
-		overlay := newBulkOverlay()
+		overlay := newNumscriptLibraryOverlay()
 		writeRevertTarget(t, admission, testLedgerName, 1, []*commonpb.Posting{
 			{
 				Source:      "world",
@@ -795,7 +795,7 @@ func TestExtractPreloadNeeds_AccountMetadata_ScriptBacked(t *testing.T) {
 				},
 			}
 
-			needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+			needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 			require.NoError(t, err)
 
 			key := domain.MetadataKey{
@@ -871,7 +871,7 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 			},
 		}
 
-		order, err := admission.requestToOrder(t.Context(), request, nil, newBulkOverlay())
+		order, err := admission.requestToOrder(t.Context(), request, nil)
 		require.NoError(t, err)
 		require.NotNil(t, order)
 
@@ -908,8 +908,8 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 			},
 		}
 
-		overlay := newBulkOverlay()
-		order, err := admission.requestToOrder(t.Context(), request, nil, overlay)
+		overlay := newNumscriptLibraryOverlay()
+		order, err := admission.requestToOrder(t.Context(), request, nil)
 		require.NoError(t, err)
 		require.NotNil(t, order.GetLedgerScoped().GetApply().GetRevertTransaction())
 
@@ -948,7 +948,7 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 			},
 		}
 
-		order, err := admission.requestToOrder(t.Context(), request, nil, newBulkOverlay())
+		order, err := admission.requestToOrder(t.Context(), request, nil)
 		require.NoError(t, err)
 		require.Empty(t, handlerReads(order))
 	})
@@ -989,8 +989,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 			},
 		}
 
-		overlay := newBulkOverlay()
-		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		overlay := newNumscriptLibraryOverlay()
+		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false))
 
@@ -1041,8 +1041,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 			},
 		}
 
-		overlay := newBulkOverlay()
-		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		overlay := newNumscriptLibraryOverlay()
+		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false))
 
@@ -1092,7 +1092,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 			},
 		}
 
-		overlay := newBulkOverlay()
+		overlay := newNumscriptLibraryOverlay()
 		overlay.recordNumscriptSave(testLedgerName, "pay", "v1", `
 #![feature("experimental-account-interpolation")]
 				vars {
@@ -1105,7 +1105,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 				)
 			`)
 
-		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false))
 
@@ -1146,8 +1146,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 			},
 		}
 
-		overlay := newBulkOverlay()
-		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		overlay := newNumscriptLibraryOverlay()
+		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false)
@@ -1201,8 +1201,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 			},
 		}
 
-		overlay := newBulkOverlay()
-		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		overlay := newNumscriptLibraryOverlay()
+		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false)
@@ -1259,8 +1259,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 			},
 		}
 
-		overlay := newBulkOverlay()
-		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		overlay := newNumscriptLibraryOverlay()
+		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		// hasIdempotencyKey = true → forward instead of fail-fast.
@@ -1300,8 +1300,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 			},
 		}
 
-		overlay := newBulkOverlay()
-		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		overlay := newNumscriptLibraryOverlay()
+		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		// hasIdempotencyKey = true, but the cause is definitive → terminal.
@@ -1346,7 +1346,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 			},
 		}
 
-		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
+		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, newNumscriptLibraryOverlay())
 		require.NoError(t, err)
 
 		// Should use explicit postings, not numscript emulation; both source and destination preloaded
@@ -1431,7 +1431,7 @@ func TestRequestsToOrders_CheckpointOrderPosition(t *testing.T) {
 			store := createTestStore(t)
 			adm, _ := createTestAdmission(t, store)
 
-			_, _, err := adm.requestsToOrders(t.Context(), tc.reqs, nil)
+			_, err := adm.requestsToOrders(t.Context(), tc.reqs, nil)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 			} else {

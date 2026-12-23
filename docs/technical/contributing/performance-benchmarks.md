@@ -64,6 +64,35 @@ The k6 archive keeps local `shared` imports, excludes system environment values
 and is rejected above 900 KiB. Keep the runtime/initializer image version aligned
 with Nix k6 when updating the profile. Existing k6 thresholds remain unchanged.
 
+## Diagnosing admission and apply cost
+
+For a diagnostic run, set `admissionMetrics: true` on the generated Cluster's
+spec in both arms. Leave the regular throughput profile unchanged and compare
+instrumented runs with the same setting. The new stage or size series sample
+one in 32 batches or Raft entries, so they can be used without exporting one
+observation for every order.
+
+- `admission.preparation.stage.duration` measures request conversion,
+  coverage declaration, compilation, ledger prerequisites, catalog and system
+  preparation, and the remaining execution prediction. `snapshot_open` and
+  `ledger_storage_read` are overlapping drill-downs into snapshot acquisition
+  and the initial Pebble ledger and boundary lookups. `admission.script.duration`
+  remains the enclosing ordered preparation phase.
+- `admission.preparation.journal.reads` and
+  `admission.preparation.journal.size` track journal entries and payload bytes
+  per sampled batch. Compare them with total command size and the existing
+  preload key and cache-hit counters.
+- `raft.fsm.proposal.stage.duration` separates applying preload, processing
+  orders, account incarnation maintenance, audit order encoding, write-set
+  merge, and audit append. `journal_verify` measures fingerprint and cursor
+  checks inside `process_orders`, apart from the attribute loads. The existing `raft.fsm.batch_commit.duration`
+  covers the Pebble commit that may consume multiple proposals.
+
+Compare histogram sum divided by count for mean time per sampled batch or
+proposal and inspect the p95 by stage. Filter the apply series by leader or
+compare nodes independently. Compare existing preload and proposal wait metrics
+to see whether additional CPU in the timed stages is reflected in queue time.
+
 ## Setup
 
 Deploy the matching benchmark-operator lifecycle CRD, RBAC and controller before

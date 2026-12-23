@@ -247,6 +247,7 @@ atomic Apply calls this handler directly, so its latency is included.
 | `raft.fsm.logs_appended` | Counter | `{log}` | Total number of logs appended to the store. Use `rate()` to get logs per second. This is the primary throughput metric. |
 | `raft.fsm.prepare.duration` | Histogram | s | Time spent in PrepareEntries (processing and merge, without the commit). |
 | `raft.fsm.batch_commit.duration` | Histogram | s | Time spent in the Pebble `batch.Commit()` during ApplyEntries. |
+| `raft.fsm.proposal.stage.duration` | Histogram | s | Duration by apply stage for one in 32 Raft entries. The `journal_verify` stage is included in `process_orders`. |
 | `raft.fsm.rotation.duration` | Histogram | s | Time spent in cache generation rotation (volume compaction) during ApplyEntries. |
 | `raft.fsm.preload.coverage_misses` | Counter | `{read}` | Reads on the FSM hot path of keys the proposal's ExecutionPlan did not declare. The order observing the miss is rejected with a business error. **Alert if non-zero**: it means a preload declaration is incomplete. |
 
@@ -452,7 +453,10 @@ These metrics help identify:
 | `admission.command.size` | Histogram | By | Size of marshalled Raft commands in bytes. Large commands may indicate many postings or metadata. |
 | `admission.resolve_batch.duration` | Histogram | s | Time verifying the batch signature and unmarshalling the trusted ApplyBatch. |
 | `admission.orders_preparation.duration` | Histogram | s | Time converting requests to orders and extracting their preload needs (script-dependent needs excluded). |
-| `admission.script.duration` | Histogram | s | Time resolving Numscript references and enriching the preload needs with the volumes and metadata scripts discover. |
+| `admission.script.duration` | Histogram | s | Time spent in ordered batch preparation, including Numscript resolution, projected effects and dependency coverage. |
+| `admission.preparation.stage.duration` | Histogram | s | Duration by preparation stage on one in 32 batches. Snapshot open and ledger storage time are nested measurements. |
+| `admission.preparation.journal.reads` | Histogram | {read} | Number of recorded reads per sampled batch. |
+| `admission.preparation.journal.size` | Histogram | By | Encoded preparation journal payload bytes per sampled batch. |
 | `admission.response_resolution.duration` | Histogram | s | Time resolving FSM results into logs after apply, including the log reads for idempotent replays. Zero on the common create path. |
 
 ### Action Metrics

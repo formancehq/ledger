@@ -79,7 +79,7 @@ func runResolveProvenance(t *testing.T, admission *Admission, orders []*raftcmdp
 	// A single overlay is threaded through both phases, exactly as the real
 	// Admit path does (extractPreloadNeeds seeds it, resolveScriptsAndEnrichNeeds
 	// reads it back).
-	overlay := newBulkOverlay()
+	overlay := newNumscriptLibraryOverlay()
 
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 	require.NoError(t, err)

@@ -3,6 +3,7 @@ package processing
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/zeebo/blake3"
@@ -232,15 +233,21 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // coverage map is never mutated. Per-order isolation is therefore
 // structural: order N's scope cannot read keys declared by order M.
 func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, false)
+	return p.processOrders(orders, scopeFactory, sink, false, nil)
+}
+
+// ProcessOrdersMeasured applies a sampled proposal and accumulates the
+// time spent checking the journal without timing storage or order mutations.
+func (p *RequestProcessor) ProcessOrdersMeasured(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, journalDuration *time.Duration) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, false, journalDuration)
 }
 
 // ProcessAuditedOrders replays recorded business effects without operational quotas.
 func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, true)
+	return p.processOrders(orders, scopeFactory, sink, true, nil)
 }
 
-func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool) (*OrdersResult, domain.Describable) {
+func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, journalDuration *time.Duration) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
 
@@ -286,6 +293,10 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		preparation, preparationErr := prepareOrder(order, auditReplay)
 		if preparationErr != nil {
 			return nil, preparationErr
+		}
+
+		if journalDuration != nil {
+			preparation.reads.AccumulateVerificationTime(journalDuration)
 		}
 
 		// Per-order rollback for orders that opt in via skippable_reasons:

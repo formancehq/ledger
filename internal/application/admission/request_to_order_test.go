@@ -27,7 +27,7 @@ func TestRequestToOrder_RejectsControllerIDForBucketIndex(t *testing.T) {
 		},
 	}}
 
-	order, err := a.requestToOrder(t.Context(), req, nil, nil)
+	order, err := a.requestToOrder(t.Context(), req, nil)
 	var validation domain.Describable
 	require.ErrorAs(t, err, &validation)
 	require.Nil(t, order)
@@ -488,7 +488,7 @@ func TestRequestToOrder_WrapsEveryRequestVariant(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			order, err := admission.requestToOrder(context.Background(), tc.req, nil, newBulkOverlay())
+			order, err := admission.requestToOrder(context.Background(), tc.req, nil)
 			require.NoError(t, err)
 			require.NotNil(t, order)
 
@@ -508,12 +508,11 @@ func TestRequestToOrder_WrapsEveryRequestVariant(t *testing.T) {
 	}
 }
 
-func TestRequestToOrder_FamilyConversionSideEffects(t *testing.T) {
+func TestRequestToOrder_FamilyPayloads(t *testing.T) {
 	t.Parallel()
 
 	store := createTestStore(t)
 	admission, _ := createTestAdmission(t, store)
-	overlay := newBulkOverlay()
 
 	registration, err := admission.requestToOrder(t.Context(), &servicepb.Request{
 		Type: &servicepb.Request_RegisterSigningKey{
@@ -521,20 +520,19 @@ func TestRequestToOrder_FamilyConversionSideEffects(t *testing.T) {
 				KeyId: "child", PublicKey: bytes.Repeat([]byte{0x11}, ed25519.PublicKeySize),
 			},
 		},
-	}, &signaturepb.SignedApplyBatch{KeyId: "parent"}, overlay)
+	}, &signaturepb.SignedApplyBatch{KeyId: "parent"})
 	require.NoError(t, err)
 	require.Equal(t, "parent", registration.GetSystemScoped().GetRegisterSigningKey().GetParentKeyId())
 
-	_, err = admission.requestToOrder(t.Context(), &servicepb.Request{
+	saved, err := admission.requestToOrder(t.Context(), &servicepb.Request{
 		Type: &servicepb.Request_SaveNumscript{
 			SaveNumscript: &servicepb.SaveNumscriptRequest{
 				Ledger: "ledger", Name: "pay", Version: "1.0.0", Content: "send [USD 1] (source = @world destination = @alice)",
 			},
 		},
-	}, nil, overlay)
+	}, nil)
 	require.NoError(t, err)
-	_, recorded := overlay.numscriptEntries.Get(domain.NumscriptEntryKey{LedgerName: "ledger", Name: "pay", Version: "1.0.0"})
-	require.False(t, recorded, "a save is visible only to the references after it, so script resolution records it in batch order")
+	require.Equal(t, "pay", saved.GetLedgerScoped().GetSaveNumscript().GetName())
 
 	config := &commonpb.SinkConfig{
 		Name: "events",
@@ -542,17 +540,12 @@ func TestRequestToOrder_FamilyConversionSideEffects(t *testing.T) {
 	}
 	added, err := admission.requestToOrder(t.Context(), &servicepb.Request{
 		Type: &servicepb.Request_AddEventsSink{AddEventsSink: &servicepb.AddEventsSinkRequest{Config: config}},
-	}, nil, overlay)
+	}, nil)
 	require.NoError(t, err)
 	require.Same(t, config, added.GetSystemScoped().GetAddEventsSink().GetConfig())
-	stored, ok := overlay.sinks.Get("events")
-	require.True(t, ok)
-	require.Same(t, config, stored)
-
-	_, err = admission.requestToOrder(t.Context(), &servicepb.Request{
+	removed, err := admission.requestToOrder(t.Context(), &servicepb.Request{
 		Type: &servicepb.Request_RemoveEventsSink{RemoveEventsSink: &servicepb.RemoveEventsSinkRequest{Name: "events"}},
-	}, nil, overlay)
+	}, nil)
 	require.NoError(t, err)
-	_, ok = overlay.sinks.Get("events")
-	require.False(t, ok)
+	require.Equal(t, "events", removed.GetSystemScoped().GetRemoveEventsSink().GetName())
 }

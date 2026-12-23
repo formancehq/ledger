@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // AttributeKey appends a canonical key for coverage and preparation fingerprints.
@@ -52,6 +53,7 @@ type PreparationReadJournal struct {
 	verifying         bool
 	retryOnDivergence bool
 	budget            *PreparationReadBudget
+	verifyDuration    *time.Duration
 
 	allowChangedObservations bool
 	coveredStart             int
@@ -74,6 +76,14 @@ func (j *PreparationReadJournal) Reads() [][]byte {
 	return j.reads
 }
 
+// AccumulateVerificationTime attaches a proposal-local accumulator to a
+// sampled verifier. It measures journal work apart from attribute loading.
+func (j *PreparationReadJournal) AccumulateVerificationTime(elapsed *time.Duration) {
+	if j != nil {
+		j.verifyDuration = elapsed
+	}
+}
+
 // RemainingReads returns the suffix after the reads already verified.
 func (j *PreparationReadJournal) RemainingReads() [][]byte {
 	if j == nil {
@@ -86,6 +96,11 @@ func (j *PreparationReadJournal) RemainingReads() [][]byte {
 // NextReadIs recognizes an optional prerequisite prefix before a handler's
 // observations. A recognized prefix is consumed through the normal cursor.
 func (j *PreparationReadJournal) NextReadIs(code byte, key AttributeKey) bool {
+	if j != nil && j.verifyDuration != nil {
+		started := time.Now()
+		defer func() { *j.verifyDuration += time.Since(started) }()
+	}
+
 	remaining := j.RemainingReads()
 	if len(remaining) == 0 || len(remaining[0]) != 2*preparationFingerprintSize {
 		return false
@@ -230,6 +245,11 @@ func ReadCoveredAttribute[T any](
 }
 
 func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (PreparationRead, Describable) {
+	if j != nil && j.verifyDuration != nil {
+		started := time.Now()
+		defer func() { *j.verifyDuration += time.Since(started) }()
+	}
+
 	if j == nil {
 		return PreparationRead{}, nil
 	}
@@ -295,6 +315,11 @@ func (r PreparationRead) ObserveCurrentValue(value string, present bool) Describ
 
 func (r PreparationRead) observe(value string, present, currentValue bool) Describable {
 	j := r.journal
+	if j != nil && j.verifyDuration != nil {
+		started := time.Now()
+		defer func() { *j.verifyDuration += time.Since(started) }()
+	}
+
 	if j == nil {
 		return nil
 	}

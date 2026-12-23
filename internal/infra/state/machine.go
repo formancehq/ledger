@@ -14,6 +14,7 @@ import (
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/antithesishq/antithesis-sdk-go/lifecycle"
 	"go.etcd.io/raft/v3/raftpb"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -107,6 +108,7 @@ type Machine struct {
 	logsAppendedCounter       metric.Int64Counter
 	rotationDurationHistogram metric.Float64Histogram
 	batchCommitHistogram      metric.Float64Histogram
+	proposalStageHistogram    metric.Float64Histogram
 	preloadMissCounter        metric.Int64Counter
 
 	// lastPersistedIndex is the highest Raft index whose FSM batch has been
@@ -214,6 +216,16 @@ func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter
 		return nil, fmt.Errorf("creating batch_commit_duration histogram: %w", err)
 	}
 
+	proposalStageHistogram, err := raftMeter.Float64Histogram(
+		"raft.fsm.proposal.stage.duration",
+		metric.WithDescription("Elapsed apply time per Raft proposal stage (one in 32 entries)"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0, 0.000005, 0.000025, 0.0001, 0.0005, 0.001, 0.005, 0.02, 0.1, 0.5),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("creating proposal stage duration histogram: %w", err)
+	}
+
 	preloadMissCounter, err := raftMeter.Int64Counter(
 		"raft.fsm.preload.coverage_misses",
 		metric.WithDescription("Reads on the FSM hot path of keys not declared in the proposal's ExecutionPlan. Labeled by attribute kind. The order observing the miss is rejected with a business error."),
@@ -237,6 +249,7 @@ func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter
 		logsAppendedCounter:            logsAppendedCounter,
 		rotationDurationHistogram:      rotationDurationHistogram,
 		batchCommitHistogram:           batchCommitHistogram,
+		proposalStageHistogram:         proposalStageHistogram,
 		preloadMissCounter:             preloadMissCounter,
 		processor:                      processor,
 		notifier:                       notifier,
@@ -1302,6 +1315,12 @@ func planInvariantFailure(err error) domain.Describable {
 	return nil
 }
 
+func (fsm *Machine) recordProposalStage(ctx context.Context, index uint64, stage string, started time.Time) {
+	if index%32 == 0 && fsm.proposalStageHistogram != nil {
+		fsm.proposalStageHistogram.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(attribute.String("stage", stage)))
+	}
+}
+
 func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *dal.WriteSession, proposal *raftcmdpb.Proposal) (*ApplyResult, error) {
 	// FSM-level safety net mirroring the admission check: a checkpoint trigger
 	// (CreateQueryCheckpoint) must be the last order. The
@@ -1375,8 +1394,11 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Preload is a no-op when the proposal carries no ExecutionPlan.
 	genByte := byte(fsm.Registry.Cache.CurrentGeneration() % 2)
-	if err := fsm.Preload(proposal.GetExecutionPlan(), batch, genByte); err != nil {
-		if invariant := planInvariantFailure(err); invariant != nil {
+	preloadStart := time.Now()
+	preloadErr := fsm.Preload(proposal.GetExecutionPlan(), batch, genByte)
+	fsm.recordProposalStage(ctx, raftIndex, "preload", preloadStart)
+	if preloadErr != nil {
+		if invariant := planInvariantFailure(preloadErr); invariant != nil {
 			// Malformed AttributeCoverage caught before any MirrorPreload
 			// — no cache mutation landed. Surface as a business rejection
 			// in the same shape as scope-level plan invariants so the
@@ -1387,7 +1409,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 			}, nil
 		}
 
-		return nil, fmt.Errorf("raftIndex=%d: %w", raftIndex, err)
+		return nil, fmt.Errorf("raftIndex=%d: %w", raftIndex, preloadErr)
 	}
 
 	// Reset the reusable WriteSet up-front with proposal.GetDate() so the
@@ -1622,7 +1644,16 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		if planLimit != nil {
 			err = domain.ExecutionPlanLimitVerdict(planLimit)
 		} else {
-			ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
+			stageStart := time.Now()
+			if raftIndex%32 == 0 && fsm.proposalStageHistogram != nil {
+				var journalDuration time.Duration
+				ordersResult, err = fsm.processor.ProcessOrdersMeasured(orders, scopeFactory, buffer, &journalDuration)
+				fsm.recordProposalStage(ctx, raftIndex, "process_orders", stageStart)
+				fsm.proposalStageHistogram.Record(ctx, journalDuration.Seconds(),
+					metric.WithAttributes(attribute.String("stage", "journal_verify")))
+			} else {
+				ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
+			}
 		}
 	}
 
@@ -1644,7 +1675,9 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		}
 
 		auditLabel = "account dates failure"
+		stageStart := time.Now()
 		err = buffer.ensureAccountIncarnations(validateScope)
+		fsm.recordProposalStage(ctx, raftIndex, "account_incarnations", stageStart)
 	}
 
 	// An uncommitted rejection discards the staged WriteSet and restores the
@@ -1658,11 +1691,17 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Capture each order before Merge. The hash and stored AuditItem share
 	// these exact bytes, independent of how a verifier marshals the order.
+	auditStart := time.Now()
 	serializedOrders := marshalOrdersForAudit(orders)
+	fsm.recordProposalStage(ctx, raftIndex, "audit_encode_orders", auditStart)
 
 	// Hash and persist the same serialized order bytes for both outcomes.
 	writeAuditEntry := func(record *auditpb.AuditEntry, logs []*raftcmdpb.CreatedLogOrReference, label string) error {
-		return fsm.writeProposalAuditEntry(batch, proposal, effectiveDate, idempotencyExpiresAt, serializedOrders, record, logs, label)
+		stageStart := time.Now()
+		err := fsm.writeProposalAuditEntry(batch, proposal, effectiveDate, idempotencyExpiresAt, serializedOrders, record, logs, label)
+		fsm.recordProposalStage(ctx, raftIndex, "audit_append", stageStart)
+
+		return err
 	}
 
 	if err != nil {
@@ -1706,8 +1745,11 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	// Merge finalizes each log before writing it and hashing the same bytes
 	// into the effects preimage. Response logs retain their coordinates.
 	digest := sha256.New()
-	if err := buffer.merge(batch, logs, digest); err != nil {
-		return nil, err
+	mergeStart := time.Now()
+	mergeErr := buffer.merge(batch, logs, digest)
+	fsm.recordProposalStage(ctx, raftIndex, "merge_write_set", mergeStart)
+	if mergeErr != nil {
+		return nil, mergeErr
 	}
 
 	createdLogs := ordersResult.CreatedLogs

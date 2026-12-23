@@ -24,7 +24,7 @@ func TestRequestToOrderPreparedQueryTargetIsExplicit(t *testing.T) {
 		},
 	}}
 	admission := &Admission{}
-	first, err := admission.requestToOrder(context.Background(), request, nil, newBulkOverlay())
+	first, err := admission.requestToOrder(context.Background(), request, nil)
 	require.NoError(t, err)
 	update := first.GetLedgerScoped().GetUpdatePreparedQuery()
 
@@ -33,7 +33,7 @@ func TestRequestToOrderPreparedQueryTargetIsExplicit(t *testing.T) {
 
 	// The order no longer reads a stored target: recreating the query with
 	// another target cannot change the hash of the same explicit request.
-	second, err := admission.requestToOrder(context.Background(), request, nil, newBulkOverlay())
+	second, err := admission.requestToOrder(context.Background(), request, nil)
 	require.NoError(t, err)
 	require.Equal(t, processing.HashOrders([]*raftcmdpb.Order{first}), processing.HashOrders([]*raftcmdpb.Order{second}))
 }
@@ -51,7 +51,7 @@ func TestRequestToOrderPreparedQueryRejectsDeepFilter(t *testing.T) {
 			Ledger: "ledger1", Name: "q1", Filter: filter, Target: target.Enum(),
 		},
 	}}
-	_, err = (&Admission{}).requestToOrder(context.Background(), request, nil, newBulkOverlay())
+	_, err = (&Admission{}).requestToOrder(context.Background(), request, nil)
 	require.ErrorIs(t, err, domain.ErrFilterTooDeep)
 }
 
@@ -60,11 +60,11 @@ func TestRequestToOrderPreparedQueryRequiresTarget(t *testing.T) {
 	request := &servicepb.Request{Type: &servicepb.Request_UpdatePreparedQuery{
 		UpdatePreparedQuery: &servicepb.UpdatePreparedQueryRequest{Ledger: "ledger1", Name: "q1"},
 	}}
-	_, err := (&Admission{}).requestToOrder(context.Background(), request, nil, newBulkOverlay())
+	_, err := (&Admission{}).requestToOrder(context.Background(), request, nil)
 	require.ErrorIs(t, err, domain.ErrPreparedQueryTargetRequired)
 
 	request.GetUpdatePreparedQuery().Target = commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS.Enum()
-	order, err := (&Admission{}).requestToOrder(context.Background(), request, nil, newBulkOverlay())
+	order, err := (&Admission{}).requestToOrder(context.Background(), request, nil)
 	require.NoError(t, err)
 
 	require.Equal(t, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, order.GetLedgerScoped().GetUpdatePreparedQuery().GetTarget())
