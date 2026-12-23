@@ -12,8 +12,9 @@ import "signature.proto";
 // ============================================================================
 
 // AuditEntry is the primary-store audit value for a proposal.
-// Each proposal with a committed business outcome generates exactly one audit
-// entry. Retryable technical interruptions have no audit entry.
+// Each proposal with a committed business outcome, and each applied
+// cluster-policy revision, generates exactly one audit entry. Retryable
+// technical interruptions have no audit entry.
 // Per-order details are stored as separate AuditItem entries in Pebble
 // (zone 0x04, sub 0x03). Public reads use AuditEntryView.
 message AuditEntry {
@@ -23,6 +24,7 @@ message AuditEntry {
   oneof outcome {
     AuditSuccess success = 4;
     AuditFailure failure = 5;
+    AuditClusterPolicy cluster_policy = 17;
   }
   // Number of orders in the proposal (allows compact display without loading items).
   uint32 order_count = 6;
@@ -100,6 +102,7 @@ message AuditEntryView {
   oneof outcome {
     AuditSuccess success = 4;
     AuditFailure failure = 5;
+    common.ClusterPolicy cluster_policy = 15;
   }
   uint32 order_count = 6;
   // Empty on ListAuditEntries.
@@ -142,6 +145,15 @@ message NewVolumeCount {
 message AuditEffectsPreimage {
   // Sequence is supplied by the log key. LedgerLog.date is stored inline.
   repeated common.Log logs = 1;
+}
+
+// AuditClusterPolicy records a cluster policy applied at a higher revision.
+// Its entry has no orders, ledgers or logs. The policy governs every later
+// entry until the next AuditClusterPolicy.
+message AuditClusterPolicy {
+  // ClusterPolicy bytes captured at apply time. The hash chain binds these
+  // exact bytes, so verification never re-marshals the policy.
+  bytes serialized_policy = 1;
 }
 
 // AuditFailure records the typed details of a failed proposal. The details arm

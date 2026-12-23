@@ -19,7 +19,7 @@ type fakeAuditIndex struct {
 	byStringPrefix map[string][]uint64 // key: string(field)+value
 	stringErr      error
 	prefixErr      error
-	byOutcome      map[bool][]uint64
+	byOutcome      map[byte][]uint64
 	byRange        func(field byte, lo, hi uint64) []uint64
 }
 
@@ -39,8 +39,8 @@ func (f *fakeAuditIndex) AuditSeqsByString(field byte, value string) ([]uint64, 
 	return f.byString[string(field)+value], nil
 }
 
-func (f *fakeAuditIndex) AuditSeqsByOutcome(success bool) ([]uint64, error) {
-	return f.byOutcome[success], nil
+func (f *fakeAuditIndex) AuditSeqsByOutcome(outcome byte) ([]uint64, error) {
+	return f.byOutcome[outcome], nil
 }
 
 func (f *fakeAuditIndex) AuditSeqsByUint64Range(field byte, lo, hi uint64) ([]uint64, error) {
@@ -251,12 +251,18 @@ func TestValidateAuditFilterExercisesIndexBackedGrammarWithoutIndexReads(t *test
 func TestCompileAuditFilter_Outcome(t *testing.T) {
 	t.Parallel()
 
-	idx := &fakeAuditIndex{byOutcome: map[bool][]uint64{false: {3, 7}, true: {1, 2}}}
+	idx := &fakeAuditIndex{byOutcome: map[byte][]uint64{
+		readstore.AuditOutcomeFailure:       {3, 7},
+		readstore.AuditOutcomeSuccess:       {1, 2},
+		readstore.AuditOutcomeClusterPolicy: {4},
+	}}
 
-	seqs, _, _, narrowed, err := CompileAuditFilter(idx, auditString(commonpb.AuditField_AUDIT_FIELD_OUTCOME, "failure"))
-	require.NoError(t, err)
-	require.True(t, narrowed)
-	require.Equal(t, []uint64{3, 7}, seqs)
+	for value, want := range map[string][]uint64{"failure": {3, 7}, "success": {1, 2}, "cluster_policy": {4}} {
+		seqs, _, _, narrowed, err := CompileAuditFilter(idx, auditString(commonpb.AuditField_AUDIT_FIELD_OUTCOME, value))
+		require.NoError(t, err)
+		require.True(t, narrowed)
+		require.Equal(t, want, seqs, value)
+	}
 }
 
 func TestCompileAuditFilter_OutcomeInvalidValue(t *testing.T) {
@@ -284,7 +290,7 @@ func TestCompileAuditFilter_And_Intersects(t *testing.T) {
 	t.Parallel()
 
 	idx := &fakeAuditIndex{
-		byOutcome: map[bool][]uint64{false: {1, 2, 3, 4}},
+		byOutcome: map[byte][]uint64{readstore.AuditOutcomeFailure: {1, 2, 3, 4}},
 		byString: map[string][]uint64{
 			string(readstore.AuditFieldLedger) + "main": {2, 4, 6},
 		},
@@ -347,7 +353,7 @@ func TestCompileAuditFilter_SeqRange_AndWithIndex(t *testing.T) {
 	// outcome==failure and seq >= 3 -> failures {1,3,7} filtered
 	// to seq>=3 = {3,7}, with the bound baked into the seq set (window reset to
 	// full) so an enclosing OR cannot lose it.
-	idx := &fakeAuditIndex{byOutcome: map[bool][]uint64{false: {1, 3, 7}}}
+	idx := &fakeAuditIndex{byOutcome: map[byte][]uint64{readstore.AuditOutcomeFailure: {1, 3, 7}}}
 
 	filter := &commonpb.QueryFilter{
 		Filter: &commonpb.QueryFilter_And{
@@ -614,7 +620,7 @@ func TestCompileAuditFilter_OrDoesNotLeakBranchSeqBound(t *testing.T) {
 	// that branch, then union with ledger==main {50}. Without baking the branch
 	// bound, 12 and 20 would leak in.
 	idx := &fakeAuditIndex{
-		byOutcome: map[bool][]uint64{false: {3, 12, 20}},
+		byOutcome: map[byte][]uint64{readstore.AuditOutcomeFailure: {3, 12, 20}},
 		byString: map[string][]uint64{
 			string(readstore.AuditFieldLedger) + "main": {50},
 		},
@@ -651,7 +657,7 @@ func TestCompileAuditFilter_AndBakesSeqBoundIntoSeqs(t *testing.T) {
 
 	// outcome == failure and seq <= 9 -> {3} (bound baked into seqs,
 	// window reset to full).
-	idx := &fakeAuditIndex{byOutcome: map[bool][]uint64{false: {3, 12, 20}}}
+	idx := &fakeAuditIndex{byOutcome: map[byte][]uint64{readstore.AuditOutcomeFailure: {3, 12, 20}}}
 
 	filter := &commonpb.QueryFilter{
 		Filter: &commonpb.QueryFilter_And{
@@ -696,7 +702,7 @@ func TestCompileAuditFilter_RejectsTooDeep(t *testing.T) {
 		}
 	}
 
-	_, _, _, _, err := CompileAuditFilter(&fakeAuditIndex{byOutcome: map[bool][]uint64{false: {1}}}, f)
+	_, _, _, _, err := CompileAuditFilter(&fakeAuditIndex{byOutcome: map[byte][]uint64{readstore.AuditOutcomeFailure: {1}}}, f)
 	require.Error(t, err)
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 }
@@ -713,7 +719,7 @@ func TestCompileAuditFilter_AcceptsAtDepthLimit(t *testing.T) {
 		}
 	}
 
-	seqs, _, _, narrowed, err := CompileAuditFilter(&fakeAuditIndex{byOutcome: map[bool][]uint64{false: {1}}}, f)
+	seqs, _, _, narrowed, err := CompileAuditFilter(&fakeAuditIndex{byOutcome: map[byte][]uint64{readstore.AuditOutcomeFailure: {1}}}, f)
 	require.NoError(t, err)
 	require.True(t, narrowed)
 	require.Equal(t, []uint64{1}, seqs)

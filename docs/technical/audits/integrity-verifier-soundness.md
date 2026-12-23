@@ -402,22 +402,25 @@ produce one `INDEX_MISMATCH`. The expected date is the timestamp of the most
 recent surviving creation in chain-verified audit. A fallback to an ordinary
 stored log cannot provide that timestamp evidence.
 
-## Operational policy exemption
+## Cluster policy verification
 
-RC.7 applies cluster policy through native `SetClusterPolicy` proposals, which
-emit no business audit entries or logs. The checker verifies the business
-history produced after the [RC.7 fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
-The operational policy row is exempt from business checker verification. Replay
-accepted business effects independently of that row and its metadata and
-checkpoint quotas. Verify semantic rules, signing, accounting, checkpoint
-records, frozen idempotency outcomes and audit integrity.
+RC.7 applies cluster policy through native `SetClusterPolicy` proposals. Each
+applied revision writes an `AuditClusterPolicy` entry and no logs. The checker
+verifies the history produced after the [RC.7 fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+`clusterPolicyVerifier` treats the policy row as a projection of those
+entries, checks each keyed entry's `expires_at` against the TTL in force, and
+checks the limit cited by each metadata-limit or checkpoint-limit rejection.
+Replay still re-executes accepted business effects without metadata and
+checkpoint quotas, so it does not prove an accepted entry stayed under them.
 
-`TestCheckClusterPolicyIsOperationalState` checks that business effects accepted
-under looser limits still verify after the policy row changes or is removed.
-`TestCheckClusterPolicyWithoutBusinessHistory` checks a policy-only store.
+`TestCheckClusterPolicyRowMatchesAudit` and
+`TestCheckClusterPolicyRowWithoutAudit` check a stale, missing and unaudited
+row. `TestCheckClusterPolicyIdempotencyTTL` and
+`TestCheckClusterPolicyCitedMetadataLimit` apply an entry under an unaudited
+in-memory policy and expect one finding each.
 `TestProposalPayloadPolicyCheckpointRestore` applies a native policy change
 between two complete checkpoints, restores the second checkpoint, and checks
-the restored policy row and recovered FSM policy independently of the business
+the restored policy row, its audit entry, the recovered FSM policy and a clean
 checker result.
 
 ## Account incarnation projection

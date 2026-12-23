@@ -29,7 +29,7 @@ Built by `state.BuildHashedHeaderPayload(entry)` (`internal/infra/state/audit_en
 | `OrderCount` | `uint32` BE |
 | `HashVersion` | `uint32` BE |
 | `Ledgers` | length-prefixed, sorted ledger names |
-| `Outcome` | tagged Success or Failure with its payload |
+| `Outcome` | tag (`0` success, `1` failure, `2` cluster policy) and length-prefixed payload |
 | `CallerSnapshot` | length-prefixed bytes |
 | `IdempotencyKey` | length-prefixed bytes |
 | `IdempotencyExpiresAt` | `uint64` BE |
@@ -48,6 +48,12 @@ followed by its UTF-8 bytes, then the new retained-cell count as a big-endian
 account/asset/color cells and are computed once from merged volume updates;
 existing cells and deleted ledgers contribute nothing. Empty counts append
 no bytes. Chain verification therefore detects changed ledger names or counts.
+
+### Cluster-policy outcome sub-payload
+
+The cluster-policy payload is `AuditClusterPolicy.serialized_policy` verbatim:
+the `ClusterPolicy` bytes the FSM marshalled at apply time. The checker hashes
+the stored bytes and decodes them only to fold the policy in force.
 
 ### `CallerSnapshot` sub-payload
 
@@ -137,9 +143,9 @@ Reference: `internal/infra/state/machine.go:1370-1384`. The hash is bound to the
 
 ## What's in the chain — orders and logs
 
-**Exactly one `AuditEntry` per committed business outcome.** Its outcome is either `Success` (with the resulting log range) or a definitive `Failure` (with typed details that determine its reason, code, and facts). **Both outcomes write `order_count` `AuditItem` rows** — one per order in the proposal, each carrying that order's `SerializedOrder`. The difference is `LogSequence`: a success binds each item to the log its order produced, while a failure produced no log at all and every one of its items therefore carries `LogSequence = 0` (`writeAuditEntry(failureEntry, nil, …)` in `internal/infra/state/machine.go` reaches `buildAuditItems(serializedOrders, nil)` in `internal/infra/state/audit.go`). The items enter the hash identically in both cases: `writeAuditEntry` appends `BuildPerItemPayload` for every item before computing the hash, whatever the outcome.
+**Exactly one `AuditEntry` per committed business outcome or applied cluster-policy revision.** A cluster-policy entry has no orders, items, ledgers or logs; the rest of this paragraph covers business outcomes. Its outcome is either `Success` (with the resulting log range) or a definitive `Failure` (with typed details that determine its reason, code, and facts). **Both outcomes write `order_count` `AuditItem` rows** — one per order in the proposal, each carrying that order's `SerializedOrder`. The difference is `LogSequence`: a success binds each item to the log its order produced, while a failure produced no log at all and every one of its items therefore carries `LogSequence = 0` (`writeAuditEntry(failureEntry, nil, …)` in `internal/infra/state/machine.go` reaches `buildAuditItems(serializedOrders, nil)` in `internal/infra/state/audit.go`). The items enter the hash identically in both cases: `writeAuditEntry` appends `BuildPerItemPayload` for every item before computing the hash, whatever the outcome.
 
-An `UncommittedFailure` is a technical interruption before a business verdict: preload unavailability, a coverage or execution-plan fault, and an invalid or conflicting cluster-policy update take this path. The FSM discards staged writes and restores the prior HLC; it writes no `AuditEntry`, `AuditItem`, log, or frozen idempotency result. A corrected request or repaired environment may be retried. Absence from the audit chain therefore does not prove that no Raft proposal was attempted; the chain attests committed business outcomes, not every technical attempt. A keyed retry can still replay an earlier frozen outcome before reaching this path.
+An `UncommittedFailure` is a technical interruption before a business verdict: preload unavailability, a coverage or execution-plan fault, and an invalid, stale or conflicting cluster-policy update take this path. The FSM discards staged writes and restores the prior HLC; it writes no `AuditEntry`, `AuditItem`, log, or frozen idempotency result. A corrected request or repaired environment may be retried. Absence from the audit chain therefore does not prove that no Raft proposal was attempted; the chain attests committed business outcomes, not every technical attempt. A keyed retry can still replay an earlier frozen outcome before reaching this path.
 
 Each fresh successful order produces a `Log`. The FSM stores one value under
 `History/Log` per global sequence. The key supplies the sequence, and the
@@ -242,15 +248,15 @@ A `HashVersion` field on every entry selects the configured algorithm; it does n
 
 The FSM writes up to four datasets per proposal, all in `BucketZoneHistory`, but they diverge sharply between the possible proposal outcomes. Code that scans the audit range and iterates a companion stream in parallel MUST anchor on `SubHistoryAudit` and tolerate misses on the sibling — assuming lockstep cardinality is a recurring source of bugs (see EN-1424 for a case study).
 
-| Sub-zone | Key | Success (N orders) | Definitive failure | Idempotent replay | `UncommittedFailure` |
-|----------|-----|--------------------|--------------------|-------------------|----------------------|
-| `SubHistoryAudit = 0x02` — `AuditEntry` | `[seq BE 8]` | 1 | 1 | **0** | **0** |
-| `SubHistoryAuditItem = 0x03` — `AuditItem` | `[seq BE 8][order_idx BE 4]` | N | N, each with `LogSequence = 0` | **0** | **0** |
-| `SubHistoryLog = 0x01` — `Log` | `[log_seq BE 8]` | 0..M (=`MaxLog-MinLog+1`) | 0 | 0 | 0 |
+| Sub-zone | Key | Success (N orders) | Definitive failure | Applied cluster policy | Idempotent replay | `UncommittedFailure` |
+|----------|-----|--------------------|--------------------|------------------------|-------------------|----------------------|
+| `SubHistoryAudit = 0x02` — `AuditEntry` | `[seq BE 8]` | 1 | 1 | 1 | **0** | **0** |
+| `SubHistoryAuditItem = 0x03` — `AuditItem` | `[seq BE 8][order_idx BE 4]` | N | N, each with `LogSequence = 0` | **0** | **0** | **0** |
+| `SubHistoryLog = 0x01` — `Log` | `[log_seq BE 8]` | 0..M (=`MaxLog-MinLog+1`) | 0 | 0 | 0 | 0 |
 
 **Idempotent replay writes no new `AuditEntry`:** when the proposal carries a previously-recorded idempotency key with a matching hash, `applyProposal` short-circuits (its `if replayed { … return }` branch, `internal/infra/state/machine.go`) and returns the recorded outcome verbatim — no new pipeline run, logs or audit entry. `audit_sequence` does **not** advance for that proposal. The first-time apply of that key is already recorded under the "Success" or "Definitive failure" column.
 
-The order-less paths also bypass audit: a technical-only proposal drains its overlay through `Merge` and returns before the audit-entry path (`if len(proposal.GetOrders()) == 0`, `internal/infra/state/machine.go`); a TU-phase plan-invariant rejection returns before the orders phase; and a proposal with neither orders nor technical updates is skipped in the apply loop before `applyProposal` is called. An order-bearing proposal may also return `UncommittedFailure` before audit, with its staged effects discarded and prior HLC restored. Every persisted `AuditEntry` therefore has `OrderCount >= 1`, but not every order-bearing proposal has an entry.
+The order-less paths also bypass audit: a technical-only proposal drains its overlay through `Merge` and returns before the audit-entry path (`if len(proposal.GetOrders()) == 0`, `internal/infra/state/machine.go`); a TU-phase plan-invariant rejection returns before the orders phase; and a proposal with neither orders nor technical updates is skipped in the apply loop before `applyProposal` is called. An order-bearing proposal may also return `UncommittedFailure` before audit, with its staged effects discarded and prior HLC restored. Every persisted business `AuditEntry` therefore has `OrderCount >= 1`, but not every order-bearing proposal has an entry. A cluster-policy entry has `OrderCount = 0`.
 
 [Metadata policy refusals](../admission/idempotency.md#replay-after-metadata-limits-tighten)
 use the ordinary FSM failure path after idempotency lookup. A fresh refusal
@@ -276,7 +282,7 @@ Gaps live on the **companion streams**, not on `audit_sequence` itself:
 
 **The log and audit counts advance independently.** A definitive business failure adds an audit entry and contributes no logs. An uncommitted failure advances neither sequence. A successful entry can contain several logs or none.
 
-For each audited outcome, the `AuditItem` count equals its order count regardless of success or failure. Every persisted `AuditEntry` has at least one order, so every non-empty audit range has `auditItem.count > 0`. The writer (`writeAuditEntry` in `internal/infra/state/machine.go`) builds one item per serialized order. Missing items are a **corruption signal**: the per-item payloads are part of the hash pre-image and `OrderCount` is bound into the hashed header, so the chain reports `HASH_MISMATCH`. `LogSequence` does not identify the outcome: an item reads `0` on a failure, but also on a success whose order neither created a log nor resolved to a positive in-batch reference sequence. Only `AuditEntry.outcome` distinguishes the two.
+For each audited outcome, the `AuditItem` count equals its order count regardless of success or failure. Every business `AuditEntry` has at least one order; a cluster-policy entry has none, so an audit range holding only policy entries has no items. The writer (`writeAuditEntry` in `internal/infra/state/machine.go`) builds one item per serialized order. Missing items are a **corruption signal**: the per-item payloads are part of the hash pre-image and `OrderCount` is bound into the hashed header, so the chain reports `HASH_MISMATCH`. `LogSequence` does not identify the outcome: an item reads `0` on a failure, but also on a success whose order neither created a log nor resolved to a positive in-batch reference sequence. Only `AuditEntry.outcome` distinguishes the two.
 
 ## Tampering model — what the chain detects
 

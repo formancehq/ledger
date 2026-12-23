@@ -49,7 +49,7 @@ func TestPayloadMirrorStatusCommitsOnlyWithIngestion(t *testing.T) {
 	}
 }
 
-func TestPayloadHistoryPreservesOutcomesWithoutPolicyAuditAndRecovery(t *testing.T) {
+func TestPayloadHistoryAuditsAppliedPolicyAndRecovers(t *testing.T) {
 	t.Parallel()
 
 	modern, newStore, _ := newTestMachine(t)
@@ -74,7 +74,8 @@ func TestPayloadHistoryPreservesOutcomesWithoutPolicyAuditAndRecovery(t *testing
 		require.NoError(t, modern.CommitPreparedBatch(t.Context(), prepared))
 		fresh := prepared.Result
 		nativePolicy := wire.GetSetClusterPolicy() != nil
-		require.Equal(t, !nativePolicy, fresh.Results[0].AuditEntryWritten)
+		// Only the higher revision is audited; no-ops and rejections are not.
+		require.Equal(t, !nativePolicy || i == 0, fresh.Results[0].AuditEntryWritten)
 		switch i {
 		case 3:
 			require.ErrorAs(t, fresh.Results[0].Error, new(*domain.ErrClusterPolicyRevisionConflict))
@@ -91,15 +92,33 @@ func TestPayloadHistoryPreservesOutcomesWithoutPolicyAuditAndRecovery(t *testing
 			require.Empty(t, fresh.Results[0].Logs)
 		}
 	}
-	require.Equal(t, uint64(3), modern.State.NextAuditSequenceID, "only business success and failure are audited")
+	require.Equal(t, uint64(4), modern.State.NextAuditSequenceID, "the applied policy, business success and failure are audited")
 	require.Equal(t, uint64(2), modern.State.NextSequenceID, "only ledger creation consumes a log sequence")
+
+	reader, err := newStore.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, reader.Close()) }()
+	audited, err := query.ReadAuditEntry(t.Context(), reader, 1)
+	require.NoError(t, err)
+	require.NotNil(t, audited.GetClusterPolicy())
+	require.Zero(t, audited.GetOrderCount())
+	require.Empty(t, audited.GetLedgers())
+	decoded := &commonpb.ClusterPolicy{}
+	require.NoError(t, decoded.UnmarshalVT(audited.GetClusterPolicy().GetSerializedPolicy()))
+	require.True(t, proto.Equal(policy, decoded))
+	business, err := query.ReadAuditEntry(t.Context(), reader, 2)
+	require.NoError(t, err)
+	require.Greater(t, business.GetTimestamp().GetData(), audited.GetTimestamp().GetData())
+
 	recovered := recoverMachineOnStore(t, newStore)
 	require.True(t, proto.Equal(modern.State.ClusterPolicy, recovered.State.ClusterPolicy))
 	require.Equal(t, modern.State.LastAppliedIndex, recovered.State.LastAppliedIndex)
 	require.Equal(t, modern.State.LastAppliedTimestamp, recovered.State.LastAppliedTimestamp)
+	require.Equal(t, modern.State.NextAuditSequenceID, recovered.State.NextAuditSequenceID)
+	require.Equal(t, modern.State.LastAuditHash, recovered.State.LastAuditHash)
 }
 
-func TestPolicyPayloadMaintenanceAndExhaustionGuards(t *testing.T) {
+func TestPolicyPayloadMaintenanceAndAuditGuards(t *testing.T) {
 	t.Parallel()
 	machine, store, _ := newTestMachine(t)
 	machine.sharedState.SetMaintenanceMode(true)
@@ -108,21 +127,24 @@ func TestPolicyPayloadMaintenanceAndExhaustionGuards(t *testing.T) {
 	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, p))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
-	require.False(t, result.Results[0].AuditEntryWritten)
+	require.True(t, result.Results[0].AuditEntryWritten, "maintenance mode does not block policy changes")
 	require.Equal(t, uint64(2), machine.State.ClusterPolicy.GetRevision())
-	require.Equal(t, beforeTime, machine.State.LastAppliedTimestamp)
+	require.Greater(t, machine.State.LastAppliedTimestamp, beforeTime)
 	require.True(t, machine.sharedState.MaintenanceMode())
 	machine.sharedState.SetMaintenanceMode(false)
+
+	// A policy that cannot be audited stops apply before any state changes.
 	machine.State.NextAuditSequenceID = ^uint64(0)
-	machine.State.AuditKey = ""
-	p = clusterPolicyProposal(2, idempotencyTestPolicy(3, 100))
-	result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, p))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	require.False(t, result.Results[0].AuditEntryWritten)
-	require.Equal(t, uint64(3), machine.State.ClusterPolicy.GetRevision())
-	require.Equal(t, beforeTime, machine.State.LastAppliedTimestamp)
-	require.Equal(t, ^uint64(0), machine.State.NextAuditSequenceID)
+	_, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, clusterPolicyProposal(2, idempotencyTestPolicy(3, 100))))
+	require.ErrorAs(t, err, new(*domain.ErrSequenceExhausted))
+	require.Equal(t, uint64(2), machine.State.ClusterPolicy.GetRevision())
+
+	unkeyed, unkeyedStore, _ := newTestMachine(t)
+	unkeyed.State.AuditKey = ""
+	revision := unkeyed.State.ClusterPolicy.GetRevision()
+	_, err = unkeyed.ApplyEntries(t.Context(), unkeyedStore, makeEntry(t, 1, clusterPolicyProposal(1, idempotencyTestPolicy(revision+1, 100))))
+	require.ErrorContains(t, err, "audit key is not committed")
+	require.Equal(t, revision, unkeyed.State.ClusterPolicy.GetRevision())
 }
 
 func TestTechnicalPayloadBeforeAuditKeyAndWithoutAudit(t *testing.T) {

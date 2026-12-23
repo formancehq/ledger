@@ -227,6 +227,7 @@ type auditEntry struct {
 	idemExpiry uint64   // the key's expires_at, zero without a key
 	ledgers    []string // as served, ascending
 	orderCount uint32
+	policy     bool // an applied cluster policy: no ledgers, orders or logs
 	failed     bool
 	reason     string   // failure only, in the domain's vocabulary
 	details    string   // failure only, canonicalFailureDetails of the served details
@@ -245,6 +246,12 @@ func auditEntryOf(e *auditpb.AuditEntryView) auditEntry {
 		idemExpiry: e.GetIdempotency().GetExpiresAt(),
 		ledgers:    slices.Sorted(slices.Values(e.GetLedgers())),
 		orderCount: e.GetOrderCount(),
+	}
+
+	if e.GetClusterPolicy() != nil {
+		out.policy = true
+
+		return out
 	}
 
 	if f := e.GetFailure(); f != nil {
@@ -749,7 +756,14 @@ func auditEntryMatches(filter *commonpb.QueryFilter, e auditEntry, orderTypes ma
 				// contiguous range a success entry names; a rejection has none.
 				return !e.failed && boundsMeetRange(a.GetUintCond(), e.minLog, e.maxLog)
 			case commonpb.AuditField_AUDIT_FIELD_OUTCOME:
-				return (value == "failure") == e.failed
+				switch value {
+				case "failure":
+					return e.failed
+				case "cluster_policy":
+					return e.policy
+				default:
+					return !e.failed && !e.policy
+				}
 			case commonpb.AuditField_AUDIT_FIELD_LEDGER:
 				return slices.Contains(e.ledgers, value)
 			case commonpb.AuditField_AUDIT_FIELD_CALLER_SUBJECT:
@@ -1146,7 +1160,7 @@ func genAuditLeaf(src *generation.Source, ledgers []string, sample auditSample, 
 
 		return filterAuditString(commonpb.AuditField_AUDIT_FIELD_LEDGER, ledger)
 	case 1:
-		return filterAuditString(commonpb.AuditField_AUDIT_FIELD_OUTCOME, generation.Choice(src, []string{"success", "failure"}))
+		return filterAuditString(commonpb.AuditField_AUDIT_FIELD_OUTCOME, generation.Choice(src, []string{"success", "failure", "cluster_policy"}))
 	case 2:
 		return filterAuditUint(commonpb.AuditField_AUDIT_FIELD_SEQUENCE, uintRangeAround(src, sample.seq, 16))
 	case 3:
@@ -1263,6 +1277,9 @@ func describeAuditEntry(e auditEntry) string {
 	outcome := "ok[" + strconv.FormatUint(e.minLog, 10) + ".." + strconv.FormatUint(e.maxLog, 10) + "]"
 	if e.failed {
 		outcome = "failed:" + e.reason
+	}
+	if e.policy {
+		outcome = "cluster-policy"
 	}
 
 	return "seq" + strconv.FormatUint(e.seq, 10) + " " + outcome + " orders=" + strconv.FormatUint(uint64(e.orderCount), 10) + " ledgers=" + strings.Join(e.ledgers, ",")

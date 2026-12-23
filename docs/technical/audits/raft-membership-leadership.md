@@ -561,12 +561,11 @@ The RC.7 proposal codec uses `batch` (9), `set_cluster_policy` (10),
 and `capability_activation` (11). Verify same-version restart from a
 non-empty RC.7 WAL and snapshot catch-up. Compare final state and exact
 business audit bytes and hashes with uninterrupted application of the same
-RC.7 entries. Native policy controls update operational state and emit
-neither audit entries nor business logs. Preserve coverage, technical-only
+RC.7 entries. A native policy control applied at a higher revision writes one
+audit entry and no business log. Preserve coverage, technical-only
 HLC semantics, and checkpoint boundaries. Publish a second complete
 checkpoint after a policy-only change and verify that restore recovers the
-changed policy. Current policy and operational quotas remain outside
-business checker scope.
+changed policy and its audit entry.
 
 For RC.6 to RC.7, exercise the Operator upgrade guard with a populated
 source WAL and data PVCs. Verify that an in-place image update is rejected

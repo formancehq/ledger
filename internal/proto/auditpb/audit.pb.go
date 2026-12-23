@@ -24,8 +24,9 @@ const (
 )
 
 // AuditEntry is the primary-store audit value for a proposal.
-// Each proposal with a committed business outcome generates exactly one audit
-// entry. Retryable technical interruptions have no audit entry.
+// Each proposal with a committed business outcome, and each applied
+// cluster-policy revision, generates exactly one audit entry. Retryable
+// technical interruptions have no audit entry.
 // Per-order details are stored as separate AuditItem entries in Pebble
 // (zone 0x04, sub 0x03). Public reads use AuditEntryView.
 type AuditEntry struct {
@@ -37,6 +38,7 @@ type AuditEntry struct {
 	//
 	//	*AuditEntry_Success
 	//	*AuditEntry_Failure
+	//	*AuditEntry_ClusterPolicy
 	Outcome isAuditEntry_Outcome `protobuf_oneof:"outcome"`
 	// Number of orders in the proposal (allows compact display without loading items).
 	OrderCount uint32 `protobuf:"varint,6,opt,name=order_count,json=orderCount,proto3" json:"order_count,omitempty"`
@@ -167,6 +169,15 @@ func (x *AuditEntry) GetFailure() *AuditFailure {
 	return nil
 }
 
+func (x *AuditEntry) GetClusterPolicy() *AuditClusterPolicy {
+	if x != nil {
+		if x, ok := x.Outcome.(*AuditEntry_ClusterPolicy); ok {
+			return x.ClusterPolicy
+		}
+	}
+	return nil
+}
+
 func (x *AuditEntry) GetOrderCount() uint32 {
 	if x != nil {
 		return x.OrderCount
@@ -249,9 +260,15 @@ type AuditEntry_Failure struct {
 	Failure *AuditFailure `protobuf:"bytes,5,opt,name=failure,proto3,oneof"`
 }
 
+type AuditEntry_ClusterPolicy struct {
+	ClusterPolicy *AuditClusterPolicy `protobuf:"bytes,17,opt,name=cluster_policy,json=clusterPolicy,proto3,oneof"`
+}
+
 func (*AuditEntry_Success) isAuditEntry_Outcome() {}
 
 func (*AuditEntry_Failure) isAuditEntry_Outcome() {}
+
+func (*AuditEntry_ClusterPolicy) isAuditEntry_Outcome() {}
 
 // AuditItem represents one order within a proposal, stored separately from the
 // AuditEntry header. Pebble key: [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4].
@@ -337,6 +354,7 @@ type AuditEntryView struct {
 	//
 	//	*AuditEntryView_Success
 	//	*AuditEntryView_Failure
+	//	*AuditEntryView_ClusterPolicy
 	Outcome    isAuditEntryView_Outcome `protobuf_oneof:"outcome"`
 	OrderCount uint32                   `protobuf:"varint,6,opt,name=order_count,json=orderCount,proto3" json:"order_count,omitempty"`
 	// Empty on ListAuditEntries.
@@ -429,6 +447,15 @@ func (x *AuditEntryView) GetFailure() *AuditFailure {
 	return nil
 }
 
+func (x *AuditEntryView) GetClusterPolicy() *commonpb.ClusterPolicy {
+	if x != nil {
+		if x, ok := x.Outcome.(*AuditEntryView_ClusterPolicy); ok {
+			return x.ClusterPolicy
+		}
+	}
+	return nil
+}
+
 func (x *AuditEntryView) GetOrderCount() uint32 {
 	if x != nil {
 		return x.OrderCount
@@ -504,9 +531,15 @@ type AuditEntryView_Failure struct {
 	Failure *AuditFailure `protobuf:"bytes,5,opt,name=failure,proto3,oneof"`
 }
 
+type AuditEntryView_ClusterPolicy struct {
+	ClusterPolicy *commonpb.ClusterPolicy `protobuf:"bytes,15,opt,name=cluster_policy,json=clusterPolicy,proto3,oneof"`
+}
+
 func (*AuditEntryView_Success) isAuditEntryView_Outcome() {}
 
 func (*AuditEntryView_Failure) isAuditEntryView_Outcome() {}
+
+func (*AuditEntryView_ClusterPolicy) isAuditEntryView_Outcome() {}
 
 // AuditOrderView correlates an order position with its committed log.
 type AuditOrderView struct {
@@ -726,6 +759,55 @@ func (x *AuditEffectsPreimage) GetLogs() []*commonpb.Log {
 	return nil
 }
 
+// AuditClusterPolicy records a cluster policy applied at a higher revision.
+// Its entry has no orders, ledgers or logs. The policy governs every later
+// entry until the next AuditClusterPolicy.
+type AuditClusterPolicy struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ClusterPolicy bytes captured at apply time. The hash chain binds these
+	// exact bytes, so verification never re-marshals the policy.
+	SerializedPolicy []byte `protobuf:"bytes,1,opt,name=serialized_policy,json=serializedPolicy,proto3" json:"serialized_policy,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *AuditClusterPolicy) Reset() {
+	*x = AuditClusterPolicy{}
+	mi := &file_audit_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditClusterPolicy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditClusterPolicy) ProtoMessage() {}
+
+func (x *AuditClusterPolicy) ProtoReflect() protoreflect.Message {
+	mi := &file_audit_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditClusterPolicy.ProtoReflect.Descriptor instead.
+func (*AuditClusterPolicy) Descriptor() ([]byte, []int) {
+	return file_audit_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *AuditClusterPolicy) GetSerializedPolicy() []byte {
+	if x != nil {
+		return x.SerializedPolicy
+	}
+	return nil
+}
+
 // AuditFailure records the typed details of a failed proposal. The details arm
 // determines its reason, stable subcode, and structured facts at read time.
 type AuditFailure struct {
@@ -737,7 +819,7 @@ type AuditFailure struct {
 
 func (x *AuditFailure) Reset() {
 	*x = AuditFailure{}
-	mi := &file_audit_proto_msgTypes[7]
+	mi := &file_audit_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -749,7 +831,7 @@ func (x *AuditFailure) String() string {
 func (*AuditFailure) ProtoMessage() {}
 
 func (x *AuditFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_audit_proto_msgTypes[7]
+	mi := &file_audit_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -762,7 +844,7 @@ func (x *AuditFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditFailure.ProtoReflect.Descriptor instead.
 func (*AuditFailure) Descriptor() ([]byte, []int) {
-	return file_audit_proto_rawDescGZIP(), []int{7}
+	return file_audit_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AuditFailure) GetDetails() *commonpb.FailureDetails {
@@ -776,7 +858,7 @@ var File_audit_proto protoreflect.FileDescriptor
 
 const file_audit_proto_rawDesc = "" +
 	"\n" +
-	"\vaudit.proto\x12\x05audit\x1a\fcommon.proto\x1a\x0fsignature.proto\"\x8c\x05\n" +
+	"\vaudit.proto\x12\x05audit\x1a\fcommon.proto\x1a\x0fsignature.proto\"\xd0\x05\n" +
 	"\n" +
 	"AuditEntry\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x06R\bsequence\x12/\n" +
@@ -784,7 +866,8 @@ const file_audit_proto_rawDesc = "" +
 	"\vproposal_id\x18\x03 \x01(\x06R\n" +
 	"proposalId\x12/\n" +
 	"\asuccess\x18\x04 \x01(\v2\x13.audit.AuditSuccessH\x00R\asuccess\x12/\n" +
-	"\afailure\x18\x05 \x01(\v2\x13.audit.AuditFailureH\x00R\afailure\x12\x1f\n" +
+	"\afailure\x18\x05 \x01(\v2\x13.audit.AuditFailureH\x00R\afailure\x12B\n" +
+	"\x0ecluster_policy\x18\x11 \x01(\v2\x19.audit.AuditClusterPolicyH\x00R\rclusterPolicy\x12\x1f\n" +
 	"\vorder_count\x18\x06 \x01(\rR\n" +
 	"orderCount\x12&\n" +
 	"\x05items\x18\a \x03(\v2\x10.audit.AuditItemR\x05items\x12\x18\n" +
@@ -802,14 +885,15 @@ const file_audit_proto_rawDesc = "" +
 	"\vorder_index\x18\x01 \x01(\rR\n" +
 	"orderIndex\x12)\n" +
 	"\x10serialized_order\x18\x02 \x01(\fR\x0fserializedOrder\x12!\n" +
-	"\flog_sequence\x18\x03 \x01(\x06R\vlogSequence\"\xdd\x04\n" +
+	"\flog_sequence\x18\x03 \x01(\x06R\vlogSequence\"\x9d\x05\n" +
 	"\x0eAuditEntryView\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x06R\bsequence\x12/\n" +
 	"\ttimestamp\x18\x02 \x01(\v2\x11.common.TimestampR\ttimestamp\x12\x1f\n" +
 	"\vproposal_id\x18\x03 \x01(\x06R\n" +
 	"proposalId\x12/\n" +
 	"\asuccess\x18\x04 \x01(\v2\x13.audit.AuditSuccessH\x00R\asuccess\x12/\n" +
-	"\afailure\x18\x05 \x01(\v2\x13.audit.AuditFailureH\x00R\afailure\x12\x1f\n" +
+	"\afailure\x18\x05 \x01(\v2\x13.audit.AuditFailureH\x00R\afailure\x12>\n" +
+	"\x0ecluster_policy\x18\x0f \x01(\v2\x15.common.ClusterPolicyH\x00R\rclusterPolicy\x12\x1f\n" +
 	"\vorder_count\x18\x06 \x01(\rR\n" +
 	"orderCount\x12+\n" +
 	"\x05items\x18\a \x03(\v2\x15.audit.AuditOrderViewR\x05items\x12\x18\n" +
@@ -834,7 +918,9 @@ const file_audit_proto_rawDesc = "" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x06R\x05count\"7\n" +
 	"\x14AuditEffectsPreimage\x12\x1f\n" +
-	"\x04logs\x18\x01 \x03(\v2\v.common.LogR\x04logs\"@\n" +
+	"\x04logs\x18\x01 \x03(\v2\v.common.LogR\x04logs\"A\n" +
+	"\x12AuditClusterPolicy\x12+\n" +
+	"\x11serialized_policy\x18\x01 \x01(\fR\x10serializedPolicy\"@\n" +
 	"\fAuditFailure\x120\n" +
 	"\adetails\x18\x01 \x01(\v2\x16.common.FailureDetailsR\adetailsB8Z6github.com/formancehq/ledger/v3/internal/proto/auditpbb\x06proto3"
 
@@ -850,7 +936,7 @@ func file_audit_proto_rawDescGZIP() []byte {
 	return file_audit_proto_rawDescData
 }
 
-var file_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_audit_proto_goTypes = []any{
 	(*AuditEntry)(nil),                   // 0: audit.AuditEntry
 	(*AuditItem)(nil),                    // 1: audit.AuditItem
@@ -859,36 +945,40 @@ var file_audit_proto_goTypes = []any{
 	(*AuditSuccess)(nil),                 // 4: audit.AuditSuccess
 	(*NewVolumeCount)(nil),               // 5: audit.NewVolumeCount
 	(*AuditEffectsPreimage)(nil),         // 6: audit.AuditEffectsPreimage
-	(*AuditFailure)(nil),                 // 7: audit.AuditFailure
-	(*commonpb.Timestamp)(nil),           // 8: common.Timestamp
-	(*commonpb.CallerSnapshot)(nil),      // 9: common.CallerSnapshot
-	(*commonpb.Idempotency)(nil),         // 10: common.Idempotency
-	(*signaturepb.SignedApplyBatch)(nil), // 11: signature.SignedApplyBatch
-	(*commonpb.Log)(nil),                 // 12: common.Log
-	(*commonpb.FailureDetails)(nil),      // 13: common.FailureDetails
+	(*AuditClusterPolicy)(nil),           // 7: audit.AuditClusterPolicy
+	(*AuditFailure)(nil),                 // 8: audit.AuditFailure
+	(*commonpb.Timestamp)(nil),           // 9: common.Timestamp
+	(*commonpb.CallerSnapshot)(nil),      // 10: common.CallerSnapshot
+	(*commonpb.Idempotency)(nil),         // 11: common.Idempotency
+	(*signaturepb.SignedApplyBatch)(nil), // 12: signature.SignedApplyBatch
+	(*commonpb.ClusterPolicy)(nil),       // 13: common.ClusterPolicy
+	(*commonpb.Log)(nil),                 // 14: common.Log
+	(*commonpb.FailureDetails)(nil),      // 15: common.FailureDetails
 }
 var file_audit_proto_depIdxs = []int32{
-	8,  // 0: audit.AuditEntry.timestamp:type_name -> common.Timestamp
+	9,  // 0: audit.AuditEntry.timestamp:type_name -> common.Timestamp
 	4,  // 1: audit.AuditEntry.success:type_name -> audit.AuditSuccess
-	7,  // 2: audit.AuditEntry.failure:type_name -> audit.AuditFailure
-	1,  // 3: audit.AuditEntry.items:type_name -> audit.AuditItem
-	9,  // 4: audit.AuditEntry.caller_snapshot:type_name -> common.CallerSnapshot
-	10, // 5: audit.AuditEntry.idempotency:type_name -> common.Idempotency
-	11, // 6: audit.AuditEntry.signature:type_name -> signature.SignedApplyBatch
-	8,  // 7: audit.AuditEntryView.timestamp:type_name -> common.Timestamp
-	4,  // 8: audit.AuditEntryView.success:type_name -> audit.AuditSuccess
-	7,  // 9: audit.AuditEntryView.failure:type_name -> audit.AuditFailure
-	3,  // 10: audit.AuditEntryView.items:type_name -> audit.AuditOrderView
-	9,  // 11: audit.AuditEntryView.caller_snapshot:type_name -> common.CallerSnapshot
-	10, // 12: audit.AuditEntryView.idempotency:type_name -> common.Idempotency
-	5,  // 13: audit.AuditSuccess.new_volume_counts:type_name -> audit.NewVolumeCount
-	12, // 14: audit.AuditEffectsPreimage.logs:type_name -> common.Log
-	13, // 15: audit.AuditFailure.details:type_name -> common.FailureDetails
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	8,  // 2: audit.AuditEntry.failure:type_name -> audit.AuditFailure
+	7,  // 3: audit.AuditEntry.cluster_policy:type_name -> audit.AuditClusterPolicy
+	1,  // 4: audit.AuditEntry.items:type_name -> audit.AuditItem
+	10, // 5: audit.AuditEntry.caller_snapshot:type_name -> common.CallerSnapshot
+	11, // 6: audit.AuditEntry.idempotency:type_name -> common.Idempotency
+	12, // 7: audit.AuditEntry.signature:type_name -> signature.SignedApplyBatch
+	9,  // 8: audit.AuditEntryView.timestamp:type_name -> common.Timestamp
+	4,  // 9: audit.AuditEntryView.success:type_name -> audit.AuditSuccess
+	8,  // 10: audit.AuditEntryView.failure:type_name -> audit.AuditFailure
+	13, // 11: audit.AuditEntryView.cluster_policy:type_name -> common.ClusterPolicy
+	3,  // 12: audit.AuditEntryView.items:type_name -> audit.AuditOrderView
+	10, // 13: audit.AuditEntryView.caller_snapshot:type_name -> common.CallerSnapshot
+	11, // 14: audit.AuditEntryView.idempotency:type_name -> common.Idempotency
+	5,  // 15: audit.AuditSuccess.new_volume_counts:type_name -> audit.NewVolumeCount
+	14, // 16: audit.AuditEffectsPreimage.logs:type_name -> common.Log
+	15, // 17: audit.AuditFailure.details:type_name -> common.FailureDetails
+	18, // [18:18] is the sub-list for method output_type
+	18, // [18:18] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_audit_proto_init() }
@@ -899,10 +989,12 @@ func file_audit_proto_init() {
 	file_audit_proto_msgTypes[0].OneofWrappers = []any{
 		(*AuditEntry_Success)(nil),
 		(*AuditEntry_Failure)(nil),
+		(*AuditEntry_ClusterPolicy)(nil),
 	}
 	file_audit_proto_msgTypes[2].OneofWrappers = []any{
 		(*AuditEntryView_Success)(nil),
 		(*AuditEntryView_Failure)(nil),
+		(*AuditEntryView_ClusterPolicy)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -910,7 +1002,7 @@ func file_audit_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_audit_proto_rawDesc), len(file_audit_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

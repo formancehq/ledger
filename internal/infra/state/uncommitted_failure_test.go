@@ -40,8 +40,13 @@ func TestApplyProposal_InvalidClusterPolicyIsUncommittedAndRetryable(t *testing.
 	result, err = fsm.ApplyEntries(context.Background(), store, makeEntry(t, 2, proposal))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
-	require.False(t, result.Results[0].AuditEntryWritten)
-	require.Equal(t, before, fsm.State.NextAuditSequenceID)
+	require.True(t, result.Results[0].AuditEntryWritten)
+	require.Equal(t, before+1, fsm.State.NextAuditSequenceID)
+	entries := listAuditEntries(t, store, 0)
+	require.Len(t, entries, 1)
+	require.Nil(t, entries[0].GetIdempotency(), "a policy control freezes no idempotency outcome")
+	_, frozen = fsm.Registry.Idempotency.Get("policy-retry")
+	require.False(t, frozen)
 }
 
 func TestApplyProposal_ClusterPolicyRevisionConflictIsUncommitted(t *testing.T) {

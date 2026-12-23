@@ -322,6 +322,40 @@ func TestHashChain_Envelope_Failure(t *testing.T) {
 	}
 }
 
+// A cluster-policy entry binds its outcome tag and the exact stored policy
+// bytes; changing either changes the header.
+func TestHashChain_Envelope_ClusterPolicy(t *testing.T) {
+	t.Parallel()
+
+	policy := []byte("serialized-policy")
+	entry := &auditpb.AuditEntry{
+		Sequence:       44,
+		Timestamp:      &commonpb.Timestamp{Data: 1700000002},
+		ProposalId:     79,
+		HashVersion:    uint32(commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3),
+		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
+		Outcome: &auditpb.AuditEntry_ClusterPolicy{
+			ClusterPolicy: &auditpb.AuditClusterPolicy{SerializedPolicy: policy},
+		},
+	}
+
+	header, err := BuildHashedHeaderPayload(entry)
+	require.NoError(t, err)
+	require.Equal(t, goldenBuildHeader(entry), header)
+
+	tampered := entry.CloneVT()
+	tampered.GetClusterPolicy().SerializedPolicy = []byte("serialized-policz")
+	tamperedHeader, err := BuildHashedHeaderPayload(tampered)
+	require.NoError(t, err)
+	require.NotEqual(t, header, tamperedHeader)
+
+	asSuccess := entry.CloneVT()
+	asSuccess.Outcome = &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}}
+	successHeader, err := BuildHashedHeaderPayload(asSuccess)
+	require.NoError(t, err)
+	require.NotEqual(t, header, successHeader)
+}
+
 // TestAuditEntry_MarshalDeterministicVT_StableAcrossRuns guards the OTHER
 // canonicalisation path: appendAuditEntries persists AuditEntry via
 // MarshalDeterministicVT, so cross-node byte compares on the audit stream
@@ -397,6 +431,9 @@ func goldenBuildHeader(e *auditpb.AuditEntry) []byte {
 	case *auditpb.AuditEntry_Failure:
 		buf = append(buf, 0x01) // outcome_tag = failure
 		buf = goldenLenBytes(buf, goldenBuildFailure(out.Failure))
+	case *auditpb.AuditEntry_ClusterPolicy:
+		buf = append(buf, 0x02) // outcome_tag = cluster_policy
+		buf = goldenLenBytes(buf, out.ClusterPolicy.GetSerializedPolicy())
 	default:
 		buf = append(buf, 0x00)
 		buf = goldenLenBytes(buf, nil)

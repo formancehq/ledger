@@ -585,6 +585,10 @@ func (a *Admission) proposeExecutionBatch(ctx context.Context, cmd *raftcmdpb.Pr
 }
 
 func (a *Admission) prepareClusterPolicy(ctx context.Context, caller *commonpb.CallerSnapshot, policy *commonpb.ClusterPolicy) (*preparedAdmission, error) {
+	// An applied policy is audited, so the FSM requires the audit key first.
+	if err := a.waitAuditKeyReady(ctx); err != nil {
+		return nil, err
+	}
 	command := commands.NewCommand()
 	configuration := policy.CloneVT()
 	command.Payload = &raftcmdpb.Proposal_SetClusterPolicy{
@@ -685,7 +689,7 @@ func (a *Admission) prepareExecutionBatchAdmission(ctx context.Context, req *ser
 		return verifiedBatch{}, err
 	}
 
-	// Only audited execution batches need the replicated audit key and policy.
+	// Execution batches need the replicated audit key and policy.
 	if err := a.waitAuditKeyReady(ctx); err != nil {
 		return verifiedBatch{}, err
 	}

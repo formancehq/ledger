@@ -77,7 +77,7 @@ func TestCapabilityActivationSurvivesPolicyOnlyCheckpointRestore(t *testing.T) {
 	result, err := source.ApplyEntries(t.Context(), store, &raftpb.Entry{Index: new(index), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data})
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
-	require.False(t, result.Results[0].AuditEntryWritten)
+	require.True(t, result.Results[0].AuditEntryWritten)
 	_, err = RunBackup(t.Context(), logging.Testing(), store, storage, "activation", "second")
 	require.NoError(t, err)
 	manifest, err := ReadManifest(t.Context(), storage, ManifestKey("activation"))

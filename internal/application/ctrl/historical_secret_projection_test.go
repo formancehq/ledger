@@ -545,3 +545,24 @@ func createLedgerOrder(source *commonpb.MirrorSourceConfig) *raftcmdpb.Order {
 		Ledger: "mirror", Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{MirrorSource: source}},
 	}}}
 }
+
+func TestProjectAuditEntryDecodesClusterPolicy(t *testing.T) {
+	t.Parallel()
+
+	policy := &commonpb.ClusterPolicy{Revision: 4, IdempotencyTtlMicros: 1000, QueryCheckpointLimit: 3}
+	serialized, err := policy.MarshalVT()
+	require.NoError(t, err)
+	view, err := testProjectHistoricalAudit(&auditpb.AuditEntry{
+		Sequence: 7,
+		Outcome:  &auditpb.AuditEntry_ClusterPolicy{ClusterPolicy: &auditpb.AuditClusterPolicy{SerializedPolicy: serialized}},
+	})
+	require.NoError(t, err)
+	require.True(t, proto.Equal(policy, view.GetClusterPolicy()))
+
+	view, err = testProjectHistoricalAudit(&auditpb.AuditEntry{
+		Sequence: 8,
+		Outcome:  &auditpb.AuditEntry_ClusterPolicy{ClusterPolicy: &auditpb.AuditClusterPolicy{SerializedPolicy: []byte{0xff}}},
+	})
+	require.NoError(t, err)
+	require.Nil(t, view.GetOutcome(), "undecodable policy bytes leave the outcome unset")
+}

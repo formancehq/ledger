@@ -206,14 +206,14 @@ const (
 	// expectations are never seeded from the live projection -- that would
 	// verify old, never-touched keys against a copy of themselves.
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE CheckStoreErrorType = 22
-	// Historical result retained for wire compatibility. Operational cluster
-	// policy is no longer compared against business audit history.
-	//
-	// Deprecated: Marked as deprecated in bucket.proto.
+	// Emitted when a policy-dependent value disagrees with the cluster policy
+	// the audit chain had applied at that point: a malformed or non-increasing
+	// AuditClusterPolicy, an idempotency expires_at other than timestamp + TTL,
+	// a metadata or checkpoint limit rejection citing another limit, or a stored
+	// policy row (SubGlobClusterPolicy) differing from the last audited policy.
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH CheckStoreErrorType = 23
-	// Historical result retained for wire compatibility; no longer emitted.
-	//
-	// Deprecated: Marked as deprecated in bucket.proto.
+	// Emitted when a hash chain break cut the audit walk short, so the stored
+	// policy row cannot be compared with the last audited policy.
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE CheckStoreErrorType = 24
 	// Emitted when the persisted query-checkpoint rows (SubGlobQueryCheckpoint)
 	// diverge from the set the checker re-derived from chain-bound
@@ -10007,7 +10007,7 @@ const file_bucket_proto_rawDesc = "" +
 	"!NUMSCRIPT_DIAGNOSTIC_KIND_VERSION\x10\x01\x12$\n" +
 	" NUMSCRIPT_DIAGNOSTIC_KIND_SYNTAX\x10\x02\x12%\n" +
 	"!NUMSCRIPT_DIAGNOSTIC_KIND_FEATURE\x10\x03\x12%\n" +
-	"!NUMSCRIPT_DIAGNOSTIC_KIND_COMPILE\x10\x04*\xe8\f\n" +
+	"!NUMSCRIPT_DIAGNOSTIC_KIND_COMPILE\x10\x04*\xe0\f\n" +
 	"\x13CheckStoreErrorType\x12&\n" +
 	"\"CHECK_STORE_ERROR_TYPE_UNSPECIFIED\x10\x00\x12(\n" +
 	"$CHECK_STORE_ERROR_TYPE_HASH_MISMATCH\x10\x01\x12'\n" +
@@ -10032,9 +10032,9 @@ const file_bucket_proto_rawDesc = "" +
 	")CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN\x10\x13\x12/\n" +
 	"+CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH\x10\x14\x122\n" +
 	".CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH\x10\x15\x12:\n" +
-	"6CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE\x10\x16\x126\n" +
-	".CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH\x10\x17\x1a\x02\b\x01\x12E\n" +
-	"=CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE\x10\x18\x1a\x02\b\x01\x124\n" +
+	"6CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE\x10\x16\x122\n" +
+	".CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH\x10\x17\x12A\n" +
+	"=CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE\x10\x18\x124\n" +
 	"0CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH\x10\x19\x12<\n" +
 	"8CHECK_STORE_ERROR_TYPE_DEFAULT_ENFORCEMENT_MODE_MISMATCH\x10\x1a\x120\n" +
 	",CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH\x10\x1b\x126\n" +

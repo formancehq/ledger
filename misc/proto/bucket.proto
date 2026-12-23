@@ -964,11 +964,15 @@ enum CheckStoreErrorType {
   // expectations are never seeded from the live projection -- that would
   // verify old, never-touched keys against a copy of themselves.
   CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE = 22;
-  // Historical result retained for wire compatibility. Operational cluster
-  // policy is no longer compared against business audit history.
-  CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH = 23 [deprecated = true];
-  // Historical result retained for wire compatibility; no longer emitted.
-  CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE = 24 [deprecated = true];
+  // Emitted when a policy-dependent value disagrees with the cluster policy
+  // the audit chain had applied at that point: a malformed or non-increasing
+  // AuditClusterPolicy, an idempotency expires_at other than timestamp + TTL,
+  // a metadata or checkpoint limit rejection citing another limit, or a stored
+  // policy row (SubGlobClusterPolicy) differing from the last audited policy.
+  CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_MISMATCH = 23;
+  // Emitted when a hash chain break cut the audit walk short, so the stored
+  // policy row cannot be compared with the last audited policy.
+  CHECK_STORE_ERROR_TYPE_CLUSTER_POLICY_VERIFICATION_INCOMPLETE = 24;
   // Emitted when the persisted query-checkpoint rows (SubGlobQueryCheckpoint)
   // diverge from the set the checker re-derived from chain-bound
   // CreatedQueryCheckpoint / DeletedQueryCheckpoint logs: a stored row the audit

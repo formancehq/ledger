@@ -221,14 +221,14 @@ func TestAuditIndexSnapshotQueriesPinnedRows(t *testing.T) {
 	seqs, err := index.AuditSeqsByString(AuditFieldLedger, "main")
 	require.NoError(t, err)
 	require.Equal(t, []uint64{3}, seqs)
-	seqs, err = index.AuditSeqsByOutcome(true)
+	seqs, err = index.AuditSeqsByOutcome(AuditOutcomeSuccess)
 	require.NoError(t, err)
 	require.Equal(t, []uint64{3}, seqs)
 	seqs, err = index.AuditSeqsByUint64Range(AuditFieldProposalID, 9, 9)
 	require.NoError(t, err)
 	require.Equal(t, []uint64{3}, seqs)
 
-	seqs, err = s.AuditSeqsByOutcome(false)
+	seqs, err = s.AuditSeqsByOutcome(AuditOutcomeFailure)
 	require.NoError(t, err)
 	require.Empty(t, seqs)
 }

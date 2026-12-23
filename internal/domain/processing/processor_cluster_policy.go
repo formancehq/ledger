@@ -10,8 +10,8 @@ import (
 // gate. The revision is validated against the applied policy so a committed
 // entry resolves identically on every node:
 //
-//   - higher revision: apply and emit the audit log;
-//   - same revision, identical payload: idempotent no-op (no log);
+//   - higher revision: apply; the FSM records it in the audit chain;
+//   - same revision, identical payload: idempotent no-op, unaudited;
 //   - same revision, different payload: contract violation, rejected;
 //   - lower revision: stale, rejected (a newer policy already won).
 func applyClusterPolicy(newPolicy *commonpb.ClusterPolicy, scope Scope) domain.Describable {
@@ -71,7 +71,7 @@ func validateClusterPolicyMetadataLimits(policy *commonpb.ClusterPolicy) domain.
 	return nil
 }
 
-// ProcessClusterPolicy applies operational state without allocating business logs.
+// ProcessClusterPolicy applies a cluster policy without allocating business logs.
 func (p *RequestProcessor) ProcessClusterPolicy(proposal *raftcmdpb.SetClusterPolicyProposal, factory ScopeFactory) domain.Describable {
 	policy := proposal.GetPolicy()
 	scope, err := factory.NewScope(nil)

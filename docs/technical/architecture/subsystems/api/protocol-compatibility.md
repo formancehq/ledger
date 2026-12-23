@@ -998,5 +998,8 @@ cutover and backup preservation contract.
 
 `BucketService.GetAuditEntry`, `ListAuditEntries` and `events.AuditEvent.audit`
 use `AuditEntryView`. Regenerate the gRPC and sink bindings for RC.7.
+An applied cluster policy appears as an entry whose `outcome` is the new
+`cluster_policy` arm (field 15) carrying the decoded `ClusterPolicy`; a client
+built before RC.7 decodes it with no outcome set.
 The service protocol revision remains 40. See the
 [public audit view](historical-secret-projection.md) for the response fields.

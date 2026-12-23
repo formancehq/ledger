@@ -98,6 +98,26 @@ func TestAppendEntryKeysFailureNilCaller(t *testing.T) {
 	}
 }
 
+func TestAppendEntryKeysOutcomeValues(t *testing.T) {
+	t.Parallel()
+
+	for want, entry := range map[byte]*auditpb.AuditEntry{
+		readstore.AuditOutcomeFailure:       {Outcome: &auditpb.AuditEntry_Failure{Failure: &auditpb.AuditFailure{}}},
+		readstore.AuditOutcomeSuccess:       {Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}}},
+		readstore.AuditOutcomeClusterPolicy: {Outcome: &auditpb.AuditEntry_ClusterPolicy{ClusterPolicy: &auditpb.AuditClusterPolicy{}}},
+	} {
+		var got []byte
+		require.NoError(t, appendEntryKeys(dal.NewKeyBuilder(), func(key []byte) error {
+			if key[2] == readstore.AuditFieldOutcome {
+				got = append(got, key[3])
+			}
+
+			return nil
+		}, entry, nil))
+		require.Equal(t, []byte{want}, got)
+	}
+}
+
 func TestAppendEntryKeysPropagatesIdempotencyIndexWriteError(t *testing.T) {
 	t.Parallel()
 

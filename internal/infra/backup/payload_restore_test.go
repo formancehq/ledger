@@ -25,7 +25,7 @@ func TestProposalPayloadPolicyCheckpointRestore(t *testing.T) {
 	source, store, _ := newCreationTestMachine(t)
 	policy := source.State.ClusterPolicy.CloneVT()
 	policy.Revision = 2
-	applyPolicy := func(index uint64) {
+	applyPolicy := func(index uint64, audited bool) {
 		p := &raftcmdpb.Proposal{Id: index, Date: &commonpb.Timestamp{Data: 1700000000 + index},
 			CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
 			Payload:        &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: policy.CloneVT()}},
@@ -35,17 +35,17 @@ func TestProposalPayloadPolicyCheckpointRestore(t *testing.T) {
 		result, err := source.ApplyEntries(t.Context(), store, &raftpb.Entry{Index: new(index), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data})
 		require.NoError(t, err)
 		require.NoError(t, result.Results[0].Error)
-		require.False(t, result.Results[0].AuditEntryWritten)
+		require.Equal(t, audited, result.Results[0].AuditEntryWritten)
 	}
-	applyPolicy(1)
+	applyPolicy(1, true)
 	storage := newInMemoryBackupStorage()
 	_, err := RunBackup(t.Context(), logging.Testing(), store, storage, "payload", "full")
 	require.NoError(t, err)
 	policy.IdempotencyTtlMicros = 50000
 	policy.Revision = 3
 	policy.QueryCheckpointLimit = 21
-	applyPolicy(source.State.LastAppliedIndex + 1)
-	applyPolicy(source.State.LastAppliedIndex + 1) // Native no-op consumes neither audit nor log sequence.
+	applyPolicy(source.State.LastAppliedIndex+1, true)
+	applyPolicy(source.State.LastAppliedIndex+1, false) // Native no-op consumes neither audit nor log sequence.
 	second, err := RunBackup(t.Context(), logging.Testing(), store, storage, "payload", "second")
 	require.NoError(t, err)
 	require.NotNil(t, second)
@@ -55,6 +55,11 @@ func TestProposalPayloadPolicyCheckpointRestore(t *testing.T) {
 	actual, err := query.ReadClusterPolicy(restored)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(policy, actual), "second checkpoint must carry updated policy")
+	last, err := query.ReadAuditEntry(t.Context(), restored, source.State.NextAuditSequenceID-1)
+	require.NoError(t, err)
+	audited := &commonpb.ClusterPolicy{}
+	require.NoError(t, audited.UnmarshalVT(last.GetClusterPolicy().GetSerializedPolicy()))
+	require.True(t, proto.Equal(policy, audited), "second checkpoint must carry the policy's audit entry")
 	auditKeyCheckerClean(t, store)
 	auditKeyCheckerClean(t, restored)
 

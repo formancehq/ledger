@@ -22,8 +22,11 @@ Proposal
 
 Current policy proposals include technical configuration in the same revision
 as TTL, checkpoint capacity, and metadata limits. They do not wait for an
-automatic capability activation. A policy control changes operational state
-without business audit entries or logs. Technical updates remain inside the
+automatic capability activation. A policy applied at a higher revision writes
+one `AuditClusterPolicy` audit entry and no logs; admission waits for the
+committed audit key before proposing it, and the FSM stops apply if the key is
+absent or the audit sequence is exhausted. A same-revision no-op or a rejected
+policy writes no entry. Technical updates remain inside the
 execution batch and carry their own preload coverage bits.
 
 ## Apply and recovery

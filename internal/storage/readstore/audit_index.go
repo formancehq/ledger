@@ -313,26 +313,23 @@ func auditSeqsByStringPrefix(reader dal.PebbleReader, field byte, value string) 
 	return auditSeqsForPrefix(reader, lower, prefixUpperBound(lower), 0)
 }
 
-// AuditSeqsByOutcome returns audit sequences for success (true) or failure (false).
-func (s *Store) AuditSeqsByOutcome(success bool) ([]uint64, error) {
-	return auditSeqsByOutcome(s.db, success)
+// AuditSeqsByOutcome returns audit sequences whose outcome is one of the
+// AuditOutcome* values.
+func (s *Store) AuditSeqsByOutcome(outcome byte) ([]uint64, error) {
+	return auditSeqsByOutcome(s.db, outcome)
 }
 
-func (s *AuditIndexSnapshot) AuditSeqsByOutcome(success bool) ([]uint64, error) {
-	return auditSeqsByOutcome(s.reader, success)
+func (s *AuditIndexSnapshot) AuditSeqsByOutcome(outcome byte) ([]uint64, error) {
+	return auditSeqsByOutcome(s.reader, outcome)
 }
 
-func auditSeqsByOutcome(reader dal.PebbleReader, success bool) ([]uint64, error) {
-	var b byte
-	if success {
-		b = 1
-	}
+func auditSeqsByOutcome(reader dal.PebbleReader, outcome byte) ([]uint64, error) {
 	kb := dal.NewKeyBuilder()
 	lower := kb.Reset().
 		PutByte(PrefixInternal).
 		PutByte(SubInternalAuditIndex).
 		PutByte(AuditFieldOutcome).
-		PutByte(b).
+		PutByte(outcome).
 		Build()
 
 	return auditSeqsForPrefix(reader, lower, prefixUpperBound(lower), 0)

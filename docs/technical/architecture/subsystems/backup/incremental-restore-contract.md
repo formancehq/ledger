@@ -96,5 +96,6 @@ Native policy is stored in Pebble and captured in the same flushed checkpoint as
 the rest of the primary store. A policy update after one backup requires a second
 checkpoint before it can be restored. The old manifest-level `clusterPolicy`
 override is rejected by current restore paths; no separate policy-only backup
-publication exists. The manifest and object-store access controls protect this
-operational state; it is not authenticated by the business audit chain.
+publication exists. Each applied revision's audit entry is captured in the
+same checkpoint, so the checker verifies the restored policy row against the
+restored chain.

@@ -1769,23 +1769,28 @@ func TestResolveBatch(t *testing.T) {
 	})
 }
 
-func TestPolicyAdmissionDoesNotWaitForBusinessAuditKey(t *testing.T) {
+func TestPolicyAdmissionWaitsForAuditKeyButNotPolicy(t *testing.T) {
 	t.Parallel()
 	store := createTestStoreWithoutPolicy(t)
-	batch := store.OpenWriteSession()
-	require.NoError(t, batch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
-	require.NoError(t, batch.Commit())
 	admission, _ := createTestAdmission(t, store)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // A wait must return rather than hang this regression.
 	policy := &commonpb.ClusterPolicy{Revision: 1}
 	got, err := admission.prepareClusterPolicy(ctx, &commonpb.CallerSnapshot{}, policy)
-	require.NoError(t, err, "operational policy does not enter audit-key or policy readiness waits")
+	require.NoError(t, err, "policy admission does not wait for policy readiness")
 	require.True(t, policy.EqualVT(got.command.GetSetClusterPolicy().GetPolicy()))
 	require.NotNil(t, got.command.GetSetClusterPolicy().GetPolicy())
 	require.Nil(t, got.command.GetBatch())
 	require.Empty(t, got.orders)
 	require.Empty(t, got.build.ExecutionPlan.GetAttributes(), "policy admission must not preload business state")
 	_, err = admission.prepareExecutionBatchAdmission(ctx, businessWrite("new-ledger"))
-	require.ErrorIs(t, err, context.Canceled, "business batches must still wait for their audit key")
+	require.ErrorIs(t, err, context.Canceled, "business batches must still wait for the policy")
+
+	unkeyed := createTestStoreWithoutPolicy(t)
+	batch := unkeyed.OpenWriteSession()
+	require.NoError(t, batch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
+	require.NoError(t, batch.Commit())
+	unkeyedAdmission, _ := createTestAdmission(t, unkeyed)
+	_, err = unkeyedAdmission.prepareClusterPolicy(ctx, &commonpb.CallerSnapshot{}, policy)
+	require.ErrorIs(t, err, context.Canceled, "an applied policy is audited, so it waits for the audit key")
 }

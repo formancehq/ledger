@@ -177,9 +177,8 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 			}
 			batchCount++
 
-			// Failed proposals: no state change, nothing to project. The
-			// hash chain still binds them (compareIdempotencyOutcomes)
-			// but the usagebuilder is only interested in state deltas.
+			// Failed proposals and policy changes carry no business state
+			// delta, so there is nothing to project.
 			if entry.GetSuccess() == nil {
 				continue
 			}

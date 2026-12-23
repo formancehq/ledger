@@ -126,9 +126,8 @@ leave the allocation high-water mark unchanged, so their IDs cannot be reused.
 - [Indexer → indexes.md](../indexer/indexes.md) — the index registry is a projection the checker verifies via `compareIndexes`.
 - [Attributes](../attributes/) — volumes / metadata / reversion / idempotency projections the checker also verifies.
 
-Historical policy orders retain their original audit bytes and replay behavior.
-Native policy controls emit no business logs or audit entries. The current
-cluster policy is explicitly exempt from business projection verification;
-replay checks actual business effects without resource quotas. See the
-[policy boundary](checker.md#operational-policy-boundary) and the
-[proposal migration contract](../consensus/proposal-payloads.md).
+An applied cluster policy writes an `AuditClusterPolicy` entry and no logs. The
+checker verifies the policy row and the policy-dependent fields of later
+entries against it; replay checks actual business effects without resource
+quotas. See [cluster policy verification](checker.md#cluster-policy-verification)
+and the [proposal migration contract](../consensus/proposal-payloads.md).

@@ -48,7 +48,10 @@ business verdict. Compare the error classification, absence of audit/items,
 logs, frozen idempotency and business writes, and restoration of the prior HLC
 on every replica. A later corrected proposal must reach the same next business
 outcome. An empty audit delta is expected for the interrupted attempt; it is
-not evidence that the Raft proposal was never applied.
+not evidence that the Raft proposal was never applied. A cluster policy applied
+at a higher revision is the opposite case: every replica must write the same
+`AuditClusterPolicy` bytes, hash and HLC timestamp, hashed under the algorithm
+in force before its technical settings apply.
 
 Compare semantic durable batches when storage iteration or physical encoding is
 documented as irrelevant. Otherwise compare exact bytes, especially for audit

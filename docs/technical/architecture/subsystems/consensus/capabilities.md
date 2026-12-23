@@ -138,6 +138,18 @@ apply are unchanged, so no capability ID or activation is needed. The
 excludes previously accepted invalid definitions and logs; this check does not
 recover them. See the [saved-filter contract](../read-path/prepared-queries.md#validation).
 
+## Cluster policy audit
+
+RC.7 records each cluster policy applied at a higher revision as an
+`AuditClusterPolicy` audit entry and adds the `AuditEntryView.cluster_policy`
+outcome. The `SetClusterPolicyProposal` payload is unchanged, but its apply
+result is not: a voter on a binary without this change applies the same entry
+without an audit entry or HLC advance, so its audit sequence and hash chain
+diverge from the others. This is not a mixed-version apply compatibility
+claim. RC.7 already excludes mixed-version voters, so no capability ID is
+added. Deploy the binary to every replica with the supported RC.7 procedure,
+on fresh volumes when switching from an earlier RC.7 development build.
+
 ## RC.7 backup cutover
 
 RC.7 gives every backup Start the same destination-exclusion rule. Its

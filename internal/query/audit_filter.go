@@ -19,7 +19,7 @@ import (
 type AuditIndexReader interface {
 	AuditSeqsByString(field byte, value string) ([]uint64, error)
 	AuditSeqsByStringPrefix(field byte, value string) ([]uint64, error)
-	AuditSeqsByOutcome(success bool) ([]uint64, error)
+	AuditSeqsByOutcome(outcome byte) ([]uint64, error)
 	AuditSeqsByUint64Range(field byte, lo, hi uint64) ([]uint64, error)
 }
 
@@ -33,7 +33,7 @@ func (auditValidationIndex) AuditSeqsByStringPrefix(byte, string) ([]uint64, err
 	return nil, nil
 }
 
-func (auditValidationIndex) AuditSeqsByOutcome(bool) ([]uint64, error) {
+func (auditValidationIndex) AuditSeqsByOutcome(byte) ([]uint64, error) {
 	return nil, nil
 }
 
@@ -305,18 +305,20 @@ func compileAuditOutcome(idx AuditIndexReader, cond *commonpb.AuditCondition) (a
 	}
 
 	val := sc.GetHardcoded()
-	var success bool
+	var outcome byte
 	switch val {
 	case "success":
-		success = true
+		outcome = readstore.AuditOutcomeSuccess
 	case "failure":
-		success = false
+		outcome = readstore.AuditOutcomeFailure
+	case "cluster_policy":
+		outcome = readstore.AuditOutcomeClusterPolicy
 	default:
 		return auditCompiled{}, status.Errorf(codes.InvalidArgument,
-			"outcome must be \"success\" or \"failure\", got %q", val)
+			"outcome must be \"success\", \"failure\" or \"cluster_policy\", got %q", val)
 	}
 
-	seqs, err := idx.AuditSeqsByOutcome(success)
+	seqs, err := idx.AuditSeqsByOutcome(outcome)
 	if err != nil {
 		return auditCompiled{}, fmt.Errorf("audit outcome index lookup: %w", err)
 	}

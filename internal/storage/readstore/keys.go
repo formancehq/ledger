@@ -61,9 +61,16 @@ const (
 	SubInternalPendingCheckpointLog byte = 0x0E
 )
 
+// AuditOutcome* are the AuditFieldOutcome index values.
+const (
+	AuditOutcomeFailure       byte = 0
+	AuditOutcomeSuccess       byte = 1
+	AuditOutcomeClusterPolicy byte = 2
+)
+
 // AuditField discriminates the indexed field within the audit-index keyspace.
 const (
-	AuditFieldOutcome        byte = 0x01 // 1 byte value: 0=failure, 1=success
+	AuditFieldOutcome        byte = 0x01 // 1 byte AuditOutcome* value
 	AuditFieldLedger         byte = 0x02 // string value (match-any over AuditEntry.Ledgers)
 	AuditFieldCallerSubject  byte = 0x03 // string value
 	AuditFieldOrderType      byte = 0x04 // string token (match-any over items)

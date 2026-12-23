@@ -18,6 +18,7 @@ type AuditEntryReader interface {
 	GetProposalId() uint64
 	GetSuccess() AuditSuccessReader
 	GetFailure() AuditFailureReader
+	GetClusterPolicy() AuditClusterPolicyReader
 	GetOrderCount() uint32
 	GetItems() AuditItemListReader
 	GetLedgers() []string
@@ -64,6 +65,14 @@ func (r *auditEntryReadonly) GetFailure() AuditFailureReader {
 		return nil
 	}
 	return v.Failure.AsReader()
+}
+
+func (r *auditEntryReadonly) GetClusterPolicy() AuditClusterPolicyReader {
+	v, ok := (*AuditEntry)(r).GetOutcome().(*AuditEntry_ClusterPolicy)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.ClusterPolicy.AsReader()
 }
 
 func (r *auditEntryReadonly) GetOrderCount() uint32 {
@@ -122,9 +131,10 @@ func (r *auditEntryReadonly) GetEffectsHash() []byte {
 type AuditEntry_OutcomeReaderCase int32
 
 const (
-	AuditEntry_OutcomeReaderCase_Unset   AuditEntry_OutcomeReaderCase = 0
-	AuditEntry_OutcomeReaderCase_Success AuditEntry_OutcomeReaderCase = 4
-	AuditEntry_OutcomeReaderCase_Failure AuditEntry_OutcomeReaderCase = 5
+	AuditEntry_OutcomeReaderCase_Unset         AuditEntry_OutcomeReaderCase = 0
+	AuditEntry_OutcomeReaderCase_Success       AuditEntry_OutcomeReaderCase = 4
+	AuditEntry_OutcomeReaderCase_Failure       AuditEntry_OutcomeReaderCase = 5
+	AuditEntry_OutcomeReaderCase_ClusterPolicy AuditEntry_OutcomeReaderCase = 17
 )
 
 func (r *auditEntryReadonly) WhichOutcome() AuditEntry_OutcomeReaderCase {
@@ -133,6 +143,8 @@ func (r *auditEntryReadonly) WhichOutcome() AuditEntry_OutcomeReaderCase {
 		return AuditEntry_OutcomeReaderCase_Success
 	case *AuditEntry_Failure:
 		return AuditEntry_OutcomeReaderCase_Failure
+	case *AuditEntry_ClusterPolicy:
+		return AuditEntry_OutcomeReaderCase_ClusterPolicy
 	default:
 		return AuditEntry_OutcomeReaderCase_Unset
 	}
@@ -273,6 +285,7 @@ type AuditEntryViewReader interface {
 	GetProposalId() uint64
 	GetSuccess() AuditSuccessReader
 	GetFailure() AuditFailureReader
+	GetClusterPolicy() commonpb.ClusterPolicyReader
 	GetOrderCount() uint32
 	GetItems() AuditOrderViewListReader
 	GetLedgers() []string
@@ -318,6 +331,14 @@ func (r *auditEntryViewReadonly) GetFailure() AuditFailureReader {
 		return nil
 	}
 	return v.Failure.AsReader()
+}
+
+func (r *auditEntryViewReadonly) GetClusterPolicy() commonpb.ClusterPolicyReader {
+	v, ok := (*AuditEntryView)(r).GetOutcome().(*AuditEntryView_ClusterPolicy)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.ClusterPolicy.AsReader()
 }
 
 func (r *auditEntryViewReadonly) GetOrderCount() uint32 {
@@ -368,9 +389,10 @@ func (r *auditEntryViewReadonly) GetRequiredCapabilities() []uint32 {
 type AuditEntryView_OutcomeReaderCase int32
 
 const (
-	AuditEntryView_OutcomeReaderCase_Unset   AuditEntryView_OutcomeReaderCase = 0
-	AuditEntryView_OutcomeReaderCase_Success AuditEntryView_OutcomeReaderCase = 4
-	AuditEntryView_OutcomeReaderCase_Failure AuditEntryView_OutcomeReaderCase = 5
+	AuditEntryView_OutcomeReaderCase_Unset         AuditEntryView_OutcomeReaderCase = 0
+	AuditEntryView_OutcomeReaderCase_Success       AuditEntryView_OutcomeReaderCase = 4
+	AuditEntryView_OutcomeReaderCase_Failure       AuditEntryView_OutcomeReaderCase = 5
+	AuditEntryView_OutcomeReaderCase_ClusterPolicy AuditEntryView_OutcomeReaderCase = 15
 )
 
 func (r *auditEntryViewReadonly) WhichOutcome() AuditEntryView_OutcomeReaderCase {
@@ -379,6 +401,8 @@ func (r *auditEntryViewReadonly) WhichOutcome() AuditEntryView_OutcomeReaderCase
 		return AuditEntryView_OutcomeReaderCase_Success
 	case *AuditEntryView_Failure:
 		return AuditEntryView_OutcomeReaderCase_Failure
+	case *AuditEntryView_ClusterPolicy:
+		return AuditEntryView_OutcomeReaderCase_ClusterPolicy
 	default:
 		return AuditEntryView_OutcomeReaderCase_Unset
 	}
@@ -724,6 +748,73 @@ func (l auditEffectsPreimageListReadonly) Range(yield func(int, AuditEffectsPrei
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewAuditEffectsPreimageListReader(s []*AuditEffectsPreimage) AuditEffectsPreimageListReader {
 	return auditEffectsPreimageListReadonly(s)
+}
+
+// AuditClusterPolicyReader provides read-only access to AuditClusterPolicy.
+// Call Mutate() to obtain a mutable clone.
+type AuditClusterPolicyReader interface {
+	GetSerializedPolicy() []byte
+	Mutate() *AuditClusterPolicy
+}
+
+type auditClusterPolicyReadonly AuditClusterPolicy
+
+func (r *auditClusterPolicyReadonly) GetSerializedPolicy() []byte {
+	return bytes.Clone((*AuditClusterPolicy)(r).GetSerializedPolicy())
+}
+
+func (r *auditClusterPolicyReadonly) Mutate() *AuditClusterPolicy {
+	return (*AuditClusterPolicy)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AuditClusterPolicy.
+func (m *AuditClusterPolicy) AsReader() AuditClusterPolicyReader {
+	if m == nil {
+		return nil
+	}
+	return (*auditClusterPolicyReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AuditClusterPolicy.
+func (m *AuditClusterPolicy) Mutate() *AuditClusterPolicy {
+	return m.CloneVT()
+}
+
+// AuditClusterPolicyListReader provides read-only iteration over []*AuditClusterPolicy.
+type AuditClusterPolicyListReader interface {
+	Len() int
+	Get(i int) AuditClusterPolicyReader
+	Range(yield func(int, AuditClusterPolicyReader) bool)
+}
+
+type auditClusterPolicyListReadonly []*AuditClusterPolicy
+
+func (l auditClusterPolicyListReadonly) Len() int { return len(l) }
+
+func (l auditClusterPolicyListReadonly) Get(i int) AuditClusterPolicyReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l auditClusterPolicyListReadonly) Range(yield func(int, AuditClusterPolicyReader) bool) {
+	for i, v := range l {
+		var r AuditClusterPolicyReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAuditClusterPolicyListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAuditClusterPolicyListReader(s []*AuditClusterPolicy) AuditClusterPolicyListReader {
+	return auditClusterPolicyListReadonly(s)
 }
 
 // AuditFailureReader provides read-only access to AuditFailure.

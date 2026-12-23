@@ -137,8 +137,8 @@ func TestOperationsLifecycle(t *testing.T) {
 		require.NoError(t, err, "GetAuditEntry failed")
 		require.Equal(t, firstSeq, entry.GetSequence(),
 			"GetAuditEntry sequence should match")
-		// Verify outcome is present (either success or failure)
-		require.True(t, entry.GetSuccess() != nil || entry.GetFailure() != nil,
+		// Verify outcome is present
+		require.True(t, entry.GetSuccess() != nil || entry.GetFailure() != nil || entry.GetClusterPolicy() != nil,
 			"audit entry should have an outcome")
 	})
 

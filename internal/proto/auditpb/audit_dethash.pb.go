@@ -104,6 +104,17 @@ func (m *AuditEffectsPreimage) MarshalToSizedBufferDeterministicVT(dAtA []byte) 
 	return len(dAtA) - i, nil
 }
 
+func (m *AuditClusterPolicy) MarshalDeterministicVT(dAtA []byte) []byte {
+	if m == nil {
+		return dAtA
+	}
+	b, err := m.MarshalVT()
+	if err != nil {
+		panic("MarshalDeterministicVT: " + err.Error())
+	}
+	return append(dAtA, b...)
+}
+
 func (m *AuditFailure) MarshalDeterministicVT(dAtA []byte) []byte {
 	if m == nil {
 		return dAtA

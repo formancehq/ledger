@@ -68,7 +68,8 @@ committed business outcome produces an `AuditEntry`; retryable technical
 interruptions return before audit capture. Matching idempotency retries return
 the retained outcome without producing another business execution.
 
-An audit entry contains its sequence, timestamp, proposal ID, success or failure,
+An audit entry contains its sequence, timestamp, proposal ID, an outcome (success,
+failure, or an applied cluster policy with no orders),
 order count, targeted ledgers, caller and batch identity, and integrity-chain
 fields. Per-order `AuditItem` records are stored separately. `GetAuditEntry`
 populates these items; `ListAuditEntries` returns headers without items. Use

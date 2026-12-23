@@ -231,7 +231,7 @@ func (b *Builder) foldAuditBatch(
 }
 
 func auditLogRange(entry *auditpb.AuditEntry, previous, target uint64) (uint64, uint64, error) {
-	if entry.GetFailure() != nil {
+	if entry.GetFailure() != nil || entry.GetClusterPolicy() != nil {
 		return 0, 0, nil
 	}
 	success := entry.GetSuccess()

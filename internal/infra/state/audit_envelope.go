@@ -11,11 +11,10 @@ import (
 )
 
 // ErrAuditEntryMissingOutcome is returned by BuildHashedHeaderPayload when the
-// caller-supplied AuditEntry has neither a Success nor a Failure outcome set.
-// The apply path always populates one of the two; reaching this state at
-// apply time is an FSM bug, and at verify time it means a persisted entry
-// was tampered to wipe its outcome.
-var ErrAuditEntryMissingOutcome = errors.New("audit entry has no outcome (neither success nor failure)")
+// caller-supplied AuditEntry has no outcome set. The apply path always
+// populates one; reaching this state at apply time is an FSM bug, and at
+// verify time it means a persisted entry was tampered to wipe its outcome.
+var ErrAuditEntryMissingOutcome = errors.New("audit entry has no outcome")
 
 // Audit hash envelope — canonical binary encoding of AuditEntry and AuditItem
 // fields that feed the audit hash chain.
@@ -53,8 +52,9 @@ const (
 
 // outcome_tag values in HashedHeaderPayload.
 const (
-	outcomeTagSuccess byte = 0
-	outcomeTagFailure byte = 1
+	outcomeTagSuccess       byte = 0
+	outcomeTagFailure       byte = 1
+	outcomeTagClusterPolicy byte = 2
 )
 
 // appendLenBytes appends `len(value)` as u32 BE then the bytes themselves.
@@ -95,8 +95,7 @@ func appendU64(buf []byte, v uint64) []byte {
 // The verifier rebuilds these bytes and verifies the effects against the digest.
 // Each item lives under its own Pebble key and is bound by BuildPerItemPayload.
 //
-// Returns ErrAuditEntryMissingOutcome if the entry has neither a success
-// nor a failure outcome. Apply path callers treat this as a fatal FSM
+// Returns ErrAuditEntryMissingOutcome if the entry has no outcome. Apply path callers treat this as a fatal FSM
 // bug; verifier callers treat it as a tampering signal.
 func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 	buf := make([]byte, 0, 128)
@@ -130,6 +129,9 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 	case *auditpb.AuditEntry_Failure:
 		buf = appendU8(buf, outcomeTagFailure)
 		buf = appendLenBytes(buf, buildAuditFailurePayload(out.Failure))
+	case *auditpb.AuditEntry_ClusterPolicy:
+		buf = appendU8(buf, outcomeTagClusterPolicy)
+		buf = appendLenBytes(buf, out.ClusterPolicy.GetSerializedPolicy())
 	default:
 		return nil, ErrAuditEntryMissingOutcome
 	}

@@ -2515,6 +2515,7 @@ ledgerctl audit list [flags]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--expand` | `false` | Show order positions and log sequences for each entry |
+An applied cluster policy is listed as `POLICY revision <n>`.
 Each entry's header line ends with its batch signing key (`signing-key=<keyId>`)
 or `unsigned`. With `--expand`, that marker moves to a line above the orders,
 together with the batch `idempotency=<key>` when one is set.
@@ -2540,7 +2541,7 @@ meanings. The audit fields and supported operators are:
 | `proposal_id` | uint | `==`, `>`, `>=`, `<`, `<=`, `between` | |
 | `timestamp` | datetime | `==`, `>`, `>=`, `<`, `<=`, `between` | RFC3339 (quoted, e.g. `"2023-11-14T22:13:20Z"`) or raw unix **microseconds**. |
 | `log_seq` | uint | `==`, `>`, `>=`, `<`, `<=`, `between` | Match-any over the entry's item log sequences. |
-| `outcome` | string | `==`, `in` | `success` or `failure`. |
+| `outcome` | string | `==`, `in` | `success`, `failure` or `cluster_policy`. |
 | `ledger` | string | `==`, `in` | Match-any over the entry's ledgers. |
 | `caller_subject` | string | `==`, `in` | Auth subject on the caller snapshot. |
 | `order_type` | string | `==`, `in` | Order kind token (e.g. `create_transaction`, `revert_transaction`, `save_numscript`); match-any over the entry's items. |

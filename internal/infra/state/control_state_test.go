@@ -23,7 +23,6 @@ func TestControlStateRevisionAndRecovery(t *testing.T) {
 		}}
 		result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, proposal))
 		require.NoError(t, err)
-		require.False(t, result.Results[0].AuditEntryWritten)
 
 		return result.Results[0].Error
 	}

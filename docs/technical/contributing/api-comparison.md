@@ -1906,6 +1906,8 @@ Native cluster-policy controls introduced at the RC.3 to RC.4 cutover no longer
 appear in business audit listings.
 Historical policy audit entries remain readable. Audit response fields and
 service revision 40 are unchanged. Discovery still returns the committed policy.
+From RC.7, each applied revision appears again as an audit entry whose outcome
+is `clusterPolicy`.
 
 ### Optional compact HTTP write acknowledgements
 

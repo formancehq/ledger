@@ -1319,16 +1319,17 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	}
 
 	// Once the audit sequence is exhausted there is no key under which a fresh
-	// success or failure can be recorded. Stop every proposal carrying orders
-	// before preload, HLC, technical updates, or order processing can mutate
-	// state. This terminal cluster state also rejects an idempotency replay: its
-	// replay classification happens after preload and technical updates, which
-	// are deliberately kept beyond this no-mutation guard. MaxUint64 itself is
+	// success, failure or cluster policy can be recorded. Stop every proposal
+	// carrying orders or a policy before preload, HLC, technical updates, or
+	// order processing can mutate state. This terminal cluster state also
+	// rejects an idempotency replay: its replay classification happens after
+	// preload and technical updates, which are deliberately kept beyond this
+	// no-mutation guard. MaxUint64 itself is
 	// not allocatable because persisting it would make the next sequence wrap to
 	// zero (EN-1860).
-	if len(proposals.BatchOrders(proposal)) > 0 {
+	if len(proposals.BatchOrders(proposal)) > 0 || proposal.GetSetClusterPolicy() != nil {
 		if fsm.State.AuditKey == "" {
-			return nil, errors.New("invariant: audit key is not committed before orders")
+			return nil, errors.New("invariant: audit key is not committed before orders or cluster policy")
 		}
 		if _, exhausted := domain.CheckedNextSequence(fsm.State.NextAuditSequenceID, domain.SequenceCounterAudit); exhausted != nil {
 			return nil, exhausted
@@ -1401,8 +1402,10 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	// maintenance uses the union of the proposal's declared attributes.
 	scopeFactory := NewScopeFactory(buffer, proposal.GetExecutionPlan(), fsm.logger, fsm.preloadMissCounter, raftIndex)
 
-	// Native policy controls are operational consensus state: no business log,
-	// audit sequence, idempotency outcome or HLC advancement.
+	// Native policy controls write no business log or idempotency outcome. A
+	// policy applied at a higher revision is the only control that writes an
+	// audit entry and advances the HLC.
+	appliedPolicyRevision := fsm.State.ClusterPolicy.GetRevision()
 	var controlErr domain.Describable
 	isControl := true
 	switch control := proposal.GetPayload().(type) {
@@ -1421,6 +1424,14 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		}
 		if err := buffer.Merge(batch, nil); err != nil {
 			return nil, fmt.Errorf("merging cluster policy: %w", err)
+		}
+		if fsm.State.ClusterPolicy.GetRevision() > appliedPolicyRevision {
+			// The entry is hashed with the algorithm in force before any
+			// technical configuration below replaces it.
+			if err := fsm.writeClusterPolicyAuditEntry(batch, proposal, fsm.State.ClusterPolicy); err != nil {
+				return nil, err
+			}
+			result.AuditEntryWritten = true
 		}
 		if control, ok := proposal.GetPayload().(*raftcmdpb.Proposal_SetClusterPolicy); ok &&
 			control.SetClusterPolicy.GetPolicy().GetTechnicalConfigPresent() &&
@@ -1819,9 +1830,10 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	// Batch identity, bound into the hash chain. For a keyed batch a fresh
 	// Idempotency carries the client key plus the server-derived expires_at
 	// (the outcome's retention window), so restore and the checker read the
-	// expiry back from the chain without a node-local TTL. Signature stays
-	// shared (ResetVT only nils it).
-	if idem := proposal.GetIdempotency(); idem.GetKey() != "" {
+	// expiry back from the chain without a node-local TTL. A policy control
+	// freezes no outcome, so its entry binds no key. Signature stays shared
+	// (ResetVT only nils it).
+	if idem := proposal.GetIdempotency(); idem.GetKey() != "" && entry.GetClusterPolicy() == nil {
 		entry.Idempotency = &commonpb.Idempotency{Key: idem.GetKey(), ExpiresAt: idempotencyExpiresAt}
 	}
 	entry.Signature = proposal.GetSignature()
@@ -1887,6 +1899,21 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	}
 
 	return nil
+}
+
+// writeClusterPolicyAuditEntry appends the AuditClusterPolicy entry recording
+// policy, applied by proposal at a higher revision.
+func (fsm *Machine) writeClusterPolicyAuditEntry(batch *dal.WriteSession, proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolicy) error {
+	serialized, err := policy.MarshalVT()
+	if err != nil {
+		return fmt.Errorf("serializing cluster policy for audit: %w", err)
+	}
+	effectiveDate := &commonpb.Timestamp{Data: fsm.State.AdvanceHLC(proposal.GetDate().GetData())}
+	entry := &auditpb.AuditEntry{
+		Outcome: &auditpb.AuditEntry_ClusterPolicy{ClusterPolicy: &auditpb.AuditClusterPolicy{SerializedPolicy: serialized}},
+	}
+
+	return fsm.writeProposalAuditEntry(batch, proposal, effectiveDate, 0, nil, entry, nil, "cluster policy")
 }
 
 // recordIdempotencyFailure freezes a definitive business rejection against the
@@ -2066,9 +2093,10 @@ type ApplyResult struct {
 	Error        error
 
 	// AuditEntryWritten is true when an audit entry was appended for this
-	// proposal — a success or a committed business-rule failure. It is false
-	// for idempotency replays, stale proposals, and pre-commit rejections,
-	// which write no entry.
+	// proposal — a success, a committed business-rule failure, or a cluster
+	// policy applied at a higher revision. It is false for idempotency
+	// replays, stale proposals, and pre-commit rejections, which write no
+	// entry.
 	AuditEntryWritten   bool
 	SinkConfigChanged   bool // True when events sink configuration changed
 	MirrorConfigChanged bool // True when mirror ledger configuration changed

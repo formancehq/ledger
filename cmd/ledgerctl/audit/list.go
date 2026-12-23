@@ -173,6 +173,9 @@ func printAuditEntry(entry *auditpb.AuditEntryView, verbose bool) {
 		})
 		statusIcon = pterm.Red("FAIL")
 		statusText = fmt.Sprintf("[%s] %s", domain.ReasonString(f.GetReason()), message)
+	} else if policy := entry.GetClusterPolicy(); policy != nil {
+		statusIcon = pterm.Cyan("POLICY")
+		statusText = "revision " + strconv.FormatUint(policy.GetRevision(), 10)
 	}
 
 	// Caller info (compact or verbose)

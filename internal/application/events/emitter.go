@@ -305,7 +305,7 @@ func (e *Emitter) collectAuditBatch(ctx context.Context, cursor uint64) ([]*even
 		if entry.GetSequence() != scanned+1 {
 			return nil, cursor, false, fmt.Errorf("audit delivery gap after %d", scanned)
 		}
-		if entry.GetSuccess() == nil && entry.GetFailure() == nil {
+		if entry.GetOutcome() == nil {
 			return nil, cursor, false, fmt.Errorf("audit delivery entry %d has no outcome", entry.GetSequence())
 		}
 		scanned = entry.GetSequence()

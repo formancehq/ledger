@@ -465,12 +465,19 @@ reports missing, injected and changed values as METADATA_MISMATCH. A chain break
 already reports corrupt evidence; the incomplete fold is not compared against
 the final store. Creation log payloads are also checked by exact audit replay.
 
-## Operational policy boundary
+## Cluster policy verification
 
-The current cluster policy is not a business projection. The checker neither
-compares `SubGlobClusterPolicy` nor uses it for metadata ceilings or checkpoint
-capacity during isolated business replay. Historical policy orders still replay
-to preserve released log positions. Actual metadata, accounting, semantic
-constraints, checkpoint records and frozen idempotency outcomes remain verified.
-Account-incarnation verification depends on the storage schema, not on operational policy. A store with an unsupported persisted schema fails verification.
-See [the explicit exemption](../../audit-vs-technical-state.md#operational-cluster-policy).
+`clusterPolicyVerifier` folds each chain-verified `AuditClusterPolicy` entry
+into the policy in force at that audit sequence. It checks each keyed entry's
+idempotency `expires_at` and each limit cited by a metadata-limit or
+`CHECKPOINT_LIMIT_REACHED` rejection against that policy, then compares
+`SubGlobClusterPolicy` with the last audited policy. Findings use
+`CLUSTER_POLICY_MISMATCH`. After a chain break the row comparison reports
+`CLUSTER_POLICY_VERIFICATION_INCOMPLETE`.
+
+Isolated business replay does not apply metadata ceilings or checkpoint
+capacity. Actual metadata, accounting, semantic constraints, checkpoint records
+and frozen idempotency outcomes remain verified by their own passes.
+Account-incarnation verification depends on the storage schema, not on the
+cluster policy. A store with an unsupported persisted schema fails verification.
+See [the cluster policy contract](../../audit-vs-technical-state.md#cluster-policy).

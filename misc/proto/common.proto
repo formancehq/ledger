@@ -2521,7 +2521,7 @@ enum AuditField {
   AUDIT_FIELD_PROPOSAL_ID    = 2;  // uint   -> AuditEntry.proposal_id (index range)
   AUDIT_FIELD_TIMESTAMP      = 3;  // uint   -> AuditEntry.timestamp.data, unix micros (index range)
   AUDIT_FIELD_LOG_SEQUENCE   = 4;  // uint   -> item log_sequence, match-any (index range)
-  AUDIT_FIELD_OUTCOME        = 5;  // string in {success, failure} (index)
+  AUDIT_FIELD_OUTCOME        = 5;  // string in {success, failure, cluster_policy} (index)
   AUDIT_FIELD_CALLER_SUBJECT = 6;  // string -> caller_snapshot.authenticated.identity.subject (index)
   AUDIT_FIELD_LEDGER         = 7;  // string -> AuditEntry.ledgers, match-any (index)
   AUDIT_FIELD_ORDER_TYPE     = 8;  // string -> order payload variant, match-any (index)

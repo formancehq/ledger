@@ -27,6 +27,11 @@ func ProjectAuditEntry(redactor *Service, entry *auditpb.AuditEntry, items []*au
 		view.Outcome = &auditpb.AuditEntryView_Success{Success: outcome.Success}
 	case *auditpb.AuditEntry_Failure:
 		view.Outcome = &auditpb.AuditEntryView_Failure{Failure: outcome.Failure}
+	case *auditpb.AuditEntry_ClusterPolicy:
+		// Undecodable bytes leave the outcome unset; the checker reports them.
+		if policy, err := outcome.ClusterPolicy.Policy(); err == nil {
+			view.Outcome = &auditpb.AuditEntryView_ClusterPolicy{ClusterPolicy: policy}
+		}
 	}
 	for _, item := range items {
 		view.Items = append(view.Items, &auditpb.AuditOrderView{

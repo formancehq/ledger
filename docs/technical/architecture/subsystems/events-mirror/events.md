@@ -10,8 +10,9 @@ analytical sinks store JSON.
 `eventTypes` selects whole proposals. When a list is configured, any committed
 log with a corresponding type selects the audit envelope, including its other
 logs and audit items. When the list is empty, the sink receives all committed
-audit entries, including refusals and successes without logs. A refusal has no
-log type and therefore does not match an explicit allow-list. The existing
+audit entries, including refusals, successes without logs and applied cluster
+policies. A refusal or a cluster policy has no log type and therefore does not
+match an explicit allow-list. The existing
 selector values describe transaction, ledger, metadata and skipped-order log
 variants.
 

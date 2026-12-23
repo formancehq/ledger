@@ -3558,7 +3558,8 @@ func (x *ExecutionBatch) GetPlanLimitExceeded() *ExecutionPlanLimit {
 	return nil
 }
 
-// SetClusterPolicyProposal updates operational state without business audit or logs.
+// SetClusterPolicyProposal updates the replicated cluster policy. A higher
+// revision writes one AuditClusterPolicy entry and no logs.
 type SetClusterPolicyProposal struct {
 	state         protoimpl.MessageState  `protogen:"open.v1"`
 	Policy        *commonpb.ClusterPolicy `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`

@@ -430,7 +430,8 @@ message ExecutionBatch {
   ExecutionPlanLimit plan_limit_exceeded = 3;
 }
 
-// SetClusterPolicyProposal updates operational state without business audit or logs.
+// SetClusterPolicyProposal updates the replicated cluster policy. A higher
+// revision writes one AuditClusterPolicy entry and no logs.
 message SetClusterPolicyProposal {
   common.ClusterPolicy policy = 1;
 }

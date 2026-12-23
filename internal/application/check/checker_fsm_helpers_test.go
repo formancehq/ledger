@@ -107,6 +107,21 @@ func applyFSMProposalResult(
 ) *state.ApplyEntriesResult {
 	t.Helper()
 
+	return applyFSMProposalWith(t, machine, store, attrs, index, nil, orders...)
+}
+
+// applyFSMProposalWith lets mutate adjust the proposal before it is applied.
+func applyFSMProposalWith(
+	t *testing.T,
+	machine *state.Machine,
+	store *dal.Store,
+	attrs *attributes.Attributes,
+	index uint64,
+	mutate func(*raftcmdpb.Proposal),
+	orders ...*raftcmdpb.Order,
+) *state.ApplyEntriesResult {
+	t.Helper()
+
 	var (
 		canonicals []fsmCoverageItem
 		seen       = map[string]struct{}{}
@@ -278,6 +293,9 @@ func applyFSMProposalResult(
 			Principal: &commonpb.CallerSnapshot_AuthDisabled{AuthDisabled: &commonpb.AuthDisabledCaller{}},
 		},
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{Attributes: plans},
+	}
+	if mutate != nil {
+		mutate(proposal)
 	}
 
 	data, err := proto.Marshal(proposal)

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -568,6 +569,25 @@ func TestAuditEntryMatchesMixedOrInOnePass(t *testing.T) {
 	ledgerA.ledgers = []string{"a"}
 	require.True(t, auditEntryMatches(mixed, ledgerA, metadataOnly), "the ledger arm holds")
 	require.True(t, auditEntryMatches(mixed, ledgerB, nil), "unknown orders leave the order-type arm holding")
+}
+
+// The server indexes an applied cluster policy under its own outcome, never
+// under success.
+func TestAuditEntryMatchesClusterPolicyOutcome(t *testing.T) {
+	t.Parallel()
+
+	policy := auditEntryOf(&auditpb.AuditEntryView{Sequence: 1, Outcome: &auditpb.AuditEntryView_ClusterPolicy{ClusterPolicy: &commonpb.ClusterPolicy{Revision: 2}}})
+	success := auditEntry{seq: 2, ledgers: []string{"a"}, orderCount: 1, minLog: 1, maxLog: 1}
+	outcome := func(value string) *commonpb.QueryFilter {
+		return filterAuditString(commonpb.AuditField_AUDIT_FIELD_OUTCOME, value)
+	}
+
+	require.True(t, policy.policy)
+	require.True(t, auditEntryMatches(outcome("cluster_policy"), policy, nil))
+	require.False(t, auditEntryMatches(outcome("success"), policy, nil))
+	require.False(t, auditEntryMatches(outcome("failure"), policy, nil))
+	require.True(t, auditEntryMatches(outcome("success"), success, nil))
+	require.False(t, auditEntryMatches(outcome("cluster_policy"), success, nil))
 }
 
 func TestAuditExpiryViolation(t *testing.T) {

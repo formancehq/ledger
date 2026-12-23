@@ -249,6 +249,30 @@
   checker through the authoritative audit records. See the
   [public audit view](../technical/architecture/subsystems/api/historical-secret-projection.md).
 
+## Cluster policy audit
+
+- Each cluster policy applied at a higher revision writes one audit entry with
+  no orders, ledgers or logs. Its sequence places the change among business
+  entries. Same-revision reconciliation and rejected policies write no entry.
+  Policy changes now advance the entry timestamp clock, also during
+  maintenance mode.
+- `AuditEntryView.outcome` adds the `cluster_policy` arm (tag 15, a
+  `ClusterPolicy`); HTTP and sink JSON expose it as `clusterPolicy`. Clients
+  can still call `ListAuditEntries` and `GetAuditEntry`; bindings built before
+  this change decode a policy entry with no outcome set. Regenerate gRPC and
+  Protobuf sink bindings. Sinks with an empty `eventTypes` deliver policy
+  entries; an explicit type list never matches them. The service protocol
+  revision remains 40.
+- Audit filters accept `outcome == cluster_policy`. `ledgerctl audit list`
+  shows these entries as `POLICY revision <n>`.
+- The store checker verifies the stored policy row against the last audited
+  policy, every keyed entry's idempotency `expires_at` against the TTL in force,
+  and the limit cited by metadata-limit and checkpoint-limit rejections. It
+  reports `CLUSTER_POLICY_MISMATCH` and, after a chain break,
+  `CLUSTER_POLICY_VERIFICATION_INCOMPLETE`; neither enum value is deprecated.
+- Policy admission waits for the committed audit key. See the
+  [cluster policy contract](../technical/architecture/audit-vs-technical-state.md#cluster-policy).
+
 ## Index names
 
 - `ledgerctl` requires scoped names such as `transaction:timestamp` and

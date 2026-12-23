@@ -19,7 +19,7 @@ type emitFn func(key []byte) error
 // passes each to emit. items may be nil (header-only fields are still indexed).
 //
 // Keys emitted per entry:
-//   - AuditFieldOutcome      — 1 key (0=failure, 1=success)
+//   - AuditFieldOutcome      — 1 key (readstore.AuditOutcome*)
 //   - AuditFieldLedger       — 1 key per ledger name
 //   - AuditFieldCallerSubject — 1 key when the caller subject is non-empty
 //   - AuditFieldTimestamp    — 1 key (raw HLC value from Timestamp.Data, unix microseconds, BE uint64)
@@ -30,10 +30,12 @@ type emitFn func(key []byte) error
 func appendEntryKeys(kb *dal.KeyBuilder, emit emitFn, entry *auditpb.AuditEntry, items []*auditpb.AuditItem) error {
 	seq := entry.GetSequence()
 
-	// Outcome: 1 = success, 0 = failure.
-	var outcome byte
-	if _, ok := entry.GetOutcome().(*auditpb.AuditEntry_Success); ok {
-		outcome = 1
+	outcome := readstore.AuditOutcomeFailure
+	switch entry.GetOutcome().(type) {
+	case *auditpb.AuditEntry_Success:
+		outcome = readstore.AuditOutcomeSuccess
+	case *auditpb.AuditEntry_ClusterPolicy:
+		outcome = readstore.AuditOutcomeClusterPolicy
 	}
 	if err := emit(readstore.AuditIndexByteKey(kb, readstore.AuditFieldOutcome, outcome, seq)); err != nil {
 		return err

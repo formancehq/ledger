@@ -654,7 +654,8 @@ paths:
     get:
       summary: List audit entries
       description: |
-        Lists audit trail entries (one per proposal, success or failure) across
+        Lists audit trail entries (one per proposal outcome or applied cluster
+        policy revision) across
         the whole bucket, paged by audit sequence (ascending unless
         `reverse=true`). Audit reads are
         not ledger-scoped in the path — a single proposal can touch several
@@ -711,7 +712,7 @@ paths:
               - `idempotency_key ^= "import-2026-"`
             Supported fields: `seq`, `proposal_id`, `log_seq` (numeric);
             `timestamp` (RFC3339 or unix microseconds); `outcome`
-            (success|failure), `ledger`, `caller_subject`, `order_type`,
+            (success|failure|cluster_policy), `ledger`, `caller_subject`, `order_type`,
             `idempotency_key` (string; `idempotency_key` also supports prefix
             matching with `^=`; a reused key returns every historical audit
             entry; bare alphanumeric values are accepted unquoted, while values
@@ -10242,8 +10243,9 @@ components:
     AuditEntry:
       type: object
       description: |
-        A single audit trail entry for a proposal (success or failure). Exactly
-        one of `success` / `failure` is set. `items` is populated only by the
+        A single audit trail entry for a proposal outcome or an applied cluster
+        policy revision. Exactly one of `success` / `failure` / `clusterPolicy`
+        is set. `items` is populated only by the
         single-entry lookup, not by the list endpoint.
         A signed proposal exposes its signing key ID. The stored orders,
         signed request payload, and cryptographic signature are private.
@@ -10264,6 +10266,10 @@ components:
           $ref: '#/components/schemas/AuditSuccess'
         failure:
           $ref: '#/components/schemas/AuditFailure'
+        clusterPolicy:
+          type: object
+          additionalProperties: true
+          description: Cluster policy applied at a higher revision (protobuf JSON). The entry has no orders, ledgers or logs.
         orderCount:
           type: integer
           format: uint32

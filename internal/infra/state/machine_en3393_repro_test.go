@@ -54,10 +54,16 @@ func TestEN3393ReproduceIdenticalCommittedEntries(t *testing.T) {
 				require.NoError(t, prepared.Result.Results[0].Error)
 			}
 			require.NoError(t, machine.CommitPreparedBatch(context.Background(), prepared))
+			audited := 0
+			for _, entry := range listAuditEntries(t, store, 0) {
+				if entry.GetClusterPolicy() == nil {
+					audited++
+				}
+			}
 			if tc.wantStale {
-				require.Empty(t, listAuditEntries(t, store, 0))
+				require.Zero(t, audited)
 			} else {
-				require.NotEmpty(t, listAuditEntries(t, store, 0))
+				require.NotZero(t, audited)
 			}
 		})
 	}

@@ -120,10 +120,9 @@ failure, so an early audited request cannot wedge the FSM or wait
 forever after a one-shot failure. The FSM domain owns deterministic first-wins
 apply semantics; this domain owns gate reachability and liveness.
 
-Native policy reconciliation is operational and does not write business audit.
-It remains subject to its admission gates, while the business audit-key gate
-protects audited execution batches. Policy readiness and audit-key readiness
-remain distinct prerequisites.
+An applied native policy writes an audit entry, so policy admission waits for
+the audit key like an execution batch but is exempt from policy readiness.
+Policy readiness and audit-key readiness remain distinct prerequisites.
 
 ## Metadata-policy retry gate oracle
 

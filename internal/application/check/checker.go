@@ -688,6 +688,9 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 	if err := folds.ledgerPolicy.compare(snap, c.attrs, callback); err != nil {
 		return err
 	}
+	if err := folds.clusterPolicy.compare(snap, callback); err != nil {
+		return err
+	}
 
 	// A verified prefix cannot justify final allocation state. The canonical
 	// audit replay exports its boundaries only when the whole replay completed.
@@ -1817,6 +1820,7 @@ type chainVerifierFolds struct {
 	signing        *signingVerifier
 	ledgerMetadata *ledgerMetadataVerifier
 	ledgerPolicy   *ledgerPolicyVerifier
+	clusterPolicy  *clusterPolicyVerifier
 	// bounds re-derives the highest log sequence the chain accounts for, from
 	// the chain-verified AuditSuccess ranges. Compared against the stored Log
 	// keys after the log loop — see logBoundsVerifier for the premise and for
@@ -1829,6 +1833,7 @@ func newChainVerifierFolds() chainVerifierFolds {
 		signing:        newSigningVerifier(),
 		ledgerMetadata: newLedgerMetadataVerifier(),
 		ledgerPolicy:   &ledgerPolicyVerifier{},
+		clusterPolicy:  &clusterPolicyVerifier{},
 		bounds:         newLogBoundsVerifier(),
 	}
 }
@@ -1840,6 +1845,7 @@ func (f chainVerifierFolds) markLiveTruncated() {
 	f.signing.markLiveTruncated()
 	f.ledgerMetadata.liveTruncated = true
 	f.ledgerPolicy.liveTruncated = true
+	f.clusterPolicy.liveTruncated = true
 	f.bounds.markLiveTruncated()
 }
 
@@ -2085,6 +2091,8 @@ func (c *Checker) verifyAuditHashChain(
 
 			continue
 		}
+
+		folds.clusterPolicy.observe(entry, items, callback)
 
 		// Now that the entry is chain-verified, re-derive the idempotency
 		// outcome a keyed proposal would have frozen under it. items carries
