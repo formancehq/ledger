@@ -1160,9 +1160,24 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err != nil {
 		return err
 	}
-	// A replacement snapshot supplies the configuration. Preserve retirement
-	// fences already durable here even if its donor never observed them.
-	if len(baseHistory.records) != 0 {
+	cs, routes, removed, membershipIndex, err := membershipAtCommit(snap.GetMetadata().GetConfState(), snapshotRoutes.GetPeers(), baseHistory, suffix, snapIndex, state.GetCommit())
+	if err != nil {
+		return err
+	}
+
+	// A snapshot can restore an incarnation retired by a leader-local force
+	// removal. Use the resulting membership after the committed suffix to
+	// decide which pending retirements to cancel. Drop those from both
+	// records so replay and outgoing snapshots cannot reintroduce them.
+	var restored []removedIdentity
+	if cs == nil {
+		restored = baseHistory.pendingRestoredBy(snapshotRoutes.GetPeers())
+	} else {
+		restored = removed.pendingRestoredBy(routes)
+		removed = removed.without(restored)
+	}
+	baseHistory = baseHistory.without(restored)
+	if len(baseHistory.records) != 0 || len(snapshotRoutes.GetRemovedMembers()) != 0 {
 		snapshotRoutes = &walmembershippb.SnapshotRoutes{
 			Peers: snapshotRoutes.GetPeers(), RemovedMembers: baseHistory.records,
 		}
@@ -1171,10 +1186,6 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 		if err != nil {
 			return err
 		}
-	}
-	cs, routes, removed, membershipIndex, err := membershipAtCommit(snap.GetMetadata().GetConfState(), snapshotRoutes.GetPeers(), baseHistory, suffix, snapIndex, state.GetCommit())
-	if err != nil {
-		return err
 	}
 
 	// The active WAL remains the recovery source until the directory switch.

@@ -698,15 +698,16 @@ restart. See [the registry contract](removed-member-registry.md#force-removal)
 for admission and propagation.
 
 A received snapshot seeds the configuration and routes of a replacement WAL.
-The replacement retains already durable local retirement fences and imports
-those carried by the donor snapshot.
+The replacement merges the local retirement history with the donor's
+history, then applies the [forced-removal supersession rule](removed-member-registry.md#force-removal)
+to the resulting membership.
 Any committed membership changes in the same Ready extend that configuration
 and those routes before the replacement is published. Installing the old
 snapshot together with uncommitted suffix entries leaves their routes
 unpublished. The recipient uses WAL routes before downloading a Pebble
 checkpoint, including on restart when Pebble cannot apply its WAL suffix yet.
 The received configuration supersedes the old tracker configuration. The
-retirement history survives generation replacement.
+replacement generation publishes the resulting retirement history.
 
 Startup loads the selected snapshot and the latest WAL membership record that
 it does not cover. An incomplete combined record leaves both the previous

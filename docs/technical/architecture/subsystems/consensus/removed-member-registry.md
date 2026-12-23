@@ -75,6 +75,16 @@ at the same durable boundary and preserves the original retirement fence. A
 covering snapshot carries the same history, and installing a snapshot cannot
 reopen a confirmation that this member already persisted.
 
+An accepted Raft snapshot can supersede an unconfirmed forced removal. If
+the snapshot and its committed Ready suffix configure the same node ID and
+instance ID, the replacement WAL drops that pending tombstone from both its
+snapshot and membership records. The old WAL still governs recovery until
+the replacement becomes active. Once active, restart uses the replacement's
+configuration and retirement history. A confirmed tombstone, an absent member,
+a different incarnation, or a member with no known identity leaves the
+retirement fence in place. Restoring a Pebble checkpoint leaves WAL membership
+unchanged.
+
 An absent ID with a pending confirmation temporarily rejects a fresh
 incarnation with `Unavailable`. If a different leader already admitted a
 replacement, the reconciler skips the ID while it is configured. A leader

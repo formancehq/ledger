@@ -182,7 +182,11 @@ Verify that WAL recovery recreates the snapshot routes and excludes an uncommitt
 fence survives a later ordinary membership commit and a restart.
 Check that rotation carries the local record, that a covering snapshot
 survives purging the original segment, and that generation replacement retains
-local retirement fences even if the donor snapshot never saw them. A proposed snapshot ahead of durable commit
+local retirement fences even if the donor snapshot never saw them. The
+replacement cancels a pending forced retirement only when the installed
+configuration and committed suffix restore that exact incarnation. Verify
+the resulting fence in memory, after restart, and in a forwarded snapshot.
+A proposed snapshot ahead of durable commit
 must preserve the local removal. A snapshot sent to peers must
 cover its ConfState at its own index. For a node that needs checkpoint
 synchronization, prove its serving RawNode redelivers the retained FSM suffix

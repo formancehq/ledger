@@ -56,21 +56,59 @@ func (h removalHistory) with(entries []*raftcmdpb.RemovedMemberEntry) (removalHi
 	}
 
 	if changed {
-		out.records = slices.Collect(maps.Values(out.byIdentity))
-		slices.SortFunc(out.records, func(a, b *raftcmdpb.RemovedMemberEntry) int {
-			if order := cmp.Compare(a.GetNodeId(), b.GetNodeId()); order != 0 {
-				return order
-			}
-
-			return bytes.Compare(a.GetInstanceId(), b.GetInstanceId())
-		})
-		out.pending = nil
-		for _, entry := range out.records {
-			if entry.GetReason() == "force" && !entry.GetReplicated() {
-				out.pending = append(out.pending, entry)
-			}
-		}
+		out.rebuildViews()
 	}
 
 	return out, nil
+}
+
+func (h removalHistory) pendingRestoredBy(routes []*raftcmdpb.PeerAddress) []removedIdentity {
+	if len(h.pending) == 0 {
+		return nil
+	}
+
+	var restored []removedIdentity
+	for _, peer := range routes {
+		if len(peer.GetInstanceId()) != membership.InstanceIDLen {
+			continue
+		}
+		key := removedIdentity{peer.GetNodeId(), [membership.InstanceIDLen]byte(peer.GetInstanceId())}
+		entry := h.byIdentity[key]
+		if entry.GetReason() == "force" && !entry.GetReplicated() {
+			restored = append(restored, key)
+		}
+	}
+
+	return restored
+}
+
+func (h removalHistory) without(restored []removedIdentity) removalHistory {
+	if len(restored) == 0 {
+		return h
+	}
+
+	h.byIdentity = maps.Clone(h.byIdentity)
+	for _, key := range restored {
+		delete(h.byIdentity, key)
+	}
+	h.rebuildViews()
+
+	return h
+}
+
+func (h *removalHistory) rebuildViews() {
+	h.records = slices.Collect(maps.Values(h.byIdentity))
+	slices.SortFunc(h.records, func(a, b *raftcmdpb.RemovedMemberEntry) int {
+		if order := cmp.Compare(a.GetNodeId(), b.GetNodeId()); order != 0 {
+			return order
+		}
+
+		return bytes.Compare(a.GetInstanceId(), b.GetInstanceId())
+	})
+	h.pending = nil
+	for _, entry := range h.records {
+		if entry.GetReason() == "force" && !entry.GetReplicated() {
+			h.pending = append(h.pending, entry)
+		}
+	}
 }

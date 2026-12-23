@@ -166,3 +166,103 @@ func TestSnapshotReplacementRetainsLocalForceRemovalAndLearnsDonorHistory(t *tes
 	require.NoError(t, err)
 	require.Len(t, routes.GetRemovedMembers(), 2)
 }
+
+func TestReceivedSnapshotCancelsOnlyPendingRetirementOfRestoredIncarnation(t *testing.T) {
+	t.Parallel()
+
+	const retiredID = "0000000000000002"
+	const replacementID = "1000000000000002"
+	for _, tc := range []struct {
+		name          string
+		donorIdentity string
+		donorRetired  bool
+		confirmed     bool
+		targetAbsent  bool
+		suffixRemove  bool
+		suffixAdds    bool
+		suffixCommit  bool
+		wantRetired   bool
+	}{
+		{name: "same incarnation", donorIdentity: retiredID},
+		{name: "same incarnation with donor tombstone", donorIdentity: retiredID, donorRetired: true},
+		{name: "replacement incarnation", donorIdentity: replacementID, wantRetired: true},
+		{name: "unknown incarnation", wantRetired: true},
+		{name: "absent peer", targetAbsent: true, wantRetired: true},
+		{name: "confirmed retirement", donorIdentity: retiredID, confirmed: true, wantRetired: true},
+		{name: "committed suffix confirms the retirement", donorIdentity: retiredID, suffixRemove: true, suffixCommit: true, wantRetired: true},
+		{name: "uncommitted suffix cannot prevent cancellation", donorIdentity: retiredID, suffixRemove: true},
+		{name: "committed suffix restores the same incarnation", targetAbsent: true, suffixAdds: true, suffixCommit: true},
+		{name: "uncommitted suffix cannot restore an incarnation", targetAbsent: true, suffixAdds: true, wantRetired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			w := newTestWALAt(t, dir)
+			survivor := &raftpb.ConfState{Voters: []uint64{1}}
+			both := &raftpb.ConfState{Voters: []uint64{1, 2}}
+			require.NoError(t, w.CreateSnapshot(0, both, nil))
+			retirement := &raftcmdpb.RemovedMemberEntry{
+				NodeId: 2, InstanceId: []byte(retiredID), Reason: "force", Replicated: tc.confirmed,
+			}
+			require.NoError(t, w.PersistForcedConfState(survivor, retirement))
+
+			snapshotConf := both
+			if tc.targetAbsent {
+				snapshotConf = survivor
+			}
+			routes := &walmembershippb.SnapshotRoutes{}
+			if tc.donorIdentity != "" {
+				routes.Peers = []*raftcmdpb.PeerAddress{{
+					NodeId: 2, RaftAddress: "node-2:7000", InstanceId: []byte(tc.donorIdentity),
+				}}
+			}
+			if tc.donorRetired {
+				routes.RemovedMembers = []*raftcmdpb.RemovedMemberEntry{retirement}
+			}
+			data, err := etcdwal.EncodeSnapshotRoutes(routes)
+			require.NoError(t, err)
+			snap := &raftpb.Snapshot{Metadata: snapshotMeta(5, 1, snapshotConf), Data: data}
+
+			var suffix []*raftpb.Entry
+			switch {
+			case tc.suffixRemove:
+				suffix = []*raftpb.Entry{removedIncarnationEntry(t, 6, 2, []byte(retiredID))}
+			case tc.suffixAdds:
+				payload, err := membership.MarshalConfChangeContext(membership.ConfChangeContext{
+					RaftAddress: "node-2:7000", ServiceAddress: "node-2:8000", InstanceID: []byte(retiredID),
+				})
+				require.NoError(t, err)
+				cc := &raftpb.ConfChangeV2{
+					Changes: []*raftpb.ConfChangeSingle{{Type: new(raftpb.ConfChangeAddLearnerNode), NodeId: new(uint64(2))}},
+					Context: payload,
+				}
+				data, err := proto.Marshal(cc)
+				require.NoError(t, err)
+				suffix = []*raftpb.Entry{{Index: new(uint64(6)), Term: new(uint64(1)), Type: new(raftpb.EntryConfChangeV2), Data: data}}
+			}
+
+			commit := uint64(5)
+			if tc.suffixCommit {
+				commit++
+			}
+			require.NoError(t, w.ApplySnapshot(snap, hs(1, 1, commit), suffix))
+			assertRetirement := func(w *DefaultWAL) {
+				retired, err := w.IsRemoved(2, []byte(retiredID))
+				require.NoError(t, err)
+				require.Equal(t, tc.wantRetired, retired)
+				wantPending := tc.wantRetired && !tc.confirmed && (!tc.suffixRemove || !tc.suffixCommit)
+				require.Equal(t, wantPending, len(w.PendingForcedRemovals()) != 0)
+
+				forwarded, err := w.Snapshot()
+				require.NoError(t, err)
+				gotRoutes, err := decodeSnapshotRoutes(forwarded)
+				require.NoError(t, err)
+				require.Equal(t, tc.wantRetired, len(gotRoutes.GetRemovedMembers()) != 0)
+			}
+			assertRetirement(w)
+			require.NoError(t, w.Close())
+			assertRetirement(newTestWALAt(t, dir))
+		})
+	}
+}
