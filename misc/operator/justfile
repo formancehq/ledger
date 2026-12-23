@@ -61,13 +61,11 @@ e2e-cluster-up: _e2e-build-ledger
     docker pull ghcr.io/formancehq/ledger:v3.0.0-rc.2
     docker pull ghcr.io/formancehq/ledger:v3.0.0-rc.3
     docker pull ghcr.io/formancehq/ledger:v3.0.0-rc.4
-    docker tag ledger:e2e ledger:v3.0.0-rc.4
-    docker tag ledger:e2e ledger:v3.0.0-rc.5
+    docker pull ghcr.io/formancehq/ledger:v3.0.0-rc.5
     kind load docker-image ghcr.io/formancehq/ledger:v3.0.0-rc.2 --name ledger-e2e
     kind load docker-image ghcr.io/formancehq/ledger:v3.0.0-rc.3 --name ledger-e2e
     kind load docker-image ghcr.io/formancehq/ledger:v3.0.0-rc.4 --name ledger-e2e
-    kind load docker-image ledger:v3.0.0-rc.4 --name ledger-e2e
-    kind load docker-image ledger:v3.0.0-rc.5 --name ledger-e2e
+    kind load docker-image ghcr.io/formancehq/ledger:v3.0.0-rc.5 --name ledger-e2e
     kind load docker-image ghcr.io/formancehq/minio:RELEASE.2025-10-15T17-29-55Z --name ledger-e2e
     kind load docker-image nats:2.12.14-alpine --name ledger-e2e
     kind load docker-image natsio/nats-box:0.19.2 --name ledger-e2e
@@ -127,9 +125,9 @@ _e2e-run-tests:
         --set-string sourceRepository=ghcr.io/formancehq/ledger \
         --set-string sourceTag=v3.0.0-rc.3 \
         --set-string sourcePullPolicy=IfNotPresent \
-        --set-string targetRepository=ledger \
+        --set-string targetRepository=ghcr.io/formancehq/ledger \
         --set-string targetTag=v3.0.0-rc.4 \
-        --set-string targetPullPolicy=Never \
+        --set-string targetPullPolicy=IfNotPresent \
         --set-string upgradeMode=stopped
     just _e2e-install-operator rc5-e2e
     "$LEDGER_CHAINSAW_BIN" test --config e2e/chainsaw-test.yaml \
@@ -137,9 +135,9 @@ _e2e-run-tests:
         --set-string sourceRepository=ghcr.io/formancehq/ledger \
         --set-string sourceTag=v3.0.0-rc.4 \
         --set-string sourcePullPolicy=IfNotPresent \
-        --set-string targetRepository=ledger \
+        --set-string targetRepository=ghcr.io/formancehq/ledger \
         --set-string targetTag=v3.0.0-rc.5 \
-        --set-string targetPullPolicy=Never \
+        --set-string targetPullPolicy=IfNotPresent \
         --set-string upgradeMode=stopped
 
 # Verify the volume-protection policy renders only when the cluster supports

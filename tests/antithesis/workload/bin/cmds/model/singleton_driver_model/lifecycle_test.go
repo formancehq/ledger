@@ -56,6 +56,26 @@ func TestIsUnobservedMirrorPromotion(t *testing.T) {
 	require.False(t, isUnobservedMirrorPromotion(bulk, status.Error(codes.Internal, "mirror not caught up")))
 }
 
+func TestUnobservedMirrorPromotionRejectionExplainsAudit(t *testing.T) {
+	t.Parallel()
+
+	c := NewChecker([]string{"sample"}, nil)
+	bulk := oracle.Bulk{Requests: []*servicepb.Request{{Type: &servicepb.Request_PromoteLedger{
+		PromoteLedger: &servicepb.PromoteLedgerRequest{Ledger: "sample"},
+	}}}}
+	details := commonpb.MustFailureDetails(domain.ErrReasonMirrorNotCaughtUp, map[string]string{
+		"name": "sample", "cursor": "0", "sourceLogCount": "0", "syncError": "false",
+	})
+	c.validateFailure(0, bulk, failureErr(t, codes.FailedPrecondition, details))
+
+	entry := auditEntry{
+		seq: 1, ledgers: []string{"sample"}, orderCount: 1, failed: true,
+		reason: domain.ErrReasonMirrorNotCaughtUp, details: canonicalFailureDetails(details),
+	}
+	require.Empty(t, c.validateAuditEntry(0, entry).finding)
+	require.Empty(t, c.validateAuditPage(0, c.auditLearnSeq, []auditEntry{entry}, false, nil, 5, 0, "").finding)
+}
+
 func (immediateApplyClient) Apply(context.Context, *servicepb.ApplyRequest, ...grpc.CallOption) (*servicepb.ApplyResponse, error) {
 	return &servicepb.ApplyResponse{}, nil
 }

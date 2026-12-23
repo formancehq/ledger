@@ -541,6 +541,24 @@ func learnTxStamps(gs *oracle.GlobalState, bulk oracle.Bulk, logs []*commonpb.Lo
 // "explain" its own rejection. Caller holds c.mu.
 func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqErr error) {
 	if isUnobservedMirrorPromotion(failedBulk, reqErr) {
+		facts, ok := internal.ErrorFacts(reqErr)
+		if !ok {
+			assert.Unreachable("singleton_driver_model: mirror promotion rejection lacks failure facts", internal.Details{})
+
+			return
+		}
+		details, err := commonpb.NewFailureDetails(domain.ErrReasonMirrorNotCaughtUp, facts)
+		if err != nil {
+			assert.Unreachable("singleton_driver_model: mirror promotion rejection has invalid failure facts", internal.Details{"error": err.Error()})
+
+			return
+		}
+		if err := commonpb.ValidateRequiredFailureFacts(details); err != nil {
+			assert.Unreachable("singleton_driver_model: mirror promotion rejection lacks required failure facts", internal.Details{"error": err.Error()})
+
+			return
+		}
+		c.recordRejection(failedBulk, domain.ErrReasonMirrorNotCaughtUp, details)
 		emitCoverage(true, coveragePromotionMessage, internal.Details{"kinds": requestKinds(failedBulk)})
 		dbgf("MODEL FAIL OK: unobserved mirror promotion rejected: %s", bulkLedgers(failedBulk))
 
