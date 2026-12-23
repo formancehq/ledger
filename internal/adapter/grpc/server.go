@@ -98,9 +98,6 @@ type baseServer struct {
 	tlsConfig       *tls.Config
 
 	listener net.Listener
-	// handshakes is listener's accept-tracking view, kept after closeListener
-	// so a stop can still close connections it accepted.
-	handshakes *handshakeListener
 	// listened records that Listen bound the port. closeListener clears
 	// listener but never this flag, so Serve can tell a shutdown that beat the
 	// serve goroutine apart from a Serve that was never preceded by a Listen.
@@ -192,11 +189,8 @@ func (s *baseServer) Listen() error {
 		}
 	}
 
-	handshakes := newHandshakeListener(lis)
-
 	s.mu.Lock()
-	s.listener = handshakes
-	s.handshakes = handshakes
+	s.listener = lis
 	s.listened = true
 	s.mu.Unlock()
 
@@ -256,8 +250,6 @@ func (s *baseServer) serveSingle(server *ggrpc.Server, lis net.Listener) error {
 // are routed to s.plaintextServer.
 func (s *baseServer) serveDual(lis net.Listener) error {
 	m := cmux.New(lis)
-	// Bounds protocol sniffing like gRPC's own handshake, which keeps
-	// handshakeListener's retention window valid in dual mode.
 	m.SetReadTimeout(handshakeTimeout)
 	tlsListener := m.Match(cmux.TLS())
 	plainListener := m.Match(cmux.HTTP2())
@@ -294,24 +286,7 @@ func (s *baseServer) serveDual(lis net.Listener) error {
 	return nil
 }
 
-// closeAcceptedConns closes the connections the listener handed out. It is
-// safe once established connections may be dropped: before grpc.Server.Stop,
-// which waits for pending handshakes, or after GracefulStop drained gRPC's own.
-// In dual mode it also ends the connections cmux is still matching, which
-// cmux.Serve would otherwise wait for.
-func (s *baseServer) closeAcceptedConns() {
-	s.mu.Lock()
-	handshakes := s.handshakes
-	s.mu.Unlock()
-
-	if handshakes != nil {
-		handshakes.closeAccepted()
-	}
-}
-
 func (s *baseServer) stopImmediate() {
-	s.closeAcceptedConns()
-
 	for _, srv := range s.underlying() {
 		srv.Stop()
 	}
@@ -338,7 +313,6 @@ func (s *baseServer) stopGraceful(timeout time.Duration) {
 
 	select {
 	case <-done:
-		s.closeAcceptedConns()
 	case <-time.After(timeout):
 		s.logger.Infof("Graceful stop timed out, forcing stop")
 		s.stopImmediate()
@@ -914,6 +888,12 @@ func buildBaseServer(name, host string, port int, logger logging.Logger, tlsCfg 
 	return bs, nil
 }
 
+// handshakeTimeout bounds how long an accepted connection may take to finish
+// cmux protocol sniffing, or its TLS and HTTP/2 handshake. Stop waits for
+// pending handshakes, and the Raft, public and peer servers stop one after
+// another, so three of these must fit in the total stop budget.
+const handshakeTimeout = 5 * time.Second
+
 // NewRaftServer creates a new gRPC server for Raft transport (internal).
 // This server is optimized for high-throughput inter-node communication
 // and does not include OpenTelemetry instrumentation to minimize overhead.
@@ -1033,8 +1013,8 @@ func NewServiceServer(authPolicy ServiceAuthPolicy, authCfg internalauth.AuthCon
 
 	serverOpts := []ggrpc.ServerOption{
 		ggrpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
-		ggrpc.StatsHandler(otelgrpc.NewServerHandler()),
 		ggrpc.ConnectionTimeout(handshakeTimeout),
+		ggrpc.StatsHandler(otelgrpc.NewServerHandler()),
 		ggrpc.InitialWindowSize(transport.GRPCInitialWindowSize),
 		ggrpc.InitialConnWindowSize(transport.GRPCInitialConnWindowSize),
 		ggrpc.ReadBufferSize(transport.GRPCReadBufferSize),

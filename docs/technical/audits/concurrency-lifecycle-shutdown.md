@@ -236,9 +236,10 @@ At minimum, attempt to falsify these sequences with deterministic barriers:
 9. A peer connects to a Raft or service gRPC listener and goes silent before
    the HTTP/2 preface, in single and dual (cmux) mode, then Stop begins.
    `grpc.Server.Stop` and `GracefulStop` wait for that handshake and cmux
-   waits for protocol sniffing, so verify the stop closes the accepted
-   connection and both Stop and Serve return within the total stop budget.
-   `internal/adapter/grpc/handshake_listener_test.go` holds the connection in
+   waits for protocol sniffing, so verify both Stop and Serve return within
+   `handshakeTimeout`, and that the Raft, public and peer servers' timeouts
+   together fit the total stop budget.
+   `internal/adapter/grpc/server_handshake_test.go` holds the connection in
    the gRPC handshake before stopping.
 
 For node readiness, hold a synchronous `LeaderReadyEvent` callback after entry
