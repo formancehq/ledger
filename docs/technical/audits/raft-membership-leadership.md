@@ -336,9 +336,7 @@ only expected bypass.
 
 Use `TestOrchestrateReadIndexScheduling` to distinguish dispatch from
 certification. An idle leader emits the quorum heartbeat immediately and an
-idle follower emits the forwarded request immediately. When the leader already
-has a local proposal awaiting a Ready, the test requires the proposal entry
-and read traffic in the same tick-driven Ready.
+idle follower emits the forwarded request immediately.
 
 ReadIndex evidence must also track the complete request context across caller
 process incarnations. Retain an outstanding leader-side read at `C`, reconstruct

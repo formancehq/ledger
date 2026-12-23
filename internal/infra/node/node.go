@@ -454,11 +454,6 @@ type Node struct {
 	// pendingReads tracks in-flight ReadIndex requests, keyed by the full opaque context.
 	pendingReads *SyncMap[string, *readIndexRequest]
 
-	// Owned by orchestrate. A local proposal remains pending until handed out
-	// in a Ready, so a read does not cut short its batching window.
-	readIndexQueued       bool
-	proposalAwaitingReady bool
-
 	// indexTracker provides an accurate prediction of the next Raft index.
 	// Incremented by Propose() (all proposals) and processReady() (non-proposal
 	// committed entries like no-ops and config changes).
@@ -2160,21 +2155,6 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 		}
 	}
 
-	executeCommand := func(cmd *clusterCommand) error {
-		if err := node.executeClusterCommand(cmd); err != nil {
-			return err
-		}
-
-		if node.readIndexQueued {
-			node.readIndexQueued = false
-			if !node.proposalAwaitingReady {
-				maybeCreateReady()
-			}
-		}
-
-		return nil
-	}
-
 	// stepResponses drains a batch from node.localResponseCh: it Steps the
 	// responses back into rawNode (bumping Applied for the batch that
 	// runCommitter just committed) and then checks whether the new state
@@ -2250,9 +2230,11 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 			case p := <-node.proposeCh:
 				node.handleProposal(p)
 			case cmd := <-node.clusterCommandCh:
-				if err := executeCommand(cmd); err != nil {
+				if err := node.executeClusterCommand(cmd); err != nil {
 					return err
 				}
+
+				maybeCreateReady()
 			default:
 				select {
 				case result := <-node.readyTerminated:
@@ -2332,9 +2314,11 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 				case p := <-node.proposeCh:
 					node.handleProposal(p)
 				case cmd := <-node.clusterCommandCh:
-					if err := executeCommand(cmd); err != nil {
+					if err := node.executeClusterCommand(cmd); err != nil {
 						return err
 					}
+
+					maybeCreateReady()
 				case err := <-node.applier.TaskError():
 					return fmt.Errorf("task executor error: %w", err)
 				}
@@ -2351,7 +2335,6 @@ func (node *Node) emitReady() {
 	node.readyEntriesInFlight = rd.Entries
 	// A Ready carries every entry RawNode has not handed out yet.
 	node.confChangeAwaitingReady = false
-	node.proposalAwaitingReady = false
 	node.readies <- rd
 }
 
@@ -2615,8 +2598,6 @@ func (node *Node) handleProposal(p *Proposal) {
 		// it immediately so the caller's fsmFuture.Wait() unblocks with the
 		// drop error.
 		node.applier.ResolveDroppedFuture(p.commandID, err)
-	} else {
-		node.proposalAwaitingReady = true
 	}
 	p.Resolve(nil, err)
 }

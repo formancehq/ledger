@@ -105,10 +105,12 @@ to prove CLI/environment selection, precedence, fractional-zero semantics, named
 validation errors and exit status. Accepted cases deliberately stop at a later
 health validation error; they do not prove healthy cluster startup.
 `TestOrchestrateProcessingIntervalAfterReady` drives a real message-only Ready
-and its completion under `synctest`, proving both initial and rearmed polling
-use the effective default or explicit shorter/longer interval. Challenge reset
+and its completion under `synctest`. A subsequent local proposal proves the
+rearmed polling interval. Both initial and rearmed polling use the effective
+default or explicit shorter/longer interval. Challenge reset
 independently of construction: recomputing tick/10 discards the override and
-can reintroduce zero. Immediate message/response Ready paths remain unpaced.
+can reintroduce zero. Messages, storage responses, and cluster commands can
+dispatch a Ready immediately.
 This contract owns the configuration predicate and timer wiring, not general
 Raft algorithm correctness, scheduling performance or restart recovery.
 

@@ -17,15 +17,12 @@ import (
 func TestOrchestrateReadIndexScheduling(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name      string
-		id        uint64
-		proposal  bool
-		wantMsg   raftpb.MessageType
-		wantDelay time.Duration
+		name    string
+		id      uint64
+		wantMsg raftpb.MessageType
 	}{
 		{name: "idle leader", id: 1, wantMsg: raftpb.MsgHeartbeat},
 		{name: "idle follower", id: 2, wantMsg: raftpb.MsgReadIndex},
-		{name: "leader with pending proposal", id: 1, proposal: true, wantMsg: raftpb.MsgHeartbeat, wantDelay: 10 * time.Millisecond},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -42,7 +39,6 @@ func TestOrchestrateReadIndexScheduling(t *testing.T) {
 					applier:          setup.applier,
 					logger:           logging.Testing(),
 					readies:          make(chan raft.Ready, 1),
-					proposeCh:        make(chan *Proposal),
 					clusterCommandCh: make(chan *clusterCommand),
 					pendingReads:     &SyncMap[string, *readIndexRequest]{},
 				}
@@ -55,14 +51,6 @@ func TestOrchestrateReadIndexScheduling(t *testing.T) {
 				}()
 				synctest.Wait()
 
-				proposalData := []byte("pending write")
-				if tt.proposal {
-					p := newProposal(1, proposalData, nil)
-					n.proposeCh <- p
-					_, err := p.Wait(t.Context())
-					require.NoError(t, err)
-				}
-
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				readErr := make(chan error, 1)
@@ -74,17 +62,12 @@ func TestOrchestrateReadIndexScheduling(t *testing.T) {
 
 				select {
 				case rd := <-n.readies:
-					require.Equal(t, tt.wantDelay, time.Since(start))
+					require.Equal(t, time.Duration(0), time.Since(start))
 					require.True(t, slices.ContainsFunc(rd.Messages, func(msg *raftpb.Message) bool {
 						return msg.GetType() == tt.wantMsg && (len(msg.GetContext()) != 0 ||
 							(tt.wantMsg == raftpb.MsgReadIndex && len(msg.GetEntries()) != 0))
 					}), "Ready must carry the ReadIndex or its quorum heartbeat")
-					if tt.proposal {
-						require.Len(t, rd.Entries, 1)
-						require.Equal(t, proposalData, rd.Entries[0].GetData())
-					} else {
-						require.Empty(t, rd.Entries)
-					}
+					require.Empty(t, rd.Entries)
 				case <-time.After(time.Second):
 					t.Fatal("ReadIndex did not produce a Ready")
 				}
