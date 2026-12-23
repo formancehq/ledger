@@ -56,14 +56,13 @@ func (p orderPreparation) verifySingleObservation(code byte, key domain.Attribut
 		return &domain.ErrInvalidExecutionPlan{Reason_: "missing preparation journal"}
 	}
 
-	read, failure := journal.Begin(code, key)
-	if failure != nil {
-		return failure
-	}
-	if len(journal.Reads()) != 1 {
+	if len(journal.Reads()) > 1 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal must contain exactly one observation"}
 	}
-	if failure := read.Observe(value, present); failure != nil {
+	_, failure, _ := domain.ReadPreparationAttribute(journal, code, key,
+		func() (string, error) { return value, nil },
+		func(value string) (string, bool) { return value, present })
+	if failure != nil {
 		return failure
 	}
 

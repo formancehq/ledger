@@ -547,33 +547,29 @@ func (g *gatedScope) Indexes() processing.Accessor[domain.IndexKey, *commonpb.In
 // --- Gated discrete reads (signatures that do not fit the Accessor trio) ---
 
 func (g *gatedScope) GetSinkConfig(name string) (commonpb.SinkConfigReader, error) {
-	if err := g.CheckCoverage(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: name}); err != nil {
-		return nil, err
-	}
-
-	return g.WriteSet.GetSinkConfig(name)
+	return domain.ReadCoveredAttribute(g.CheckCoverage, dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: name},
+		func() (commonpb.SinkConfigReader, error) { return g.WriteSet.GetSinkConfig(name) })
 }
 
 func (g *gatedScope) GetNumscriptLatestVersion(ledgerName string, name string) (string, error) {
-	if err := g.CheckCoverage(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name}); err != nil {
-		return "", err
-	}
+	key := domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name}
 
-	return g.WriteSet.GetNumscriptLatestVersion(ledgerName, name)
+	return domain.ReadCoveredAttribute(g.CheckCoverage, dal.SubAttrNumscriptVersion, key,
+		func() (string, error) { return g.WriteSet.GetNumscriptLatestVersion(ledgerName, name) })
 }
 
 func (g *gatedScope) ResolveNumscriptContent(ledgerName string, name string, version string) (commonpb.NumscriptInfoReader, error) {
-	if err := g.CheckCoverage(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}); err != nil {
-		return nil, err
-	}
+	key := domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}
 
-	return g.WriteSet.ResolveNumscriptContent(ledgerName, name, version)
+	return domain.ReadCoveredAttribute(g.CheckCoverage, dal.SubAttrNumscriptContent, key,
+		func() (commonpb.NumscriptInfoReader, error) {
+			return g.WriteSet.ResolveNumscriptContent(ledgerName, name, version)
+		})
 }
 
 func (g *gatedScope) NumscriptVersionExists(ledgerName string, name, version string) (bool, error) {
-	if err := g.CheckCoverage(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}); err != nil {
-		return false, err
-	}
+	key := domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}
 
-	return g.WriteSet.NumscriptVersionExists(ledgerName, name, version)
+	return domain.ReadCoveredAttribute(g.CheckCoverage, dal.SubAttrNumscriptContent, key,
+		func() (bool, error) { return g.WriteSet.NumscriptVersionExists(ledgerName, name, version) })
 }

@@ -122,8 +122,8 @@ The revert handler loads its target through the covered scope and validates
 the state before verifying a single attribute observation. It supplies the
 attribute code, key and observed presence to order preparation and owns the
 verdict when the target appears after admission. The execution component
-resolves Numscript selectors using the same journal-aware attribute reader
-as admission. It handles the read limit and deferred verification after the
+resolves Numscript selectors using the same attribute read interceptor as
+admission and the live scope. It handles the read limit and deferred verification after the
 transaction reference check and classifies uncovered destinations reached
 after a changed observation.
 

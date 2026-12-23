@@ -41,69 +41,12 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 		return nil, &domain.ErrTransactionAlreadyReverted{TransactionID: order.GetTransactionId()}
 	}
 
-	// The original postings live on the transaction's own state, which
-	// admission preloaded (addTransactionTargetNeeds) and the FSM reads
-	// through the coverage gate — never off the order, which carries only
-	// caller intent (invariant #8). A genuinely non-existent tx is already
-	// rejected by the boundary check above; a miss here means an allocated
-	// tx with no state (IDs have no gaps), i.e. a cache/Pebble desync — surface loudly
-	// with the invariant-violation error class (invariant #7).
-	origStateReader, err := s.TransactionStates().Get(txKey)
-	if errors.Is(err, domain.ErrNotFound) {
-		assert.Unreachable("revert target has allocated transaction state", map[string]any{
-			"ledger": ledger, "transactionId": order.GetTransactionId(),
-		})
-
-		return nil, &domain.ErrTransactionStateInconsistent{TransactionID: order.GetTransactionId(), Operation: "revert"}
-	}
-
-	if err != nil {
-		return nil, domain.StoreFailure("getting original transaction state", err)
-	}
-
-	origState := origStateReader.Mutate()
-
-	originalPostings := origState.GetPostings()
-	if len(originalPostings) == 0 {
-		assert.Unreachable("revert target has nonempty original postings", map[string]any{
-			"ledger": ledger, "transactionId": order.GetTransactionId(),
-		})
-		// Create rejects empty transactions, so a stored state always carries
-		// at least one posting; an empty set here is an inconsistent projection
-		// (invariant #7), not a revertable transaction.
-		return nil, &domain.ErrTransactionStateInconsistent{TransactionID: order.GetTransactionId(), Operation: "revert"}
-	}
-
-	// Caller metadata is validated before the observation check, for the same
-	// reason TRANSACTION_ALREADY_REVERTED outranks it: a permanently invalid
-	// order is invalid however fresh the view is, so classifying it as a stale
-	// observation would advertise a retry that re-admission refuses identically.
-	// It reads only the committed cluster policy, no coverage-gated key, so
-	// running it first cannot reach the gate ahead of the check below.
-	if err := validateMetadataAtApply(order.GetMetadata(), ctx); err != nil {
-		return nil, err
-	}
-
-	// Admission declared this order's volume coverage from its own read of the
-	// target, taken from the local store with no read barrier. The original
-	// postings are immutable. If admission saw an absent target, it could not
-	// declare its volume keys —
-	// reaching applyPosting would trip the coverage gate, whose contract is that
-	// a miss means an admission bug rather than a stale view.
-	//
-	// This runs after the invariant checks above on purpose: an allocated
-	// transaction with no state, or with no postings, is a broken projection and
-	// must keep surfacing as such rather than being softened into a retryable
-	// mismatch.
-	if failure := ctx.preparation.verifySingleObservation(attrcode.Transaction, txKey, "", true, ctx.auditReplay); failure != nil {
-		if errors.Is(failure, domain.ErrStaleInputsResolution) {
-			return nil, classifyRevertTargetDivergence(txKey, ctx.batchInitialNextTxID)
-		}
-
+	origState, failure := loadRevertTarget(txKey, order.GetMetadata(), ctx)
+	if failure != nil {
 		return nil, failure
 	}
 
-	revertPostings := domain.ReversePostings(originalPostings)
+	revertPostings := domain.ReversePostings(origState.GetPostings())
 
 	// Validate reversed postings against account types.
 	if compiled := compiledTypesFor(ctx.CompiledTypes, ledger, info); len(compiled) > 0 {
@@ -200,6 +143,57 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 			},
 		},
 	}, nil
+}
+
+// loadRevertTarget validates the covered current state before verifying the
+// observation that determined which volume keys admission declared.
+func loadRevertTarget(txKey domain.TransactionKey, metadata map[string]*commonpb.MetadataValue, ctx *Context) (*commonpb.TransactionState, domain.Describable) {
+	s := ctx.Scope
+	ledger := txKey.LedgerName
+
+	// The boundary check has already established that the ID was allocated.
+	// An absent state or an empty posting list signals a broken projection.
+	origStateReader, err := s.TransactionStates().Get(txKey)
+	if errors.Is(err, domain.ErrNotFound) {
+		assert.Unreachable("revert target has allocated transaction state", map[string]any{
+			"ledger": ledger, "transactionId": txKey.ID,
+		})
+
+		return nil, &domain.ErrTransactionStateInconsistent{TransactionID: txKey.ID, Operation: "revert"}
+	}
+
+	if err != nil {
+		return nil, domain.StoreFailure("getting original transaction state", err)
+	}
+
+	origState := origStateReader.Mutate()
+
+	originalPostings := origState.GetPostings()
+	if len(originalPostings) == 0 {
+		assert.Unreachable("revert target has nonempty original postings", map[string]any{
+			"ledger": ledger, "transactionId": txKey.ID,
+		})
+		// Create rejects empty transactions, so a stored state always carries
+		// at least one posting; an empty set here is an inconsistent projection
+		// (invariant #7), not a revertable transaction.
+		return nil, &domain.ErrTransactionStateInconsistent{TransactionID: txKey.ID, Operation: "revert"}
+	}
+
+	// Caller metadata can decide the order before a stale observation.
+	if err := validateMetadataAtApply(metadata, ctx); err != nil {
+		return nil, err
+	}
+
+	// A newly visible target can introduce volume keys absent from the plan.
+	if failure := ctx.preparation.verifySingleObservation(attrcode.Transaction, txKey, "", true, ctx.auditReplay); failure != nil {
+		if errors.Is(failure, domain.ErrStaleInputsResolution) {
+			return nil, classifyRevertTargetDivergence(txKey, ctx.batchInitialNextTxID)
+		}
+
+		return nil, failure
+	}
+
+	return origState, nil
 }
 
 // A target created earlier in this batch will remain invisible to admission

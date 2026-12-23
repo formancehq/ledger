@@ -188,3 +188,42 @@ func TestPreparationExecutionJournalTracksChangedBalance(t *testing.T) {
 	require.True(t, check.HasCoveredReads())
 	require.NoError(t, check.Complete())
 }
+
+func TestAttributeReadInterceptorChecksCoverageBeforeTheJournalAndLookup(t *testing.T) {
+	t.Parallel()
+
+	const kind = attrcode.Ledger
+	key := LedgerKey{Name: "ledger"}
+	var journal PreparationReadJournal
+	uncovered := errors.New("uncovered attribute")
+	loads := 0
+	interceptor := AttributeReadInterceptor{
+		CheckCoverage: func(code byte, readKey AttributeKey) error {
+			require.Equal(t, kind, code)
+			require.Equal(t, key, readKey)
+
+			return uncovered
+		},
+		Journal: &journal,
+	}
+	load := func() (string, error) {
+		loads++
+
+		return "ledger state", nil
+	}
+	project := func(value string) (string, bool) { return value, true }
+
+	_, journalErr, readErr := InterceptAttributeRead(interceptor, kind, key, load, project)
+	require.ErrorIs(t, readErr, uncovered)
+	require.NoError(t, journalErr)
+	require.Zero(t, loads)
+	require.Empty(t, journal.Reads())
+
+	uncovered = nil
+	value, journalErr, readErr := InterceptAttributeRead(interceptor, kind, key, load, project)
+	require.NoError(t, readErr)
+	require.NoError(t, journalErr)
+	require.Equal(t, "ledger state", value)
+	require.Equal(t, 1, loads)
+	require.Len(t, journal.Reads(), 1)
+}

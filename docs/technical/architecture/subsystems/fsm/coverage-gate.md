@@ -10,7 +10,14 @@ A read that slips past the gate — for example by iterating the parent `KeyStor
 
 ## How the gate is wired
 
-The FSM apply path receives a `Scope`, not a raw cache handle. Every accessor returned by `Scope` is a `gatedAccessor` that consults coverage bits before delegating.
+Every live order obtains its scope before dispatch. The scope routes typed
+accessor reads and the specialized sink and Numscript library reads through
+the shared attribute read interceptor, which checks the order's coverage
+before invoking the loader. Admission and apply also use this interceptor
+with a journal for logical preparation reads. A declared key can be read
+through coverage alone when admission does not depend on its observed
+value to prepare the order. The audit replayer reconstructs state from
+business intent using its replay scope.
 
 ```
 Scope (gatedScope)
