@@ -43,7 +43,7 @@ func TestLedgerctlExecOutputWrappers(t *testing.T) {
 					clientDone := make(chan struct{})
 					config := ledgerctlExecServer(t, pod, func(writer http.ResponseWriter, request *http.Request) {
 						requests <- request.URL.Query()
-						serverErrors <- serveLedgerctlExecStreams(writer, request, execFails, nil, clientDone)
+						serverErrors <- serveLedgerctlExecStreams(writer, request, "command stdout", execFails, nil, clientDone)
 					})
 					clientset, err := kubernetes.NewForConfig(config)
 					require.NoError(t, err)
@@ -108,7 +108,7 @@ func TestClusterLedgerctlExecSensitiveInput(t *testing.T) {
 	clientDone := make(chan struct{}, 2)
 	config := ledgerctlExecServer(t, pod, func(writer http.ResponseWriter, request *http.Request) {
 		requests <- request.URL.Query()
-		serverErrors <- serveLedgerctlExecStreams(writer, request, len(requests) == 1, invocation.Stdin, clientDone)
+		serverErrors <- serveLedgerctlExecStreams(writer, request, "", len(requests) == 1, invocation.Stdin, clientDone)
 	})
 	clientset, err := kubernetes.NewForConfig(config)
 	require.NoError(t, err)
@@ -166,7 +166,7 @@ func ledgerctlExecServer(t *testing.T, pod *corev1.Pod, exec http.HandlerFunc) *
 	return &rest.Config{Host: server.URL}
 }
 
-func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request, execFails bool, expectedStdin []byte, clientDone <-chan struct{}) error {
+func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request, stdout string, execFails bool, expectedStdin []byte, clientDone <-chan struct{}) error {
 	if _, err := httpstream.Handshake(request, writer, []string{remotecommand.StreamProtocolV4Name}); err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request
 			return fmt.Errorf("missing %s stream", kind)
 		}
 	}
-	stdout, stderr := "command stdout", "command stderr"
+	stderr := "command stderr"
 	if expectedStdin != nil {
 		stream := byType[corev1.StreamTypeStdin]
 		if stream == nil {
