@@ -231,8 +231,8 @@ balance[USD/2,"BLUE"] >= 100
 `balance[ASSET]` selects the default (empty) color. An explicit color selects
 only that color; predicates never sum colors. Colors follow posting validation
 (uppercase ASCII letters, at most 32 bytes). Operands are exact signed decimal
-integers or prepared-query parameters bound to decimal strings. Equality,
-inequality, ordered comparisons and `between` are supported. The structured
+integers or prepared-query parameters bound to integers or decimal strings.
+Equality, inequality, ordered comparisons and `between` are supported. The structured
 forms use the same field names, for example
 `{"$gt":{"balance[USD/2,BLUE]":"100"}}`; use decimal strings to preserve large
 values. `!=` is an OR of the lower and upper ranges.
