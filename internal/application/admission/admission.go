@@ -739,7 +739,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	prepared := &preparedBatchOrders{orders: orders}
 
 	// Step 1: Extract preload needs.
-	a.collectPreloadNeeds(prepared, overlay)
+	a.collectPreloadNeeds(prepared)
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
 	// (machine.Preload installs them unconditionally), so any order carries it
@@ -1409,7 +1409,7 @@ func addTransactionTargetNeeds(p *plan.Coverage, ledgerName string, txID uint64)
 // extractLedgerScopedNeeds populates the preload Coverage for a ledger-scoped
 // order. The ledger lives once on the wrapper; every payload variant reads it
 // from there instead of carrying its own field.
-func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder, overlay *bulkOverlay) {
+func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder) {
 	ledgerName := ls.GetLedger()
 	ledgerKey := domain.LedgerKey{Name: ledgerName}
 
@@ -1489,12 +1489,8 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 			}
 
 		case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
-			addTransactionTargetNeeds(p, ledgerName, applyData.RevertTransaction.GetTransactionId())
-
-			// A missing target contributes no volume needs. Its journal
-			// lets apply detect a newly present target before reading volumes.
-			observation := overlay.revertTarget(ledgerName, applyData.RevertTransaction)
-			coverage.AddPostingNeeds(p, ledgerName, observation.postings)
+			// The ordered preparation pass declares target and volume reads
+			// after checking for an already-reverted skip.
 
 		case *raftcmdpb.LedgerApplyOrder_AddMetadata:
 			if target, ok := applyData.AddMetadata.GetTarget().GetTarget().(*commonpb.Target_Account); ok {
@@ -1628,8 +1624,8 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 	}
 }
 
-// collectPreloadNeeds records the coverage known from each order and its bound targets.
-func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay) {
+// collectPreloadNeeds records the coverage derived from each order payload.
+func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders) {
 	orders := prepared.orders
 	perOrder := make([]*plan.Coverage, len(orders))
 
@@ -1638,7 +1634,7 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 
 		switch orderType := order.GetType().(type) {
 		case *raftcmdpb.Order_LedgerScoped:
-			extractLedgerScopedNeeds(p, orderType.LedgerScoped, overlay)
+			extractLedgerScopedNeeds(p, orderType.LedgerScoped)
 		case *raftcmdpb.Order_SystemScoped:
 			extractSystemScopedNeeds(p, orderType.SystemScoped)
 		}
@@ -1819,23 +1815,27 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 			// skip is planned like any other script, because only the FSM
 			// decides the skip. It contributes no effects.
 		case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
+			// A predicted repeat skip needs no target or volume read. Any
+			// preceding revert of this target either succeeds, confirms it
+			// was already reverted, or aborts the batch.
 			if skip {
 				continue
 			}
 
-			// An absent target contributes neither balance changes nor a
-			// reversion marker to the predicted view.
-			observation := overlay.revertTarget(ledgerName, applyData.RevertTransaction)
-			if !observation.found() {
-				continue
+			addTransactionTargetNeeds(perOrder[orderIdx], ledgerName, applyData.RevertTransaction.GetTransactionId())
+			key := domain.TransactionKey{LedgerName: ledgerName, ID: applyData.RevertTransaction.GetTransactionId()}
+			postings, err := a.prepareRevertTarget(key, order)
+			if err != nil {
+				return fmt.Errorf("observing revert target: %w", err)
 			}
 
-			effects.addPostings(ledgerName, observation.postings, true)
-
-			// Record the reverted tx so a later same-batch revert of it is
-			// predicted to skip (TRANSACTION_ALREADY_REVERTED), matching the
-			// FSM's mutated reversion bitset.
-			effects.recordReverted(revertTargetKey(ledgerName, applyData.RevertTransaction))
+			// An absent target or inconsistent empty state contributes no effect.
+			// The FSM owns the resulting business or invariant verdict.
+			if len(postings) != 0 {
+				coverage.AddPostingNeeds(perOrder[orderIdx], ledgerName, postings)
+				effects.addPostings(ledgerName, postings, true)
+				effects.recordReverted(key)
+			}
 
 			continue
 		case *raftcmdpb.LedgerApplyOrder_AddMetadata:
@@ -2108,7 +2108,7 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 	}
 
 	if apply, ok := req.GetType().(*servicepb.Request_Apply); ok {
-		if err := a.applyRequestToOrder(ctx, order, apply.Apply, overlay); err != nil {
+		if err := a.applyRequestToOrder(ctx, order, apply.Apply); err != nil {
 			return nil, err
 		}
 	} else if !a.ledgerRequestToOrder(order, req, overlay) && !a.systemRequestToOrder(order, req, batchSig, overlay) {
@@ -2124,7 +2124,7 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 
 // applyRequestToOrder handles Apply's admission checks before wrapping its
 // action. convertApplyRequest retains the action-level protobuf mapping.
-func (a *Admission) applyRequestToOrder(ctx context.Context, order *raftcmdpb.Order, apply *servicepb.LedgerApplyRequest, overlay *bulkOverlay) error {
+func (a *Admission) applyRequestToOrder(ctx context.Context, order *raftcmdpb.Order, apply *servicepb.LedgerApplyRequest) error {
 	// Validate and extract the per-order skippable_reasons opt-in
 	// from the public payload BEFORE constructing the raft Order, so
 	// a bad whitelist gets a clear admission rejection instead of a
@@ -2134,19 +2134,12 @@ func (a *Admission) applyRequestToOrder(ctx context.Context, order *raftcmdpb.Or
 		return err
 	}
 
-	applyOrder, err := a.convertApplyRequest(ctx, apply, overlay)
+	applyOrder, err := a.convertApplyRequest(ctx, apply)
 	if err != nil {
 		return err
 	}
 
 	applyOrder.SkippableReasons = skippable
-
-	// Record whether the revert-target lookup found the transaction. Apply
-	// checks presence before reading volumes that admission could not declare
-	// when its view lacked the target.
-	if err := bindRevertTargetRead(order, apply.GetLedger(), applyOrder, overlay); err != nil {
-		return err
-	}
 
 	wrapLedgerScoped(order, &raftcmdpb.LedgerScopedOrder{
 		Ledger: apply.GetLedger(),
@@ -2468,7 +2461,7 @@ func (a *Admission) systemRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 // convertApplyRequest converts a servicepb.LedgerApplyRequest to a
 // raftcmdpb.LedgerApplyOrder payload. The ledger name lives on the
 // surrounding LedgerScopedOrder wrapper; callers must set it there.
-func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.LedgerApplyRequest, overlay *bulkOverlay) (*raftcmdpb.LedgerApplyOrder, error) {
+func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.LedgerApplyRequest) (*raftcmdpb.LedgerApplyOrder, error) {
 	order := &raftcmdpb.LedgerApplyOrder{}
 
 	switch data := apply.GetAction().GetData().(type) {
@@ -2558,32 +2551,9 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 			},
 		}
 	case *servicepb.LedgerAction_RevertTransaction:
-		// Resolve the target transaction id. When the caller supplied a
-		// reference, look it up in the store; Revert never resolves against
-		// the current batch because that would require reading writes that
-		// have not been committed yet.
 		txID, err := a.resolveRevertTarget(ctx, apply.GetLedger(), data.RevertTransaction)
 		if err != nil {
 			return nil, err
-		}
-
-		// Observe the target so admission can declare volume coverage for each
-		// posting account (invariant #9 — the FSM's applyPosting call reads
-		// Volumes().Get through the coverage gate). The observation is recorded
-		// in the overlay sidecar for coverage, intra-bulk effects and journal
-		// binding. The FSM re-derives
-		// the postings from the coverage-gated TransactionState, so the
-		// audit-bound order carries caller intent but no state-derived target
-		// postings. RC.7 always reverses the target posting sequence.
-		//
-		// A miss (missing ledger or missing tx) is an absent observation, not an
-		// error, and the proposal still enters Raft; the FSM apply is the audit
-		// authority for the resulting business rejection (invariant #8) —
-		// processApply.loadBoundaries audits missing ledgers,
-		// processRevertTransaction's boundary check audits missing txs.
-		observation, err := a.observeRevertTarget(apply.GetLedger(), txID)
-		if err != nil {
-			return nil, fmt.Errorf("observing revert target: %w", err)
 		}
 
 		revert := &raftcmdpb.RevertTransactionOrder{
@@ -2592,7 +2562,6 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 			AtEffectiveDate: data.RevertTransaction.GetAtEffectiveDate(),
 			Metadata:        data.RevertTransaction.GetMetadata(),
 		}
-		overlay.recordRevertTarget(apply.GetLedger(), revert, observation)
 
 		order.Data = &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: revert}
 	default:
@@ -2672,22 +2641,9 @@ func (a *Admission) resolveRevertTarget(_ context.Context, _ string, payload *se
 	return id, nil
 }
 
-// observeRevertTarget reads the target transaction's postings directly
-// from the Transaction attribute (single Pebble point read, no log scan).
-// Admission needs them to declare volume coverage for the reversed
-// postings' accounts (invariant #9). A missing ledger or missing tx is
-// NOT a business rejection here — invariant #8 says every business
-// decision must appear in the audit chain, and only the FSM apply path
-// writes audit entries. On ErrNotFound the fetch returns an absent
-// observation and the proposal proceeds; the FSM apply's processApply →
-// loadBoundaries audits ErrLedgerNotFound, processRevertTransaction's
-// `txID >= boundaries.GetNextTransactionId()` check audits
-// ErrTransactionNotFound.
-//
-// The journal records whether the target transaction exists. The sidecar
-// carries the original postings for coverage and the batch balance view.
-func (a *Admission) observeRevertTarget(ledgerName string, transactionID uint64) (revertTargetObservation, error) {
-	key := domain.TransactionKey{LedgerName: ledgerName, ID: transactionID}
+// prepareRevertTarget records the presence read that supplies posting coverage.
+// A projected already-reverted skip stops before this read, as it does in apply.
+func (a *Admission) prepareRevertTarget(key domain.TransactionKey, order *raftcmdpb.Order) ([]*commonpb.Posting, error) {
 	var journal domain.PreparationReadJournal
 	state, journalErr, readErr := domain.ReadPreparationAttribute(&journal, dal.SubAttrTransaction, key,
 		func() (*commonpb.TransactionState, error) {
@@ -2697,17 +2653,13 @@ func (a *Admission) observeRevertTarget(ledgerName string, transactionID uint64)
 			return "", state != nil
 		})
 	if readErr != nil {
-		return revertTargetObservation{}, fmt.Errorf("reading transaction state: %w", readErr)
+		return nil, fmt.Errorf("reading transaction state: %w", readErr)
 	}
 	if journalErr != nil {
-		return revertTargetObservation{}, journalErr
+		return nil, journalErr
 	}
 
-	observation := absentRevertTarget()
-	if state != nil {
-		observation = presentRevertTarget(state.GetPostings())
-	}
-	observation.reads = journal.Reads()
+	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
 
-	return observation, nil
+	return state.GetPostings(), nil
 }

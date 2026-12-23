@@ -8,9 +8,9 @@ import (
 )
 
 // extractPreloadNeeds keeps coverage-only fixtures focused on their read needs.
-func (a *Admission) extractPreloadNeeds(_ context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay) (*plan.Coverage, []*plan.Coverage, error) {
+func (a *Admission) extractPreloadNeeds(_ context.Context, orders []*raftcmdpb.Order, _ *bulkOverlay) (*plan.Coverage, []*plan.Coverage, error) {
 	prepared := &preparedBatchOrders{orders: orders}
-	a.collectPreloadNeeds(prepared, overlay)
+	a.collectPreloadNeeds(prepared)
 
 	return aggregateOrderCoverage(prepared.perOrder), prepared.perOrder, nil
 }

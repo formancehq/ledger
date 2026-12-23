@@ -210,20 +210,16 @@ func TestExtractNeededVolumes(t *testing.T) {
 		// For a revert, original postings are reversed:
 		// Original: world -> alice
 		// Revert: alice -> world (alice needs balance check, world receives credit).
-		// The postings live in the overlay sidecar (admission resolves them at
-		// order-build time), not on the wire order.
+		// Admission reads the original postings during preparation.
 		overlay := newBulkOverlay()
-		overlay.recordRevertTarget(
-			testLedgerName, &raftcmdpb.RevertTransactionOrder{TransactionId: 1},
-			presentRevertTarget([]*commonpb.Posting{
-				{
-					Source:      "world",
-					Destination: "user:alice",
-					Amount:      commonpb.NewUint256FromUint64(100),
-					Asset:       "USD",
-				},
-			}),
-		)
+		writeRevertTarget(t, admission, testLedgerName, 1, []*commonpb.Posting{
+			{
+				Source:      "world",
+				Destination: "user:alice",
+				Amount:      commonpb.NewUint256FromUint64(100),
+				Asset:       "USD",
+			},
+		}...)
 
 		orders := []*raftcmdpb.Order{
 			{
@@ -243,8 +239,9 @@ func TestExtractNeededVolumes(t *testing.T) {
 			},
 		}
 
-		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
+		needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 		require.NoError(t, err)
+		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
 
 		// Should have 2 volume keys: both the new source (alice) and new destination (world) are preloaded
 		require.Equal(t, 2, needs.Count(dal.SubAttrVolume))
@@ -268,23 +265,20 @@ func TestExtractNeededVolumes(t *testing.T) {
 		admission, _ := createTestAdmission(t, store)
 
 		overlay := newBulkOverlay()
-		overlay.recordRevertTarget(
-			testLedgerName, &raftcmdpb.RevertTransactionOrder{TransactionId: 1},
-			presentRevertTarget([]*commonpb.Posting{
-				{
-					Source:      "world",
-					Destination: "user:alice",
-					Amount:      commonpb.NewUint256FromUint64(100),
-					Asset:       "USD",
-				},
-				{
-					Source:      "user:alice",
-					Destination: "user:bob",
-					Amount:      commonpb.NewUint256FromUint64(50),
-					Asset:       "USD",
-				},
-			}),
-		)
+		writeRevertTarget(t, admission, testLedgerName, 1, []*commonpb.Posting{
+			{
+				Source:      "world",
+				Destination: "user:alice",
+				Amount:      commonpb.NewUint256FromUint64(100),
+				Asset:       "USD",
+			},
+			{
+				Source:      "user:alice",
+				Destination: "user:bob",
+				Amount:      commonpb.NewUint256FromUint64(50),
+				Asset:       "USD",
+			},
+		}...)
 
 		orders := []*raftcmdpb.Order{
 			{
@@ -304,8 +298,9 @@ func TestExtractNeededVolumes(t *testing.T) {
 			},
 		}
 
-		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
+		needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 		require.NoError(t, err)
+		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
 
 		// Should have 3 volume keys: alice, bob (original destinations become sources in revert)
 		// AND world (original source becomes destination in revert) - all volumes preloaded
@@ -368,7 +363,7 @@ func TestExtractNeededVolumes(t *testing.T) {
 func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 	t.Parallel()
 
-	t.Run("records compensating postings in sidecar for volume coverage", func(t *testing.T) {
+	t.Run("reads original postings during preparation", func(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
 		admission, attrs := createTestAdmission(t, store)
@@ -405,8 +400,7 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 			},
 		}
 
-		overlay := newBulkOverlay()
-		order, err := admission.convertApplyRequest(t.Context(), applyRequest, overlay)
+		order, err := admission.convertApplyRequest(t.Context(), applyRequest)
 		require.NoError(t, err)
 		require.NotNil(t, order)
 
@@ -414,16 +408,13 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 		require.NotNil(t, revertOrder)
 		require.Equal(t, uint64(1), revertOrder.GetTransactionId())
 
-		// The audit-bound order carries only caller intent; the resolved
-		// postings live in the sidecar for the preload pass (invariant #9).
-		sidecar := overlay.revertTarget(testLedgerName, &raftcmdpb.RevertTransactionOrder{TransactionId: 1})
-		require.True(t, sidecar.observed())
-		require.True(t, sidecar.found(), "the target was present in the store")
-		require.Len(t, sidecar.postings, 1)
-		require.Equal(t, "world", sidecar.postings[0].GetSource())
-		require.Equal(t, "user:alice", sidecar.postings[0].GetDestination())
+		wrapped := applyOrder(testLedgerName, order)
 		key := domain.TransactionKey{LedgerName: testLedgerName, ID: 1}
-		require.Equal(t, domaintest.RevertPreparationReads(key, true), sidecar.reads)
+		postings, err := admission.prepareRevertTarget(key, wrapped)
+		require.NoError(t, err)
+		require.Len(t, postings, 1)
+		require.True(t, expectedPostings[0].EqualVT(postings[0]))
+		require.Equal(t, domaintest.RevertPreparationReads(key, true), wrapped.GetTechnical().GetPreparationReadJournal().GetReads())
 	})
 
 	t.Run("passes revert of non-existent transaction through to FSM (audited)", func(t *testing.T) {
@@ -445,26 +436,23 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 		// A revert on a non-existent transaction must NOT fail-fast at
 		// admission: invariant #8 requires business decisions to be
 		// hash-chained in the audit, and only the FSM apply writes audit
-		// entries. Admission emits the order and records an explicit
-		// absent observation in the sidecar; the FSM's
+		// entries. Admission records an absent observation; the FSM's
 		// processRevertTransaction returns ErrTransactionNotFound (via
 		// `txID >= boundaries.GetNextTransactionId()`) BEFORE touching volumes
 		// — that error lands in the audit chain.
-		overlay := newBulkOverlay()
-		order, err := admission.convertApplyRequest(t.Context(), applyRequest, overlay)
+		order, err := admission.convertApplyRequest(t.Context(), applyRequest)
 		require.NoError(t, err)
 		require.NotNil(t, order)
 
 		_, ok := order.GetData().(*raftcmdpb.LedgerApplyOrder_RevertTransaction)
 		require.True(t, ok)
 
-		sidecar := overlay.revertTarget(testLedgerName, &raftcmdpb.RevertTransactionOrder{TransactionId: 999})
-		require.True(t, sidecar.observed(),
-			"admission must record that it looked, so the absence can be bound into the order")
-		require.False(t, sidecar.found(),
-			"the source tx is absent from the local store")
-		require.Empty(t, sidecar.postings,
-			"admission must pass through with nil postings when the source tx is absent")
+		wrapped := applyOrder(testLedgerName, order)
+		key := domain.TransactionKey{LedgerName: testLedgerName, ID: 999}
+		postings, err := admission.prepareRevertTarget(key, wrapped)
+		require.NoError(t, err)
+		require.Empty(t, postings)
+		require.Equal(t, domaintest.RevertPreparationReads(key, false), wrapped.GetTechnical().GetPreparationReadJournal().GetReads())
 	})
 
 	t.Run("returns error when revert payload has no identifier", func(t *testing.T) {
@@ -481,7 +469,7 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 			},
 		}
 
-		_, err := admission.convertApplyRequest(t.Context(), applyRequest, newBulkOverlay())
+		_, err := admission.convertApplyRequest(t.Context(), applyRequest)
 		require.ErrorIs(t, err, domain.ErrTransactionTargetMissing)
 	})
 }
@@ -683,17 +671,14 @@ func TestExtractNeededVolumes_Force(t *testing.T) {
 
 		// force=true on revert still preloads all volumes
 		overlay := newBulkOverlay()
-		overlay.recordRevertTarget(
-			testLedgerName, &raftcmdpb.RevertTransactionOrder{TransactionId: 1},
-			presentRevertTarget([]*commonpb.Posting{
-				{
-					Source:      "world",
-					Destination: "user:alice",
-					Amount:      commonpb.NewUint256FromUint64(100),
-					Asset:       "USD",
-				},
-			}),
-		)
+		writeRevertTarget(t, admission, testLedgerName, 1, []*commonpb.Posting{
+			{
+				Source:      "world",
+				Destination: "user:alice",
+				Amount:      commonpb.NewUint256FromUint64(100),
+				Asset:       "USD",
+			},
+		}...)
 
 		orders := []*raftcmdpb.Order{
 			{
@@ -714,8 +699,9 @@ func TestExtractNeededVolumes_Force(t *testing.T) {
 			},
 		}
 
-		needs, _, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
+		needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 		require.NoError(t, err)
+		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
 
 		// Revert reverses postings: alice->world. Both source (alice) and destination (world) preloaded.
 		require.Equal(t, 2, needs.Count(dal.SubAttrVolume), "revert with force=true should still extract all volumes")
@@ -850,7 +836,7 @@ func TestConvertApplyRequest_CreateTransaction_Force(t *testing.T) {
 			},
 		}
 
-		order, err := admission.convertApplyRequest(t.Context(), applyRequest, newBulkOverlay())
+		order, err := admission.convertApplyRequest(t.Context(), applyRequest)
 		require.NoError(t, err)
 		require.NotNil(t, order)
 
@@ -907,7 +893,7 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 		// Transaction 42 is not in this node's store. Admission cannot tell a
 		// transaction that never existed from one committed but not yet applied
 		// here, so it declares no volume coverage and binds what it saw. The FSM
-		// re-derives the digest from the state it reads through the coverage
+		// re-derives target presence from the state it reads through the coverage
 		// gate and rejects the order before reading an undeclared volume.
 		request := &servicepb.Request{
 			Type: &servicepb.Request_Apply{
@@ -922,14 +908,19 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 			},
 		}
 
-		order, err := admission.requestToOrder(t.Context(), request, nil, newBulkOverlay())
+		overlay := newBulkOverlay()
+		order, err := admission.requestToOrder(t.Context(), request, nil, overlay)
 		require.NoError(t, err)
 		require.NotNil(t, order.GetLedgerScoped().GetApply().GetRevertTransaction())
 
+		orders := []*raftcmdpb.Order{order}
+		needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), orders, overlay)
+		require.NoError(t, err)
+		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
 		require.Equal(t, domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, false), order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an absent target must be bound as absent, not left empty")
 		require.NotEmpty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
-			"an empty digest disables the apply-time check entirely")
+			"preparation must observe the absent target")
 	})
 
 	t.Run("omits the target observation for a non-revert order", func(t *testing.T) {
@@ -960,28 +951,6 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 		order, err := admission.requestToOrder(t.Context(), request, nil, newBulkOverlay())
 		require.NoError(t, err)
 		require.Empty(t, order.GetTechnical().GetPreparationReadJournal().GetReads())
-	})
-
-	t.Run("rejects a revert order whose target observation was never recorded", func(t *testing.T) {
-		t.Parallel()
-
-		// Stands in for a future producer that builds a revert order without
-		// going through convertApplyRequest's lookup. The order must not reach
-		// Raft with an empty digest: assert.Unreachable is a no-op outside
-		// Antithesis, so the binding step itself has to fail closed.
-		order := &raftcmdpb.Order{}
-		applyOrder := &raftcmdpb.LedgerApplyOrder{
-			Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
-				RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: 42},
-			},
-		}
-
-		err := bindRevertTargetRead(order, testLedgerName, applyOrder, newBulkOverlay())
-
-		require.ErrorContains(t, err, "invariant:")
-		require.ErrorContains(t, err, "revert order reached journal binding without a recorded target observation")
-		require.Empty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
-			"the order must be rejected, not stamped with a digest for a lookup that never happened")
 	})
 }
 

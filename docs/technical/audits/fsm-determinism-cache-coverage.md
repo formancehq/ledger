@@ -406,6 +406,10 @@ posting application. The generic single-observation verifier runs after the reve
 validates the covered state; the handler classifies a newly visible target.
 The same order must produce the normal audited skip
 once an already-reverted target or a conflicting reference decides it.
+`TestRevertReadParityWithIntraBatchSkip` exercises a successful revert,
+a predicted repeat and a dependent balance read through live admission
+and apply. The repeated order carries neither a target observation nor
+coverage for the target or its volumes.
 Exercise `TestFSMApplyAuditsRevertTargetCreatedInBatch` and
 `TestRevertOfSameBatchTargetAgainstServer`: a verified mismatch on a
 target created in the proposal keeps its permanent audited verdict when

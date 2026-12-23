@@ -718,6 +718,69 @@ send $available (source = @bob destination = @merchant)`)
 	require.EqualValues(t, 75, volume.GetOutput().GetV0())
 }
 
+func TestRevertReadParityWithIntraBatchSkip(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "metadata-replay"
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	deposit := func(amount uint64) *servicepb.Request {
+		return skipReplayCreate("", false, &servicepb.CreateTransactionPayload{Postings: []*commonpb.Posting{{
+			Source: "world", Destination: "bob", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(amount),
+		}}})
+	}
+	created, err := h.admission.Admit(ctx, numscriptReplayBatch("", deposit(30), deposit(100)))
+	require.NoError(t, err)
+	require.Len(t, created.Logs, 2)
+	target := created.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
+	require.NotZero(t, target)
+
+	revert := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: ledger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_RevertTransaction{
+			RevertTransaction: &servicepb.RevertTransactionPayload{TransactionId: target},
+		}},
+	}}}
+	repeat := revert.CloneVT()
+	repeat.GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED}
+	spend := stateReadInline(`vars { monetary $available = balance(@bob, USD/2) }
+send $available (source = @bob destination = @merchant)`)
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("", revert, repeat, spend))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 3)
+
+	proposal := h.proposals[len(h.proposals)-1]
+	orders := proposal.GetBatch().GetOrders()
+	require.Len(t, orders, 3)
+	key := domain.TransactionKey{LedgerName: ledger, ID: target}
+	require.Equal(t, domaintest.RevertPreparationReads(key, true), orders[0].GetTechnical().GetPreparationReadJournal().GetReads())
+	require.Nil(t, orders[1].GetTechnical().GetPreparationReadJournal(), "admission must stop before observing TransactionState")
+	bits := orders[1].GetTechnical().GetCoverageBits()
+	for i, attribute := range proposal.GetExecutionPlan().GetAttributes() {
+		switch attribute.GetAttrCode() {
+		case uint32(dal.SubAttrTransaction), uint32(dal.SubAttrVolume):
+			require.True(t, i/8 >= len(bits) || bits[i/8]&(1<<uint(i%8)) == 0,
+				"the successful FSM skip must work without target or volume coverage")
+		}
+	}
+
+	require.NotNil(t, result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction())
+	skipped := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED, skipped.GetReason())
+	bob := domain.NewVolumeKey(ledger, "bob", "USD/2", "")
+	reads := domain.VerifyPreparationReadsStrictly(orders[2].GetTechnical().GetPreparationReadJournal().GetReads())
+	require.NoError(t, domaintest.ObservePreparationAttribute(reads, dal.SubAttrVolume, bob, "30", true))
+	require.NoError(t, reads.Complete())
+	spending := result.Logs[2].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, spending.GetPostings(), 1)
+	require.EqualValues(t, 30, spending.GetPostings()[0].GetAmount().GetV0())
+
+	balance, err := h.admission.attrs.Volume.Get(h.admission.store, bob.Bytes())
+	require.NoError(t, err)
+	require.EqualValues(t, 130, balance.GetInput().GetV0())
+	require.EqualValues(t, 130, balance.GetOutput().GetV0())
+}
+
 func TestNumscriptPostingEffectsFeedLaterColoredRead(t *testing.T) {
 	t.Parallel()
 

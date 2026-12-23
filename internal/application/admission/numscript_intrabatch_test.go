@@ -55,17 +55,25 @@ func applyOrder(ledger string, data *raftcmdpb.LedgerApplyOrder) *raftcmdpb.Orde
 	}
 }
 
-// revertOrder builds a caller-intent revert order and records its original
-// postings in the overlay sidecar (admission normally resolves them from the
-// store at order-build time), so the FSM's reversed-posting balance
-// effect is deterministic in tests.
-func revertOrder(overlay *bulkOverlay, ledger string, txID uint64, original ...*commonpb.Posting) *raftcmdpb.Order {
-	revert := &raftcmdpb.RevertTransactionOrder{TransactionId: txID}
-	overlay.recordRevertTarget(ledger, revert, presentRevertTarget(original))
-
+func revertOrder(ledger string, txID uint64) *raftcmdpb.Order {
 	return applyOrder(ledger, &raftcmdpb.LedgerApplyOrder{
-		Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: revert},
+		Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
+			RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: txID},
+		},
 	})
+}
+
+func writeRevertTarget(t *testing.T, admission *Admission, ledger string, txID uint64, postings ...*commonpb.Posting) {
+	t.Helper()
+
+	key := domain.TransactionKey{LedgerName: ledger, ID: txID}
+	batch := admission.store.OpenWriteSession()
+	_, err := admission.attrs.Transaction.Set(batch, key.Bytes(), &commonpb.TransactionState{
+		CreatedByLog: 1,
+		Postings:     postings,
+	})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
 }
 
 // addAccountMetaOrder builds an account-targeted AddMetadata order.
@@ -292,7 +300,7 @@ func TestResolveScripts_IntraBatchRevertBalanceDependency(t *testing.T) {
 	// balance(@rev:acct) onward and must resolve against 150.
 	overlay := newBulkOverlay()
 	batch := []*raftcmdpb.Order{
-		revertOrder(overlay, testLedgerName, 1, posting("world", "rev:acct", "USD/2", 100)),
+		revertOrder(testLedgerName, 1),
 		scriptOrder(testLedgerName, `
 vars {
   monetary $all = balance(@rev:acct, USD/2)
@@ -304,6 +312,7 @@ send $all (source = @rev:acct destination = @rev:dest)
 	storeBatch := createTestStore(t)
 	admissionBatch, _ := createTestAdmission(t, storeBatch)
 	writeVolume(t, admissionBatch, testLedgerName, "rev:acct", "USD/2", 250, 0)
+	writeRevertTarget(t, admissionBatch, testLedgerName, 1, posting("world", "rev:acct", "USD/2", 100))
 	batchReads := resolveJournalFor(t, admissionBatch, overlay, batch, 1)
 	require.NotEmpty(t, batchReads, "order 1 reads a balance, so it must carry a preparation journal")
 

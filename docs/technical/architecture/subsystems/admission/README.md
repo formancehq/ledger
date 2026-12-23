@@ -76,11 +76,17 @@ of reading `TransactionState`.
 <a id="revert-target-observation"></a>
 ## Revert-target observation
 
-Admission declares a revert's volume coverage from the target transaction's
-stored postings, read by `Admission.observeRevertTarget` with
-`Attribute.Get` — a raw point read of the local store. There is no read barrier
-on that path: `waitLeaderReady` covers a leadership transition, not steady-state
-concurrency.
+Admission reads the stored target during ordered batch preparation. An
+opted-in repeat already predicted from the reversion bitset or a preceding
+revert stops before `TransactionState`, as it does at apply. That order
+declares neither target nor volume coverage. A preceding revert either
+reverts the target, skips because the target was already reverted, or aborts
+the batch. Apply owns the skip verdict in all cases.
+
+When the target read is reached, `prepareRevertTarget` fetches the transaction
+attribute from the local store and uses its postings to declare volume
+coverage. The leadership barrier in `waitLeaderReady` covers leadership
+transitions. Steady-state preparation uses the local view.
 
 So a target that is committed but not yet applied on the admitting node reads as
 absent. Admission declares no volume keys for it, apply reads the real postings

@@ -231,18 +231,24 @@ decide the order independently of preparation, including when a deferred
 Numscript marker is present. If an explicit posting order continues past
 its reference check, it rejects unused preparation evidence before
 staging postings. If a revert reaches target verification, it requires a
-`READY` journal with an observation of the original postings. An unhandled journal rejects the proposal and
+`READY` journal with the target presence observation. An unhandled journal
+rejects the proposal and
 discards its staged effects without audit or a retained outcome.
 
 The shared preparation attribute reader takes a local loader and a
 projection of the observed value and its presence. Admission supplies its
 preparation view. The FSM supplies a coverage-gated loader. A failed
-lookup does not produce an observation. A revert observes the existence
-and original postings of its target transaction. Admission uses those
-postings to declare coverage for the compensating postings. Apply verifies
-that projection of `TransactionState` after the target and metadata checks
+lookup does not produce an observation. A revert records its target key
+and presence. Admission uses the original postings separately to declare
+coverage for the compensation. Apply verifies the presence of
+`TransactionState` after the target and metadata checks
 and before reading balances for the compensation. Ledger prerequisites use
 current covered state directly and do not add a preparation observation.
+
+The ordered read sequence and each observation projection are part of the
+Raft apply contract. When evolving which attributes a handler reads, review
+whether previously written journals remain replayable and how the decoder
+will select the corresponding verification rules for supported entries.
 
 Admission also predicts reference conflicts, repeat reverts and account
 metadata misses to build the view used to prepare later orders. Admission
