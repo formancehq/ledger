@@ -14,7 +14,7 @@ func CheckBeforeBootstrap(dir string) error {
 	if _, err := os.Stat(dir); err != nil {
 		return fmt.Errorf("checking restore WAL directory: %w", err)
 	}
-	for _, name := range []string{replacementWALDir, previousWALDir, snapDir} {
+	for _, name := range []string{replacementWALDir, previousWALDir, legacySnapshotDir} {
 		entries, err := os.ReadDir(filepath.Join(dir, name))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

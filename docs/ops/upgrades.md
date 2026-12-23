@@ -54,6 +54,10 @@ both primary-only and paired checkpoints. RC.7 development builds with a strict
 decoder predating the optional `readIndex` field reject paired manifests.
 Update all backup executors, coordinators and restore tools together. Keep a
 separate primary-only restore point if an earlier RC.7 build must read it.
+After upgrading, scheduled and manual S3 and Azure jobs can publish a fresh
+primary without its index if local index preparation fails. Monitor executor
+logs for `readIndexOmitted=true` when planning restore time. Existing schedules
+need no changes.
 The additive `StartDownloadBackupRequest.rebuild_read_index` field defaults
 to false and keeps protocol revision 40. An older restore server ignores it.
 Upgrade the server and CLI together before requesting a rebuild.

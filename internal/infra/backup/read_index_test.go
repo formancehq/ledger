@@ -1,7 +1,10 @@
 package backup
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -60,6 +64,7 @@ func TestReadIndexCheckpointReplacement(t *testing.T) {
 	state.putErrKeys = []string{ManifestKey(id)}
 	_, err = RunBackupWithReadIndex(ctx, logger, primary, storage, id, "two", replacement)
 	require.ErrorContains(t, err, "writing manifest")
+	require.NotErrorIs(t, err, ErrReadIndexUnavailable)
 	afterFailure, err := ReadManifest(ctx, storage, ManifestKey(id))
 	require.NoError(t, err)
 	require.Equal(t, full, afterFailure)
@@ -238,6 +243,7 @@ func TestFullRefusesReadIndexAheadOfItsPrimary(t *testing.T) {
 	state.resetOps()
 	_, err = RunBackupWithReadIndex(ctx, logger, primary, storage, id, "ahead", dir)
 	require.ErrorContains(t, err, "log cursor 2 exceeds full checkpoint head 0")
+	require.ErrorIs(t, err, ErrReadIndexUnavailable)
 	require.Empty(t, state.opsCopy(), "invalid pairing must fail before uploading or pruning any objects")
 	after, err := ReadManifest(ctx, storage, ManifestKey(id))
 	require.NoError(t, err)
@@ -354,4 +360,82 @@ func TestDecodeManifestForRestoreExplicitRebuild(t *testing.T) {
 		_, err := DecodeManifestForRestore([]byte(data), true)
 		require.Error(t, err)
 	}
+}
+
+func TestPrepareBackupInvalidIndexInventoryAllowsPrimaryRetry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	logger := logging.Testing()
+	primary := newBackupTestStore(t)
+	index, err := readstore.New(t.TempDir(), logger, readstore.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, index.Close()) })
+	dir := filepath.Join(t.TempDir(), "index")
+	require.NoError(t, index.CreateCheckpoint(dir))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad name"), nil, 0o600))
+	storage, state := newCrashSafetyStorage(t)
+	_, _, err = PrepareBackupWithReadIndex(ctx, logger, primary, storage, "bucket", "job", "", nil, dir)
+	require.ErrorContains(t, err, "invalid checkpoint file")
+	require.ErrorIs(t, err, ErrReadIndexUnavailable)
+	_, exists := primary.TemporaryCheckpointPath("job")
+	require.False(t, exists)
+	manifest, _, err := PrepareBackup(ctx, logger, primary, storage, "bucket", "job", "", nil)
+	require.NoError(t, err)
+	require.Nil(t, manifest.Checkpoint.ReadIndex)
+	require.NotEmpty(t, manifest.Checkpoint.Files)
+	_, err = ReadManifest(ctx, state.inner, ManifestKey("bucket"))
+	require.ErrorIs(t, err, ErrFileNotFound)
+}
+
+func TestIndexUploadClassifiesOnlyLocalFailures(t *testing.T) {
+	t.Parallel()
+	storage, state := newCrashSafetyStorage(t)
+	dir := t.TempDir()
+	upload := func(index bool) error { return uploadFile(t.Context(), storage, dir, "key", "file", index) }
+	require.ErrorIs(t, upload(true), ErrReadIndexUnavailable)
+	primaryErr := upload(false)
+	require.ErrorIs(t, primaryErr, os.ErrNotExist)
+	require.NotErrorIs(t, primaryErr, ErrReadIndexUnavailable)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file"), []byte("data"), 0o600))
+	state.putErrKeys = []string{"key"}
+	err := upload(true)
+	require.ErrorContains(t, err, "injected put failure")
+	require.NotErrorIs(t, err, ErrReadIndexUnavailable)
+	require.NotErrorIs(t, localCheckpointError(true, context.Canceled), ErrReadIndexUnavailable)
+	mixed := withPrimaryCleanup(ErrReadIndexUnavailable, primaryErr)
+	require.ErrorIs(t, mixed, primaryErr)
+	require.NotErrorIs(t, mixed, ErrReadIndexUnavailable)
+}
+
+func TestIndexUploadReadErrorWithStorageFailureIsFatal(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	require.NoError(t, os.WriteFile(path, []byte("data"), 0o600))
+	storage := NewMockStorage(gomock.NewController(t))
+	readErr := fmt.Errorf("upload body: %w", &os.PathError{Op: "read", Path: path, Err: os.ErrPermission})
+	remoteErr := errors.New("storage failed")
+	storage.EXPECT().PutFile(gomock.Any(), "key", gomock.Any(), int64(4)).Return(readErr)
+	storage.EXPECT().PutFile(gomock.Any(), "key", gomock.Any(), int64(4)).Return(errors.Join(readErr, remoteErr))
+	upload := func() error { return uploadFile(t.Context(), storage, dir, "key", "file", true) }
+	require.ErrorIs(t, upload(), ErrReadIndexUnavailable)
+	err := upload()
+	require.ErrorIs(t, err, remoteErr)
+	require.NotErrorIs(t, err, ErrReadIndexUnavailable)
+}
+
+func TestPreparedManifestBudget(t *testing.T) {
+	t.Parallel()
+	cp := &CheckpointManifest{
+		Files:     map[string]CheckpointFile{"primary": {}},
+		ReadIndex: &ReadIndexManifest{Version: ReadIndexVersion, Files: map[string]CheckpointFile{"index": {Key: strings.Repeat("x", 1024)}}},
+	}
+	cp.ReadIndex.InventorySHA256 = readIndexBinding(cp.Files, cp.ReadIndex.Files)
+	manifest := Manifest{Checkpoint: cp}
+	require.NoError(t, checkPreparedManifestBudget(manifest, 1, MaxRestoreManifestBytes))
+	require.ErrorContains(t, checkPreparedManifestBudget(manifest, 1, 1024), "encoded manifest")
+	cp.ReadIndex = nil
+	require.NoError(t, checkPreparedManifestBudget(manifest, 1, 1024))
+	require.ErrorContains(t, checkPreparedManifestBudget(manifest, 1, 1), "encoded manifest")
+	require.ErrorContains(t, checkPreparedManifestBudget(manifest, 0, 1024), "primary checkpoint exceeds")
 }

@@ -18,7 +18,6 @@ import (
 
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 type remoteStorage struct {
@@ -342,7 +341,7 @@ func TestRemoteWorkerWaitsForDurableStart(t *testing.T) {
 	require.NotEmpty(t, result.Manifest.Checkpoint.ReadIndex.Files)
 }
 
-func TestRemoteWorkerReportsFailedReadProjectionWithoutPreparedManifest(t *testing.T) {
+func TestRemoteWorkerPreparesPrimaryOnlyWhenReadProjectionFails(t *testing.T) {
 	t.Parallel()
 	dst := testDestination()
 	storage := newRemoteStorage()
@@ -358,10 +357,13 @@ func TestRemoteWorkerReportsFailedReadProjectionWithoutPreparedManifest(t *testi
 	report, err := readRemoteResult(t.Context(), storage, dst.GetBucketId(), token)
 	require.NoError(t, err)
 	require.NotNil(t, report)
-	require.Contains(t, report.Error, readstore.ErrReadProjectionFailed.Error())
-	require.Empty(t, report.ManifestKey)
-	require.Nil(t, report.Manifest)
-	require.Nil(t, report.Result)
+	require.Empty(t, report.Error)
+	require.NotEmpty(t, report.ManifestKey)
+	require.NotNil(t, report.Result)
+	require.NotNil(t, report.Manifest)
+	require.NotNil(t, report.Manifest.Checkpoint)
+	require.NotEmpty(t, report.Manifest.Checkpoint.Files)
+	require.Nil(t, report.Manifest.Checkpoint.ReadIndex)
 }
 
 func TestFollowerOnlyStartsExplicitRemoteJob(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,27 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
+
+// ErrReadIndexUnavailable indicates that preparation can be retried without
+// the optional seed. Primary, cancellation and remote failures are fatal.
+var ErrReadIndexUnavailable = readstore.ErrReadIndexUnavailable
+
+func localCheckpointError(index bool, err error) error {
+	if !index || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+
+	return fmt.Errorf("%w: %w", ErrReadIndexUnavailable, err)
+}
+
+// A primary cleanup failure makes an otherwise optional error fatal.
+func withPrimaryCleanup(err, cleanup error) error {
+	if cleanup != nil && errors.Is(err, ErrReadIndexUnavailable) {
+		return fmt.Errorf("%s; primary checkpoint cleanup: %w", err.Error(), cleanup)
+	}
+
+	return errors.Join(err, cleanup)
+}
 
 // Result contains statistics from a backup run.
 type Result struct {
@@ -100,7 +122,7 @@ func PrepareBackupWithReadIndex(ctx context.Context, logger logging.Logger, stor
 	return manifest, result, err
 }
 
-func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string, prepareOnly bool, incarnation string, inventory map[string]CheckpointFile, readIndexCheckpointPath string) (*Result, *Manifest, error) {
+func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string, prepareOnly bool, incarnation string, inventory map[string]CheckpointFile, readIndexCheckpointPath string) (_ *Result, _ *Manifest, retErr error) {
 	start := time.Now()
 	key, err := query.ReadAuditKey(store)
 	if err != nil {
@@ -134,7 +156,13 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	checkpointDone := time.Now()
 
 	defer func() {
-		_ = store.RemoveTemporaryCheckpoint(checkpointName)
+		if cleanup := store.RemoveTemporaryCheckpoint(checkpointName); cleanup != nil {
+			if retErr != nil {
+				retErr = withPrimaryCleanup(retErr, cleanup)
+			} else {
+				logger.Errorf("Removing temporary backup checkpoint: %v", cleanup)
+			}
+		}
 	}()
 	if incarnation != "" {
 		current, err := store.StoreIncarnation()
@@ -160,21 +188,23 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	limit := 0
 	if readIndexCheckpointPath != "" {
 		sources = append(sources, &index)
+	}
+	if prepareOnly || readIndexCheckpointPath != "" {
 		limit = MaxRestoreManifestFiles
 	}
 	for _, source := range sources {
 		source.names, err = checkpointNames(ctx, source.dir, source == &index, limit)
-		if err != nil {
-			return nil, nil, err
+		if err == nil && len(source.names) == 0 {
+			err = errors.New("empty checkpoint inventory")
 		}
-		if len(source.names) == 0 {
-			return nil, nil, errors.New("empty checkpoint inventory")
+		if err != nil {
+			return nil, nil, localCheckpointError(source == &index, err)
 		}
 	}
 	var hashedBytes, prehashedBytes int64
 	for _, source := range sources {
 		if err := source.hashFiles(ctx, bucketID); err != nil {
-			return nil, nil, fmt.Errorf("hashing checkpoint files: %w", err)
+			return nil, nil, fmt.Errorf("hashing checkpoint files: %w", localCheckpointError(source == &index, err))
 		}
 		for name, file := range source.files {
 			if _, computed := source.prehashed[name]; computed {
@@ -243,7 +273,10 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	logger.WithFields(map[string]any{"sstHashesReused": len(cached), "sstPrehashHits": len(prehashed)}).Infof("Backup SST hash inventory applied")
 	storageListDone := time.Now()
 
-	type upload struct{ dir, name, key string }
+	type upload struct {
+		source    *checkpointSource
+		name, key string
+	}
 	var toUpload []upload
 	totalFiles := len(checkpointFiles) + len(indexFiles)
 	var uploadedBytes int64
@@ -259,7 +292,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 				sstBytes += cf.Size
 			}
 			if _, exists := existingKeys[cf.Key]; !exists {
-				toUpload = append(toUpload, upload{source.dir, filename, cf.Key})
+				toUpload = append(toUpload, upload{source, filename, cf.Key})
 				existingKeys[cf.Key] = struct{}{}
 				uploadedBytes += cf.Size
 				if isSST {
@@ -290,7 +323,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	// restorable — there is never a window where the current manifest points at
 	// a half-written or deleted object.
 	for _, file := range toUpload {
-		if err := uploadFile(ctx, storage, file.dir, file.key, file.name); err != nil {
+		if err := uploadFile(ctx, storage, file.source.dir, file.key, file.name, file.source == &index); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -302,6 +335,11 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		checkpoint.ReadIndex = &ReadIndexManifest{Version: ReadIndexVersion, Files: indexFiles, InventorySHA256: readIndexBinding(checkpointFiles, indexFiles)}
 	}
 	newManifest := &Manifest{FormatVersion: CurrentManifestFormatVersion, Checkpoint: checkpoint}
+	if prepareOnly {
+		if err := checkPreparedManifestBudget(*newManifest, MaxRestoreManifestFiles, MaxRestoreManifestBytes); err != nil {
+			return nil, nil, localCheckpointError(indexFiles != nil, err)
+		}
+	}
 	lastLogSeq, lastAuditSeq, lastAppliedIndex := checkpoint.LastLogSequence, checkpoint.LastAuditSequence, checkpoint.LastAppliedIndex
 	preparationDone := time.Now()
 	logger.WithFields(map[string]any{
@@ -531,25 +569,57 @@ func listKeySet(ctx context.Context, storage Storage, prefix string) (map[string
 	return set, nil
 }
 
-func uploadFile(ctx context.Context, storage Storage, checkpointPath, key, filename string) error {
+// Allow room for the coordinator's executor ID and any recovery fence. The
+// executor does not yet know which ID will be written to the manifest.
+func checkPreparedManifestBudget(manifest Manifest, maxFiles, maxBytes int) error {
+	manifest.ExecutorNodeID = math.MaxUint64
+	manifest.PublicationFence = "0000000000000000-0000000000000000"
+	if len(manifest.Checkpoint.Files) > maxFiles {
+		return fmt.Errorf("primary checkpoint exceeds %d files", maxFiles)
+	}
+	data, err := marshalManifest(&manifest, maxFiles, maxBytes)
+	if err != nil {
+		return err
+	}
+	// The legacy primary-only encoder uses indented JSON without a size cap.
+	if len(data) > maxBytes {
+		return fmt.Errorf("encoded manifest is %d bytes; restore limit is %d", len(data), maxBytes)
+	}
+
+	return nil
+}
+
+func uploadFile(ctx context.Context, storage Storage, checkpointPath, key, filename string, index bool) error {
 	localPath := filepath.Join(checkpointPath, filepath.FromSlash(filename))
 
 	file, err := os.Open(localPath) // #nosec G304 -- The name comes from enumerating the locally created Pebble checkpoint.
 	if err != nil {
-		return fmt.Errorf("opening %s for upload: %w", filename, err)
+		return fmt.Errorf("opening %s for upload: %w", filename, localCheckpointError(index, err))
 	}
 
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
 
-		return fmt.Errorf("stat %s: %w", filename, err)
+		return fmt.Errorf("stat %s: %w", filename, localCheckpointError(index, err))
 	}
 
 	err = storage.PutFile(ctx, key, file, info.Size())
 	_ = file.Close()
 
 	if err != nil {
+		// Only an unambiguous read failure on this exact file is local.
+		// Joined errors may also include a shared storage failure.
+		type multiError interface {
+			error
+			Unwrap() []error
+		}
+		if _, joined := errors.AsType[multiError](err); index && !joined {
+			if pathErr, ok := errors.AsType[*os.PathError](err); ok && pathErr.Op == "read" && pathErr.Path == localPath {
+				return fmt.Errorf("reading %s for upload: %w", filename, localCheckpointError(true, err))
+			}
+		}
+
 		return fmt.Errorf("uploading %s: %w", filename, err)
 	}
 
@@ -660,14 +730,14 @@ func inspectBackupCheckpoint(ctx context.Context, logger logging.Logger, checkpo
 		return nil, fmt.Errorf("opening checkpoint for reading sequences: %w", err)
 	}
 
-	defer func() { retErr = errors.Join(retErr, checkpointStore.Close()) }()
+	defer func() { retErr = withPrimaryCleanup(retErr, checkpointStore.Close()) }()
 
 	readHandle, handleErr := checkpointStore.NewDirectReadHandle()
 	if handleErr != nil {
 		return nil, fmt.Errorf("creating read handle: %w", handleErr)
 	}
 
-	defer func() { retErr = errors.Join(retErr, readHandle.Close()) }()
+	defer func() { retErr = withPrimaryCleanup(retErr, readHandle.Close()) }()
 
 	lastAppliedIndex, err := query.ReadLastAppliedIndex(readHandle)
 	if err != nil {
@@ -690,7 +760,7 @@ func inspectBackupCheckpoint(ctx context.Context, logger logging.Logger, checkpo
 	}
 
 	// Validate the captured read progress against the frozen primary before any
-	// remote upload. A failed capture never replaces the previous backup.
+	// remote upload. A failed capture cannot publish a paired manifest.
 	if readIndexCheckpointPath != "" {
 		if err := readstore.ValidateBackupSeed(ctx, readIndexCheckpointPath, logger, readHandle, lastLogSeq, lastAuditSeq); err != nil {
 			return nil, fmt.Errorf("validating read index checkpoint: %w", err)

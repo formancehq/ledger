@@ -777,12 +777,23 @@ func prepareCheckpoint(ctx context.Context, logger logging.Logger, store *dal.St
 		return nil, nil, err
 	}
 	path, release, err := readIndex.CaptureBackupCheckpoint()
-	if err != nil {
-		return nil, nil, fmt.Errorf("capturing read index for backup: %w", err)
+	if err == nil {
+		manifest, result, prepareErr := backup.PrepareBackupWithReadIndex(ctx, logger, store, storage, bucketID, checkpointName, incarnation, inventory, path)
+		release()
+		if !errors.Is(prepareErr, backup.ErrReadIndexUnavailable) {
+			return manifest, result, prepareErr
+		}
+		err = prepareErr
 	}
-	defer release()
 
-	return backup.PrepareBackupWithReadIndex(ctx, logger, store, storage, bucketID, checkpointName, incarnation, inventory, path)
+	// Choose the inventory before writing any prepared result or Raft intent.
+	// Recovery must always publish exactly the manifest named by that intent.
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	logger.WithFields(map[string]any{"checkpoint": checkpointName, "error": err, "readIndexOmitted": true}).Errorf("omitting unavailable read index from backup")
+
+	return backup.PrepareBackup(ctx, logger, store, storage, bucketID, checkpointName, incarnation, inventory)
 }
 
 func (o *Orchestrator) uploadCheckpoint(ctx context.Context, storage backup.Storage, bucketID, checkpointName string) (*backup.Result, error) {

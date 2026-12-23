@@ -396,14 +396,22 @@ The selected executor (leader or follower) flushes and checkpoints its
 WAL-less read store before flushing and
 checkpointing the primary. The shared projection worker may lag the primary.
 Taking the read-store checkpoint first ensures it describes a prefix of source
-history. Each new backup captures a new pair. Pebble pins SSTs with hard links
+history. Each paired backup captures a fresh index. Pebble pins SSTs with hard links
 on the read-index volume. The backup releases them after the attempt. After a
 crash, opening the read store reclaims abandoned links under the Pebble lock.
-A terminal projection worker failure aborts capture before manifest publication.
-The manager's primary-only entry points select a single inventory explicitly
-at preparation time. The server requests both stores. An index failure never
-changes a paired attempt into a primary-only backup, including during recovery
-of a committed publication intent.
+For conditional publication, both executors tolerate a failed projector or
+an error confined to local index capture, validation, file preparation or
+the combined manifest limit. The executor releases the optional checkpoint,
+logs the omission and prepares the primary alone under the same job ID.
+If paired preparation already captured the primary, the retry captures it
+again. Uploaded objects remain content-addressed. A primary read or cleanup
+failure, cancellation or object storage failure cannot authorize this retry.
+
+The executor records its choice through the presence or absence of
+`checkpoint.readIndex` in the prepared manifest. It writes one prepared
+result before the leader validates objects and proposes the publication
+intent. Neither the leader nor recovery may drop a referenced index after
+that choice. Explicit paired manager calls remain strict.
 
 The optional v1 `readIndex` inventory includes file names, sizes and
 content-addressed keys. Its `inventorySHA256` binds it to the primary inventory.
@@ -450,6 +458,10 @@ tree. If deletion stops partway through, the active staging name is free and
 the next retry can remove the remaining tree using the container's separate
 ownership tag. An unrelated installed read store or unowned staging/cleanup
 directory is left untouched.
+
+When a restore installs an index, startup opens it with Pebble before opening
+the primary. An index open failure leaves the installed files in place and
+creates neither `live/` nor `live.staging`. Normal boots open the primary first.
 
 Before Raft bootstrap, the [offline recovery command](../../../../ops/backup-restore.md#recover-without-the-read-index)
 checks the stopped WAL, pending primary and marker boundary. It first writes

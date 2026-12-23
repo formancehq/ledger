@@ -12,9 +12,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
-// Both database constructors depend on this barrier, so no Raft constructor
-// can consume RESTORED before the live secondary has been installed.
-type restoredReadIndexReady struct{}
+type restoredReadIndexReady struct {
+	installed bool
+}
 
 func (cfg Config) readIndexDir() string {
 	if cfg.ReadIndexConfig.Dir != "" {
@@ -78,5 +78,5 @@ func prepareRestoredReadIndex(cfg Config, w *wal.DefaultWAL) (restoredReadIndexR
 		return ready, fmt.Errorf("installing restored read index: %w", err)
 	}
 
-	return ready, nil
+	return restoredReadIndexReady{installed: true}, nil
 }

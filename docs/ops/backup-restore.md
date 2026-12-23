@@ -3,7 +3,7 @@
 ## Overview
 
 Each backup publishes a complete, content-deduplicated Pebble checkpoint to S3
-or Azure Blob Storage. The selected executor checkpoints its read index first,
+or Azure Blob Storage. The selected executor tries to checkpoint its read index first,
 then flushes primary Pebble memtables, creates
 a checkpoint with `WithFlushedWAL`, uploads missing content-addressed objects,
 and publishes one manifest. S3 and Azure prefer the node that produced the previous checkpoint.
@@ -330,7 +330,7 @@ leader.
 
 #### Step 1: Direct Pebble Checkpoint
 
-The selected executor flushes and checkpoints its read index, then flushes primary memtables and creates a **temporary Pebble checkpoint** — a point-in-time filesystem snapshot using hardlinks. Because boundaries (nextTransactionId, nextLogId per ledger) are written to Pebble on every committed entry, the checkpoint is immediately consistent without gating writes. Backup does not block writes.
+The selected executor attempts to flush and checkpoint its read index, then flushes primary memtables and creates a **temporary Pebble checkpoint** — a point-in-time filesystem snapshot using hardlinks. Because boundaries (nextTransactionId, nextLogId per ledger) are written to Pebble on every committed entry, the checkpoint is immediately consistent without gating writes. Backup does not block writes.
 
 #### Step 2: Identify checkpoint objects
 
@@ -347,7 +347,16 @@ SSTs are immutable, but files such as Pebble MANIFEST can grow under the same na
 
 #### Step 3: Upload and Manifest
 
-The executor uploads missing objects from both inventories. A paired backup
+Scheduled and manual S3 and Azure backups can succeed without a read index.
+If the projection has failed or the executor cannot prepare its local index,
+the executor logs `readIndexOmitted=true` with the checkpoint name and cause.
+It prepares the primary alone in the same job. The published manifest then
+has no `checkpoint.readIndex`. Restore rebuilds the index from primary history,
+which can delay indexed reads. Check the executor logs and repair the projection
+if you rely on fast restores. No schedule or client change is required.
+
+Primary failures and shared storage errors still fail preparation. The executor
+uploads missing objects from the inventories selected for this run. A paired backup
 allows up to 100,000 files per store and 32 MiB for the combined manifest.
 The offline restore flag `--max-manifest-bytes` does not raise publication limits.
 S3 and Azure executors,
@@ -795,7 +804,7 @@ file verification, source schema or Raft boundary checks. It does not modify
 the backup. The destination folds all primary history from the beginning,
 which can delay indexed reads substantially.
 
-If installation on a separate index volume fails **after** finalization, reuse
+If installing or opening the restored index fails **after** finalization, reuse
 the finalized primary instead of downloading it again. Only use this procedure
 before the node bootstraps Raft.
 

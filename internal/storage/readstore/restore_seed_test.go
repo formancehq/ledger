@@ -218,3 +218,19 @@ func TestRestoreSeedCancelsDuringAuditPrefixScan(t *testing.T) {
 		require.Equal(t, 3, reader.reads)
 	}
 }
+
+func TestBackupSeedFailureClassification(t *testing.T) {
+	t.Parallel()
+	primary := seedTestPrimary(t)
+	logger := logging.NopZap()
+	check := func(dir string) error {
+		return ValidateBackupSeed(t.Context(), dir, logger, primary, 9, 8)
+	}
+	require.ErrorIs(t, check(t.TempDir()), ErrReadIndexUnavailable)
+	require.ErrorIs(t, check(seedTestCheckpoint(t, 8, 8)), ErrReadIndexUnavailable)
+
+	deleteSeedAudit(t, primary, 7)
+	err := check(seedTestCheckpoint(t, 9, 8))
+	require.ErrorContains(t, err, "audit cursor 7 has no matching record")
+	require.NotErrorIs(t, err, ErrReadIndexUnavailable)
+}

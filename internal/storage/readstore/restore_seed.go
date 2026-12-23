@@ -16,6 +16,14 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
+// ErrReadIndexUnavailable identifies failures confined to the optional seed.
+// Errors reading primary history must never authorize a primary-only retry.
+var ErrReadIndexUnavailable = errors.New("read index unavailable")
+
+func unavailableSeed(err error) error {
+	return fmt.Errorf("%w: %w", ErrReadIndexUnavailable, err)
+}
+
 // ValidateBackupSeed checks the immutable read-index checkpoint against its
 // paired primary checkpoint. A newer primary could conceal a seed that
 // already covers history absent from the paired checkpoint. A lagging seed
@@ -23,9 +31,17 @@ import (
 func ValidateBackupSeed(ctx context.Context, dir string, logger logging.Logger, primary dal.PebbleGetter, maxLogSequence, maxAuditSequence uint64) (retErr error) {
 	db, err := openSeed(dir, logger, true)
 	if err != nil {
-		return err
+		return unavailableSeed(err)
 	}
-	defer func() { retErr = errors.Join(retErr, db.Close()) }()
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			if retErr == nil {
+				retErr = unavailableSeed(closeErr)
+			} else {
+				retErr = errors.Join(retErr, closeErr)
+			}
+		}
+	}()
 
 	return validateSeed(ctx, db, primary, maxLogSequence, maxAuditSequence)
 }
@@ -113,7 +129,7 @@ func validateSeed(ctx context.Context, seed, primary dal.PebbleGetter, maxLogSeq
 	// The shared worker commits whole audit entries with their log watermark.
 	// Refusals and successes without logs advance only the audit cursor.
 	if audit == nil && log != nil {
-		return errors.New("read-index seed: log watermark without a shared audit cursor")
+		return unavailableSeed(errors.New("read-index seed: log watermark without a shared audit cursor"))
 	}
 	// Walk only the trailing run of entries without logs. The last entry
 	// that emitted logs determines the exact watermark for this prefix.
@@ -127,7 +143,7 @@ func validateSeed(ctx context.Context, seed, primary dal.PebbleGetter, maxLogSeq
 				return fmt.Errorf("read-index seed: audit %d has invalid log range [%d, %d]", audit.GetSequence(), first, last)
 			}
 			if last != log.GetSequence() {
-				return fmt.Errorf("read-index seed: audit %d ends at log %d, inconsistent with log watermark %d", audit.GetSequence(), last, log.GetSequence())
+				return unavailableSeed(fmt.Errorf("read-index seed: audit %d ends at log %d, inconsistent with log watermark %d", audit.GetSequence(), last, log.GetSequence()))
 			}
 
 			return nil
@@ -144,7 +160,7 @@ func validateSeed(ctx context.Context, seed, primary dal.PebbleGetter, maxLogSeq
 		}
 	}
 	if log != nil {
-		return fmt.Errorf("read-index seed: audit prefix has no logs, inconsistent with log watermark %d", log.GetSequence())
+		return unavailableSeed(fmt.Errorf("read-index seed: audit prefix has no logs, inconsistent with log watermark %d", log.GetSequence()))
 	}
 
 	return nil
@@ -160,13 +176,13 @@ func seedAnchor[T seedHistoryRecord](seed, primary dal.PebbleGetter, cursor Uint
 	var zero T
 	seq, err := cursor.Read(seed)
 	if err != nil {
-		return zero, fmt.Errorf("reading read-index seed %s cursor: %w", name, err)
+		return zero, unavailableSeed(fmt.Errorf("reading read-index seed %s cursor: %w", name, err))
 	}
 	if seq == 0 {
 		return zero, nil
 	}
 	if seq > head {
-		return zero, fmt.Errorf("read-index seed: %s cursor %d exceeds full checkpoint head %d", name, seq, head)
+		return zero, unavailableSeed(fmt.Errorf("read-index seed: %s cursor %d exceeds full checkpoint head %d", name, seq, head))
 	}
 
 	return seedRecord[T](primary, name, sub, seq)

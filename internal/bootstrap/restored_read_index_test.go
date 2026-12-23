@@ -11,7 +11,13 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/application/restoreseed"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
@@ -103,4 +109,66 @@ func TestPrepareRestoredReadIndexRejectsWALFailoverBeforeStaging(t *testing.T) {
 	got, err := node.ReadRestoredMarker(cfg.DataDir)
 	require.NoError(t, err)
 	require.Equal(t, &marker, got)
+}
+
+func TestRestoredIndexOpenFailureAllowsOfflineRebuild(t *testing.T) {
+	t.Parallel()
+	logger, meters := logging.NopZap(), noop.NewMeterProvider()
+	cfg := Config{
+		DataDir: t.TempDir(), ClusterID: "recovery", PebbleConfig: dal.DefaultConfig(),
+		ReadIndexConfig: ReadIndexConfig{Dir: t.TempDir(), PebbleConfig: readstore.DefaultConfig()},
+	}
+	cfg.RaftConfig.WalDir, cfg.RaftConfig.NodeID = t.TempDir(), 1
+	source, err := dal.OpenDirect(t.TempDir(), logger)
+	require.NoError(t, err)
+	batch := source.OpenWriteSession()
+	require.NoError(t, state.SetAppliedIndex(batch, 47))
+	require.NoError(t, state.StoreLastAppliedTimestamp(batch, 123))
+	require.NoError(t, batch.Commit())
+	require.NoError(t, attributes.PrepareForBackup(source))
+	require.NoError(t, source.Flush())
+	require.NoError(t, source.Checkpoint(filepath.Join(cfg.DataDir, "checkpoints", "0")))
+	require.NoError(t, source.Close())
+	id, err := restoreseed.StageCold(t.Context(), cfg.DataDir)
+	require.NoError(t, err)
+	marker := node.RestoredMarker{
+		LastAppliedIndex: 47, LastAppliedTimestamp: 123,
+		StorageSchemaVersion: CurrentStorageSchemaVersion, ReadIndexGeneration: id,
+	}
+	published, err := node.WriteRestoredMarker(cfg.DataDir, marker)
+	require.NoError(t, err)
+	require.True(t, published)
+
+	w, err := provideWAL(cfg.RaftConfig, logger, meters)
+	require.NoError(t, err)
+	ready, err := prepareRestoredReadIndex(cfg, w)
+	require.NoError(t, err)
+	// Hold Pebble's writer lock after installation, before the server opens it.
+	locked, err := readstore.New(cfg.readIndexDir(), logger, cfg.ReadIndexConfig.PebbleConfig)
+	require.NoError(t, err)
+	_, _, err = provideStores(cfg, meters, logger, ready)
+	require.ErrorContains(t, err, "opening Pebble read index")
+	require.ErrorContains(t, err, "lock held by current process")
+	require.NoError(t, locked.Close())
+	require.NoError(t, w.Close())
+	require.NoDirExists(t, filepath.Join(cfg.DataDir, "live"))
+	require.NoDirExists(t, filepath.Join(cfg.DataDir, "live.staging"))
+	got, err := node.ReadRestoredMarker(cfg.DataDir)
+	require.NoError(t, err)
+	require.Equal(t, &marker, got)
+
+	require.NoError(t, restoreseed.Rebuild(t.Context(), cfg.DataDir, cfg.RaftConfig.WalDir))
+	cfg.ReadIndexConfig.Dir = t.TempDir()
+	w, err = provideWAL(cfg.RaftConfig, logger, meters)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+	ready, err = prepareRestoredReadIndex(cfg, w)
+	require.NoError(t, err)
+	primary, index, err := provideStores(cfg, meters, logger, ready)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, primary.Close()) })
+	t.Cleanup(func() { require.NoError(t, index.Close()) })
+	applied, err := query.ReadLastAppliedIndex(primary)
+	require.NoError(t, err)
+	require.Equal(t, marker.LastAppliedIndex, applied)
 }
