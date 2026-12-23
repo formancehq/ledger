@@ -24,6 +24,7 @@ A metadata index also needs a key. Audit indexes are bucket-scoped.
 Examples:
   ledgerctl indexes create --ledger my-ledger --type transaction:timestamp
   ledgerctl indexes create --ledger my-ledger --type account:asset
+  ledgerctl indexes create --ledger my-ledger --type account:balance
   ledgerctl indexes create --ledger my-ledger --type transaction:metadata --key external:id
   ledgerctl indexes create --ledger my-ledger --type transaction:metadata:external:id
   ledgerctl indexes create --ledger my-ledger --type log:date

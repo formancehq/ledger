@@ -143,3 +143,33 @@ func TestHandleDropIndex_BackendError(t *testing.T) {
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 }
+
+func TestHandleDropIndex_Balance(t *testing.T) {
+	t.Parallel()
+
+	var capturedRequest *servicepb.Request
+
+	backend := NewMockBackend(gomock.NewController(t))
+	backend.EXPECT().Apply(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
+			capturedRequest = req.GetUnsigned().GetRequests()[0]
+
+			return &domain.ApplyResult{Logs: []*commonpb.Log{{}}}, nil
+		}).AnyTimes()
+	srv := newTestServer(t, backend)
+
+	w := httptest.NewRecorder()
+	r := newRequest(t, http.MethodDelete, "/ledger1/indexes/account:balance", nil, map[string]string{
+		"ledgerName":  "ledger1",
+		"canonicalId": "account:balance",
+	})
+
+	srv.handleDropIndex(w, r)
+
+	require.Equal(t, http.StatusNoContent, w.Code)
+	require.NotNil(t, capturedRequest)
+	di, ok := capturedRequest.GetType().(*servicepb.Request_DropIndex)
+	require.True(t, ok)
+	require.Equal(t, "ledger1", di.DropIndex.GetLedger())
+	require.Equal(t, commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE, di.DropIndex.GetId().GetAccountBuiltin())
+}

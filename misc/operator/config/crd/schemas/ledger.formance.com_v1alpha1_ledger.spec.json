@@ -18,10 +18,11 @@
       "description": "Indexes declares the account/transaction indexes the operator maintains\non this ledger. This is especially useful for mirror ledgers, which are\nread-only and provisioned entirely through this CRD: it lets you keep the\nmirror queryable without hand-running `ledgerctl indexes create`.\n\nOwnership semantics:\n  - Field ABSENT (nil) =\u003e unmanaged. The operator never lists, creates,\n    or drops indexes on this ledger. This is the safe default so an\n    operator upgrade does not touch pre-existing indexes.\n  - Field PRESENT (even empty {}) =\u003e managed. The operator reconciles the\n    indexes it owns to match this spec: it creates the declared indexes\n    and drops indexes it previously created that are no longer declared.\n    It only ever drops indexes it created itself (tracked in\n    status.appliedIndexes) — externally-created indexes and index kinds\n    this CRD cannot express are left untouched. An empty {} therefore\n    means \"drop the indexes I previously managed\", not \"drop every index\".\n\nIndex maintenance is independent of ledger immutability: editing this\nfield never trips the SpecDrifted condition.",
       "properties": {
         "account": {
-          "description": "Account lists the builtin account indexes to maintain. Only \"asset\"\n(which backs the `has asset` filter) is supported today.",
+          "description": "Account lists the builtin account indexes to maintain: \"asset\" backs\nthe `has asset` filter and \"balance\" backs balance predicates.",
           "items": {
             "enum": [
-              "asset"
+              "asset",
+              "balance"
             ],
             "type": "string"
           },
@@ -33,7 +34,7 @@
           "description": "Metadata lists the metadata-key indexes to maintain on account or\ntransaction metadata. Each (target, key) pair must be unique.",
           "items": {
             "additionalProperties": false,
-            "description": "MetadataIndexSpec declares one metadata-key index. Creating a metadata index\nrequires the metadata field to exist in the ledger schema first, so the\noperator declares the field type (via `ledgers set-metadata-type`) before\ncreating the index. The declared field type is reconciled too: changing Type\nre-declares the field, which the server treats as a schema change (it bumps\nthe index forward-encoding version and schedules a rewrite).",
+            "description": "MetadataIndexSpec declares one metadata-key index. Creating a metadata index\nrequires the metadata field to exist in the ledger schema first, so the\noperator declares the field type (via `ledgers set-metadata-type`) before\ncreating the index. The declared field type is reconciled too: changing Type\nredeclares the field, which the server treats as a schema change (it bumps\nthe index forward-encoding version and schedules a rewrite).",
             "properties": {
               "key": {
                 "description": "Key is the metadata key name to index.",

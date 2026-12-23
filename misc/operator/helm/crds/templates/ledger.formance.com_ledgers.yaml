@@ -84,11 +84,12 @@ spec:
                 properties:
                   account:
                     description: |-
-                      Account lists the builtin account indexes to maintain. Only "asset"
-                      (which backs the `has asset` filter) is supported today.
+                      Account lists the builtin account indexes to maintain: "asset" backs
+                      the `has asset` filter and "balance" backs balance predicates.
                     items:
                       enum:
                       - asset
+                      - balance
                       type: string
                     type: array
                     x-kubernetes-list-type: set
@@ -102,7 +103,7 @@ spec:
                         requires the metadata field to exist in the ledger schema first, so the
                         operator declares the field type (via `ledgers set-metadata-type`) before
                         creating the index. The declared field type is reconciled too: changing Type
-                        re-declares the field, which the server treats as a schema change (it bumps
+                        redeclares the field, which the server treats as a schema change (it bumps
                         the index forward-encoding version and schedules a rewrite).
                       properties:
                         key:

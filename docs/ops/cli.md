@@ -887,6 +887,7 @@ ledgerctl indexes create [flags]
 | `transaction:timestamp` | Transaction timestamp (effective date) range-scan index |
 | `transaction:inserted-at` | Transaction creation date (`inserted_at`) range-scan index |
 | `transaction:reverted-at` | Transaction reversion date (`reverted_at`) range-scan index |
+| `account:balance` | Numeric account balance predicates for every asset and color |
 | `account:asset` | Inverted index of accounts by asset; enables the `has asset` filter on account queries |
 | `log:date` | Per-ledger log date range index |
 | `audit:<field>` | Bucket-wide index for one [audit filter field](../technical/architecture/subsystems/indexer/audit-indexes.md) |

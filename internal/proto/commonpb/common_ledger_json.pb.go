@@ -136,6 +136,8 @@ func (x *IndexID) MarshalJSON() ([]byte, error) {
 					return "ACCT_BUILTIN_INDEX_UNSPECIFIED"
 				case AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET:
 					return "ACCT_BUILTIN_INDEX_ASSET"
+				case AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE:
+					return "ACCT_BUILTIN_INDEX_BALANCE"
 				default:
 					return int32(oneofValueKind.AccountBuiltin)
 				}

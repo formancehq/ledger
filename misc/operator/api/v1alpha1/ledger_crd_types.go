@@ -72,11 +72,11 @@ type LedgerIndexesSpec struct {
 	// +kubebuilder:validation:items:Enum=reference;timestamp;address;sourceAddress;destinationAddress;insertedAt;revertedAt
 	Transaction []string `json:"transaction,omitempty"`
 
-	// Account lists the builtin account indexes to maintain. Only "asset"
-	// (which backs the `has asset` filter) is supported today.
+	// Account lists the builtin account indexes to maintain: "asset" backs
+	// the `has asset` filter and "balance" backs balance predicates.
 	// +optional
 	// +listType=set
-	// +kubebuilder:validation:items:Enum=asset
+	// +kubebuilder:validation:items:Enum=asset;balance
 	Account []string `json:"account,omitempty"`
 
 	// Metadata lists the metadata-key indexes to maintain on account or
@@ -91,7 +91,7 @@ type LedgerIndexesSpec struct {
 // requires the metadata field to exist in the ledger schema first, so the
 // operator declares the field type (via `ledgers set-metadata-type`) before
 // creating the index. The declared field type is reconciled too: changing Type
-// re-declares the field, which the server treats as a schema change (it bumps
+// redeclares the field, which the server treats as a schema change (it bumps
 // the index forward-encoding version and schedules a rewrite).
 type MetadataIndexSpec struct {
 	// Target of the metadata key.

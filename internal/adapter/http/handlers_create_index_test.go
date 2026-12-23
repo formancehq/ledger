@@ -231,3 +231,40 @@ func createIndexTestLog() *commonpb.Log {
 		}},
 	}
 }
+
+func TestHandleCreateIndex_Balance(t *testing.T) {
+	t.Parallel()
+
+	var capturedRequest *servicepb.Request
+
+	backend := NewMockBackend(gomock.NewController(t))
+	backend.EXPECT().Apply(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
+			capturedRequest = req.GetUnsigned().GetRequests()[0]
+
+			return &domain.ApplyResult{Logs: []*commonpb.Log{createIndexTestLog()}}, nil
+		}).AnyTimes()
+	srv := newTestServer(t, backend)
+
+	w := httptest.NewRecorder()
+	body := strings.NewReader(`{"id":"account:balance","controllerId":"controller-uid"}`)
+	r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
+		"ledgerName": "ledger1",
+	})
+	r.ContentLength = int64(len(`{"id":"account:balance","controllerId":"controller-uid"}`))
+
+	srv.handleCreateIndex(w, r)
+
+	require.Equal(t, http.StatusCreated, w.Code)
+	require.NotNil(t, capturedRequest)
+	ci, ok := capturedRequest.GetType().(*servicepb.Request_CreateIndex)
+	require.True(t, ok)
+	require.Equal(t, "ledger1", ci.CreateIndex.GetLedger())
+	require.Equal(t, "controller-uid", ci.CreateIndex.GetControllerId())
+	require.Equal(t, commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE, ci.CreateIndex.GetId().GetAccountBuiltin())
+
+	// The 201 body must carry the canonical id under the standard data envelope
+	// so REST clients can drive the follow-up GET/DELETE routes.
+	resp := decodeResponse[BaseResponse[createIndexResult]](t, w)
+	require.Equal(t, "account:balance", resp.Data.ID)
+}

@@ -125,3 +125,31 @@ func TestHandleGetIndex_InvalidCanonical(t *testing.T) {
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 }
+
+func TestHandleGetIndex_Balance(t *testing.T) {
+	t.Parallel()
+
+	var capturedReq *servicepb.GetIndexRequest
+
+	backend := NewMockBackend(gomock.NewController(t))
+	backend.EXPECT().GetIndex(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.GetIndexRequest) (*commonpb.Index, error) {
+			capturedReq = req
+
+			return &commonpb.Index{Ledger: req.GetLedger()}, nil
+		}).AnyTimes()
+	srv := newTestServer(t, backend)
+
+	w := httptest.NewRecorder()
+	r := newRequest(t, http.MethodGet, "/ledger1/indexes/account:balance", nil, map[string]string{
+		"ledgerName":  "ledger1",
+		"canonicalId": "account:balance",
+	})
+
+	srv.handleGetIndex(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NotNil(t, capturedReq)
+	require.Equal(t, "ledger1", capturedReq.GetLedger())
+	require.Equal(t, commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE, capturedReq.GetId().GetAccountBuiltin())
+}

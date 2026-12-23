@@ -1233,6 +1233,33 @@ func (b *Builder) processBackfills(ctx context.Context, stop <-chan struct{}, gl
 
 		task := b.backfillTasks[b.nextBackfillIdx]
 
+		if task.cursor < globalCursor {
+			// Replay before checking promotion: a moving live cursor must not
+			// require an idle scheduler pass after the backfill catches up.
+			taskDeadline := time.Now().Add(perTaskBudget)
+
+			var err error
+			if isPostingIndex(task.index) {
+				err = b.processBackfillPostings(ctx, stop, task, taskDeadline)
+			} else {
+				err = b.processBackfill(ctx, stop, task, taskDeadline)
+			}
+
+			if err != nil {
+				b.logger.WithFields(map[string]any{
+					"ledger": task.ledger,
+					"index":  backfillIndexName(task.index),
+					"cursor": task.cursor,
+					"error":  err,
+				}).Errorf("Error processing backfill")
+
+				b.nextBackfillIdx++
+				tasksProcessed++
+
+				continue
+			}
+		}
+
 		if task.cursor >= globalCursor {
 			// Backfill caught up to the global indexer cursor. Every index
 			// kind (metadata and builtin tx/account/log) uses the same
@@ -1261,25 +1288,6 @@ func (b *Builder) processBackfills(ctx context.Context, stop <-chan struct{}, gl
 			b.backfillTasks = b.backfillTasks[:len(b.backfillTasks)-1]
 
 			continue
-		}
-
-		// Process this task with its share of the budget.
-		taskDeadline := time.Now().Add(perTaskBudget)
-
-		var err error
-		if isPostingIndex(task.index) {
-			err = b.processBackfillPostings(ctx, stop, task, taskDeadline)
-		} else {
-			err = b.processBackfill(ctx, stop, task, taskDeadline)
-		}
-
-		if err != nil {
-			b.logger.WithFields(map[string]any{
-				"ledger": task.ledger,
-				"index":  backfillIndexName(task.index),
-				"cursor": task.cursor,
-				"error":  err,
-			}).Errorf("Error processing backfill")
 		}
 
 		// Periodic progress logging.
@@ -1461,6 +1469,7 @@ func (b *Builder) backfillLog(task *backfillTask, cfg *ledgerIndexConfig, log *c
 // the backfilling index enabled.
 func (b *Builder) buildBackfillConfig(task *backfillTask) *ledgerIndexConfig {
 	cfg := newLedgerIndexConfig()
+	cfg.balanceReplay = true
 	if task.index == nil {
 		return cfg
 	}
@@ -1526,6 +1535,9 @@ func (b *Builder) purgeBackfillTaskGeneration(task *backfillTask) error {
 			return fmt.Errorf("invariant: unsupported transaction backfill index %v", kind.TxBuiltin)
 		}
 	case *commonpb.IndexID_AccountBuiltin:
+		if kind.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE {
+			return b.deleteBalanceIndexes(task.ledger)
+		}
 		if kind.AccountBuiltin != commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET {
 			return fmt.Errorf("invariant: unsupported account backfill index %v", kind.AccountBuiltin)
 		}

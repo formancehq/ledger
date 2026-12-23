@@ -224,7 +224,7 @@ func TestMetadataFieldNeedsUpdate(t *testing.T) {
 	assert.True(t, metadataFieldNeedsUpdate(schema, managedIndex{target: "account", key: "missing", mdType: "string"}))
 	// Present, matching type → no update.
 	assert.False(t, metadataFieldNeedsUpdate(schema, managedIndex{target: "account", key: "category", mdType: "string"}))
-	// Present, different type → needs re-declaring (type change is reconciled,
+	// Present, different type → needs redeclaring (type change is reconciled,
 	// not silently ignored).
 	assert.True(t, metadataFieldNeedsUpdate(schema, managedIndex{target: "account", key: "category", mdType: "int64"}))
 	assert.False(t, metadataFieldNeedsUpdate(schema, managedIndex{target: "transaction", key: "priority", mdType: "int64"}))
@@ -406,4 +406,18 @@ func TestDiffIndexes_MixedWithMetadataDrop(t *testing.T) {
 			assert.Equal(t, "old", mi.key)
 		}
 	}
+}
+
+func TestBalanceIndexManagement(t *testing.T) {
+	t.Parallel()
+	desired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{Account: []string{"balance", "balance"}})
+	require.Len(t, desired, 1)
+	require.Equal(t, "account-balance", desired[0].canonical)
+	require.Equal(t, []string{"indexes", "create", "--ledger", "L", "--type", "account:balance"}, desired[0].createArgs("L"))
+	actual, err := parseActualIndexes(`[{"id":{"accountBuiltin":"ACCT_BUILTIN_INDEX_BALANCE"}}]`)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"account-balance": true}, actual)
+	kind, target, key := parseCanonicalIndex(desired[0].canonical)
+	recovered := managedIndex{typeFlag: kind, target: target, key: key}
+	require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "account:balance"}, recovered.dropArgs("L"))
 }

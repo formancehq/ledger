@@ -49,6 +49,9 @@ var crdTxIndexToFlag = map[string]string{
 // accountAssetFlag identifies the account asset index.
 const accountAssetFlag = "account-asset"
 
+// accountBalanceFlag identifies the account balance index.
+const accountBalanceFlag = "account-balance"
+
 // protoTxEnumToFlag maps the protojson enum names emitted by
 // `indexes list --json` to operator identifiers. TX_BUILTIN_INDEX_ID is
 // intentionally absent: it is not creatable via the CLI, so it is
@@ -146,11 +149,17 @@ func desiredIndexes(spec *ledgerv1alpha1.LedgerIndexesSpec) []managedIndex {
 	}
 
 	for _, acct := range spec.Account {
-		if acct != "asset" {
+		var flag string
+		switch acct {
+		case "asset":
+			flag = accountAssetFlag
+		case "balance":
+			flag = accountBalanceFlag
+		default:
 			continue
 		}
 
-		add(managedIndex{canonical: canonicalIndex(accountAssetFlag, "", ""), typeFlag: accountAssetFlag})
+		add(managedIndex{canonical: canonicalIndex(flag, "", ""), typeFlag: flag})
 	}
 
 	for _, md := range spec.Metadata {
@@ -218,6 +227,8 @@ func parseActualIndexes(stdout string) (map[string]bool, error) {
 			}
 		case e.ID.AccountBuiltin == "ACCT_BUILTIN_INDEX_ASSET":
 			actual[canonicalIndex(accountAssetFlag, "", "")] = true
+		case e.ID.AccountBuiltin == "ACCT_BUILTIN_INDEX_BALANCE":
+			actual[canonicalIndex(accountBalanceFlag, "", "")] = true
 		case e.ID.Metadata != nil:
 			if target, ok := protoTargetToFlag[e.ID.Metadata.Target]; ok {
 				actual[canonicalIndex(metadataTypeFlag, target, e.ID.Metadata.Key)] = true
@@ -371,6 +382,8 @@ func (mi managedIndex) cliName() string {
 		return mi.target + ":metadata:" + mi.key
 	case accountAssetFlag:
 		return "account:asset"
+	case accountBalanceFlag:
+		return "account:balance"
 	default:
 		return "transaction:" + mi.typeFlag
 	}

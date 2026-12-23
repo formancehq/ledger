@@ -415,3 +415,14 @@ snapshot remain unchanged.
 | Page tokens + links | `pkg/pagecursor/pagecursor.go` |
 | Cursor + streamer | `internal/pkg/cursor/cursor.go`, `internal/adapter/grpc/stream_helper.go` |
 | HTTP paging | `internal/adapter/http/pagination.go` |
+
+## Indexed account balance predicates
+
+Balance predicates use the [account balance index](../indexer/indexes.md#account-balance-index).
+The compiler validates the cell and exact signed bounds, checks local index
+readiness, and resolves value membership at the same native sequence as metadata
+predicates. The alignment walk includes balance leaves at any boolean depth.
+No primary volume lookup participates in balance candidate selection; ordinary
+response enrichment and volume aggregation retain their main-store reads.
+Equality streams; ranges materialize once for account ordering in either read
+direction. Reversed reads and pagination retain account-address ordering.

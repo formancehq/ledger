@@ -367,6 +367,10 @@ func ValidateFilterLeaf(f *commonpb.QueryFilter) Describable {
 		if field := v.LogBuiltinUint.GetField(); field != commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE {
 			return filterShapeError(fmt.Sprintf("unsupported log builtin uint field: %v", field))
 		}
+	case *commonpb.QueryFilter_AccountBalance:
+		if err := commonpb.ValidateAccountBalanceCondition(v.AccountBalance); err != nil {
+			return filterShapeError(err.Error())
+		}
 	case *commonpb.QueryFilter_AccountHasAsset:
 		if precision := v.AccountHasAsset.GetPrecision(); precision > MaxHasAssetPrecision {
 			return filterShapeError(fmt.Sprintf("has asset precision %d exceeds maximum %d", precision, MaxHasAssetPrecision))

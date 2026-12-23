@@ -178,6 +178,9 @@ func (e *AndExpr) toProto(target commonpb.QueryTarget) (*commonpb.QueryFilter, e
 	// exclusive closed range survive a Format -> Parse round-trip: Format emits
 	// `id > X and id < Y` (a `between` would drop the exclusivity), and this fold
 	// rebuilds the single UintCondition it came from.
+	if folded, ok := commonpb.FoldBalanceRangeAnd(filters); ok {
+		return folded, nil
+	}
 	if folded, ok := foldClosedRangeAnd(filters); ok {
 		return folded, nil
 	}
@@ -346,13 +349,17 @@ func (p *Primary) toProto(target commonpb.QueryTarget) (*commonpb.QueryFilter, e
 // would otherwise swallow the `has`/`metadata`/`address` lead tokens, so it must
 // come last.
 type Condition struct {
-	Asset    *AssetCond    `parser:"  @@"`
+	Balance  *BalanceCond  `parser:"  @@"`
+	Asset    *AssetCond    `parser:"| @@"`
 	Metadata *MetadataCond `parser:"| @@"`
 	Address  *AddressCond  `parser:"| @@"`
 	Field    *FieldCond    `parser:"| @@"`
 }
 
 func (c *Condition) toProto(target commonpb.QueryTarget) (*commonpb.QueryFilter, error) {
+	if c.Balance != nil {
+		return c.Balance.toProto()
+	}
 	if c.Asset != nil {
 		return c.Asset.toProto()
 	}

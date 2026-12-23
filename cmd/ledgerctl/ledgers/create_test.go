@@ -32,3 +32,11 @@ func TestParseInitialIndexesRejectsInvalidDeclarations(t *testing.T) {
 		})
 	}
 }
+
+func TestParseInitialBalanceIndex(t *testing.T) {
+	t.Parallel()
+	ids, err := parseInitialIndexes([]string{"account:balance"})
+	require.NoError(t, err)
+	require.Len(t, ids, 1)
+	require.Equal(t, commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE, ids[0].GetAccountBuiltin())
+}

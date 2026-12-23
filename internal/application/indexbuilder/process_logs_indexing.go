@@ -172,6 +172,9 @@ func (b *Builder) indexCreatedTransaction(
 	}
 
 	txn := ct.GetTransaction()
+	if err := b.indexBalances(kb, cfg, ledger, txn); err != nil {
+		return err
+	}
 
 	wb := b.wb
 
@@ -285,6 +288,9 @@ func (b *Builder) indexRevertedTransaction(
 	}
 
 	revertTxn := rt.GetRevertTransaction()
+	if err := b.indexBalances(kb, cfg, ledger, revertTxn); err != nil {
+		return err
+	}
 	wb := b.wb
 
 	// Account→tx mapping for revert postings (reuse builder's map)

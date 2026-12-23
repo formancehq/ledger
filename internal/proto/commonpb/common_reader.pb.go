@@ -23660,6 +23660,7 @@ type QueryFilterReader interface {
 	GetAccountHasAsset() AccountHasAssetConditionReader
 	GetReverted() RevertedConditionReader
 	GetAudit() AuditConditionReader
+	GetAccountBalance() AccountBalanceConditionReader
 	WhichFilter() QueryFilter_FilterReaderCase
 	Mutate() *QueryFilter
 }
@@ -23770,6 +23771,14 @@ func (r *queryFilterReadonly) GetAudit() AuditConditionReader {
 	return v.Audit.AsReader()
 }
 
+func (r *queryFilterReadonly) GetAccountBalance() AccountBalanceConditionReader {
+	v, ok := (*QueryFilter)(r).GetFilter().(*QueryFilter_AccountBalance)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.AccountBalance.AsReader()
+}
+
 // QueryFilter_FilterReaderCase identifies a selected oneof arm by its protobuf field number.
 type QueryFilter_FilterReaderCase int32
 
@@ -23788,6 +23797,7 @@ const (
 	QueryFilter_FilterReaderCase_AccountHasAsset QueryFilter_FilterReaderCase = 11
 	QueryFilter_FilterReaderCase_Reverted        QueryFilter_FilterReaderCase = 12
 	QueryFilter_FilterReaderCase_Audit           QueryFilter_FilterReaderCase = 13
+	QueryFilter_FilterReaderCase_AccountBalance  QueryFilter_FilterReaderCase = 14
 )
 
 func (r *queryFilterReadonly) WhichFilter() QueryFilter_FilterReaderCase {
@@ -23818,6 +23828,8 @@ func (r *queryFilterReadonly) WhichFilter() QueryFilter_FilterReaderCase {
 		return QueryFilter_FilterReaderCase_Reverted
 	case *QueryFilter_Audit:
 		return QueryFilter_FilterReaderCase_Audit
+	case *QueryFilter_AccountBalance:
+		return QueryFilter_FilterReaderCase_AccountBalance
 	default:
 		return QueryFilter_FilterReaderCase_Unset
 	}
@@ -24497,6 +24509,184 @@ func (l accountHasAssetConditionListReadonly) Range(yield func(int, AccountHasAs
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewAccountHasAssetConditionListReader(s []*AccountHasAssetCondition) AccountHasAssetConditionListReader {
 	return accountHasAssetConditionListReadonly(s)
+}
+
+// AccountBalanceConditionReader provides read-only access to AccountBalanceCondition.
+// Call Mutate() to obtain a mutable clone.
+type AccountBalanceConditionReader interface {
+	GetAssetBase() string
+	GetPrecision() uint32
+	GetCond() BigIntConditionReader
+	GetColor() string
+	Mutate() *AccountBalanceCondition
+}
+
+type accountBalanceConditionReadonly AccountBalanceCondition
+
+func (r *accountBalanceConditionReadonly) GetAssetBase() string {
+	return (*AccountBalanceCondition)(r).GetAssetBase()
+}
+
+func (r *accountBalanceConditionReadonly) GetPrecision() uint32 {
+	return (*AccountBalanceCondition)(r).GetPrecision()
+}
+
+func (r *accountBalanceConditionReadonly) GetCond() BigIntConditionReader {
+	v := (*AccountBalanceCondition)(r).GetCond()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *accountBalanceConditionReadonly) GetColor() string {
+	return (*AccountBalanceCondition)(r).GetColor()
+}
+
+func (r *accountBalanceConditionReadonly) Mutate() *AccountBalanceCondition {
+	return (*AccountBalanceCondition)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AccountBalanceCondition.
+func (m *AccountBalanceCondition) AsReader() AccountBalanceConditionReader {
+	if m == nil {
+		return nil
+	}
+	return (*accountBalanceConditionReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AccountBalanceCondition.
+func (m *AccountBalanceCondition) Mutate() *AccountBalanceCondition {
+	return m.CloneVT()
+}
+
+// AccountBalanceConditionListReader provides read-only iteration over []*AccountBalanceCondition.
+type AccountBalanceConditionListReader interface {
+	Len() int
+	Get(i int) AccountBalanceConditionReader
+	Range(yield func(int, AccountBalanceConditionReader) bool)
+}
+
+type accountBalanceConditionListReadonly []*AccountBalanceCondition
+
+func (l accountBalanceConditionListReadonly) Len() int { return len(l) }
+
+func (l accountBalanceConditionListReadonly) Get(i int) AccountBalanceConditionReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l accountBalanceConditionListReadonly) Range(yield func(int, AccountBalanceConditionReader) bool) {
+	for i, v := range l {
+		var r AccountBalanceConditionReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAccountBalanceConditionListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAccountBalanceConditionListReader(s []*AccountBalanceCondition) AccountBalanceConditionListReader {
+	return accountBalanceConditionListReadonly(s)
+}
+
+// BigIntConditionReader provides read-only access to BigIntCondition.
+// Call Mutate() to obtain a mutable clone.
+type BigIntConditionReader interface {
+	GetMin() string
+	GetMax() string
+	GetMinExclusive() bool
+	GetMaxExclusive() bool
+	GetParamMin() string
+	GetParamMax() string
+	Mutate() *BigIntCondition
+}
+
+type bigIntConditionReadonly BigIntCondition
+
+func (r *bigIntConditionReadonly) GetMin() string {
+	return (*BigIntCondition)(r).GetMin()
+}
+
+func (r *bigIntConditionReadonly) GetMax() string {
+	return (*BigIntCondition)(r).GetMax()
+}
+
+func (r *bigIntConditionReadonly) GetMinExclusive() bool {
+	return (*BigIntCondition)(r).GetMinExclusive()
+}
+
+func (r *bigIntConditionReadonly) GetMaxExclusive() bool {
+	return (*BigIntCondition)(r).GetMaxExclusive()
+}
+
+func (r *bigIntConditionReadonly) GetParamMin() string {
+	return (*BigIntCondition)(r).GetParamMin()
+}
+
+func (r *bigIntConditionReadonly) GetParamMax() string {
+	return (*BigIntCondition)(r).GetParamMax()
+}
+
+func (r *bigIntConditionReadonly) Mutate() *BigIntCondition {
+	return (*BigIntCondition)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this BigIntCondition.
+func (m *BigIntCondition) AsReader() BigIntConditionReader {
+	if m == nil {
+		return nil
+	}
+	return (*bigIntConditionReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this BigIntCondition.
+func (m *BigIntCondition) Mutate() *BigIntCondition {
+	return m.CloneVT()
+}
+
+// BigIntConditionListReader provides read-only iteration over []*BigIntCondition.
+type BigIntConditionListReader interface {
+	Len() int
+	Get(i int) BigIntConditionReader
+	Range(yield func(int, BigIntConditionReader) bool)
+}
+
+type bigIntConditionListReadonly []*BigIntCondition
+
+func (l bigIntConditionListReadonly) Len() int { return len(l) }
+
+func (l bigIntConditionListReadonly) Get(i int) BigIntConditionReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l bigIntConditionListReadonly) Range(yield func(int, BigIntConditionReader) bool) {
+	for i, v := range l {
+		var r BigIntConditionReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewBigIntConditionListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewBigIntConditionListReader(s []*BigIntCondition) BigIntConditionListReader {
+	return bigIntConditionListReadonly(s)
 }
 
 // AndFilterReader provides read-only access to AndFilter.

@@ -23,18 +23,19 @@ var namedTransactionIndexes = []struct {
 }
 
 const (
-	accountAssetIndexName = "account:asset"
-	logDateIndexName      = "log:date"
+	accountAssetIndexName   = "account:asset"
+	accountBalanceIndexName = "account:balance"
+	logDateIndexName        = "log:date"
 )
 
 // TypeNames returns public index types for help and completion. A metadata
 // type needs a key to identify a specific index.
 func TypeNames() []string {
-	names := make([]string, 0, len(namedTransactionIndexes)+4+len(commonpb.AuditField_name))
+	names := make([]string, 0, len(namedTransactionIndexes)+5+len(commonpb.AuditField_name))
 	for _, spec := range namedTransactionIndexes {
 		names = append(names, spec.name)
 	}
-	names = append(names, "transaction:metadata", "account:metadata", accountAssetIndexName, logDateIndexName)
+	names = append(names, "transaction:metadata", "account:metadata", accountAssetIndexName, accountBalanceIndexName, logDateIndexName)
 	for _, value := range slices.Sorted(maps.Keys(commonpb.AuditField_name)) {
 		field := commonpb.AuditField(value)
 		if SupportsAuditField(field) {
@@ -71,6 +72,9 @@ func Name(id *commonpb.IndexID) string {
 		if k.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET {
 			return accountAssetIndexName
 		}
+		if k.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE {
+			return accountBalanceIndexName
+		}
 	case *commonpb.IndexID_LogBuiltin:
 		if k.LogBuiltin == commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE {
 			return logDateIndexName
@@ -93,6 +97,8 @@ func ParseName(name string) (*commonpb.IndexID, error) {
 	switch name {
 	case accountAssetIndexName:
 		return AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET), nil
+	case accountBalanceIndexName:
+		return AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE), nil
 	case logDateIndexName:
 		return LogBuiltinID(commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE), nil
 	}

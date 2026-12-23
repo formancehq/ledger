@@ -20,7 +20,8 @@ import (
 // stored Index carries the identity needed by the fold. Boot reconstructs it
 // without importing newer audit metadata from the main-store registry.
 type ledgerIndexConfig struct {
-	byCanonical map[string]*commonpb.Index
+	byCanonical   map[string]*commonpb.Index
+	balanceReplay bool // Initial balance builds own their pending keyspace in log order.
 }
 
 // newLedgerIndexConfig creates a new ledgerIndexConfig with the map initialized.
@@ -339,9 +340,8 @@ func (b *Builder) scheduleBackfillForIndex(ledgerName string, id *commonpb.Index
 	case *commonpb.IndexID_LogBuiltin:
 		b.addBackfillTaskForLogBuiltin(ledgerName, k.LogBuiltin)
 	case *commonpb.IndexID_AccountBuiltin:
-		// Only the account has-asset index has a posting-replay backfill;
-		// other account builtin kinds plug in here as they land.
-		if k.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET {
+		// Asset membership replays postings; balances replay complete logs.
+		if k.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET || k.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE {
 			b.addBackfillTaskForAccountBuiltin(ledgerName, k.AccountBuiltin)
 		}
 	case *commonpb.IndexID_Metadata:
@@ -666,6 +666,10 @@ func (b *Builder) handleDroppedIndexLog(kb *dal.KeyBuilder, ledger string, log *
 	// building) — see PinnedVersionResolver.
 	if err := b.tombstoneVersionState(ledger, canonical); err != nil {
 		return err
+	}
+
+	if id.GetAccountBuiltin() == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE {
+		return b.deleteBalanceIndexes(ledger)
 	}
 
 	if id.GetAccountBuiltin() == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET {

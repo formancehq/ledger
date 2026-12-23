@@ -211,3 +211,7 @@ by `bash scripts/ai-audit-challenge <audit-result>` at the same HEAD. First-pass
 findings remain hypotheses. Product fixes, reproducer implementation and Jira
 publication are separate authorized phases. Preparing this manifest runs no
 product audit or dynamic query campaign.
+
+## Account balance filters
+
+Balance evidence must include metadata-only, balance-only and combined predicates; exact signed values beyond int64; retained zero and absent cells; default and explicit colors; forward/reverse pages and exact independently expected account identities. Candidate selection must work without a primary-store reader. See `internal/query/compile_balance_test.go` and `internal/application/ctrl/account_balance_filter_test.go`.

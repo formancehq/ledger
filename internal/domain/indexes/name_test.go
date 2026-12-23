@@ -12,6 +12,7 @@ func TestIndexPublicNamesRoundTripWithoutChangingCanonicalIdentity(t *testing.T)
 	tests := map[string]string{
 		"transaction:timestamp":             "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP",
 		"transaction:reference":             "tx_builtin:TX_BUILTIN_INDEX_REFERENCE",
+		"account:balance":                   "account_builtin:ACCT_BUILTIN_INDEX_BALANCE",
 		"account:asset":                     "account_builtin:ACCT_BUILTIN_INDEX_ASSET",
 		"log:date":                          "log_builtin:LOG_BUILTIN_INDEX_DATE",
 		"audit:timestamp":                   "audit:timestamp",
