@@ -101,8 +101,9 @@ func TestValidateOrderUTF8HandlesDeeplyNestedMessages(t *testing.T) {
 
 func TestValidateOrderUTF8PreservesSupportedFilterDepth(t *testing.T) {
 	t.Parallel()
+	minID := uint64(0)
 	filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_LogId{
-		LogId: &commonpb.LogIdCondition{Cond: &commonpb.UintCondition{}},
+		LogId: &commonpb.LogIdCondition{Cond: &commonpb.UintCondition{Min: &minID}},
 	}}
 	for range domain.MaxFilterDepth - 1 {
 		filter = &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_And{

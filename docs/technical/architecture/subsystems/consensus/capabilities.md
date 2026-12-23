@@ -134,6 +134,16 @@ apply results, so it needs no capability activation. A voter on the previous
 binary can still rely on its read index builder to clean up an earlier
 checkpoint deleted in the same proposal.
 
+## Prepared-query JSON admission
+
+RC.7 refuses a prepared-query create or update before Raft if its filter cannot
+round-trip through the target-aware public JSON codec. This is a request-only
+admission check: accepted order bytes, persisted filters, and deterministic FSM
+apply are unchanged, so no capability ID or activation is needed. The
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception)
+excludes previously accepted invalid definitions and logs; this check does not
+recover them. See the [saved-filter contract](../read-path/prepared-queries.md#validation).
+
 ## RC.7 backup cutover
 
 RC.7 gives every backup Start the same destination-exclusion rule. Its

@@ -44,6 +44,22 @@
   unsupported because audited history retains it. See the
   [upgrade requirements](upgrades.md#account-balance-filtering).
 
+## Prepared-query filter admission
+
+- Creating or updating a prepared query now requires its filter to encode as
+  structured JSON and decode for its target into the same definition. Unsafe
+  filters return `FILTER_COMPILATION_ERROR` (`400` over HTTP or `InvalidArgument`
+  over gRPC) before saving, including through atomic Apply. This prevents a
+  saved filter from breaking query lists, log responses, or JSON event sinks.
+- Clients must use representable filters, such as `address ^= "users:"`.
+  Arbitrary byte-level or parameterised address prefixes, exact addresses
+  ending in `:`, empty combinators, and unbounded numeric ranges cannot be saved.
+  Direct read filters retain their existing behavior. See the
+  [complete restrictions](../technical/architecture/subsystems/read-path/prepared-queries.md#canonical-queryfilter-json-shape-rest--v2-aligned-query-dsl).
+- The service gRPC protocol revision remains 40. Use the existing
+  [fresh-storage cutover](upgrades.md#rc7-incompatible-epoch-exception); this
+  change does not repair invalid filters or log entries from earlier builds.
+
 ## Backup and restore compatibility
 
 - RC.7 backup writes checkpoint manifests with `formatVersion: 2`. Restore

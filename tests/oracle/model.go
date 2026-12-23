@@ -2045,7 +2045,7 @@ func preparedQueryAdmissionRejection(req *servicepb.Request) *rejection {
 			return r
 		}
 
-		if err := domain.ValidateFilterAdmissionShape(r.CreatePreparedQuery.GetQuery().GetFilter()); err != nil {
+		if err := domain.ValidateFilterAdmissionShape(r.CreatePreparedQuery.GetQuery().GetFilter(), r.CreatePreparedQuery.GetQuery().GetTarget()); err != nil {
 			return refuseValidator(err)
 		}
 	case *servicepb.Request_UpdatePreparedQuery:
@@ -2062,7 +2062,7 @@ func preparedQueryAdmissionRejection(req *servicepb.Request) *rejection {
 			return refuseValidator(err)
 		}
 
-		if err := domain.ValidateFilterAdmissionShape(r.UpdatePreparedQuery.GetFilter()); err != nil {
+		if err := domain.ValidateFilterAdmissionShape(r.UpdatePreparedQuery.GetFilter(), r.UpdatePreparedQuery.GetTarget()); err != nil {
 			return refuseValidator(err)
 		}
 	case *servicepb.Request_DeletePreparedQuery:

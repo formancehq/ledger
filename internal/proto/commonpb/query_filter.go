@@ -551,12 +551,10 @@ func marshalAddressMatch(am *AddressMatch) (map[string]any, error) {
 		// colon is the DSL prefix marker). A prefix WITHOUT a trailing colon (a
 		// byte-level prefix) would be indistinguishable from an exact match under
 		// $match, and the DSL no longer exposes an operator that can carry it
-		// (the $like operator was dropped — EN-1465). It is not producible through
-		// the JSON/REST surface: the $match decoder only builds a HardcodedPrefix
-		// for a trailing-":" value (else a HardcodedExact), so a byte-level prefix
-		// can only arrive on a proto object built by another layer (gRPC, CLI,
-		// pkg/actions). Fail loudly rather than silently emit an exact-looking
-		// $match that would widen the query (invariant #7).
+		// (the $like operator was dropped). Textual HTTP filters and protobuf
+		// callers can produce it, so prepared-query admission refuses it before
+		// it can enter logs consumed by JSON sinks. Fail loudly rather than emit
+		// an exact-looking $match that would change the query (invariant #7).
 		if m.HardcodedPrefix == "" || m.HardcodedPrefix[len(m.HardcodedPrefix)-1] != ':' {
 			return nil, fmt.Errorf("address: byte-level prefix %q is not representable in the query DSL (a prefix must end in ':')", m.HardcodedPrefix)
 		}
@@ -576,11 +574,10 @@ func marshalAddressMatch(am *AddressMatch) (map[string]any, error) {
 	case *AddressMatch_ParamPrefix:
 		// A parameterised prefix cannot carry the trailing ":" marker on the param
 		// value, and the DSL no longer exposes an operator that can carry it (the
-		// $like operator was dropped — EN-1465). It is not producible through the
-		// JSON/REST surface: a $match with a param decodes to ParamExact, never
-		// ParamPrefix, so this arm can only arrive on a proto object built by
-		// another layer. Fail loudly rather than silently drop the prefix intent
-		// (invariant #7).
+		// $like operator was dropped). A $match with a param decodes to
+		// ParamExact, never ParamPrefix. Textual HTTP filters and protobuf
+		// callers can produce ParamPrefix; prepared-query admission refuses it.
+		// Fail loudly rather than drop the prefix intent (invariant #7).
 		return nil, fmt.Errorf("address: parameterised prefix (param %q) is not representable in the query DSL", m.ParamPrefix)
 	case *AddressMatch_ParamExact:
 		return kv(opMatch, field, paramValue(m.ParamExact)), nil
