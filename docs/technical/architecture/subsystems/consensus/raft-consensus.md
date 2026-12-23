@@ -20,16 +20,6 @@ A Raft node can be in one of the following states:
 
 Nodes join the cluster as **learners** and are automatically promoted to **voters** (followers) once they catch up. See [Cluster Lifecycle](../../../../ops/cluster-operations.md) for the complete bootstrap/join/promotion flow.
 
-On a fresh bootstrap, restore, or join, the node writes discovered peer
-identities and capability evidence to Pebble, then synchronizes Pebble's WAL
-before creating its initial Raft snapshot. The bootstrap voter has no AddLearner
-entry to reconstruct its identity during replay. If a process crashes before
-maintenance flushes Pebble, the synchronized initial rows still survive and
-`RefreshMembership` can verify the bootstrap voter's identity after a leader
-change. Existing Raft and peer-row formats do not change; rolling upgrades
-must keep the old member rows intact. A replica that already lost the bootstrap
-row before upgrading cannot infer its identity from the historical Raft log.
-
 A joining member with no persisted cluster configuration fetches a donor
 checkpoint before applying retained Raft entries, regardless of its WAL
 snapshot index. This remains true if Raft promotes it to voter before
@@ -42,25 +32,20 @@ committed `ClusterConfig`, the member stays out of sync and retries. A usable
 checkpoint supplies the persisted cache epoch; replaying the first
 `ClusterConfig` against a node-local startup threshold
 could otherwise produce a different epoch and reject later committed proposals.
-Established members continue local WAL replay. This changes no persisted or
-Raft format and needs no RC data migration. It adds a checkpoint transfer for
-each new learner even when the donor retains the full log. A failed transfer
-leaves the learner out of sync and is retried; it does not apply that log.
-The FSM's historical first-`ClusterConfig` replay rule is unchanged for mixed
-RC voters. Directly replaying an old cluster's complete log into an empty FSM
-without the join protocol can still derive a different cache epoch; that is
-not a supported way to add a member. Existing members continue to restore
-their persisted epoch on restart.
+Established members restore their persisted cache epoch and continue local WAL
+replay. A new learner fetches a checkpoint even if its donor retains the
+complete log. If the transfer fails, the learner stays out of sync and retries
+before applying any retained entries.
 
 Every configured member carries a mandatory 16-byte `instanceID`, including
 the bootstrap seed and peers learned through discovery. Membership admission,
-ConfChange apply, persisted-row loading, removal, and promotion all validate
+ConfChange apply, WAL route loading, removal, and promotion all validate
 this identity and fail loudly on an impossible identity-less member. Caller
 intent remains explicit: administrative `AddLearner` and fresh-WAL
 `JoinAsLearner` are separate paths even though both carry the same identity
 payload. See [Removed-Member Registry](removed-member-registry.md).
 
-Fresh bootstrap and join stage the discovered peer directory in memory and
+Fresh bootstrap, restore, and join stage the initial peer directory in memory and
 publish it with the initial ConfState in the WAL snapshot record. An early
 startup failure, including failed OIDC discovery, can terminate the process
 without closing Pebble. An already published initial snapshot still contains
@@ -688,8 +673,11 @@ carries no HardState and does not create a Raft log entry. It records the
 index of the pre-removal snapshot as a send fence. Later membership records
 and segment headers carry that fence forward until a covering snapshot at a
 greater index is durable. While the fence is active, Raft cannot obtain the
-old snapshot from storage. Creating a replacement requires an actual later
-entry to commit and apply under the reduced quorum.
+old snapshot from storage. A replacement can use an already committed and
+applied index if it is greater than the fenced snapshot index and covers the
+current WAL membership. If no such index exists, publication waits for Raft
+commit and local apply to advance. The fence does not require that the entry
+at the replacement index committed after the force removal.
 
 After quorum recovery, the leader confirms an absent target with a regular
 logged removal. The confirmation status is part of the same WAL retirement
@@ -1040,7 +1028,7 @@ sequenceDiagram
     Leader->>Leader: Check: follower.Next < compactIndex?
     Note over Leader: Yes → WAL entries no longer available
 
-    Leader->>Follower: MsgSnap (latest WAL snapshot metadata, no payload)
+    Leader->>Follower: MsgSnap (WAL snapshot metadata and membership payload)
     Note over Leader: Progress[follower] → StateSnapshot (replication paused)
     Leader->>Leader: finishReady: ReportSnapshot(follower, SnapshotFinish)
     Note over Leader: Progress[follower] → StateProbe
@@ -1063,8 +1051,10 @@ compacts past the sent snapshot before the acknowledgement arrives. Either
 way the peer would receive no entry until the next leader change. The leader
 therefore collects every outbound `MsgSnap` destination in `sendReadyMessages`
 and reports `SnapshotFinish` for each from `finishReady` (the orchestrate
-goroutine owns `rawNode`). Because `MsgSnap` carries no payload, handing it to
-the transport is the send. The peer moves to `StateProbe`, so heartbeat
+goroutine owns `rawNode`). The `MsgSnap` includes the Raft configuration,
+routes, and retirement history. The business checkpoint is transferred
+separately. Handing the message to the transport is the send. The peer moves
+to `StateProbe`, so heartbeat
 responses and acknowledgements resume probing, and a peer still behind the
 compacted boundary gets a fresh snapshot.
 
@@ -1099,18 +1089,19 @@ The leader tracks each follower's state:
    checkpoint synchronization, then release the Ready's messages and local
    storage responses.
 
-The replacement uses the existing WAL record format and active directory path.
-Live `LastIndex`, `Term` and `Entries` expose the same suffix that a reopened
-WAL recovers. The old WAL is retained until the replacement has been synced;
+The replacement uses the existing active directory path and the RC.7 WAL
+record format. Live `LastIndex`, `Term` and `Entries` expose the same suffix that
+a reopened WAL recovers. The old WAL is retained until the replacement has been synced;
 the new WAL carries the persisted term and vote rather than deriving them from
 the snapshot's log term. Ready processing stops before acknowledgement on any
 persistence failure.
 
-The replacement changes no wire or WAL record fields and requires no migration
-of released RC state. Old and new voters remain interoperable during a rolling
-upgrade. The WAL suffix is cluster-local Raft state; cross-cluster
-restore continues to rebuild its independent Raft domain from the restored
-complete business checkpoint.
+The WAL record format and Ledger snapshot payload are part of the
+[RC.7 fresh-volume cutover](../../../../ops/upgrades.md#rc7-operator-cutover-procedure).
+Start RC.7 on fresh WAL and data volumes after stopping the source voters.
+RC.6 and RC.7 voters cannot share a cluster. The WAL suffix is cluster-local
+Raft state. Cross-cluster restore creates an independent Raft domain from
+the restored business checkpoint.
 
 #### Snapshot Synchronization Flow
 

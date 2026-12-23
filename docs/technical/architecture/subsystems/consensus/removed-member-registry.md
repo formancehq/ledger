@@ -19,7 +19,8 @@ The `instanceID` discriminates the removed-process versus replacement distinctio
 
 | Scenario | Same `nodeID`? | Same `instanceID`? | Should rejoin? |
 |---|---|---|---|
-| Removed pod still alive, tries to reconnect | Yes | Yes | **No** |
+| Retired pod reconnecting while its tombstone is present | Yes | Yes | **No** |
+| Accepted Raft snapshot restores the exact incarnation before a forced removal is confirmed | Yes | Yes | Membership is restored |
 | Fresh pod at reused ordinal after scale-up | Yes | No | **Yes** |
 | Fresh pod after PVC reprovision (chaos, GitOps drift) | Yes | No | Yes (surfaces the WAL-loss to the operator via [EN-1436](https://formance-team.atlassian.net/browse/EN-1436)'s fail-fast path — orthogonal to this design) |
 
@@ -28,8 +29,9 @@ The `instanceID` discriminates the removed-process versus replacement distinctio
 The Raft WAL owns the current configuration, peer routes, capability evidence,
 and removed identities. A retired incarnation is keyed by `(nodeID,
 instanceID)`. The WAL rebuilds an in-memory lookup index on open. The
-registry retains identities for the cluster's lifetime and is technical
-consensus state outside the business audit and checker. A cross-cluster
+registry retains confirmed retirements for the cluster's lifetime. An
+unconfirmed forced retirement can be superseded as described below. The
+registry is technical consensus state outside the business audit and checker. A cross-cluster
 restore starts a fresh WAL and discards the source cluster's routes and
 retirement history. Membership records and Raft snapshots encode the full
 registry, so their serialized size grows with the number of retired incarnations.
@@ -82,8 +84,9 @@ snapshot and membership records. The old WAL still governs recovery until
 the replacement becomes active. Once active, restart uses the replacement's
 configuration and retirement history. A confirmed tombstone, an absent member,
 a different incarnation, or a member with no known identity leaves the
-retirement fence in place. Restoring a Pebble checkpoint leaves WAL membership
-unchanged.
+retirement fence in place. After supersession, the restored incarnation is
+eligible for refresh and promotion under the usual membership checks.
+Restoring a Pebble checkpoint leaves WAL membership unchanged.
 
 An absent ID with a pending confirmation temporarily rejects a fresh
 incarnation with `Unavailable`. If a different leader already admitted a
@@ -132,8 +135,9 @@ incarnation. A committed registration is required to add support evidence.
 
 ## Recovery after removal
 
-The registry blocks the exact removed `(nodeID, instanceID)` tuple. Ledger does
-not support readmitting that identity. A node with its old WAL retains the
+A retained tombstone blocks readmission of the exact removed
+`(nodeID, instanceID)` tuple. Snapshot supersession of a pending forced
+removal restores membership directly from Raft. A node with its old WAL retains the
 `CLUSTER_JOINED` marker and uses `RefreshMembership` on restart; that path
 requires the node ID to remain in the committed Raft membership. Deleting a
 tombstone alone would not make this restart a supported join.

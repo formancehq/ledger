@@ -635,7 +635,9 @@ and proposes a regular Raft removal for the same incarnation. That commit
 propagates the configuration and tombstone to surviving peers even when they
 catch up without a snapshot. A replacement using the same node ID can receive
 a retryable `Unavailable` until the confirmation commits. A survivor elected
-before the confirmation may still have the previous configuration.
+before the confirmation may still have the previous configuration. An accepted
+Raft snapshot that restores the exact incarnation can
+[supersede the unconfirmed removal](../technical/architecture/subsystems/consensus/removed-member-registry.md#force-removal).
 
 A WAL error after the live tracker changes makes the process terminal. On
 restart, the WAL selects either the complete previous state or the complete

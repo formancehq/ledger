@@ -2934,7 +2934,7 @@ ledgerctl cluster remove-node <node-id> [flags]
 - Must be executed on the leader node (not forwarded)
 - Use only for permanently unreachable nodes where consensus-based removal would block
 - Useful when a downed node causes quorum loss (e.g., 3→1 scale-down with a crashed node)
-- The leader persists the change in a local WAL membership record. A background reconciler proposes the cluster-wide confirmation after quorum returns
+- The leader persists the change in a local WAL membership record. A background reconciler proposes the cluster-wide confirmation after quorum returns. Before confirmation, an accepted Raft snapshot can supersede the local removal if it restores the exact incarnation. Keep the removed process stopped
 - An in-flight consensus-based membership change can continue waiting. If force removal restores quorum, the original call can succeed once its entry commits and applies, provided its deadline still allows it
 - Can preempt a capability activation or drain preflight before it proposes its own entry. A preempted caller receives a retryable error. Force removal waits for an already proposed capability activation to apply
 - Returns `FailedPrecondition` when an unapplied configuration change in the leader's log would add or promote the node. The message names the change and its log index. Force-remove the other unreachable voters first; the change then applies and the retry succeeds

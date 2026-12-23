@@ -69,18 +69,12 @@ log and registry without reading local state.
 
 ## Local membership recovery
 
-The force-removal recovery intent is a dedicated local Pebble key in the
-`ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
-It is synced before the live Raft mutation. On startup, it selects repair for
-an identity whose force removal persisted in ConfState but whose Pebble
-tombstone batch failed. Startup deletes the intent in the repair or cleanup
-batch, then syncs Pebble's WAL. The intent survives local restart and
-in-cluster snapshots but is discarded on cross-cluster restore with the source
-cluster membership.
-It changes no FSM apply result, wire payload, or capability declaration, so it
-is backward-compatible with existing Raft entries and needs no capability ID.
-An older binary does not perform this repair; operators must upgrade the node
-before restarting it after a failed force-removal batch.
+Capability evidence attached to an incarnation is part of the WAL peer route.
+A forced removal first changes the live tracker, then synchronizes the
+configuration, remaining routes, and retirement fence in one local WAL
+record. A persistence error stops the node. Restart recovers membership and
+its capability evidence from the durable WAL. See
+[force-removal recovery](removed-member-registry.md#force-removal).
 
 ## Local checkpoint maintenance
 
