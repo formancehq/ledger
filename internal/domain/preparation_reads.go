@@ -2,8 +2,8 @@ package domain
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
-	"slices"
 )
 
 // AttributeKey appends a canonical key for coverage and preparation fingerprints.
@@ -21,33 +21,7 @@ const (
 const (
 	preparationReadKeyTag   byte = 0x01
 	preparationReadValueTag byte = 0x02
-	preparationOutputKeyTag byte = 0x03
 )
-
-// PreparedExecutionOutputs is the sorted set of fingerprints for predicted outputs.
-// It identifies an omitted declaration without granting access to the key.
-type PreparedExecutionOutputs [][]byte
-
-func (outputs PreparedExecutionOutputs) IsCanonical() bool {
-	for i, fingerprint := range outputs {
-		if len(fingerprint) != preparationFingerprintSize || (i > 0 && bytes.Compare(outputs[i-1], fingerprint) >= 0) {
-			return false
-		}
-	}
-
-	return true
-}
-
-func (outputs PreparedExecutionOutputs) Contains(code byte, key AttributeKey) bool {
-	_, found := slices.BinarySearchFunc(outputs, PreparationOutputFingerprint(code, key), bytes.Compare)
-
-	return found
-}
-
-// PreparationOutputFingerprint binds an output's attribute code and canonical key.
-func PreparationOutputFingerprint(code byte, key AttributeKey) []byte {
-	return preparationKeyFingerprint(preparationOutputKeyTag, code, key)[:preparationFingerprintSize]
-}
 
 func preparationKeyFingerprint(tag, code byte, key AttributeKey) []byte {
 	hash := NewObservationHasher()
@@ -100,8 +74,31 @@ func (j *PreparationReadJournal) Reads() [][]byte {
 	return j.reads
 }
 
+// RemainingReads returns the suffix after the reads already verified.
+func (j *PreparationReadJournal) RemainingReads() [][]byte {
+	if j == nil {
+		return nil
+	}
+
+	return j.reads[j.next:]
+}
+
+// NextReadIs recognizes an optional prerequisite prefix before a handler's
+// observations. A recognized prefix is consumed through the normal cursor.
+func (j *PreparationReadJournal) NextReadIs(code byte, key AttributeKey) bool {
+	remaining := j.RemainingReads()
+	if len(remaining) == 0 || len(remaining[0]) != 2*preparationFingerprintSize {
+		return false
+	}
+
+	fingerprint := preparationKeyFingerprint(preparationReadKeyTag, code, key)
+
+	return bytes.Equal(remaining[0][:preparationFingerprintSize], fingerprint[:preparationFingerprintSize])
+}
+
 // VerifyCoveredReads switches to checking current observations through covered
-// keys. Call it after consuming any strict prefix.
+// keys. Call it after consuming any strict prefix. A nil predicate allows
+// value changes while keeping the exact recorded sequence for fixed keys.
 func (j *PreparationReadJournal) VerifyCoveredReads(isCovered func(byte, AttributeKey) bool) {
 	j.allowChangedObservations = true
 	j.isCovered = isCovered
@@ -123,6 +120,113 @@ func (j *PreparationReadJournal) HasCoveredReads() bool {
 type PreparationRead struct {
 	journal     *PreparationReadJournal
 	fingerprint []byte
+}
+
+// ReadOptionalAttribute separates a loader-reported miss from a successful
+// read. The loader can return a nil value for a present attribute.
+func ReadOptionalAttribute[K AttributeKey, V any](key K, load func(K) (V, error)) (value V, found bool, err error) {
+	value, err = load(key)
+	if errors.Is(err, ErrNotFound) {
+		var absent V
+
+		return absent, false, nil
+	}
+
+	return value, err == nil, err
+}
+
+// AttributeReadInterceptor applies coverage and observes reads by attribute
+// code and canonical key. Coverage-only reads use CheckCoverage. Preparation
+// reads use a Journal and a projection of the value supplied by their loader.
+type AttributeReadInterceptor[T any] struct {
+	CheckCoverage func(byte, AttributeKey) error
+	Journal       *PreparationReadJournal
+
+	// ValidateBeforeObservation gives the loaded value's prerequisites
+	// precedence over the journal. Ordinary reads check the call identity
+	// before loading.
+	ValidateBeforeObservation func(T) Describable
+}
+
+// InterceptAttributeRead keeps coverage and loader failures distinct from
+// validation and journal disagreements. It authorizes the key before loading.
+func InterceptAttributeRead[T any](
+	interceptor AttributeReadInterceptor[T], code byte, key AttributeKey,
+	load func() (T, error), project func(T) (value string, present bool),
+) (value T, failure Describable, readErr error) {
+	if interceptor.CheckCoverage != nil {
+		if err := interceptor.CheckCoverage(code, key); err != nil {
+			return value, nil, err
+		}
+	}
+
+	validate := interceptor.ValidateBeforeObservation
+	if validate != nil {
+		value, readErr = load()
+		if readErr != nil {
+			return value, nil, readErr
+		}
+		if failure := validate(value); failure != nil {
+			return value, failure, nil
+		}
+	}
+
+	observation, failure := interceptor.Journal.Begin(code, key)
+	if failure != nil {
+		return value, failure, nil
+	}
+
+	if validate == nil {
+		value, readErr = load()
+	}
+	if readErr != nil || observation.journal == nil {
+		return value, nil, readErr
+	}
+
+	encoded, present := project(value)
+
+	return value, observation.Observe(encoded, present), nil
+}
+
+// ReadPreparationAttribute intercepts a logical observation used to prepare
+// an order. Live apply loaders obtain the current value through a covered
+// scope, while admission loaders obtain it from their preparation view.
+func ReadPreparationAttribute[T any](
+	journal *PreparationReadJournal, code byte, key AttributeKey,
+	load func() (T, error), project func(T) (value string, present bool),
+) (value T, journalErr Describable, readErr error) {
+	return InterceptAttributeRead(AttributeReadInterceptor[T]{Journal: journal}, code, key, load, project)
+}
+
+// ReadCatalogPresence observes a fixed-key lookup. The live caller may
+// accept changed presence because it cannot add any dependent reads.
+func ReadCatalogPresence[T comparable](
+	journal *PreparationReadJournal, code byte, key AttributeKey, load func() (T, error),
+) (T, Describable, error) {
+	return ReadPreparationAttribute(journal, code, key, func() (T, error) {
+		value, err := load()
+		if errors.Is(err, ErrNotFound) {
+			var zero T
+
+			return zero, nil
+		}
+
+		return value, err
+	}, func(value T) (string, bool) {
+		var zero T
+
+		return "", value != zero
+	})
+}
+
+// ReadCoveredAttribute intercepts a live attribute read through the order's
+// declared coverage.
+func ReadCoveredAttribute[T any](
+	checkCoverage func(byte, AttributeKey) error, code byte, key AttributeKey, load func() (T, error),
+) (T, error) {
+	value, _, err := InterceptAttributeRead(AttributeReadInterceptor[T]{CheckCoverage: checkCoverage}, code, key, load, nil)
+
+	return value, err
 }
 
 func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (PreparationRead, Describable) {
@@ -180,6 +284,16 @@ func (j *PreparationReadJournal) checkDivergentRead(code byte, key AttributeKey,
 }
 
 func (r PreparationRead) Observe(value string, present bool) Describable {
+	return r.observe(value, present, false)
+}
+
+// ObserveCurrentValue consumes a fixed, already covered read. Changes to
+// this value do not relax verification of subsequent reads.
+func (r PreparationRead) ObserveCurrentValue(value string, present bool) Describable {
+	return r.observe(value, present, true)
+}
+
+func (r PreparationRead) observe(value string, present, currentValue bool) Describable {
 	j := r.journal
 	if j == nil {
 		return nil
@@ -199,10 +313,12 @@ func (r PreparationRead) Observe(value string, present bool) Describable {
 			j.budget.recorded++
 		}
 	} else if !bytes.Equal(j.reads[j.next][preparationFingerprintSize:], observation[:preparationFingerprintSize]) {
-		if !j.allowChangedObservations {
+		if !currentValue && !j.allowChangedObservations {
 			return ErrStaleInputsResolution
 		}
-		j.inputChanged = true
+		if !currentValue && j.isCovered != nil {
+			j.inputChanged = true
+		}
 	}
 
 	j.next++

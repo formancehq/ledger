@@ -335,7 +335,7 @@ deltas and metadata writes needed to prepare later orders.
 Ledger denies the scope construct during compilation. Scope-qualified reads
 and effects also fail at runtime. Balances are keyed by color. With `force`, the VM returns the
 synthetic maximum balance and continues to read real metadata. For
-`EXECUTION_READY`, apply uses current covered inputs. The
+`READY`, apply uses current covered inputs. The
 [ordered preparation reads contract](preload.md#ordered-preparation-reads)
 defines the checks for posting volumes and account-metadata assignments.
 

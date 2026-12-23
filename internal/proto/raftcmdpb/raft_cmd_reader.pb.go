@@ -200,7 +200,6 @@ type PreparationReadJournalReader interface {
 	GetReads() [][]byte
 	GetOutcome() PreparationReadJournal_Outcome
 	GetLimitExceeded() ExecutionPlanLimitReader
-	GetExpectedOutputs() [][]byte
 	Mutate() *PreparationReadJournal
 }
 
@@ -228,18 +227,6 @@ func (r *preparationReadJournalReadonly) GetLimitExceeded() ExecutionPlanLimitRe
 		return nil
 	}
 	return v.AsReader()
-}
-
-func (r *preparationReadJournalReadonly) GetExpectedOutputs() [][]byte {
-	src := (*PreparationReadJournal)(r).GetExpectedOutputs()
-	if src == nil {
-		return nil
-	}
-	out := make([][]byte, len(src))
-	for i, b := range src {
-		out[i] = bytes.Clone(b)
-	}
-	return out
 }
 
 func (r *preparationReadJournalReadonly) Mutate() *PreparationReadJournal {

@@ -153,7 +153,7 @@ and records the selector reads through the final absence in the order's
 preparation journal. A matching absence produces a definitive refusal.
 
 At apply, the idempotency lookup runs first. A matching live key replays its
-outcome without an audit entry. Otherwise `processCreateTransaction` resolves the
+outcome without an audit entry. Otherwise `processLedgerExecution` resolves the
 selector from the covered cache entries and returns `NUMSCRIPT_NOT_FOUND`, with
 the name and, for an exact or observed version, the version. The failure audit
 records the attempted orders, and a keyed refusal is frozen like any other
@@ -175,7 +175,7 @@ idempotency key admission does not refuse that failure either. The script's
 content is stored state: the version may have been missing on an earlier
 attempt, with `NUMSCRIPT_NOT_FOUND` frozen under the key, and saved since. When
 no balance or metadata read caused the failure, admission forwards the order
-with a `REPLAN` preparation journal, for an exact selector and
+with a `VERIFY_PREPARATION_FAILURE` preparation journal, for an exact selector and
 for `latest`. The FSM replays a frozen key. Otherwise it
 [re-plans the script](#replay-after-a-skipped-scripted-transaction) and returns
 the failure admission observed, audited and frozen when it is definitive. An
@@ -202,32 +202,23 @@ FSM can skip. The FSM decides between the skip and the script's failure.
 An unkeyed inline script that fails to parse, compile, or bind its arguments
 is refused at admission even if admission predicts a skip.
 
-Admission plans the script of every such order, whether or not it predicts the
-skip. An order predicted to skip adds nothing to the batch effects that later
-orders resolve against, but it carries its script coverage and preparation journal when forwarded.
+Admission stops execution preparation on a predicted reference conflict.
+It forwards the order with prerequisite and reference coverage and folds
+no effects into the batch view. For an order that reaches planning, a
+failure that admission would otherwise refuse is forwarded when the batch
+has an idempotency key and the FSM can skip the order.
 
-When planning fails, admission forwards the order instead of refusing it:
+Host-context errors, recovered Numscript panics and unavailable preparation
+reads are returned before submission.
 
-- for a predicted skip, except an unkeyed inline parse, compile, or argument-binding failure;
-- for a keyed order it does not predict to skip, on a failure it would
-  otherwise refuse. An incomplete storage read can use the
-  [`PRELOAD_UNAVAILABLE` path](#numscript-dependency-resolution-failures).
-  The FSM still checks that order's reference before it fails it: a reference
-  committed since admission skips the order, and only a free one returns
-  `PRELOAD_UNAVAILABLE`.
-
-Two failures are never forwarded: a host-context error (the request was
-cancelled or timed out) and a recovered Numscript panic, which must surface
-loudly. Admission refuses both, whatever the skip prediction or key.
-
-The forwarded order carries a `REPLAN` preparation journal. Its
+The forwarded order carries a `VERIFY_PREPARATION_FAILURE` preparation journal. Its
 coverage holds the keys planning read before it failed, and
 `preparation_read_journal` binds the completed reads, including library selector reads. An unkeyed order that admission
 does not predict to skip keeps the fail-fast refusal: no outcome is retained
 for it.
 
 At apply, the idempotency lookup runs first. A matching live key replays its
-outcome without an audit entry. Otherwise `processCreateTransaction` runs its
+outcome without an audit entry. Otherwise `processLedgerExecution` runs its
 usual checks: ledger deletion, then the reference. An existing reference skips
 the order. Past the reference check, `replanFailedScript` repeats compilation and, if
 compilation succeeds, runs the VM against the order's coverage without staging
@@ -250,10 +241,8 @@ preparation step. A batch that grows beyond the serialized size limit on a
 retry keeps its original orders and preloads only the idempotency key.
 Both paths preserve the retained result. See the [preparation limits](../fsm/preload.md#ordered-preparation-reads).
 
-The marker is an internal Raft field that RC.6 voters ignore, and RC.6 voters
-fail a `PRELOAD_UNAVAILABLE` order before its reference check, so the change
-relies on the RC.6 to RC.7 stopped upgrade; see
-[the upgrade note](../../../../ops/upgrades.md#skipped-script-replay-recovery).
+The journal is internal Raft metadata introduced at the RC.7 stopped cutover.
+See [the upgrade note](../../../../ops/upgrades.md#skipped-script-replay-recovery).
 
 ## Numscript Dependency-Resolution Failures
 
@@ -261,9 +250,10 @@ Admission compiles the script and simulates its VM execution to prepare
 coverage for the FSM. It uses the script origin and the cause of a planning
 failure to choose whether to forward the order.
 
-- A storage read error can leave preparation incomplete. Admission can forward
-  a retryable `PRELOAD_UNAVAILABLE` under a key or when it predicts a reference
-  skip. The FSM can first replay a retained outcome or apply the skip.
+- A storage read failure during skip prediction or VM dependency discovery
+  returns retryable `PRELOAD_UNAVAILABLE` before submission, regardless of
+  the key or skip prediction. A retained outcome can be replayed after a later
+  attempt completes admission.
 - Completed reads can lead to VM business failures such as a missing or invalid
   `meta()` value or a negative balance read as a `monetary` value. Admission
   proposes the covered order. The FSM uses current inputs and audits a
@@ -282,13 +272,13 @@ mismatch or a newly successful preparation requires another admission.
 ### Failures reached through a state read
 
 After a completed balance or metadata read, a VM business failure produces an
-`EXECUTION_READY` order with the observed coverage. The FSM first looks up the
+`READY` order with the observed coverage. The FSM first looks up the
 idempotency key and runs the order's prologue. A fresh request executes using
 current covered values. For example, a completed lookup that finds an absent
 `meta()` value can succeed on the same attempt if the value is present at apply
 and the resulting accesses are covered. A definitive refusal is audited and
 retained under the key. A deferred planning failure, such as a compile error
-in a keyed library reference, instead uses strict `REPLAN` verification.
+in a keyed library reference, instead uses strict `VERIFY_PREPARATION_FAILURE` verification.
 
 
 ## TTL and Eviction

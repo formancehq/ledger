@@ -84,7 +84,7 @@ Every component that emits a proposal declares its own `Coverage`, next to the c
 
 | Producer | Where it builds `Coverage` |
 |----------|----------------------------|
-| Admission | `extractPreloadNeeds`, `extractLedgerScopedNeeds`, `extractSystemScopedNeeds`, `addTransactionTargetNeeds`, `resolveScriptsAndEnrichNeeds` — `internal/application/admission/admission.go`; `MirrorIngest` payload needs use `internal/application/coverage/mirror_ingest.go` |
+| Admission | `collectPreloadNeeds`, `extractLedgerScopedNeeds`, `extractSystemScopedNeeds`, `addTransactionTargetNeeds`, `prepareOrderEffects` — `internal/application/admission/admission.go`; `MirrorIngest` payload needs use `internal/application/coverage/mirror_ingest.go` |
 | Mirror worker | `extractMirrorNeeds` — `internal/application/mirror/worker.go`; the same `MirrorIngest` payload helper is used, while the worker declares its own `MirrorSync` technical-update needs |
 | Events emitter | `internal/application/events/emitter.go` — empty `Coverage` |
 | Backup proposer | `internal/bootstrap/backup_proposer.go` |
@@ -95,7 +95,37 @@ There is **no central proposal-type → `Coverage` registry**. Such a registry w
 
 ### Coverage derived from a read must bind that read
 
-Most declarations come from the request itself, so they are correct by construction: a posting-based create names its own accounts. Some do not. A revert's volume keys are only knowable from the *stored* target transaction, so the producer declares them from an **observation** of state rather than from request data.
+A posting-based create names its own accounts. Admission and apply use the
+same projection of each explicit posting to obtain its debit key, credit key
+and amount. Admission declares both volume keys and their account
+incarnations, and folds the signed balance changes into the view used to
+prepare later orders. Apply processes the postings in order, updating
+cumulative output on the debit and cumulative input on the credit through
+the covered scope. Both updates still occur when the keys are equal.
+
+Admission reads the stored target of a revert and records its key and
+presence in the preparation journal. It projects the compensating postings
+from the immutable original postings to declare coverage and predict balance
+changes. After checking target presence, apply uses the same
+compensation: swap the debit and credit of each posting and execute the
+postings from last to first. This order returns funds to intermediate
+accounts before debiting them along the earlier hop.
+
+The final order check requires a complete preparation journal on success.
+When a handler returns an error, the processor preserves that verdict and
+lets the batch decide whether it can skip the order. The handler may stop
+with unread entries. Reads it reached still pass through their local
+journal verification and the coverage gate. A Numscript preparation failure
+that reaches deferred verification still checks the recorded prefix.
+
+The attribute interceptor loads the revert target through the covered scope.
+It verifies the target's presence after the revert's state and metadata
+validation. The revert handler classifies a newly visible target using the
+batch's initial transaction boundary. The execution component
+resolves Numscript selectors using the same attribute read interceptor as
+admission and the live scope. It handles the read limit and deferred verification after the
+transaction reference check and classifies uncovered destinations reached
+after a changed observation.
 
 An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, the revert target read in `OrderTechnical.preparation_read_journal` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
 
@@ -105,8 +135,12 @@ The [preparation journal](#ordered-preparation-reads) lets Numscript apply
 use current values while its accesses stay covered. A change that leads to
 a new uncovered key triggers a retry before lookup. Library selectors and
 deferred planning verify observations strictly. Revert verification binds
-the target ID and ordered postings before any volume read. Audit replay
-derives the postings from replayed business state.
+the target ID and presence before any volume read. Audit replay
+derives the postings from replayed business state. If the bound target
+observation differs because an earlier order in the same proposal created
+the target, apply audits `REVERT_TARGET_CREATED_IN_BATCH`. If the target
+predates the proposal, a changed observation requests re-admission
+without writing audit.
 
 That is a different thing from the `attrCode` → resolver registry described in the next section, which **is** central. Conflating the two is what made the older wording confusing:
 
@@ -141,8 +175,8 @@ Audit replay derives preparation from business intent.
 Admission compiles the script and runs a single VM simulation against the
 state predicted at this order's position in the batch. The preloads cover
 the VM's reads and the existing volumes needed to apply postings.
-`EXECUTION_READY` journals the library selector reads and the VM's balance
-and metadata reads. Admission also declares predicted account-metadata
+`READY` journals the library selector observations, including absences,
+followed by any VM balance and metadata reads. Admission also declares predicted account-metadata
 destinations. Coverage declarations use one entry per distinct key.
 The journal preserves the completed reads leading to a simulated business
 failure. A completed `meta()` lookup with an absent or invalid value is
@@ -152,36 +186,120 @@ retained under the idempotency key when present. An I/O error during the lookup
 leaves preparation incomplete. An empty trace is valid for a static inline script.
 Each entry contains separate 16-byte BLAKE3 fingerprints of the typed key and
 its observed value. The journal and coverage use the same attribute code and
-canonical key. One-byte domain tags separate read keys (`0x01`), read values
-(`0x02`), and output keys (`0x03`). A key fingerprint hashes its tag and
-attribute code followed by the length-prefixed canonical key. An absent value
+canonical key. One-byte domain tags distinguish read keys (`0x01`) from read values
+(`0x02`). A key fingerprint hashes its tag and attribute code followed by
+the length-prefixed canonical key. An absent value
 hashes only its tag. A present value also hashes its length-prefixed
 observation, including the zero length for a present empty value. Each reader
 supplies the value its operation consumes, such as the net balance for
 `balance()` or the ordered postings for a revert.
 
-After idempotency lookup and the ledger and transaction-reference checks, the
-FSM verifies library selectors exactly. Library resolution sees saves earlier
-in the batch. A changed pointer or content observation yields
+Admission and apply read the same execution intent from
+`CreateTransaction` and `ExecuteNumscript`. The intent identifies explicit
+postings, inline Numscript or a library selector. They classify the producer
+output by the original command and whether it emitted postings.
+`ExecuteNumscript` can apply account metadata without creating a transaction,
+and `CreateTransaction` requires postings. Admission adds eligible predicted
+effects to its batch view. Apply classifies again after production on the
+current covered inputs and owns the verdict and writes.
+
+Admission and apply use the same library resolver. An exact selector reads
+its content directly. A latest selector reads the greatest version first and
+then its content. Admission reads Pebble and overlays earlier saves. Apply
+reads its covered scope after idempotency, ledger and transaction-reference
+checks. A changed pointer or content observation yields
 `STALE_INPUTS_RESOLUTION` before following it.
 
+The journal decoder validates the preparation envelope without inspecting
+the order payload. The component that consumes an observation selects its
+verification rule. Before accepting a success or an auditable failure,
+including a failure that produces a skip, the FSM checks that the trace
+was consumed under its verification rules and any preparation failure marker
+was handled.
+An independent business check can decide an order before its observations
+are needed. After idempotency lookup and journal envelope validation, shared
+ledger prerequisites read current covered state. A missing, deleted or
+mirror-mode ledger can reject a ledger apply before its handler runs,
+regardless of order type. The FSM returns the ledger verdict and does not
+require the handler's later observations to be consumed. A definitive
+failure is audited and retained under a fresh idempotency key. A matching
+retry replays the outcome without a second audit entry.
+
+A successful ledger check leaves the journal available for the handler.
+A transaction reference conflict or an already-reverted target can also
+decide the order independently of preparation, including when a deferred
+Numscript marker is present. If an explicit posting order continues past
+its reference check, it rejects unused preparation evidence before
+staging postings. If a revert reaches target verification, it requires a
+`READY` journal with the target presence observation. An unhandled journal
+rejects the proposal and
+discards its staged effects without audit or a retained outcome.
+
+The shared preparation attribute reader takes a local loader and a
+projection of the observed value and its presence. Admission supplies its
+preparation view. The FSM supplies a coverage-gated loader. A failed
+lookup does not produce an observation. A revert records its target key
+and presence. Admission uses the original postings separately to declare
+coverage for the compensation. Apply verifies the presence of
+`TransactionState` after the target and metadata checks
+and before reading balances for the compensation. Ledger prerequisites use
+current covered state directly and do not add a preparation observation.
+
+The ordered read sequence and each observation projection are part of the
+Raft apply contract. When evolving which attributes a handler reads, review
+whether previously written journals remain replayable and how the decoder
+will select the corresponding verification rules for supported entries.
+
+Admission predicts reference conflicts and repeat reverts in the view
+formed by storage and preceding orders. A transaction reference present in
+storage or guaranteed by an earlier order stays occupied on every path
+that reaches the next order. An earlier order carrying that reference
+either creates a transaction, skips the same conflict, or aborts the batch.
+Execution whose output is metadata-only rejects a transaction reference.
+When a conflict is predicted and the caller allows the skip, admission
+stops before script preparation and supplies coverage for the apply
+prerequisites and reference check. Apply owns the skip verdict.
+
+An account metadata delete projects the key as absent regardless of whether
+apply deletes an existing value or skips a missing key. Admission can fold
+that effect without a separate presence read. Apply retains coverage for the
+metadata key and account incarnation and decides from current state. If a
+changed skip changes a later Numscript observation, the VM can use the
+current covered inputs and requests re-admission before reading a newly
+reached uncovered key.
+
 The journal verifier starts in strict mode. A handler can switch to covered
-verification after consuming its strict prefix. For `EXECUTION_READY`,
-Numscript switches after verifying any library selectors and verifies the
-remaining trace during a single VM execution. The VM uses the current covered
+verification after consuming its strict prefix. For a live `READY` Numscript,
+the FSM switches when the script is available after verifying any library
+selectors. It verifies the remaining trace during a single VM execution.
+The remaining trace can be empty. The VM uses the current covered
 values. If an observation changed, the VM may
 take a different path using keys already covered for that order. A newly
 reached key outside both the trace and coverage yields
 `STALE_INPUTS_RESOLUTION` before it is read. An expected key missing from
 coverage reaches the gate and yields `COVERAGE_MISS`. Applying a posting
 reads the existing source and destination volumes, so both reads require
-coverage. When the VM read mutable state during preparation, the journal
-also carries `expected_outputs`, a sorted set of 16-byte fingerprints of
-the distinct typed output keys. An uncovered output in that set still reaches
-the gate after a VM input changes. An uncovered output outside the set after
-an input change requests re-admission before accessing its key. These
-fingerprints do not grant coverage or count toward the read budget. The
-serialized proposal size limit includes their bytes.
+coverage. Admission and apply project Numscript postings to the same
+debit and credit volume keys, including color. Both walk postings in VM
+order and validate each amount against the Ledger representation before
+visiting that posting. Admission keeps coverage for the valid prefix and
+discards the predicted effects on a conversion failure. Apply checks and
+stages each posting's volumes before the next conversion, so an earlier
+posting's failure takes precedence. Both project volume pairs to signed
+balances and preserve the distinction between absent and empty metadata.
+Admission records coverage for the projected posting volumes. The FSM
+checks the same volume keys before reading their accumulators. When a covered
+VM input changes, an uncovered posting volume requests re-admission. If the
+inputs match, that uncovered access reaches the coverage gate and yields
+`COVERAGE_MISS`. The journal records observations, while the plan carries
+coverage for the projected writes.
+
+Admission and apply validate and project VM account metadata in VM order
+and use the same merge with caller metadata. Caller values take precedence
+on the same account and key. Admission uses that merged view for subsequent
+`meta()` calls. Apply also checks the merged metadata against its limits.
+Executions with covered reads also check destination coverage before
+staging metadata writes.
 
 An account-metadata assignment stages the new value directly. The indexer
 gets the previous value from its reverse index. An execution with no VM
@@ -191,10 +309,10 @@ on the same key needs coverage for its own read, even when the value comes
 from an earlier write in the batch.
 
 When an execution has journaled VM reads, apply checks the declared
-account-metadata destinations. That check yields `COVERAGE_MISS` for an
-undeclared metadata key with matching inputs or for an expected metadata
-output with missing coverage. If a changed VM input redirects a script-generated
-assignment to a new uncovered key, apply requests re-admission.
+account-metadata destinations. A changed input can make an uncovered
+script-generated assignment request re-admission. With matching inputs,
+an undeclared metadata key yields `COVERAGE_MISS`. Otherwise the FSM stages
+the covered assignment.
 
 A trace mismatch without an observed change or a malformed entry reached
 by the verifier yields `INVALID_EXECUTION_PLAN`. Uncommitted rejections
@@ -212,21 +330,19 @@ that now succeeds return `STALE_INPUTS_RESOLUTION`. A malformed
 journal entry returns `INVALID_EXECUTION_PLAN`. A matching call whose key is
 undeclared propagates `COVERAGE_MISS` from the coverage gate.
 
-A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
-reads. A retained outcome takes precedence. Otherwise apply reaches the
-order in batch order, checks any eligible transaction-reference skip, and
-returns a retryable preparation error if the order cannot skip. The
-`READY` outcome covers strict selector verification for a missing reference,
-and the revert target check. `REPLAN` selects the failure path above. The
-`EXECUTION_READY` outcome adds a Raft enum value to the same journal field.
-It ships at the RC.7 stopped cutover. RC.6 voters cannot apply it.
+An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
+at admission, before submission. No proposal reaches the FSM to replay a
+retained outcome or audit a business failure on that attempt.
 
 Admission records at most 16,384 reads in one scripted order and 524,288
 across the scripted orders in a batch. Each completed call takes 34 wire
 bytes, including framing. These limits count repeated reads of the same key. Repeated postings to the
 same keys consume coverage once per key and do not consume the read budget.
 When the next call would exceed a limit, admission records
-`READ_LIMIT_EXCEEDED` with the size, limit, and unit. The FSM first checks
+`READ_LIMIT_EXCEEDED` with the size, limit, and unit. The static compilation
+pass has already checked the batch. Admission continues preparing later
+orders only if this order carries a transaction reference and opts into
+skipping on its conflict. The FSM first checks
 idempotency, processes earlier orders, and evaluates the scripted order's
 ledger and transaction-reference prologue. If it reaches preparation, it
 returns `EXECUTION_PLAN_TOO_LARGE` for the batch, discards staged writes,

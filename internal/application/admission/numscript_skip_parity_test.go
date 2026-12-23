@@ -59,7 +59,7 @@ func TestPredictOrderSkip_ExecuteNumscriptReference(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			order := executeOrderWithReference(testLedgerName, `send [USD/2 1] (source = @world destination = @a)`, tc.reference, tc.skippable)
-			got, err := admission.predictOrderSkip(order, testLedgerName, newBatchEffects())
+			got, err := newTestPreparationView(t, admission).predictOrderSkip(order, testLedgerName, newBatchEffects())
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
@@ -118,8 +118,8 @@ func postingsOrderWithReference(ledger, source, destination, asset string, amoun
 
 // revertOrderSkippable builds a revert order opting into the
 // TRANSACTION_ALREADY_REVERTED skippable reason.
-func revertOrderSkippable(overlay *bulkOverlay, ledger string, txID uint64, original ...*commonpb.Posting) *raftcmdpb.Order {
-	order := revertOrder(overlay, ledger, txID, original...)
+func revertOrderSkippable(ledger string, txID uint64) *raftcmdpb.Order {
+	order := revertOrder(ledger, txID)
 	order.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{
 		commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED,
 	}
@@ -265,7 +265,7 @@ func TestResolveScripts_SkippedAlreadyRevertedNotFolded(t *testing.T) {
 	// rev:acct stays at 250. Order 1 reads balance(@rev:acct).
 	overlay := newBulkOverlay()
 	batch := []*raftcmdpb.Order{
-		revertOrderSkippable(overlay, testLedgerName, 1, posting("world", "rev:acct", "USD/2", 100)),
+		revertOrderSkippable(testLedgerName, 1),
 		scriptOrder(testLedgerName, dependentBalanceScript("rev:acct")),
 	}
 
@@ -293,9 +293,10 @@ func TestResolveScripts_SkippedAlreadyRevertedNotFolded(t *testing.T) {
 	storeApplied := createTestStore(t)
 	admissionApplied, _ := createTestAdmission(t, storeApplied)
 	writeVolume(t, admissionApplied, testLedgerName, "rev:acct", "USD/2", 250, 0)
+	writeRevertTarget(t, admissionApplied, testLedgerName, 1, posting("world", "rev:acct", "USD/2", 100))
 	appliedOverlay := newBulkOverlay()
 	appliedReads := resolveJournalFor(t, admissionApplied, appliedOverlay, []*raftcmdpb.Order{
-		revertOrderSkippable(appliedOverlay, testLedgerName, 1, posting("world", "rev:acct", "USD/2", 100)),
+		revertOrderSkippable(testLedgerName, 1),
 		scriptOrder(testLedgerName, dependentBalanceScript("rev:acct")),
 	}, 1)
 	require.NotEqual(t, appliedReads, batchReads,
@@ -412,14 +413,14 @@ func TestPredictOrderSkip_NoOptInNeverSkips(t *testing.T) {
 	// Reference present but NO skip opt-in → not predicted to skip.
 	order := scriptOrderWithReference(testLedgerName,
 		`send [USD/2 1] (source = @world destination = @x)`, "present", false)
-	skip, err := admission.predictOrderSkip(order, testLedgerName, newBatchEffects())
+	skip, err := newTestPreparationView(t, admission).predictOrderSkip(order, testLedgerName, newBatchEffects())
 	require.NoError(t, err)
 	require.False(t, skip, "without skip opt-in the order must never be predicted to skip")
 
 	// Same order WITH opt-in → predicted to skip.
 	orderOptIn := scriptOrderWithReference(testLedgerName,
 		`send [USD/2 1] (source = @world destination = @x)`, "present", true)
-	skip, err = admission.predictOrderSkip(orderOptIn, testLedgerName, newBatchEffects())
+	skip, err = newTestPreparationView(t, admission).predictOrderSkip(orderOptIn, testLedgerName, newBatchEffects())
 	require.NoError(t, err)
 	require.True(t, skip, "with opt-in and a present reference the order must be predicted to skip")
 }

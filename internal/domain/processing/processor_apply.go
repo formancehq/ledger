@@ -18,7 +18,8 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 
 	// Check deletion status before boundaries: MarkLedgerForCleanup removes
 	// boundaries on delete, so loadBoundaries would surface ErrLedgerNotFound
-	// even though the ledger is just deleted.
+	// even though the ledger is just deleted. These prerequisites read current
+	// covered state and can decide the order before its handler needs the journal.
 	ledgerInfoReader, infoErr := s.Ledgers().Get(domain.LedgerKey{Name: ledger})
 	if infoErr != nil && !errors.Is(infoErr, domain.ErrNotFound) {
 		return nil, domain.StoreFailure("loading ledger", infoErr)
@@ -34,12 +35,20 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 		return nil, loadErr
 	}
 
-	boundaries := boundariesReader.Mutate()
-
 	// Block writes on mirror-mode ledgers.
 	if infoOk && ledgerInfoReader.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR && !isMirrorSafeApply(apply) {
 		return nil, &domain.ErrLedgerInMirrorMode{Name: ledger}
 	}
+
+	prerequisites := ctx.ledgerPrerequisites(ledger)
+	if failure := domain.LedgerPrerequisiteFrom(ledgerInfoReader).Observe(prerequisites, ledger); failure != nil {
+		return nil, failure
+	}
+	if failure := domain.ObserveBoundaryPresence(prerequisites, ledger, true); failure != nil {
+		return nil, failure
+	}
+
+	boundaries := boundariesReader.Mutate()
 
 	// Stage the ledger reader on the per-apply context unconditionally: a
 	// missing ledger (ErrNotFound with boundaries still available) must leave
@@ -83,10 +92,9 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 		logPayload, err = processAddMetadata(ledger, applyData.AddMetadata, ctx)
 	case *raftcmdpb.LedgerApplyOrder_DeleteMetadata:
 		logPayload, err = processDeleteMetadata(ledger, applyData.DeleteMetadata, ctx)
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		logPayload, err = processCreateTransaction(ledger, applyData.CreateTransaction, ctx)
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		logPayload, err = processExecuteNumscript(ledger, applyData.ExecuteNumscript, ctx)
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction, *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		intent, _ := domain.ExecutionIntentFor(apply)
+		logPayload, err = processLedgerExecution(ledger, intent, ctx)
 	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
 		logPayload, err = processRevertTransaction(ledger, applyData.RevertTransaction, ctx)
 	case *raftcmdpb.LedgerApplyOrder_SetMetadataFieldType:

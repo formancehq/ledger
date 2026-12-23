@@ -18,7 +18,11 @@ func processRegisterSigningKey(order *raftcmdpb.RegisterSigningKeyOrder, ctx *Co
 			return nil, err
 		}
 	}
-	if ctx.Scope.HasSigningKey(order.GetKeyId()) {
+	present := ctx.Scope.HasSigningKey(order.GetKeyId())
+	if failure := domain.ObserveSystemRead(ctx.currentReadJournal(), domain.SigningKeyPresenceRead(order.GetKeyId()), "", present); failure != nil {
+		return nil, failure
+	}
+	if present {
 		return nil, &domain.ErrSigningKeyAlreadyExists{KeyID: order.GetKeyId()}
 	}
 
@@ -45,44 +49,9 @@ func processRevokeSigningKey(order *raftcmdpb.RevokeSigningKeyOrder, ctx *Contex
 	var cascaded []string
 
 	if order.GetCascade() {
-		// BFS over the child relation to collect every descendant, guarded by a
-		// visited set.
-		//
-		// The visited set is what makes the walk TERMINATE, and it is load-bearing
-		// rather than defensive: nothing validates that the parent graph stays
-		// acyclic. processRegisterSigningKey shape-checks the two key IDs and
-		// nothing else — it never verifies that the parent exists — and
-		// a key can name a parent that is registered later, so "register a under
-		// b" followed by "register b under a" is accepted end to end. Without
-		// the set a cascade
-		// revoke of either alternates between them forever, with `cascaded`
-		// growing unbounded. That hang would sit in the Raft apply path, so it
-		// would wedge every replica at once and, the order being committed,
-		// replay on every restart.
-		//
-		// It also dedups `cascaded`, and hence RevokedSigningKeyLog.cascaded_key_ids,
-		// across the walk: a cyclic graph reaches the same key from several parents.
-		//
-		// Seeded with the revoke target so it can never appear in `cascaded` —
-		// RemoveSigningKey below already covers it, and an acyclic walk never
-		// yielded it either, so the log payload is unchanged for a well-formed
-		// graph.
-		queue := []string{order.GetKeyId()}
-		visited := map[string]struct{}{order.GetKeyId(): {}}
-
-		for len(queue) > 0 {
-			current := queue[0]
-			queue = queue[1:]
-
-			for _, child := range s.GetSigningKeyChildren(current) {
-				if _, already := visited[child]; already {
-					continue
-				}
-
-				visited[child] = struct{}{}
-				cascaded = append(cascaded, child)
-				queue = append(queue, child)
-			}
+		cascaded = SigningKeyDescendants(order.GetKeyId(), s.GetSigningKeyChildren)
+		if failure := domain.ObserveSigningKeyCascade(ctx.currentReadJournal(), order.GetKeyId(), cascaded); failure != nil {
+			return nil, failure
 		}
 	}
 
@@ -101,6 +70,30 @@ func processRevokeSigningKey(order *raftcmdpb.RevokeSigningKeyOrder, ctx *Contex
 			},
 		},
 	}, nil
+}
+
+// SigningKeyDescendants traverses the child relation in breadth-first order.
+// Seed the visited set with the target because the registry permits cycles.
+func SigningKeyDescendants(keyID string, children func(string) []string) []string {
+	queue := []string{keyID}
+	visited := map[string]struct{}{keyID: {}}
+	var descendants []string
+
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, child := range children(current) {
+			if _, already := visited[child]; already {
+				continue
+			}
+
+			visited[child] = struct{}{}
+			descendants = append(descendants, child)
+			queue = append(queue, child)
+		}
+	}
+
+	return descendants
 }
 
 func processSetSigningConfig(order *raftcmdpb.SetSigningConfigOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {

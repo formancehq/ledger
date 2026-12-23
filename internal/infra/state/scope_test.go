@@ -56,6 +56,39 @@ func TestScope_DeclaredAccessAndRejectedAccess(t *testing.T) {
 	require.Equal(t, info.GetName(), got.GetName())
 }
 
+func TestScope_SpecializedAttributeReadsRequireCoverage(t *testing.T) {
+	t.Parallel()
+
+	fsm, _, _ := newTestMachine(t)
+	fsm.writeSet.Reset(&commonpb.Timestamp{Data: 1})
+	factory := NewScopeFactory(fsm.writeSet, &raftcmdpb.ExecutionPlan{}, fsm.logger, fsm.preloadMissCounter, 42)
+	scope, err := factory.NewScope(nil)
+	require.NoError(t, err)
+
+	sink := domain.SinkConfigKey{Name: "sink"}
+	pointer := domain.NumscriptVersionKey{LedgerName: "ledger", Name: "script"}
+	content := domain.NumscriptEntryKey{LedgerName: pointer.LedgerName, Name: pointer.Name, Version: "1.0.0"}
+	_, sinkErr := scope.GetSinkConfig(sink.Name)
+	_, pointerErr := scope.GetNumscriptLatestVersion(pointer.LedgerName, pointer.Name)
+	_, contentErr := scope.ResolveNumscriptContent(content.LedgerName, content.Name, content.Version)
+	_, versionErr := scope.NumscriptVersionExists(content.LedgerName, content.Name, content.Version)
+
+	for _, tc := range []struct {
+		err error
+		key domain.AttributeKey
+	}{
+		{sinkErr, sink},
+		{pointerErr, pointer},
+		{contentErr, content},
+		{versionErr, content},
+	} {
+		var miss *ErrCoverageMiss
+		require.ErrorAs(t, tc.err, &miss)
+		require.Equal(t, hex.EncodeToString(tc.key.AppendBytes(nil)), miss.CanonicalHex)
+		require.Equal(t, uint64(42), miss.RaftIndex)
+	}
+}
+
 func TestScope_CoverageMissDoesNotFreezeIdempotency(t *testing.T) {
 	t.Parallel()
 

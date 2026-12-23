@@ -70,12 +70,10 @@ order. The form depends on where preparation stopped:
 - Plain forwarding: the order carries its declared coverage and the FSM reaches
   the verdict itself (metadata limits, a missing Numscript reference under
   [#2508](https://github.com/formancehq/ledger/pull/2508)).
-- Marker forwarding: a `PRELOAD_UNAVAILABLE` journal tells the FSM that
-  preparation did not complete. A frozen key replays; otherwise the FSM returns
-  the retryable, unaudited `PRELOAD_UNAVAILABLE`. This form is correct only when
-  a later attempt can complete preparation. Otherwise a fresh request loops on
-  `PRELOAD_UNAVAILABLE`.
-- Re-plan forwarding: a `REPLAN` preparation journal tells the FSM
+- An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
+  before submission. A later successful admission can replay a retained
+  outcome under the same key.
+- Re-plan forwarding: a `VERIFY_PREPARATION_FAILURE` preparation journal tells the FSM
   that admission's Numscript planning failed. The order carries the keys
   planning read and the journal of their observed values. Past its own state-dependent
   branch the FSM repeats compilation and runs the VM if compilation succeeds, without staging any effects. The same
@@ -108,18 +106,15 @@ business proposal in this order:
    through.
 8. **Orders, in sequence** (`Processor.processOrders`,
    `internal/domain/processing/processor.go`). For each order:
-   1. **`PRELOAD_UNAVAILABLE` marker**: an order that carries it fails the
-      batch here with `PRELOAD_UNAVAILABLE` (uncommitted, HLC restored), after
-      every earlier order ran. An order that can skip on its transaction
-      reference goes on to the next step instead and fails the same way right
-      after its reference check, so an existing reference skips it.
+   1. Decode the preparation journal and open the covered scope.
    2. Order processing. For a ledger-scoped apply, `processApply` checks ledger
       deletion (`LEDGER_DELETED`) and existence (`LEDGER_NOT_FOUND`), mirror
-      mode and log-id exhaustion, then dispatches to the handler. For
-      `CreateTransaction` the handler checks the reference length, the
+      mode and log-id exhaustion, then dispatches to the handler. See the
+      [precedence of covered ledger checks over handler observations](../fsm/preload.md#ordered-preparation-reads).
+      For `CreateTransaction` the handler checks the reference length, the
       reference conflict, the Numscript reference, and then compiles and
       executes the script, or re-plans it when the order carries
-      a `REPLAN` journal.
+      a `VERIFY_PREPARATION_FAILURE` journal.
    3. **Skip matching**: if the handler returns an error whose reason is in the
       order's `skippable_reasons`, `matchOrderSkip` turns it into an
       `OrderSkippedLog`. The order's staged writes are dropped and the batch
@@ -223,11 +218,11 @@ The same script sent inline qualifies: its text is in the request.
 ### VM business failure after a completed read
 
 A covered script that reads a missing `meta()` value proceeds as
-`EXECUTION_READY`. If an earlier order fails, its verdict takes precedence.
+`READY`. If an earlier order fails, its verdict takes precedence.
 Otherwise the FSM can use a value that became present before apply and
 execute successfully when the resulting accesses are covered. A definitive
 VM refusal is audited and is retained for a keyed batch. Deferred
-compilation uses `REPLAN` and verifies recorded inputs strictly. See
+compilation uses `VERIFY_PREPARATION_FAILURE` and verifies recorded inputs strictly. See
 [Numscript failures after a state read](idempotency.md#failures-reached-through-a-state-read).
 
 ### Unsupported Numscript features and static compile failures
@@ -265,7 +260,7 @@ an inline script that does not compile. `r1` already exists in the ledger.
 Before the fix:
 
 1. Admission: `predictOrderSkip` sees `r1` in the reference registry and
-   predicts a skip. `resolveScriptsAndEnrichNeeds` stops on that order before
+   predicts a skip. `prepareOrderEffects` stops on that order before
    resolving or compiling the script. The batch is proposed.
 2. FSM: the reference-conflict prologue fails, the reason is whitelisted, and
    the order is skipped. The batch commits as a success and the key freezes it.
@@ -280,9 +275,10 @@ The compile check is bytes-only, but admission evaluated it only when no skip
 was predicted, which is a state-dependent decision. The FSM bypasses it through
 skip matching. It does not qualify.
 
-Admission now plans the script of every order the FSM can skip on its
-reference, whatever it predicts. It forwards planning failures for keyed
-orders with a re-plan marker. An invalid unkeyed inline script is refused
+Admission stops execution preparation before the script if it predicts a
+conflict the caller permits the FSM to skip. When planning is reached,
+admission forwards planning failures for keyed orders with a verification
+marker. An invalid unkeyed inline script is refused
 before proposal even if admission predicts a skip. The retry in step 3 reaches the dedup
 gate and replays. A fresh request whose reference is absent passes the
 reference prologue, is re-planned by the FSM and is refused with the failure
@@ -308,8 +304,7 @@ dependency discovery up to the failure, preload of the declared keys,
 serialization, one Raft entry replicated to every voter and written to the WAL,
 and one apply. When the key is not frozen, the FSM refuses the entry at apply.
 Plain forwarding also writes a failure audit entry with the attempted orders and
-freezes the failure under the key. Marker forwarding writes nothing and restores
-the HLC.
+freezes the failure under the key. An unavailable preparation read returns before proposal submission.
 
 This is acceptable for three reasons:
 

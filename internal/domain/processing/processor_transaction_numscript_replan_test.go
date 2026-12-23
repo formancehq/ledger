@@ -46,7 +46,7 @@ func replanAdmissionReads(t *testing.T, input uint64) [][]byte {
 func replan(t *testing.T, mockStore *MockScope, script string, vars map[string]string, expected [][]byte) domain.Describable {
 	t.Helper()
 
-	return replanFailedScript(mockStore, numscript.NewNumscriptCache(16), "test",
+	return verifyPreparationFailure(mockStore, numscript.NewNumscriptCache(16), "test",
 		false, &commonpb.Script{Plain: script, Vars: vars}, domain.VerifyPreparationPrefix(expected))
 }
 
@@ -139,7 +139,7 @@ func TestReplan_ScriptThatNowPlansIsStale(t *testing.T) {
 func TestReplan_MarkedOrderWithoutScriptIsInvalid(t *testing.T) {
 	t.Parallel()
 
-	err := replanFailedScript(NewMockScope(gomock.NewController(t)), numscript.NewNumscriptCache(16), "test",
+	err := verifyPreparationFailure(NewMockScope(gomock.NewController(t)), numscript.NewNumscriptCache(16), "test",
 		false, nil, nil)
 
 	var invalid *domain.ErrInvalidExecutionPlan

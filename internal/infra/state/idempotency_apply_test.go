@@ -29,49 +29,6 @@ func idempotencyTestPolicy(revision, ttlMicros uint64) *commonpb.ClusterPolicy {
 	}
 }
 
-func TestApplyProposal_PreloadUnavailableIsNotAuditedOrFrozen(t *testing.T) {
-	t.Parallel()
-	machine, dataStore, _ := newTestMachine(t)
-	ctx := context.Background()
-	keyed := func(id uint64, unavailable bool) *raftcmdpb.Proposal {
-		order := createLedgerOrder("preload-probe")
-		if unavailable {
-			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
-		}
-		proposal := makeProposal(id, order)
-		proposal.Idempotency = &commonpb.Idempotency{Key: "preload-key"}
-
-		return proposal
-	}
-
-	before := machine.State.NextAuditSequenceID
-	beforeTimestamp := machine.State.LastAppliedTimestamp
-	result, err := machine.ApplyEntries(ctx, dataStore, makeEntry(t, 1, keyed(1, true)))
-	require.NoError(t, err)
-	require.ErrorIs(t, result.Results[0].Error, domain.ErrPreloadUnavailable)
-	require.False(t, result.Results[0].AuditEntryWritten)
-	require.Equal(t, before, machine.State.NextAuditSequenceID)
-	require.Equal(t, beforeTimestamp, machine.State.LastAppliedTimestamp)
-	_, frozen := machine.Registry.Idempotency.Get("preload-key")
-	require.False(t, frozen)
-
-	result, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, keyed(2, false)))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	require.True(t, result.Results[0].AuditEntryWritten)
-	require.False(t, result.Results[0].Replayed)
-	require.Equal(t, before+1, machine.State.NextAuditSequenceID)
-	auditedTimestamp := machine.State.LastAppliedTimestamp
-
-	result, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 3, keyed(3, true)))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	require.True(t, result.Results[0].Replayed)
-	require.False(t, result.Results[0].AuditEntryWritten)
-	require.Equal(t, before+1, machine.State.NextAuditSequenceID)
-	require.Equal(t, auditedTimestamp, machine.State.LastAppliedTimestamp)
-}
-
 // TestApplyProposal_PerProposalIdempotency exercises the per-proposal
 // idempotency the FSM applies in applyProposal: a duplicate proposal (same key,
 // same ordered orders) replays the first outcome instead of re-executing, a
@@ -743,12 +700,12 @@ func TestApplyProposal_StalePreloadCannotResurrectSupersededOutcome(t *testing.T
 	require.Nil(t, r.Results[0].Logs[0].GetCreatedLog(), "after restart, a stale-plan duplicate still replays")
 }
 
-// TestApplyProposal_ForwardedOrderFailsInSequence pins where a forwarded
-// (preload_unavailable) order fails inside a keyed batch: at its own position.
+// TestApplyProposal_ReadLimitFailsInSequence pins where a forwarded
+// (read-limit) order fails inside a keyed batch: at its own position.
 // An earlier order that fails definitively yields that audited, frozen
-// outcome; PRELOAD_UNAVAILABLE surfaces only when every earlier order applied,
+// outcome; EXECUTION_PLAN_TOO_LARGE surfaces only when every earlier order applied,
 // and then commits nothing.
-func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
+func TestApplyProposal_ReadLimitFailsInSequence(t *testing.T) {
 	t.Parallel()
 
 	machine, dataStore, attrs := newTestMachine(t)
@@ -763,8 +720,9 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 	require.NoError(t, r.Results[0].Error)
 
 	forwarded := func() *raftcmdpb.Order {
-		order := createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 1))
-		order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
+		order := createTransactionOrder(ledgerName, true)
+		order.GetLedgerScoped().GetApply().GetCreateTransaction().Script = &commonpb.Script{Plain: "send [USD 1] (source = @alice destination = @bob)"}
+		order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, LimitExceeded: &raftcmdpb.ExecutionPlanLimit{Size: 2, Limit: 1}}}
 
 		return order
 	}
@@ -805,7 +763,7 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 	require.Equal(t, domain.ErrReasonInsufficientFunds, replayed.Reason())
 
 	// Every earlier order applies: the forwarded order fails the batch with an
-	// uncommitted PRELOAD_UNAVAILABLE and the earlier effects are discarded.
+	// uncommitted EXECUTION_PLAN_TOO_LARGE and the earlier effects are discarded.
 	spend := func() *raftcmdpb.Order {
 		return createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 5))
 	}
@@ -813,18 +771,22 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 	auditedTimestamp := machine.State.LastAppliedTimestamp
 	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 4, keyed(4, "k-funded", spend(), forwarded())))
 	require.NoError(t, err)
-	require.ErrorIs(t, r.Results[0].Error, domain.ErrPreloadUnavailable)
+	require.ErrorAs(t, r.Results[0].Error, new(*domain.ErrExecutionPlanTooLarge))
 	require.False(t, r.Results[0].Replayed)
 	require.False(t, r.Results[0].AuditEntryWritten)
 	require.Equal(t, auditSequence, machine.State.NextAuditSequenceID)
 	require.Equal(t, auditedTimestamp, machine.State.LastAppliedTimestamp)
 	_, frozen = machine.Registry.Idempotency.Get("k-funded")
-	require.False(t, frozen, "a preparation gap is never frozen")
+	require.False(t, frozen, "an uncommitted read limit is never frozen")
 	require.Equal(t, funded, readBusinessProjections(t, dataStore, attrs), "the funded spend ahead of the forwarded order must not land")
 
 	// A re-admitted retry under the same key executes the prepared batch.
-	prepared := createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 1))
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 5, keyed(5, "k-funded", spend(), prepared)))
+	prepared := forwarded()
+	prepared.Technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY}
+	retry := keyed(5, "k-funded", spend(), prepared)
+	plannedPosting := createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 1))
+	retry.ExecutionPlan.Attributes = uniqueTestPlans(append(retry.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{plannedPosting})...))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 5, retry))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.False(t, r.Results[0].Replayed)

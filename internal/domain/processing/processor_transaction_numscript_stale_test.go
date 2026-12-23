@@ -36,9 +36,7 @@ const staleScript = `
 
 func newNumscriptProducer() *numscriptPostingProducer {
 	return &numscriptPostingProducer{
-		cache:      numscript.NewNumscriptCache(16),
-		ledgerName: "test",
-		assetCache: map[string]cachedAssetPrecision{},
+		cache: numscript.NewNumscriptCache(16),
 	}
 }
 
@@ -50,7 +48,7 @@ func newJournaledNumscriptProducer(t *testing.T) *numscriptPostingProducer {
 	require.NoError(t, err)
 	require.NotEmpty(t, journal.Reads())
 	producer.preparation = orderPreparation{
-		outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+		outcome: raftcmdpb.PreparationReadJournal_READY,
 		reads:   domain.VerifyPreparationReadsStrictly(journal.Reads()),
 	}
 

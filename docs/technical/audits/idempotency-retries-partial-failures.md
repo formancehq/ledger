@@ -41,28 +41,34 @@ the historical case with an actual retained pre-change outcome through real
 admission and inspect both the response and durable records; the fresh-case
 regression alone cannot prove the historical retry behavior.
 
-## Forwarded preload gaps inside a keyed batch
+## Preparation reads and read limits
 
-When a storage read error leaves preparation incomplete, admission can forward
-the order with `PRELOAD_UNAVAILABLE` under a key or when it predicts a reference
-skip. The FSM first checks for a retained outcome. With a fresh key, the batch
-executes in sequence and the forwarded order
-fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE`. An order
-that whitelists `TRANSACTION_REFERENCE_CONFLICT` is checked against its
-transaction reference first and skipped when the reference exists. An earlier
-order's definitive rejection (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, ...) is
-therefore audited and frozen under the key and replays on retry. Admission's
-overlay folds earlier effects without checking funds, so this ordering is what
-keeps a retry-forever client from looping on a gap that masks a real verdict.
-Evidence must show both directions: the earlier rejection wins and replays, and
-a gap after successful orders discards their effects, leaves no audit or
-idempotency row and lets a re-admitted retry under the same key execute.
+A failed preparation read returns retryable `PRELOAD_UNAVAILABLE` before
+submission. It may temporarily delay replay of a retained key and never
+changes that outcome. Verify recovery with the same request and key.
+
+Read limits can reach apply. An earlier definitive rejection wins and
+replays. If the read limit is reached, it discards the staged prefix and
+leaves audit, HLC and the key unchanged until a successful retry.
 
 Check the same replay precedence with a Numscript preparation journal.
+Admission and apply share the reference resolver. Its loader failures remain
+distinct from a journaled absence before the batch can retain
+`NUMSCRIPT_NOT_FOUND`.
 A journaled retry must replay a live result from an
 unmarked proposal. A malformed journal presented under that key must be
 irrelevant. Under a free key it must reject the order without audit or a
-retained failure when processing reaches the mismatched read.
+retained failure when processing reaches a mismatched read or would
+otherwise audit a verdict with unhandled evidence. Exercise a committed
+proposal carrying unrelated preparation evidence on a direct order that
+would fail or skip. A clean retry with the same key must evaluate the
+order and audit the new outcome.
+A confirmed `REVERT_TARGET_CREATED_IN_BATCH` is a definitive failure
+and must replay under the same key without writing a second audit entry.
+For a reference conflict that appears after admission, the FSM can commit
+the skip and its dependent order when the actual path is covered. An
+uncovered fallback leaves the key free for a new preparation. In either
+case the eventual skip and the dependent order replay as one outcome.
 
 Static Numscript validation runs over the whole batch before state-dependent
 script preparation. Test an earlier order that exceeds the read limit when
@@ -198,17 +204,17 @@ A scripted create or Numscript execution that carries a reference and whitelists
 and must replay that outcome after the reference registry changes, including a
 ledger deletion that purges it. Admission plans the script whether or not it
 predicts the skip. A planning failure is forwarded with
-a `REPLAN` preparation journal carrying the completed reads and their coverage
+a `VERIFY_PREPARATION_FAILURE` preparation journal carrying the completed reads and their coverage
 when the skip is predicted or when the request is keyed and admission would
 otherwise refuse the failure. Unkeyed inline parse, compile, and argument-binding
 failures stay at admission.
 
 A completed storage lookup can yield a missing or invalid `meta()` value. The
-covered order reaches apply as `EXECUTION_READY` with or without a key. Prove
+covered order reaches apply as `READY` with or without a key. Prove
 that a fresh attempt uses current inputs and audits a definitive VM refusal.
 For a keyed refusal, repair the metadata and verify that the identical retry
 returns the retained refusal without another audit entry. Inject a storage
-read error separately to exercise the [preparation gap](#forwarded-preload-gaps-inside-a-keyed-batch).
+read error separately to exercise the [admission refusal](#preparation-reads-and-read-limits).
 
 Prove replay after deletion for a failure before
 any read and one after a read. Prove that a fresh keyed request with the
@@ -224,7 +230,9 @@ scripted order that reaches preparation requires a journal. Prove that a
 retained outcome and an eligible reference skip still take precedence over a
 missing journal, and that reaching preparation without it leaves no audit
 entry or idempotency result. Exercise the same precedence when admission
-forwards `READ_LIMIT_EXCEEDED`, then prove that a fresh request which reaches
+forwards `READ_LIMIT_EXCEEDED`. Use
+`TestPreparationReadLimitStopsWithoutSkippableReference` to verify that an
+empty reference stops later preparation despite the skip opt-in. Prove that a fresh request which reaches
 the limit returns terminal `EXECUTION_PLAN_TOO_LARGE` without freezing the
 key. Grow the serialized plan of a keyed retry while keeping its intent
 unchanged. The reduced batch must replay a live key, preserve key-conflict

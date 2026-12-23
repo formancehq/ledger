@@ -10,7 +10,14 @@ A read that slips past the gate — for example by iterating the parent `KeyStor
 
 ## How the gate is wired
 
-The FSM apply path receives a `Scope`, not a raw cache handle. Every accessor returned by `Scope` is a `gatedAccessor` that consults coverage bits before delegating.
+Every live order obtains its scope before dispatch. The scope routes typed
+accessor reads and the specialized sink and Numscript library reads through
+the shared attribute read interceptor, which checks the order's coverage
+before invoking the loader. Admission and apply also use this interceptor
+with a journal for logical preparation reads. A declared key can be read
+through coverage alone when admission does not depend on its observed
+value to prepare the order. The audit replayer reconstructs state from
+business intent using its replay scope.
 
 ```
 Scope (gatedScope)
@@ -85,21 +92,22 @@ did not declare. A prepared VM can follow changed values while its accesses
 remain covered. If it needs a previously unplanned key outside coverage, it
 returns `STALE_INPUTS_RESOLUTION` before lookup. A journaled key missing from
 coverage reaches the gate and raises `COVERAGE_MISS`, including during
-`REPLAN`. Library selectors and deferred failures use strict verification. See
+`VERIFY_PREPARATION_FAILURE`. Library selectors and deferred failures use strict verification. See
 [ordered preparation reads](preload.md#ordered-preparation-reads).
 
-Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation in the revert target entry in `OrderTechnical.preparation_read_journal` and the handler re-derives it, from state it is already authorized to read, *before* performing the dependent reads: `processRevertTransaction` compares digests before building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
+Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation in the revert target entry in `OrderTechnical.preparation_read_journal` and the handler verifies target presence from state it is already authorized to read, *before* building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
 
-A mismatch that reaches that comparison is classified by whether re-admission can converge — `STALE_INPUTS_RESOLUTION` when the target predates the batch, `REVERT_TARGET_CREATED_IN_BATCH` when the batch creates it. The comparison sits behind the handler's existing checks on the target, so an unknown, already-reverted or inconsistent target keeps its own reason; see [the revert-target observation](../admission/README.md#revert-target-observation). Neither classification is a softened coverage miss: an order whose digest *matches* and still reads an undeclared key reaches the gate and stays fatal.
+A mismatch that reaches that comparison is classified by whether re-admission can converge — `STALE_INPUTS_RESOLUTION` when the target predates the batch, `REVERT_TARGET_CREATED_IN_BATCH` when the batch creates it. The comparison sits behind the handler's existing checks on the target, so an unknown, already-reverted or inconsistent target keeps its own reason; see [the revert-target observation](../admission/README.md#revert-target-observation). Neither classification is a softened coverage miss: an order whose target observation *matches* and still reads an undeclared key reaches the gate and stays fatal.
 
 ### Coverage authorizes reads during journal verification
 
-Admission simulates the Numscript VM and journals the completed reads on its
-observed path. It also declares the volume keys needed to apply the predicted
-postings. The FSM checks coverage before accessing each attribute, including
-expected reads and output keys identified by the journal. Missing coverage
-for an expected key yields `COVERAGE_MISS`. If a changed input leads to a new
-uncovered key, apply returns `STALE_INPUTS_RESOLUTION` before accessing it.
+Admission journals completed Numscript reads and declares coverage for the
+same posting and account-metadata effects that apply projects. A journaled
+read with missing coverage yields `COVERAGE_MISS`. If a changed observation
+leads to a new uncovered VM read, apply returns `STALE_INPUTS_RESOLUTION`
+before lookup. After execution, an uncovered posting volume or script
+metadata destination also requests re-admission if a covered VM input
+changed. With matching inputs the same uncovered access reaches the gate.
 See the [ordered preparation reads contract](preload.md#ordered-preparation-reads).
 
 ## How a violation surfaces

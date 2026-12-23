@@ -160,10 +160,13 @@
   can change the result on the same attempt, including an audited
   `INSUFFICIENT_FUNDS` retained under the key. A change that directs execution
   to an uncovered key still returns retryable `STALE_INPUTS_RESOLUTION`.
-- Live Numscript execution now requires the `EXECUTION_READY` preparation
-  journal outcome. The [cutover guide](upgrades.md#rc7-operator-cutover-procedure)
+- Live Numscript execution uses the `READY` preparation journal outcome.
+  The journal records library selector observations, including absences, and
+  any VM reads. The [cutover guide](upgrades.md#rc7-operator-cutover-procedure)
   explains why WAL from earlier development builds must stay with their source
   cluster.
+- Revert journals record target presence. WAL from RC.7 development builds
+  that recorded a revert posting fingerprint requires its source binary.
 
 - An unkeyed inline script that fails to parse, compile, or bind its
   arguments is rejected even when admission predicts a reference skip.
@@ -185,6 +188,9 @@
 - A negative balance read into a `monetary` origin can now produce an
   audited FSM refusal and a retained keyed outcome where preparation
   previously returned retryable `PRELOAD_UNAVAILABLE`.
+- Admission returns retryable `PRELOAD_UNAVAILABLE` before proposal
+  submission when a preparation read fails. Retained idempotency results
+  stay available for replay once admission recovers.
 - Repeated postings to the same accounts use the same coverage keys. The
   preparation journal counts reads and no longer adds two entries per
   posting.

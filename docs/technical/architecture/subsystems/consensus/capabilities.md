@@ -366,20 +366,18 @@ those that ignore it. The marker is the persisted declaration: an entry without
 it keeps its historical semantics on replay, and the stopped upgrade guarantees
 that no voter that ignores the marker applies an entry that carries it.
 
-A `REPLAN` preparation journal is such a marker. An RC.7 FSM repeats planning
+A `VERIFY_PREPARATION_FAILURE` preparation journal is such a marker. An RC.7 FSM repeats planning
 and can return the reproduced failure. Only RC.7 leaders produce these journals
 after the
 [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#rc7-operator-cutover-procedure).
 A cluster not managed by the operator must stop every RC.6 member before
 starting an RC.7 member.
 
-The same cutover carries a change to an existing marker. An RC.7 FSM
-checks the transaction reference of an order marked
-the journal outcome `PRELOAD_UNAVAILABLE` that whitelists
-`TRANSACTION_REFERENCE_CONFLICT`, and skips it when the reference exists; an
-RC.6 FSM fails the batch with `PRELOAD_UNAVAILABLE` before that check. RC.7
-replays no RC.6 entry, so audit replay meets only RC.7 outcomes, and it reaches
-the same skip from the audited order alone.
+The RC.7 journal removes the development-only preparation gap outcome.
+Admission returns retryable `PRELOAD_UNAVAILABLE` before submission. The
+read-limit marker moves from 3 to 2, and verification of a preparation
+failure keeps value 1. RC.7 requires fresh volumes when upgrading from a
+development build with the earlier Raft encoding.
 
 ## Adding a protocol-breaking capability
 
@@ -491,9 +489,11 @@ RC.6 rejects that coverage miss as fatal. RC.7 uses
 `OrderTechnical.preparation_read_journal` at tag 2 as its Raft marker.
 Each completed call adds a 16-byte typed call fingerprint and a 16-byte
 observation fingerprint, including repeated calls. Selectors and re-execution
-of deferred preparation failures compare observations strictly. The `EXECUTION_READY` outcome
-verifies the VM trace during execution and permits changed values while the
-order's coverage still authorizes each access. Audit stores the business
+of deferred preparation failures compare observations strictly. For `READY`,
+a verified executable script continues with covered VM trace verification.
+Values may change while the order's coverage still authorizes each access.
+The RC.7 fresh-storage cutover removes the development-only
+`EXECUTION_READY` outcome. Audit stores the business
 intent independently of this marker.
 The [preparation journal contract](../fsm/preload.md#ordered-preparation-reads)
 defines the verdicts and byte limits. The RC.7 schema 5

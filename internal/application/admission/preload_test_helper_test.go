@@ -8,9 +8,18 @@ import (
 )
 
 // extractPreloadNeeds keeps coverage-only fixtures focused on their read needs.
-func (a *Admission) extractPreloadNeeds(_ context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay) (*plan.Coverage, []*plan.Coverage, error) {
+func (a *Admission) extractPreloadNeeds(_ context.Context, orders []*raftcmdpb.Order, _ *bulkOverlay) (*plan.Coverage, []*plan.Coverage, error) {
 	prepared := &preparedBatchOrders{orders: orders}
-	a.collectPreloadNeeds(prepared, overlay)
+	a.collectPreloadNeeds(prepared)
 
-	return prepared.needs, prepared.perOrder, nil
+	return aggregateOrderCoverage(prepared.perOrder), prepared.perOrder, nil
+}
+
+// resolveScriptsAndEnrichNeeds lets tests that inspect coverage before and
+// after preparation reuse the same aggregate variable.
+func (a *Admission) resolveScriptsAndEnrichNeeds(_ context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay, aggregate *plan.Coverage, perOrder []*plan.Coverage, hasIdempotencyKey bool) error {
+	err := a.prepareOrderEffects(orders, overlay, perOrder, hasIdempotencyKey)
+	*aggregate = *aggregateOrderCoverage(perOrder)
+
+	return err
 }

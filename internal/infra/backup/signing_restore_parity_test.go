@@ -87,14 +87,15 @@ func TestBackup_UncommittedRejectionKeepsHLCParityAfterSecondCheckpoint(t *testi
 	applySigningEntry(t, source, sourceStore, 2, signingRegisterOrder("after", make([]byte, 32), ""))
 	auditedTimestamp := source.State.LastAppliedTimestamp
 	key := "retry-after-uncommitted"
-	newProposal := func(id uint64, preloadUnavailable bool) *raftcmdpb.Proposal {
+	newProposal := func(id uint64, limited bool) *raftcmdpb.Proposal {
 		order := signingRegisterOrder("retry", make([]byte, 32), "")
-		if preloadUnavailable {
-			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
+		batch := &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}
+		if limited {
+			batch.PlanLimitExceeded = &raftcmdpb.ExecutionPlanLimit{Size: 2, Limit: 1}
 		}
 
 		return &raftcmdpb.Proposal{
-			Id: id, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}},
+			Id: id, Payload: &raftcmdpb.Proposal_Batch{Batch: batch},
 			Date:           &commonpb.Timestamp{Data: auditedTimestamp + 1_000_000},
 			Idempotency:    &commonpb.Idempotency{Key: key},
 			ExecutionPlan:  &raftcmdpb.ExecutionPlan{},
@@ -114,7 +115,7 @@ func TestBackup_UncommittedRejectionKeepsHLCParityAfterSecondCheckpoint(t *testi
 	}
 
 	rejected := apply(source, sourceStore, 3, newProposal(3, true))
-	require.ErrorIs(t, rejected.Error, domain.ErrPreloadUnavailable)
+	require.ErrorAs(t, rejected.Error, new(*domain.ErrExecutionPlanTooLarge))
 	require.False(t, rejected.AuditEntryWritten)
 	require.Equal(t, auditedTimestamp, source.State.LastAppliedTimestamp)
 	require.NoError(t, sourceStore.Flush())

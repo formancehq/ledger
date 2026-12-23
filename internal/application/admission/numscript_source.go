@@ -3,28 +3,10 @@ package admission
 import (
 	"math/big"
 
-	"github.com/holiman/uint256"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
-
-// foldCallerAccountMetadata folds a CreateTransaction's caller-supplied account
-// metadata into the batch overlay. The FSM merges this metadata with precedence
-// over any script-produced set_account_meta for the same key
-// (processCreateTransaction), so callers must invoke this AFTER folding the
-// script's own metadata writes.
-func foldCallerAccountMetadata(effects *batchEffects, ledgerName string, ct *raftcmdpb.CreateTransactionOrder) {
-	for account, mm := range ct.GetAccountMetadata() {
-		for k, v := range mm.GetValues() {
-			effects.setMetadata(domain.MetadataKey{
-				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-				Key:        k,
-			}, commonpb.MetadataValueToString(v))
-		}
-	}
-}
 
 // batchEffects accumulates the state changes of the orders already resolved in
 // the current atomic batch, so a later order's Numscript resolution reads the
@@ -47,7 +29,7 @@ func foldCallerAccountMetadata(effects *batchEffects, ledgerName string, ct *raf
 // preceding order in the same batch registered, and a transaction a preceding
 // revert marked reverted. Only SUCCESSFUL predecessors record here — a
 // predecessor that would itself be skipped contributes nothing (see
-// resolveScriptsAndEnrichNeeds), exactly as the FSM's dropped overlay leaves no
+// prepareOrderEffects), exactly as the FSM's dropped overlay leaves no
 // reference/reverted marker behind.
 type batchEffects struct {
 	balanceDeltas     map[domain.VolumeKey]*big.Int
@@ -72,16 +54,12 @@ func newBatchEffects() *batchEffects {
 	}
 }
 
-// recordReference notes that a preceding successful CreateTransaction registered
-// a transaction reference, so a later same-batch create carrying the same
-// reference is predicted to hit TRANSACTION_REFERENCE_CONFLICT — matching the
-// FSM, which sees the reference in its mutated WriteSet.
+// recordReference notes that a preceding create projects a transaction and
+// reserves its reference in the view used to prepare later orders.
 func (b *batchEffects) recordReference(key domain.TransactionReferenceKey) {
 	b.createdReferences[key] = struct{}{}
 }
 
-// hasReference reports whether a preceding same-batch order registered the
-// reference.
 func (b *batchEffects) hasReference(key domain.TransactionReferenceKey) bool {
 	_, ok := b.createdReferences[key]
 
@@ -131,31 +109,33 @@ func (b *batchEffects) addBalanceDelta(key domain.VolumeKey, delta *big.Int) {
 	b.balanceDeltas[key] = new(big.Int).Set(delta)
 }
 
-// mergeDiscovery folds a resolved order's effects into the batch accumulator.
-func (b *batchEffects) mergeDiscovery(deltas map[domain.VolumeKey]*big.Int, metaWrites map[domain.MetadataKey]string) {
-	for key, delta := range deltas {
-		b.addBalanceDelta(key, delta)
-	}
-
-	// A later write for the same key wins (last-writer within the batch).
-	for key, value := range metaWrites {
-		b.setMetadata(key, value)
+// addPostings accumulates the net balance effects visible to later orders.
+func (b *batchEffects) addPostings(ledger string, postings []*commonpb.Posting, revert bool) {
+	for _, posting := range postings {
+		effect := domain.ProjectPosting(ledger, posting, nil)
+		if revert {
+			effect.Debit, effect.Credit = effect.Credit, effect.Debit
+		}
+		amount := effect.Amount.ToBig()
+		b.addBalanceDelta(effect.Debit, new(big.Int).Neg(amount))
+		b.addBalanceDelta(effect.Credit, amount)
 	}
 }
 
-// admissionValueSource reads balances and account metadata at admission time
-// for Numscript dependency resolution. Reads go through the shared Pebble
-// snapshot (a.store, a *dal.PebbleGetter) using the same attribute codecs the
-// FSM cache is built from — this is the admission/preload read path, NOT the
-// FSM hot path (invariant #3 concerns only the apply path) — with the current
-// batch's accumulated effects layered on top so an order sees its predecessors'
-// writes (EN-1406 P1-1).
-//
+func (b *batchEffects) addAccountMetadata(ledger, account string, values map[string]*commonpb.MetadataValue) {
+	accountKey := domain.AccountKey{LedgerName: ledger, Account: account}
+	for key, value := range values {
+		b.setMetadata(domain.MetadataKey{AccountKey: accountKey, Key: key}, commonpb.MetadataValueToString(value))
+	}
+}
+
+// admissionValueSource layers preceding orders' effects over the pinned batch
+// view and feeds values through the projections shared with the FSM.
 // Absent volumes resolve to a zero balance (a fresh account); absent metadata
 // resolves to "not present". The preparation journal records these observations
 // for verification by the FSM.
 type admissionValueSource struct {
-	admission  *Admission
+	view       *preparationView
 	ledgerName string
 	effects    *batchEffects
 }
@@ -167,20 +147,20 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 	// batch-effects lookup below is keyed by the same colored VolumeKey.
 	key := domain.NewVolumeKey(s.ledgerName, account, asset, color)
 
-	vol, err := s.admission.attrs.Volume.Get(s.admission.store, key.Bytes())
+	snapshot, err := s.view.snapshot()
 	if err != nil {
 		return nil, err
 	}
 
-	balance := new(big.Int)
-	if vol != nil && vol.GetInput() != nil && vol.GetOutput() != nil {
-		var inputVal, outputVal uint256.Int
-		vol.GetInput().IntoUint256(&inputVal)
-		vol.GetOutput().IntoUint256(&outputVal)
-		balance.Sub(inputVal.ToBig(), outputVal.ToBig())
+	vol, err := s.view.admission.attrs.Volume.Get(snapshot, key.Bytes())
+	if err != nil {
+		return nil, err
 	}
-	// vol == nil (or partially materialised) is a fresh account with a zero
-	// balance base.
+
+	balance := numscript.BalanceFromVolume(vol.AsReader())
+	if balance == nil {
+		balance = new(big.Int)
+	}
 
 	// Layer earlier same-batch orders' net effect on this volume.
 	if s.effects != nil {
@@ -211,23 +191,17 @@ func (s *admissionValueSource) Metadata(account, key string) (string, bool, erro
 		}
 	}
 
-	value, err := s.admission.attrs.Metadata.Get(s.admission.store, metaKey.Bytes())
+	snapshot, err := s.view.snapshot()
 	if err != nil {
 		return "", false, err
 	}
 
-	if value == nil {
-		// Absent key: Attribute.Get returns nil for a Pebble miss.
-		return "", false, nil
+	value, err := s.view.admission.attrs.Metadata.Get(snapshot, metaKey.Bytes())
+	if err != nil {
+		return "", false, err
 	}
 
-	// Present key. Numscript sees the verbatim stored value — declared_type is an
-	// index hint only and MUST NOT influence resolution. Presence is driven ONLY
-	// by nil-ness: an empty string is a valid stored metadata value
-	// (ValidateMetadataString accepts ""), and MetadataValueToString returns ""
-	// for both a real StringValue("") and an untyped/nil value. Returning
-	// present=false on str=="" would make a valid meta() read of an empty string
-	// resolve as absent, diverging from the FSM-side scopeValueSource and
-	// poisoning the input checkpoints with the absent sentinel.
-	return commonpb.MetadataValueToString(value), true, nil
+	observed, present := numscript.MetadataObservation(value)
+
+	return observed, present, nil
 }

@@ -1,57 +1,36 @@
 package processing
 
 import (
-	"errors"
-	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-func processCreateTransaction(ledger string, order *raftcmdpb.CreateTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	staged, err := stageLedgerExecution(ledger, order, order.GetPostings(), order.GetForce(), ctx)
+func processLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
+	staged, err := stageLedgerExecution(ledger, intent, ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(staged.result.Postings) == 0 {
-		return nil, domain.ErrEmptyTransaction
+
+	kind, failure := intent.ClassifyOutput(domain.ExecutionOutput{
+		HasPostings:            len(staged.result.Postings) > 0,
+		HasTransactionMetadata: len(staged.result.TransactionMetadata) > 0,
+		HasAccountMetadata:     len(staged.result.AccountsMetadata) > 0,
+	})
+	if failure != nil {
+		return nil, failure
 	}
-
-	return processProducedTransaction(ledger, order, ctx, staged)
-}
-
-func processExecuteNumscript(ledger string, execution *raftcmdpb.ExecuteNumscriptOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	staged, err := stageLedgerExecution(ledger, execution, nil, false, ctx)
-	if err != nil {
-		return nil, err
+	switch kind {
+	case domain.ExecutionResultTransaction:
+		return processProducedTransaction(ledger, intent, ctx, staged)
+	case domain.ExecutionResultAccountMetadata:
+		return processMetadataOnly(ledger, intent, staged.result.AccountsMetadata, ctx)
+	default:
+		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "unexpected classified execution result"}
 	}
-	if len(staged.result.Postings) == 0 {
-		if (len(staged.result.TransactionMetadata) > 0 || len(execution.GetMetadata()) > 0) && (hasScriptAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata())) {
-			return nil, domain.ErrMetadataOnlyTransactionMetadata
-		}
-		if hasScriptAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata()) {
-			return processMetadataOnly(ledger, execution, staged.result, ctx)
-		}
-
-		return nil, domain.ErrEmptyTransaction
-	}
-
-	return processProducedTransaction(ledger, execution, ctx, staged)
-}
-
-// The two orders share script, metadata and reference semantics. Postings and
-// force belong only to CreateTransactionOrder and are passed separately.
-type ledgerExecutionOrder interface {
-	GetScript() *commonpb.Script
-	GetNumscriptReference() *raftcmdpb.NumscriptReference
-	GetTimestamp() *commonpb.Timestamp
-	GetReference() string
-	GetMetadata() map[string]*commonpb.MetadataValue
-	GetAccountMetadata() map[string]*commonpb.MetadataMap
 }
 
 type stagedLedgerExecution struct {
@@ -61,9 +40,9 @@ type stagedLedgerExecution struct {
 	metadataOnlyCandidate bool
 }
 
-func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []*commonpb.Posting, force bool, ctx *Context) (*stagedLedgerExecution, domain.Describable) {
-	if len(order.GetReference()) > domain.MaxTransactionReferenceLength {
-		return nil, domain.ErrTransactionReferenceTooLong
+func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Context) (*stagedLedgerExecution, domain.Describable) {
+	if err := intent.ValidateReference(); err != nil {
+		return nil, err
 	}
 	boundaries := ctx.Boundaries
 	s := ctx.Scope
@@ -74,98 +53,29 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	// ProcessOrders to convert ErrTransactionReferenceConflict into an
 	// OrderSkippedLog when the caller opted in via Order.skippable_reasons
 	// (see processor_skippable.go for the per-reason audit log).
-	if order.GetReference() != "" {
-		refKey := domain.TransactionReferenceKey{LedgerName: ledger, Reference: order.GetReference()}
+	if intent.Reference != "" {
+		refKey := domain.TransactionReferenceKey{LedgerName: ledger, Reference: intent.Reference}
 
-		existingRef, err := s.TransactionReferences().Get(refKey)
-		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		existingRef, _, err := domain.ReadOptionalAttribute(refKey, s.TransactionReferences().Get)
+		if err != nil {
 			return nil, domain.StoreFailure("checking transaction reference", err)
 		}
 
 		if existingRef != nil {
 			return nil, &domain.ErrTransactionReferenceConflict{
 				Ledger:                ledger,
-				Reference:             order.GetReference(),
+				Reference:             intent.Reference,
 				ExistingTransactionID: existingRef.GetTransactionId(),
 			}
 		}
 	}
 
-	if failure := ctx.preparation.deferredFailure(); failure != nil {
+	script, failure := resolveExecutionScript(ledger, intent, ctx)
+	if failure != nil {
 		return nil, failure
 	}
 
-	if !ctx.auditReplay && ctx.preparation.reads == nil &&
-		(order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")) {
-		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "scripted order carries no preparation journal"}
-	}
-
-	// Resolve script reference: load content from the preloaded cache. The
-	// audited order keeps its selector ("latest" or an exact semver); "latest"
-	// is resolved here, at apply time, to the greatest stored semver.
-	var script *commonpb.Script
-	if ref := order.GetNumscriptReference(); ref != nil {
-		name := ref.GetName()
-		version := ref.GetVersion()
-
-		if version == "latest" {
-			read, readErr := ctx.preparation.reads.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
-			if readErr != nil {
-				return nil, readErr
-			}
-			greatest, gErr := s.GetNumscriptLatestVersion(ledger, name)
-			if gErr != nil {
-				return nil, domain.StoreFailure(fmt.Sprintf("resolving latest numscript %q", name), gErr)
-			}
-
-			if err := read.Observe(greatest, greatest != ""); err != nil {
-				return nil, err
-			}
-			if greatest == "" {
-				if err := ctx.preparation.reads.Complete(); err != nil {
-					return nil, err
-				}
-
-				return nil, &domain.ErrNumscriptNotFound{Name: name}
-			}
-
-			version = greatest
-		}
-
-		read, readErr := ctx.preparation.reads.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
-		if readErr != nil {
-			return nil, readErr
-		}
-		info, err := s.ResolveNumscriptContent(ledger, name, version)
-		if err != nil {
-			return nil, domain.StoreFailure(fmt.Sprintf("resolving numscript %q v%s", name, version), err)
-		}
-
-		if info == nil {
-			if err := read.Observe("", false); err != nil {
-				return nil, err
-			}
-			if err := ctx.preparation.reads.Complete(); err != nil {
-				return nil, err
-			}
-
-			return nil, &domain.ErrNumscriptNotFound{Name: name, Version: version}
-		}
-		if err := read.Observe(info.GetContent(), true); err != nil {
-			return nil, err
-		}
-		script = &commonpb.Script{
-			Plain: info.GetContent(),
-			Vars:  ref.GetVars(),
-		}
-	} else {
-		script = order.GetScript()
-	}
-
 	isNumscript := script != nil && script.GetPlain() != ""
-	if isNumscript && !ctx.auditReplay && ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_READY {
-		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "executable Numscript requires a VM preparation journal"}
-	}
 
 	// The persisted boundary stores the next allocatable ID. MaxUint64 itself
 	// is therefore not allocatable: advancing it would wrap the boundary to zero
@@ -175,7 +85,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	// check until the producer confirms whether the script is metadata-only;
 	// the proposal scope rolls back staged mutations if it turns out to be a
 	// transaction and the sequence is exhausted.
-	metadataOnlyCandidate := isNumscript && len(postings) == 0
+	metadataOnlyCandidate := isNumscript && len(intent.Postings) == 0
 	var nextTransactionID, advancedTransactionID uint64
 	if !metadataOnlyCandidate {
 		nextTransactionID = boundaries.GetNextTransactionId()
@@ -186,25 +96,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		advancedTransactionID = advanced
 	}
 
-	if ctx.preparation.replans() {
-		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.preparation.reads)
-	}
-
-	// Produce postings (handles balance checks and buffer updates)
-	var result *produceResult
-	var err domain.Describable
-	if isNumscript {
-		producer := &numscriptPostingProducer{
-			cache:       ctx.NumscriptCache,
-			ledgerName:  ledger,
-			assetCache:  ctx.AssetCache,
-			preparation: ctx.preparation,
-		}
-		result, err = producer.produceExecution(s, ledger, force, script)
-	} else {
-		producer := &stdPostingProducer{assetCache: ctx.AssetCache}
-		result, err = producer.producePostings(s, ledger, postings, force)
-	}
+	result, err := produceLedgerExecution(ledger, intent, script, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +104,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	return &stagedLedgerExecution{result: result, nextTransactionID: nextTransactionID, advancedTransactionID: advancedTransactionID, metadataOnlyCandidate: metadataOnlyCandidate}, nil
 }
 
-func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *Context, staged *stagedLedgerExecution) (*commonpb.LedgerLogPayload, domain.Describable) {
+func processProducedTransaction(ledger string, intent domain.ExecutionIntent, ctx *Context, staged *stagedLedgerExecution) (*commonpb.LedgerLogPayload, domain.Describable) {
 	result := staged.result
 	boundaries := ctx.Boundaries
 	s := ctx.Scope
@@ -238,7 +130,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	// Use the user-provided timestamp, or fall back to the command date.
 	// The effective timestamp is recorded on TransactionState so reverts can
 	// honor at_effective_date without re-reading the original log from Pebble.
-	timestamp := order.GetTimestamp()
+	timestamp := intent.Timestamp
 	if timestamp == nil {
 		timestamp = s.GetDate().Mutate()
 	}
@@ -266,7 +158,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	// into a map independent of order.Metadata: the audit chain captures the
 	// accepted order bytes, so Numscript output must never be written back
 	// into the caller-owned order map.
-	finalMetadata := order.GetMetadata()
+	finalMetadata := intent.Metadata
 
 	if len(result.TransactionMetadata) > 0 {
 		merged := make(map[string]*commonpb.MetadataValue, len(finalMetadata)+len(result.TransactionMetadata))
@@ -297,7 +189,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 
 	// Merge account metadata from script output and order.
 	// Order metadata takes precedence over script metadata (same key → order wins).
-	accountMetadata := mergeAccountMetadata(result.AccountsMetadata, order.GetAccountMetadata())
+	accountMetadata := domain.MergeAccountMetadata(result.AccountsMetadata, intent.AccountMetadata)
 
 	// Same reasoning as the transaction map above, per account. Checked in its
 	// own pass — and reporting the lexicographically smallest offending account
@@ -311,7 +203,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	// Admission can only count caller input. Replace this transaction's input
 	// contribution with its merged output in the proposal-wide budget, retaining
 	// every other order's input and the output of earlier scripts.
-	inputBytes := transactionMetadataSize(order.GetMetadata(), order.GetAccountMetadata())
+	inputBytes := transactionMetadataSize(intent.Metadata, intent.AccountMetadata)
 	if ctx.metadataBudget == nil {
 		// Direct handler callers execute a single transaction.
 		ctx.metadataBudget = &commandMetadataBudget{bytes: inputBytes}
@@ -333,9 +225,9 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	}
 
 	// Store transaction reference if provided
-	if order.GetReference() != "" {
+	if intent.Reference != "" {
 		s.TransactionReferences().Put(
-			domain.TransactionReferenceKey{LedgerName: ledger, Reference: order.GetReference()},
+			domain.TransactionReferenceKey{LedgerName: ledger, Reference: intent.Reference},
 			&commonpb.TransactionReferenceValue{TransactionId: nextTransactionID},
 		)
 	}
@@ -357,7 +249,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 					Postings:          result.Postings,
 					Metadata:          finalMetadata,
 					Timestamp:         timestamp,
-					Reference:         order.GetReference(),
+					Reference:         intent.Reference,
 					Id:                nextTransactionID,
 					InsertedAt:        s.GetDate().Mutate(),
 					UpdatedAt:         s.GetDate().Mutate(),
@@ -374,24 +266,13 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 // shares the producer and validation path with normal transaction creation, so
 // script execution, metadata limits, address validation, and proposal rollback
 // retain the same semantics.
-func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *produceResult, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	if len(result.Postings) > 0 {
-		return nil, domain.ErrPostingsAndScriptConflict
-	}
-
-	accountMetadata := mergeAccountMetadata(result.AccountsMetadata, order.GetAccountMetadata())
-	if !hasAccountMetadataUpdates(accountMetadata) {
-		return nil, domain.ErrEmptyTransaction
-	}
-	if order.GetReference() != "" {
-		return nil, domain.ErrMetadataOnlyReference
-	}
-
+func processMetadataOnly(ledger string, intent domain.ExecutionIntent, scriptMetadata map[string]*commonpb.MetadataMap, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
+	accountMetadata := domain.MergeAccountMetadata(scriptMetadata, intent.AccountMetadata)
 	limits := ctx.metadataLimits()
 	if metaErr := validateMergedAccountMetadata(accountMetadata, limits); metaErr != nil {
 		return nil, metaErr
 	}
-	inputBytes := transactionMetadataSize(order.GetMetadata(), order.GetAccountMetadata())
+	inputBytes := transactionMetadataSize(intent.Metadata, intent.AccountMetadata)
 	if ctx.metadataBudget == nil {
 		ctx.metadataBudget = &commandMetadataBudget{bytes: inputBytes}
 	}
@@ -402,7 +283,7 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 	if err := validateTransactionAccountMetadataAddresses(ledger, accountMetadata, ctx); err != nil {
 		return nil, err
 	}
-	if err := writeExecutionAccountMetadata(ledger, accountMetadata, result.AccountsMetadata, ctx); err != nil {
+	if err := writeExecutionAccountMetadata(ledger, accountMetadata, scriptMetadata, ctx); err != nil {
 		return nil, err
 	}
 	ctx.metadataBudget.bytes = total
@@ -415,10 +296,10 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 func writeExecutionAccountMetadata(
 	ledger string,
 	metadata map[string]*commonpb.MetadataMap,
-	script map[string]map[string]*commonpb.MetadataValue,
+	script map[string]*commonpb.MetadataMap,
 	ctx *Context,
 ) domain.Describable {
-	if !ctx.preparation.verifiesExecution() || !ctx.preparation.reads.HasCoveredReads() {
+	if !ctx.preparation.reads.HasCoveredReads() {
 		for account, mm := range metadata {
 			for key, value := range mm.GetValues() {
 				ctx.Scope.AccountMetadata().Put(domain.MetadataKey{
@@ -431,13 +312,12 @@ func writeExecutionAccountMetadata(
 		return nil
 	}
 
-	inputChanged := ctx.preparation.reads.CoveredInputChanged()
 	for _, account := range slices.Sorted(maps.Keys(metadata)) {
 		values := metadata[account].GetValues()
 		for _, key := range slices.Sorted(maps.Keys(values)) {
 			metaKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
-			if _, scripted := script[account][key]; scripted && inputChanged &&
-				ctx.preparation.isNewUncoveredOutput(ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey) {
+			if _, scripted := script[account].GetValues()[key]; scripted &&
+				outputNeedsRetry(ctx.preparation.reads, ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey) {
 				return domain.ErrStaleInputsResolution
 			}
 			// Put stages a write. Surface missing coverage here before a
@@ -464,48 +344,6 @@ func validateTransactionAccountMetadataAddresses(ledger string, metadata map[str
 	}
 
 	return nil
-}
-
-// Caller supplied keys take precedence over keys emitted by the script.
-func mergeAccountMetadata(script map[string]map[string]*commonpb.MetadataValue, caller map[string]*commonpb.MetadataMap) map[string]*commonpb.MetadataMap {
-	if len(script) == 0 && len(caller) == 0 {
-		return nil
-	}
-	merged := make(map[string]*commonpb.MetadataMap, len(script)+len(caller))
-	for account, values := range script {
-		merged[account] = &commonpb.MetadataMap{Values: values}
-	}
-	for account, values := range caller {
-		if existing := merged[account]; existing != nil {
-			combined := maps.Clone(existing.GetValues())
-			maps.Copy(combined, values.GetValues())
-			merged[account] = &commonpb.MetadataMap{Values: combined}
-		} else {
-			merged[account] = values
-		}
-	}
-
-	return merged
-}
-
-func hasAccountMetadataUpdates(accountMetadata map[string]*commonpb.MetadataMap) bool {
-	for _, metadata := range accountMetadata {
-		if metadata != nil && len(metadata.GetValues()) > 0 {
-			return true
-		}
-	}
-
-	return false
-}
-
-func hasScriptAccountMetadataUpdates(accountMetadata map[string]map[string]*commonpb.MetadataValue) bool {
-	for _, metadata := range accountMetadata {
-		if len(metadata) > 0 {
-			return true
-		}
-	}
-
-	return false
 }
 
 // validateMergedAccountMetadata checks every account's merged metadata map
@@ -575,12 +413,12 @@ func validatePostings(postings []*commonpb.Posting) domain.SerializableError {
 // It includes the postings and any metadata set by the script.
 type produceResult struct {
 	Postings            []*commonpb.Posting
-	TransactionMetadata map[string]*commonpb.MetadataValue            // Metadata from set_tx_meta in Numscript
-	AccountsMetadata    map[string]map[string]*commonpb.MetadataValue // Metadata from set_account_meta in Numscript
+	TransactionMetadata map[string]*commonpb.MetadataValue // Metadata from set_tx_meta in Numscript
+	AccountsMetadata    map[string]*commonpb.MetadataMap   // Metadata from set_account_meta in Numscript
 }
 
 type stdPostingProducer struct {
-	assetCache map[string]cachedAssetPrecision
+	assetCache domain.AssetPrecisionCache
 }
 
 func (p *stdPostingProducer) producePostings(s Scope, ledger string, postings []*commonpb.Posting, force bool) (*produceResult, domain.Describable) {

@@ -148,7 +148,7 @@ func TestAdmitKeyedReferencePlanningFailureIsDecidedAtApply(t *testing.T) {
 			require.NotEqual(t, domain.ErrReasonNumscriptNotFound, failure.Reason())
 			require.True(t, domain.IsFreezableFailure(failure.Kind()))
 			require.Len(t, h.proposals, proposals+1, "the planning failure must be decided at apply")
-			require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, h.proposals[proposals].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
+			require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, h.proposals[proposals].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
 			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 			require.Equal(t, sequence, h.machine.State.NextSequenceID)
 
@@ -229,7 +229,9 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 			applyReference := <-h.pendingApplies
 			missing := h.proposals[1]
 			require.Empty(t, missing.GetRequiredCapabilities())
-			require.Len(t, missing.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+			missingJournal := missing.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
+			require.Len(t, handlerReads(missing.GetBatch().GetOrders()[0]), 1)
+			require.Equal(t, raftcmdpb.PreparationReadJournal_READY, missingJournal.GetOutcome())
 
 			applySave()
 			require.NoError(t, <-saveDone)
@@ -247,7 +249,14 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 			require.NoError(t, err, "the key was not frozen and the retry plans the saved script")
 			require.False(t, result.Replayed)
 			require.Len(t, result.Logs, 1)
-			require.NotNil(t, h.proposals[2].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal())
+			readyJournal := h.proposals[2].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
+			require.NotNil(t, readyJournal)
+			require.Equal(t, missingJournal.GetOutcome(), readyJournal.GetOutcome())
+			selectorReads := 1
+			if version == "latest" {
+				selectorReads++
+			}
+			require.Len(t, handlerReads(h.proposals[2].GetBatch().GetOrders()[0]), selectorReads, "the prepared script needs no VM reads")
 		})
 	}
 }
@@ -275,10 +284,10 @@ func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
 			incomplete := failed.CloneVT()
 			incomplete.PredictedIndex = 0
 			journal := incomplete.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
-			require.Len(t, journal.GetReads(), 1)
-			journal.Reads = append(journal.Reads, journal.GetReads()[0])
+			require.Len(t, handlerReads(incomplete.GetBatch().GetOrders()[0]), 1)
+			journal.Reads = append(journal.Reads, handlerReads(incomplete.GetBatch().GetOrders()[0])[0])
 			audit := h.machine.State.NextAuditSequenceID
-			require.ErrorContains(t, h.apply(incomplete).Error, "preparation journal read 1: unconsumed reads")
+			require.ErrorContains(t, h.apply(incomplete).Error, "preparation journal read 3: unconsumed reads")
 			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 
 			// The failed batch left the save unapplied. The reverse order
@@ -288,8 +297,8 @@ func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, result.Logs, 2)
 
-			// A missing reference before a save can skip. A later order
-			// in the same batch can read the key it observed as present.
+			// The occupied transaction reference decides the skip before the
+			// library lookup. A later order still resolves the saved script.
 			skippable := numscriptReplayReference("other", selector)
 			skippable.GetApply().GetAction().GetCreateTransaction().Reference = "occupied"
 			skippable.GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT}
@@ -299,8 +308,38 @@ func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
 			require.Len(t, result.Logs, 3)
 			require.NotNil(t, result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
 			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
-			require.Len(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+			require.Empty(t, handlerReads(orders[0]))
 			require.NotNil(t, orders[2].GetTechnical().GetPreparationReadJournal())
 		})
 	}
+}
+
+func TestAdmitLatestNumscriptKeepsGreaterCommittedVersion(t *testing.T) {
+	t.Parallel()
+
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	const lowerScript = "send [USD/2 1] (source = @world destination = @from_overlay)"
+	const higherScript = "send [USD/2 1] (source = @world destination = @from_store)"
+	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("ns", "2.0.0", higherScript)))
+	require.NoError(t, err)
+
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("",
+		numscriptReplaySaveContent("ns", "1.0.0", lowerScript),
+		numscriptReplayReference("ns", "latest"),
+		numscriptReplayReference("ns", "1.0.0"),
+	))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 3)
+
+	for i, destination := range []string{"from_store", "from_overlay"} {
+		postings := result.Logs[i+1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
+		require.Len(t, postings, 1)
+		require.Equal(t, destination, postings[0].GetDestination())
+	}
+
+	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	require.Len(t, orders, 3)
+	require.Len(t, handlerReads(orders[1]), 2)
+	require.Len(t, handlerReads(orders[2]), 1)
 }

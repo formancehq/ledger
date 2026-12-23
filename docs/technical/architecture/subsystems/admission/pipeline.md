@@ -140,8 +140,9 @@ audit. See [the replay contract](idempotency.md#replay-after-metadata-limits-tig
 
 `prepareBatchOrders()` converts requests to orders, then calls
 `collectPreloadNeeds()` once for the batch. The collector fills
-`preparedBatchOrders.needs` with proposal-wide `plan.Coverage` and `perOrder`
-with the coverage used to compute `coverage_bits`. RC.7 applies the current
+`perOrder` with coverage from each request and its bound targets. The
+proposal-wide coverage is the union of those declarations after enrichment,
+and the same per-order sets determine `coverage_bits`. RC.7 applies the current
 business rules without capability declarations on these proposals.
 
 For `CreateTransaction` and `ExecuteNumscript`, admission declares coverage
@@ -154,9 +155,43 @@ touches.
 read needs. Admission, the mirror worker, the events emitter and the
 idempotency-eviction scheduler each declare their own.
 
-### 6. Numscript resolution + coverage enrichment
+### 6. Ordered preparation and coverage enrichment
 
-For every script-backed `CreateTransaction` or `ExecuteNumscript` order, `resolveScriptsAndEnrichNeeds()` resolves the `NumscriptReference` against an intra-batch overlay (programs being created in the same batch) and falls back to the persisted numscript library. Each resolved program is parsed for its account / metadata / volume dependencies; those become additional coverage entries on the `plan.Coverage` that step 5 already produced — this stage enriches that aggregate and the matching per-order entry in place, it does not build a new one. That is why it runs second: it takes the aggregate and per-order slices as parameters. A script that emits account metadata but no postings can commit those updates through `ExecuteNumscript`, subject to the usual validation. The same script submitted through `CreateTransaction` returns `EMPTY_TRANSACTION`.
+The ordered preparation pass pins a local Pebble snapshot on its first
+state-dependent read. Reference conflict checks, reversion status, revert
+targets, Numscript version and content, balances, account metadata, and
+fixed-key index, prepared-query, and sink lookups share that base. Predicted effects from earlier orders supply the in-batch
+view. Admission closes the snapshot before building or submitting the
+proposal. Apply uses its own covered state at the committed position.
+
+Ledger prerequisites share the preparation snapshot and include earlier ledger
+creates, deletes, and promotions. Orders submitted through admission record
+ledger presence, deletion and mode, and the apply wrapper also records
+boundary presence. The FSM first evaluates those gates against current covered
+state. The prerequisite reads occupy the prefix of the order's journal, before
+any selector, transaction state, or VM reads. The FSM consumes the prefix with
+current-value verification and then continues at the same cursor. A ledger
+rejection can stop before consuming the prefix or the later reads. A
+`READ_LIMIT_EXCEEDED` outcome retains the prefix and applies only if execution
+reaches Numscript planning.
+Mirror ingestion still uses the mirror worker's coverage producer.
+
+A Numscript save observes the exact version slot. If absent, it also observes
+the greatest existing version, including earlier saves in the same batch.
+Apply uses the current covered slot to reject duplicates and reads the
+current greatest version before updating the pointer. The latest pointer
+key is covered even when admission observed a duplicate because apply can
+reach that key on a changed observation.
+
+For index creation and metadata schema changes, prepared query mutations, and
+sink mutations, the journal records the presence of the target attribute.
+Admission layers earlier creates and deletes over the snapshot. Apply checks
+the lookup identity after its prerequisites and uses the current covered row
+for the business decision, including sink ownership and previous query values.
+A presence change cannot introduce a dependent key for these lookups. Index
+drop tombstones its declared key without a lookup.
+
+For every script-backed `CreateTransaction` or `ExecuteNumscript` order, `prepareOrderEffects()` resolves the `NumscriptReference` against earlier saves in the same batch and the persisted library using the same version precedence as apply. The program's observed and projected dependencies enrich the order's coverage from step 5 before admission computes the union. A script that emits account metadata but no postings can commit those updates through `ExecuteNumscript`, subject to the usual validation. The same script submitted through `CreateTransaction` returns `EMPTY_TRANSACTION`.
 
 Dependency discovery must run before consensus because FSM apply cannot read
 Pebble (see [FSM cache layers](../fsm/cache-layers.md)). The FSM still compiles
@@ -175,30 +210,24 @@ checks. If it confirms the absence, the FSM returns
 and a retained outcome replays. See
 [the replay contract](idempotency.md#replay-after-a-referenced-script-is-removed).
 
-An order the FSM can skip before it reaches its script is planned whatever
-`predictOrderSkip` answers: a `CreateTransaction` or `ExecuteNumscript` with a `reference` and
-`TRANSACTION_REFERENCE_CONFLICT` in `skippable_reasons`. The prediction only
-decides whether the order's effects feed later orders of the batch. If its
-planning fails and the skip is predicted, or the order is keyed and the
-failure is one admission would refuse, admission forwards the order with its
-declared keys and a `REPLAN` journal. The FSM skips the order or repeats
-planning. An unkeyed inline parse, compile, or argument-binding failure stays
-at admission, as does a canceled or timed-out request or a recovered Numscript
-panic.
+For an opted-in transaction reference conflict that admission predicts,
+preparation stops at the reference check. The order carries coverage for
+the ledger prerequisites and the reference. If a keyed order reaches
+planning and encounters a refusal that apply must decide, admission
+forwards its declared keys and a `VERIFY_PREPARATION_FAILURE` journal.
+The FSM decides the conflict or repeats planning. An unkeyed inline
+parse, compile, or argument-binding failure still follows the static
+admission checks. A canceled or timed-out request or a recovered Numscript
+panic also stops admission.
 
 Completed reads can produce a VM business failure, such as a missing or invalid
-`meta()` value. Admission forwards the covered order as `EXECUTION_READY` with
+`meta()` value. Admission forwards the covered order as `READY` with
 or without a key. The FSM uses current inputs, audits definitive refusals, and
 retains them when the batch carries a key.
 
-A storage read error can leave preparation incomplete. Admission can forward
-`PRELOAD_UNAVAILABLE` under a key or when it predicts a reference skip.
-After idempotency lookup, the FSM reaches the order in batch order and runs
-the ledger and reference checks. An existing reference wins when the order
-allows the skip. Otherwise a preparation gap returns the retryable
-`PRELOAD_UNAVAILABLE`. An earlier definitive failure takes precedence.
-See
-[the replay contract](idempotency.md#replay-after-a-skipped-scripted-transaction).
+A failed dependency read or skip-prediction read returns retryable
+`PRELOAD_UNAVAILABLE` at admission, before proposal submission. Retry the
+same request with the same idempotency key after preparation recovers.
 
 A keyed order whose library reference resolves is forwarded the same way when
 its planning fails without a state read having caused it, whether or not the
@@ -302,8 +331,8 @@ Node-local operational policy is a separate category. Flags, environment variabl
 |----------------|-------------|------------|------------------------|
 | Write gate / maintenance / signature / structural validation | gRPC returns error, no Raft proposal | Client only | **No** — admission did not propose. |
 | Metadata policy | Existing FSM handlers, after idempotency lookup | Client | **Yes** for fresh refusals and conflicts; **no** new audit for a retained replay. |
-| Missing Numscript library reference | `processCreateTransaction`, after idempotency lookup | Client | **Yes** for fresh refusals; **no** new audit for a retained replay. |
-| Numscript planning failure forwarded with a `REPLAN` journal (an order the FSM can skip on its reference, when the skip is predicted or the request is keyed) | `processCreateTransaction`, after idempotency lookup and the reference check | Client | **Yes** for fresh definitive refusals and for a fresh batch that succeeds through the skip; **no** for a retained replay, a stale rejection, or a failure that cannot be committed (an unclassified compile error), which also leaves the key free. An unkeyed order not predicted to skip is refused at admission, without an audit entry. |
+| Missing Numscript library reference | `processLedgerExecution`, after idempotency lookup | Client | **Yes** for fresh refusals; **no** new audit for a retained replay. |
+| Numscript planning failure forwarded with a `VERIFY_PREPARATION_FAILURE` journal (an order the FSM can skip on its reference, when the skip is predicted or the request is keyed) | `processLedgerExecution`, after idempotency lookup and the reference check | Client | **Yes** for fresh definitive refusals and for a fresh batch that succeeds through the skip; **no** for a retained replay, a stale rejection, or a failure that cannot be committed (an unclassified compile error), which also leaves the key free. An unkeyed order not predicted to skip is refused at admission, without an audit entry. |
 | FSM apply (validation, overflow, balance, etc.) | Proposal returned with `Failure` outcome | Client + Raft log | **Yes** — `AuditEntry` with `outcome = Failure`, bound by the hash chain. |
 
 Which refusals may stay in the first row is decided by the

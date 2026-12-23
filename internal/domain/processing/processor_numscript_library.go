@@ -2,6 +2,7 @@ package processing
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/pkg/semver"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -32,31 +33,36 @@ func processSaveNumscript(ledger string, order *raftcmdpb.SaveNumscriptOrder, ct
 	}
 
 	// Save requires an explicit full semver — no "latest", no partial selectors.
-	version, err := semver.Parse(order.GetVersion())
-	if err != nil {
+	if _, err := semver.Parse(order.GetVersion()); err != nil {
 		return nil, &domain.ErrNumscriptInvalidVersion{Version: order.GetVersion()}
 	}
 
-	if _, loadErr := loadLiveLedgerReader(s, ledger); loadErr != nil {
+	if _, loadErr := loadLiveLedgerReader(ctx, ledger); loadErr != nil {
 		return nil, loadErr
 	}
 
-	// Immutable: a stored version can never be overwritten.
-	exists, existsErr := s.NumscriptVersionExists(ledger, order.GetName(), order.GetVersion())
-	if existsErr != nil {
-		return nil, domain.StoreFailure("checking numscript version existence", existsErr)
+	// The existence check precedes the latest pointer read. A changed slot
+	// can make apply reach the pointer, whose key was declared at admission.
+	journal := ctx.preparation.reads
+	if journal != nil {
+		journal.VerifyCoveredReads(s.IsCovered)
 	}
-
+	key := domain.NumscriptEntryKey{LedgerName: ledger, Name: order.GetName(), Version: order.GetVersion()}
+	exists, current, journalErr, readErr := numscript.ReadSaveInputs(journal, key,
+		func(key domain.NumscriptEntryKey) (bool, error) {
+			return s.NumscriptVersionExists(key.LedgerName, key.Name, key.Version)
+		},
+		func(key domain.NumscriptVersionKey) (string, error) {
+			return s.GetNumscriptLatestVersion(key.LedgerName, key.Name)
+		})
+	if readErr != nil {
+		return nil, domain.StoreFailure("reading numscript library for save", readErr)
+	}
+	if journalErr != nil {
+		return nil, journalErr
+	}
 	if exists {
 		return nil, &domain.ErrNumscriptVersionAlreadyExists{Name: order.GetName(), Version: order.GetVersion()}
-	}
-
-	// Read the current greatest BEFORE PutNumscript overwrites the pointer, so
-	// the max comparison sees the pre-existing pointer rather than the value we
-	// are about to write.
-	current, curErr := s.GetNumscriptLatestVersion(ledger, order.GetName())
-	if curErr != nil {
-		return nil, domain.StoreFailure("getting numscript latest version", curErr)
 	}
 
 	info := &commonpb.NumscriptInfo{
@@ -74,10 +80,8 @@ func processSaveNumscript(ledger string, order *raftcmdpb.SaveNumscriptOrder, ct
 	// restore a greater pre-existing pointer if one existed.
 	s.PutNumscript(ledger, info)
 
-	if current != "" {
-		if cur, parseErr := semver.Parse(current); parseErr == nil && cur.Compare(version) > 0 {
-			s.SetNumscriptLatestVersion(ledger, order.GetName(), current)
-		}
+	if current != "" && numscript.GreaterVersion(current, order.GetVersion()) {
+		s.SetNumscriptLatestVersion(ledger, order.GetName(), current)
 	}
 
 	return &commonpb.LogPayload{

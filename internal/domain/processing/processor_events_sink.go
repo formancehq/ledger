@@ -2,9 +2,20 @@ package processing
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+func readOrderSink(ctx *Context, name string) (commonpb.SinkConfigReader, domain.Describable) {
+	sink, journalErr, err := domain.ReadCatalogPresence(ctx.currentReadJournal(), attrcode.SinkConfig, domain.SinkConfigKey{Name: name},
+		func() (commonpb.SinkConfigReader, error) { return ctx.Scope.GetSinkConfig(name) })
+	if err != nil {
+		return nil, domain.StoreFailure("checking existing sink "+name, err)
+	}
+
+	return sink, journalErr
+}
 
 func processAddEventsSink(order *raftcmdpb.AddEventsSinkOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	cfg := order.GetConfig()
@@ -17,9 +28,9 @@ func processAddEventsSink(order *raftcmdpb.AddEventsSinkOrder, ctx *Context) (*c
 		}
 	}
 
-	existing, err := ctx.Scope.GetSinkConfig(cfg.GetName())
+	existing, err := readOrderSink(ctx, cfg.GetName())
 	if err != nil {
-		return nil, domain.StoreFailure("checking existing sink "+cfg.GetName(), err)
+		return nil, err
 	}
 
 	if existing != nil {
@@ -36,9 +47,9 @@ func processAddEventsSink(order *raftcmdpb.AddEventsSinkOrder, ctx *Context) (*c
 }
 
 func processRemoveEventsSink(order *raftcmdpb.RemoveEventsSinkOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
-	existing, err := ctx.Scope.GetSinkConfig(order.GetName())
+	existing, err := readOrderSink(ctx, order.GetName())
 	if err != nil {
-		return nil, domain.StoreFailure("checking existing sink "+order.GetName(), err)
+		return nil, err
 	}
 
 	if existing == nil {

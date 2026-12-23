@@ -76,11 +76,18 @@ of reading `TransactionState`.
 <a id="revert-target-observation"></a>
 ## Revert-target observation
 
-Admission declares a revert's volume coverage from the target transaction's
-stored postings, read by `Admission.observeRevertTarget` with
-`Attribute.Get` — a raw point read of the local store. There is no read barrier
-on that path: `waitLeaderReady` covers a leadership transition, not steady-state
-concurrency.
+Admission reads the stored target during ordered batch preparation. An
+opted-in repeat already predicted from the reversion bitset or a preceding
+revert stops before `TransactionState`, as it does at apply. That order
+declares neither target nor volume coverage. A preceding revert either
+reverts the target, skips because the target was already reverted, or aborts
+the batch. Apply owns the skip verdict in all cases.
+
+When the target read is reached, `prepareRevertTarget` fetches the transaction
+attribute from the batch preparation snapshot and uses its postings to
+declare volume coverage. The leadership barrier in `waitLeaderReady`
+covers leadership transitions. Steady-state preparation uses the local
+snapshot.
 
 So a target that is committed but not yet applied on the admitting node reads as
 absent. Admission declares no volume keys for it, apply reads the real postings
@@ -90,9 +97,9 @@ declared. Left alone that surfaces as `COVERAGE_MISS`, which the
 legitimate revert would be reported as a server defect and, being
 `codes.Internal`, would not be retried by the client.
 
-Admission therefore binds what it observed into
-`OrderTechnical.preparation_read_journal` (`domain.RevertTargetDigest`), and
-`processRevertTransaction` re-derives the same digest from the `TransactionState`
+Admission records the target key and presence in
+`OrderTechnical.preparation_read_journal`. Original postings are immutable,
+so `processRevertTransaction` verifies presence using the `TransactionState`
 it already reads through the gate. The check runs **before** the reversed
 postings are built, so this cause can never reach the gate. It sits after the
 handler's existing checks on the target, which keep precedence:

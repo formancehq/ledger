@@ -127,7 +127,7 @@ func TestPreparedBatchOutcomeFacts(t *testing.T) {
 
 	// Prepare a different outcome before committing the first batch, just as
 	// the pipelined applier can. Neither fact set may follow the live WriteSet.
-	revertProposal := makeProposal(3, revertObservedTransactionOrder("outcomes", txID, created.GetPostings()))
+	revertProposal := makeProposal(3, revertObservedTransactionOrder("outcomes", txID))
 	revertProposal.ExecutionPlan.Attributes = append(revertProposal.ExecutionPlan.Attributes,
 		buildVolumePreloads([]*raftcmdpb.Order{proposal.GetBatch().GetOrders()[0]})...)
 	second, err := fsm.PrepareEntries(ctx, store, makeEntry(t, 3, revertProposal))

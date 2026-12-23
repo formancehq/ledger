@@ -964,15 +964,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	batchInitialTxCount := map[string]uint64{}
 
 	for i, req := range bulk.Requests {
-		// A forwarded order was never prepared: reaching it fails the batch,
-		// after any earlier order's rejection. One that can skip on its
-		// transaction reference first goes through the ledger checks and the
-		// reference check below.
-		forwardedCreate := admission.forwarded[i] && skipsOnReference(req)
-		if admission.forwarded[i] && !forwardedCreate {
-			return ApplyResult{Reason: domain.ErrReasonPreloadUnavailable, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonPreloadUnavailable})}
-		}
-
 		if oc, handled := next.applyCheckpoint(req); handled {
 			orders = append(orders, oc)
 			if !oc.OK {
@@ -1037,8 +1028,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			// Admission forwarded this order's planning failure. Its reference
 			// is free, so the FSM re-plans the script in place of running it.
 			oc = ls.replan(ct, plan).order()
-		} else if forwardedCreate && referenceFree {
-			return ApplyResult{Reason: domain.ErrReasonPreloadUnavailable, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonPreloadUnavailable})}
 		} else if _, _, _, missing, _ := ls.scriptOf(ct, nil); admission.absent[i] && referenceFree && missing == nil {
 			// The reference admission found missing was saved since: the FSM
 			// rejects the order as stale and never runs the unplanned script.
@@ -1050,8 +1039,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 			return ApplyResult{Reason: stale, State: g, Orders: append(orders, OrderResult{Reason: stale})}
 		} else {
-			// A forwarded create whose reference is taken fails on it here,
-			// before its script, and is skipped below.
 			oc = ls.applyOne(req, orderCells, batchInitialTxCount[name])
 		}
 		if !oc.OK && slices.Contains(req.GetApply().GetSkippableReasons(), domain.ReasonCode(oc.Reason)) {

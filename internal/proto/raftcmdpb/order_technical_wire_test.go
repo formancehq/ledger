@@ -1,7 +1,6 @@
 package raftcmdpb
 
 import (
-	"bytes"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,7 +16,7 @@ func TestOrderTechnicalRC7WireLayout(t *testing.T) {
 	}
 	expected := &OrderTechnical{
 		CoverageBits:           []byte{1},
-		PreparationReadJournal: &PreparationReadJournal{Reads: [][]byte{{6}}, Outcome: PreparationReadJournal_REPLAN},
+		PreparationReadJournal: &PreparationReadJournal{Reads: [][]byte{{6}}, Outcome: PreparationReadJournal_VERIFY_PREPARATION_FAILURE},
 	}
 	standard := &OrderTechnical{}
 	require.NoError(t, proto.Unmarshal(wire, standard))
@@ -25,22 +24,6 @@ func TestOrderTechnicalRC7WireLayout(t *testing.T) {
 	fast := &OrderTechnical{}
 	require.NoError(t, fast.UnmarshalVT(wire))
 	require.True(t, proto.Equal(expected, fast))
-	encoded, err := expected.MarshalVT()
-	require.NoError(t, err)
-	require.Equal(t, wire, encoded)
-}
-
-func TestPreparationReadJournalExpectedOutputsWireLayout(t *testing.T) {
-	t.Parallel()
-
-	fingerprint := bytes.Repeat([]byte{1}, 16)
-	wire := append([]byte{0x10, 0x04, 0x22, 0x10}, fingerprint...) // outcome = 2, expected_outputs = 4
-	expected := &PreparationReadJournal{Outcome: PreparationReadJournal_EXECUTION_READY, ExpectedOutputs: [][]byte{fingerprint}}
-	var standard, fast PreparationReadJournal
-	require.NoError(t, proto.Unmarshal(wire, &standard))
-	require.NoError(t, fast.UnmarshalVT(wire))
-	require.True(t, proto.Equal(expected, &standard))
-	require.True(t, proto.Equal(expected, &fast))
 	encoded, err := expected.MarshalVT()
 	require.NoError(t, err)
 	require.Equal(t, wire, encoded)

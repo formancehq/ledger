@@ -26,7 +26,7 @@ func TestNumscriptMetadataFailureSameAuditOnReplicas(t *testing.T) {
 		Vars: map[string]string{"poison": "safe\x00poison"},
 	}
 	order.GetLedgerScoped().GetApply().GetCreateTransaction().Script = script
-	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY}}
+	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY}}
 	proposal := makeProposal(2, order)
 	proposal.Idempotency = &commonpb.Idempotency{Key: "metadata-order-key"}
 	// The script's destination volume is discovered by admission. Declare its

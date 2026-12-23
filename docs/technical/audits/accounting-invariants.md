@@ -46,7 +46,7 @@ and remain hypotheses until the independent
 
 | Boundary | Sources and required evidence |
 | --- | --- |
-| Posting arithmetic | `internal/domain/processing/processor_posting.go`, `processor_volumes.go`, `internal/proto/commonpb/`: trace amount decoding, ordered source-floor checks and overflow on both input/output sides. Prove the exact bucket key, prior value and typed error; a wire parse failure is not apply-arithmetic evidence. |
+| Posting arithmetic | `internal/domain/posting_effect.go`, `internal/domain/processing/processor_posting.go`, `processor_volumes.go`, `internal/proto/commonpb/`: trace amount decoding, ordered source-floor checks and overflow on both input/output sides. Prove the exact bucket key, prior value and typed error; a wire parse failure is not apply-arithmetic evidence. |
 | Transaction creation | `processor_transaction.go`, `processor_transaction_numscript.go`, `processor_skippable.go`, `processor_apply.go`: follow dry validation, posting production, ID allocation, transaction/reference/metadata writes and the operation outcome. Capture mutations before each failure and the final merged `WriteSet`. |
 | Reversion | `processor_revert_transaction.go`, proposal capability declarations, audit headers and the transaction-state accessors: establish target existence, immutable original postings, persisted posting-order selection, reverse links, double-revert behavior, force and effective-date semantics. |
 | Bulk atomicity | `processor.go`, overlay/scope files and `internal/infra/state/write_set*.go`: determine which per-order effects compose, which error discards the batch and what a skippable reason retains. Cache/preload enforcement is counterevidence here; its structural correctness belongs to the FSM domain. |
@@ -78,6 +78,23 @@ later posting because both see the running overlay. A failure probe that execute
 only one isolated order cannot prove bulk composition or rollback. Pair each
 failure with a following successful observer and compare skippable versus
 non-skippable execution.
+
+Use `TestExplicitPostingEffectsFeedLaterNumscript` to check a later
+Numscript observes earlier explicit postings. Include colored and
+uncolored volumes and a self-posting. Assert the resulting cumulative
+input and output independently of the shared posting projection.
+For VM-generated postings, `TestNumscriptPostingEffectsFeedLaterColoredRead`
+checks that discovery and apply agree on colored keys and that a later script
+observes the resulting balance. `TestProduce_NumscriptPostingAppliesBeforeConvertingNext`
+checks that overflow applying an earlier posting wins over an invalid amount
+in the following posting.
+Use `TestRevertPostingEffectsFeedLaterNumscript` to check a chained,
+multi-color revert. Compare the target state's original postings, the
+compensating posting order and the actual balance observed by the next order. Admission
+uses the original volume keys and swaps debit and credit for predicted deltas.
+Use `TestMergedAccountMetadataFeedsLaterNumscript` to compare the
+journaled value, persisted metadata type and untouched caller intent
+when caller and script both assign the same key.
 
 ## Projection and replay boundaries
 

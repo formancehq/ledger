@@ -42,8 +42,8 @@ defaults, process identity, cache residency, Bloom readiness, loader timing, and
 map insertion order may differ. A finding must identify how one such difference
 reaches a branch, ordering decision, read result, mutation, or encoding in `T`.
 
-Include the `UncommittedFailure` branch in this oracle. Preload unavailability,
-coverage or plan faults, and rejected cluster-policy updates return without a
+Include the `UncommittedFailure` branch in this oracle. Coverage or plan
+faults and rejected cluster-policy updates return without a
 business verdict. Compare the error classification, absence of audit/items,
 logs, frozen idempotency and business writes, and restoration of the prior HLC
 on every replica. A later corrected proposal must reach the same next business
@@ -263,6 +263,28 @@ probe proves the committed policy changed; it does not prove the race window
 between a write and the rebuild was hit, which stays an Antithesis
 exploration result.
 
+For explicit postings, trace `ProjectPosting` through admission coverage,
+its batch balance view and the FSM debit and credit reads. Check that the
+canonical asset and color select the same volumes in all three paths,
+including two legs on the same volume key.
+Numscript's posting projection uses those same key rules. Use
+`TestNumscriptPostingEffectsFeedLaterColoredRead` for the late read of an
+earlier colored write, and retain the covered and uncovered fallback checks
+when the VM takes a different path.
+For reverts, trace the immutable original postings from the target state to the volume keys
+and predicted balance deltas. Admission uses the original keys for coverage
+and swaps debit and credit for the deltas. Apply executes the reversed
+sequence. The journal identifies the target and records whether admission found it.
+Use `TestPreparationExecutionJournal_UncoveredPostingUsesInputChange`
+and `TestPreparationExecutionJournal_UncoveredMetadataUsesInputChange`
+to compare missing coverage with matching and changed VM inputs. An output
+can request a retry after the change. The same uncovered key must reach the
+gate with matching inputs.
+
+Use `TestMergedAccountMetadataFeedsLaterNumscript` to check the later
+read observes the caller's winning value after either kind of script
+execution. Audit the script-origin keys separately when checking coverage.
+
 ## Post-commit lifecycle expectations
 
 Use `TestDeleteLedgerSentinel*` in state and node as focused entry points:
@@ -345,18 +367,100 @@ or falsely successful result. Assertions must uniquely identify the intended
 failure branch.
 
 A completed `meta()` lookup can produce an audited VM refusal when the
-value is absent or invalid for the declared type.
+value is absent or invalid for the declared type. `READY` covers both
+selector-only observations of absence and executable scripts.
+Admission and apply share the execution intent for explicit postings, inline
+scripts and library selectors. Classify output using the original command and
+the presence of postings. Admission projects only eligible results into its
+batch view and reserves a reference only for a transaction. Apply owns the
+verdict. Use `TestMergedAccountMetadataFeedsLaterNumscript` to verify that
+metadata-only execution feeds the next order and that the same output under
+`CreateTransaction` is refused and contributes no predicted effects.
+Both walk VM postings in order, converting one amount immediately before
+visiting its volume keys. Verify that a later conversion failure keeps
+admission coverage for the valid prefix and contributes no predicted effects.
+Apply must surface missing prefix coverage before reaching that conversion.
+Admission and apply share the exact/latest resolver with their own loaders.
+Verify that a lower version saved in the batch stays visible to an exact
+selector and leaves the greater committed version selected by latest. Journal
+decoding depends on its envelope, and observation consumers select their
+verification rules. The reader trips a journal key mismatch before calling
+its loader and preserves the distinction between an absent value and a
+failed read. Verify that typed scope reads and specialized sink and script
+library reads all check coverage through the common interceptor before
+loading. Use `TestAttributeReadInterceptorChecksCoverageBeforeTheJournalAndLookup`
+for coverage and journal ordering. Check that the final journal check rejects
+unconsumed reads on success. Run
+`TestFSMApplyAuditsFailureOrSkipWithUnconsumedPreparationReads` to verify
+that a business failure and a skip can leave unread entries while preserving
+audit and idempotent replay. Reads that are reached still use their local
+verification and coverage rules. Run
+`TestFSMApplyLedgerPrerequisiteTakesPrecedenceOverPreparationReads` for
+a missing ledger on a direct order and a deleted ledger on a prepared
+revert. Both must audit the ledger refusal and replay it under the same
+key without another audit entry. Run
+`TestFSMApplyRevertChecksPreparationWhenItNeedsTheTarget` and
+`TestFSMApplyExplicitPostingsCheckPreparationAfterReference`. A deferred
+Numscript marker must reject an order that reaches target verification or
+posting application. The attribute interceptor checks revert target presence after validating
+the covered state and metadata. The handler classifies a newly visible target.
+The same order must produce the normal audited skip
+once an already-reverted target or a conflicting reference decides it.
+`TestRevertReadParityWithIntraBatchSkip` exercises a successful revert,
+a predicted repeat and a dependent balance read through live admission
+and apply. The repeated order carries neither a target observation nor
+coverage for the target or its volumes.
+Exercise `TestFSMApplyAuditsRevertTargetCreatedInBatch` and
+`TestRevertOfSameBatchTargetAgainstServer`: a verified mismatch on a
+target created in the proposal keeps its permanent audited verdict when
+the journal contains exactly one target observation. Extra entries reject
+without audit or a retained outcome. A corrected submission under the same
+key must still produce the permanent verdict.
+Use `TestSkipPredictionChangeUsesActualCoverage` to commit a conflicting
+reference after preparation. The predicted effect must disappear at apply.
+Compare a covered fallback that commits with an uncovered fallback that
+requests re-admission before the read.
+Verify that
+confirmed absence does not reach the VM, a newly present selector requests
+re-admission, and a matching script executes even with an empty VM trace.
 
-A forwarded order carries `PRELOAD_UNAVAILABLE` in its journal. The FSM first
-checks for a retained idempotency outcome. If order processing reaches the
-forwarded order and it is eligible for a transaction-reference skip, the
-handler checks the ledger and reference before deciding the preparation gap.
-An eligible reference conflict produces a skip log. If the order reaches the
-gap, it returns an uncommitted refusal at that batch position and apply
-discards the earlier staged writes. The skip matcher never converts
-`PRELOAD_UNAVAILABLE` itself into a skip log. Order processing returns
-`Describable`. Apply handles `UncommittedFailure` first and requires
-`SerializableError` for an audited failure.
+`TestReferenceReadParityStopsBeforeScriptPlanning` checks that an occupied
+reference bypasses selector and VM preparation. The order keeps the
+coverage needed to audit the skip. `TestDeleteMetadataReadParityUsesCurrentPresence`
+checks that a metadata delete keeps coverage when the value is absent
+at admission. An intervening write makes the first delete succeed at
+apply and the next delete audit a missing-key skip.
+
+`TestPreparationViewSharesDurableBaseAcrossReads` checks that an intervening
+write stays outside the pinned preparation view across reference, balance
+and metadata reads. Predicted writes from the same batch still appear in
+that view.
+
+`TestCatalogReadParityAcrossBatch` checks journal presence for index, prepared
+query, and sink lookups against ordered batch effects. Verify that apply binds
+the lookup identity, preserves prerequisites and coverage, and decides from
+the current row even if presence changed. Index drops retain coverage for
+their tombstone.
+
+`TestCheckpointReadParityAfterBatchDelete` and
+`TestSigningKeyReadParityAcrossCascade` check journal observations over the
+ordered proposal view. Verify these observations use the same durable base
+as other preparation reads and remain separate from cache coverage. Apply
+uses current replicated state for capacity, existence, duplicate registration,
+and cascade verdicts after idempotency.
+
+`TestLedgerPrerequisiteAndSaveReadParity` checks the observation order for
+ledger creation, two Numscript saves and a later apply in one batch.
+`TestLedgerPrerequisiteKeepsDeletedVerdict` checks that a staged ledger
+deletion still wins over boundaries and handler preparation. The prerequisite reads and save reads share one cursor. Covered current
+prerequisite values do not relax subsequent checks. A read-limit journal
+retains the prerequisite prefix and has no handler observations.
+
+An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
+before proposal submission. Verify that a failed read followed by a
+successful retry leaves the audit horizon and idempotency result unchanged
+until the retry commits. At apply, an uncommitted read-limit verdict still
+preserves the retained-key and earlier-order precedence.
 
 ## Numscript VM execution state
 

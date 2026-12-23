@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/binary"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,6 @@ func TestPreparationFingerprintEncoding(t *testing.T) {
 	readKey := blake3.Sum256(append(binary.AppendUvarint([]byte{0x01, 0x01}, uint64(len(canonical))), canonical...))
 	absent := blake3.Sum256([]byte{0x02})
 	presentEmpty := blake3.Sum256([]byte{0x02, 0x00})
-	outputKey := blake3.Sum256(append(binary.AppendUvarint([]byte{0x03, 0x01}, uint64(len(canonical))), canonical...))
 
 	var journal PreparationReadJournal
 	read, err := journal.Begin(attrcode.Volume, key)
@@ -31,7 +31,49 @@ func TestPreparationFingerprintEncoding(t *testing.T) {
 	require.Len(t, journal.Reads(), 2)
 	require.Equal(t, append(readKey[:16:16], absent[:16]...), journal.Reads()[0])
 	require.Equal(t, append(readKey[:16:16], presentEmpty[:16]...), journal.Reads()[1])
-	require.Equal(t, outputKey[:16], PreparationOutputFingerprint(0x01, key))
+}
+
+func TestReadPreparationAttribute(t *testing.T) {
+	t.Parallel()
+
+	const kind = attrcode.NumscriptVersion
+	key := NumscriptVersionKey{LedgerName: "ledger", Name: "script"}
+	projectAbsent := func(string) (string, bool) { return "", false }
+	loadEmpty := func() (string, error) { return "", nil }
+	failed := errors.New("attribute read failed")
+	var recorder PreparationReadJournal
+
+	_, journalErr, readErr := ReadPreparationAttribute(&recorder, kind, key,
+		func() (string, error) { return "", failed }, projectAbsent)
+	require.ErrorIs(t, readErr, failed)
+	require.NoError(t, journalErr)
+	require.Empty(t, recorder.Reads())
+
+	_, journalErr, readErr = ReadPreparationAttribute(&recorder, kind, key, loadEmpty, projectAbsent)
+	require.NoError(t, readErr)
+	require.NoError(t, journalErr)
+	require.Len(t, recorder.Reads(), 1)
+
+	verifier := VerifyPreparationReadsStrictly(recorder.Reads())
+	_, journalErr, readErr = ReadPreparationAttribute(verifier, kind, NumscriptVersionKey{LedgerName: "ledger", Name: "other"},
+		func() (string, error) {
+			t.Fatal("a mismatched key must be rejected before the read")
+
+			return "", nil
+		}, projectAbsent)
+	require.NoError(t, readErr)
+	require.ErrorContains(t, journalErr, "read differs from the declared call")
+
+	_, journalErr, readErr = ReadPreparationAttribute(verifier, kind, key, loadEmpty, func(value string) (string, bool) {
+		return value, true
+	})
+	require.NoError(t, readErr)
+	require.ErrorIs(t, journalErr, ErrStaleInputsResolution)
+
+	_, journalErr, readErr = ReadPreparationAttribute(verifier, kind, key, loadEmpty, projectAbsent)
+	require.NoError(t, readErr)
+	require.NoError(t, journalErr)
+	require.NoError(t, verifier.Complete())
 }
 
 func TestPreparationReadJournalDistinguishesAttributesWithSameKey(t *testing.T) {
@@ -145,4 +187,128 @@ func TestPreparationExecutionJournalTracksChangedBalance(t *testing.T) {
 	require.True(t, check.CoveredInputChanged())
 	require.True(t, check.HasCoveredReads())
 	require.NoError(t, check.Complete())
+}
+
+func TestAttributeReadInterceptorChecksCoverageBeforeTheJournalAndLookup(t *testing.T) {
+	t.Parallel()
+
+	const kind = attrcode.Ledger
+	key := LedgerKey{Name: "ledger"}
+	var journal PreparationReadJournal
+	uncovered := errors.New("uncovered attribute")
+	loads := 0
+	interceptor := AttributeReadInterceptor[string]{
+		CheckCoverage: func(code byte, readKey AttributeKey) error {
+			require.Equal(t, kind, code)
+			require.Equal(t, key, readKey)
+
+			return uncovered
+		},
+		Journal: &journal,
+	}
+	load := func() (string, error) {
+		loads++
+
+		return "ledger state", nil
+	}
+	project := func(value string) (string, bool) { return value, true }
+
+	_, journalErr, readErr := InterceptAttributeRead(interceptor, kind, key, load, project)
+	require.ErrorIs(t, readErr, uncovered)
+	require.NoError(t, journalErr)
+	require.Zero(t, loads)
+	require.Empty(t, journal.Reads())
+
+	uncovered = nil
+	value, journalErr, readErr := InterceptAttributeRead(interceptor, kind, key, load, project)
+	require.NoError(t, readErr)
+	require.NoError(t, journalErr)
+	require.Equal(t, "ledger state", value)
+	require.Equal(t, 1, loads)
+	require.Len(t, journal.Reads(), 1)
+}
+
+func TestAttributeReadInterceptorValidatesBeforeComparingPresence(t *testing.T) {
+	t.Parallel()
+
+	const kind = attrcode.Transaction
+	key := TransactionKey{LedgerName: "ledger", ID: 42}
+	presence := func(present bool) (string, bool) { return "", present }
+	var recorded PreparationReadJournal
+	_, failure, err := ReadPreparationAttribute(&recorded, kind, key,
+		func() (bool, error) { return false, nil }, presence)
+	require.NoError(t, err)
+	require.NoError(t, failure)
+	invalid := &ErrTransactionStateInconsistent{TransactionID: key.ID, Operation: "test"}
+	loads := 0
+	load := func() (bool, error) {
+		loads++
+
+		return true, nil
+	}
+	interceptor := AttributeReadInterceptor[bool]{
+		Journal: VerifyPreparationReadsStrictly(recorded.Reads()),
+		ValidateBeforeObservation: func(present bool) Describable {
+			require.True(t, present)
+
+			return invalid
+		},
+	}
+
+	_, failure, err = InterceptAttributeRead(interceptor, kind, key, load, presence)
+	require.NoError(t, err)
+	require.ErrorIs(t, failure, invalid)
+	require.Equal(t, 1, loads)
+	require.ErrorContains(t, interceptor.Journal.Complete(), "unconsumed reads")
+
+	interceptor.ValidateBeforeObservation = func(bool) Describable { return nil }
+	_, failure, err = InterceptAttributeRead(interceptor, kind, key, load, presence)
+	require.NoError(t, err)
+	require.ErrorIs(t, failure, ErrStaleInputsResolution)
+	require.Equal(t, 2, loads)
+}
+
+func TestCatalogReadUsesCurrentPresenceAndChecksIdentity(t *testing.T) {
+	t.Parallel()
+
+	key := SinkConfigKey{Name: "sink"}
+	var journal PreparationReadJournal
+	_, failure, err := ReadCatalogPresence(&journal, attrcode.SinkConfig, key, func() (bool, error) { return false, nil })
+	require.NoError(t, err)
+	require.Nil(t, failure)
+
+	verify := VerifyPreparationReadsStrictly(journal.Reads())
+	verify.VerifyCoveredReads(nil)
+	present, failure, err := ReadCatalogPresence(verify, attrcode.SinkConfig, key, func() (bool, error) { return true, nil })
+	require.NoError(t, err)
+	require.Nil(t, failure)
+	require.True(t, present)
+	require.Nil(t, verify.Complete())
+
+	_, failure, err = ReadCatalogPresence(verify, attrcode.SinkConfig, SinkConfigKey{Name: "other"}, func() (bool, error) {
+		t.Fatal("unexpected lookup must be refused before loading")
+
+		return false, nil
+	})
+	require.NoError(t, err)
+	require.IsType(t, &ErrInvalidExecutionPlan{}, failure)
+}
+
+func TestCurrentPrerequisiteDoesNotRelaxNextRead(t *testing.T) {
+	t.Parallel()
+	const ledger = "ledger"
+	target := TransactionKey{LedgerName: ledger, ID: 42}
+	var record PreparationReadJournal
+	require.Nil(t, (LedgerPrerequisite{}).Observe(&record, ledger))
+	observation, failure := record.Begin(attrcode.Transaction, target)
+	require.Nil(t, failure)
+	require.Nil(t, observation.Observe("", false))
+
+	verify := VerifyPreparationReadsStrictly(record.Reads())
+	require.True(t, verify.NextReadIs(attrcode.Ledger, LedgerKey{Name: ledger}))
+	require.Nil(t, (LedgerPrerequisite{Present: true}).Observe(verify, ledger))
+	require.Len(t, verify.RemainingReads(), 1)
+	observation, failure = verify.Begin(attrcode.Transaction, target)
+	require.Nil(t, failure)
+	require.Equal(t, ErrStaleInputsResolution, observation.Observe("", true))
 }

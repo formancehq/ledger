@@ -774,8 +774,7 @@ func createContentRejection(ct *servicepb.CreateTransactionPayload) *rejection {
 // admitScripts runs admission's script pass over a bulk that passed the
 // structural gates (resolveScriptsAndEnrichNeeds): each scripted create, in
 // order, is resolved against the pre-batch state plus the effects of the
-// orders before it, and either rejects the batch or is forwarded to fail in
-// the FSM with PRELOAD_UNAVAILABLE. An order whose reference is missing is not
+// orders before it, and either rejects the batch or forwards a verifiable failure. An order whose reference is missing is not
 // resolved and contributes nothing.
 //
 // A create the FSM can skip on its reference is planned whatever admission
@@ -796,7 +795,6 @@ func createContentRejection(ct *servicepb.CreateTransactionPayload) *rejection {
 // The admitting node reads the state it has applied so far, so a verdict may
 // be older than the state the FSM applies the bulk on.
 type Admission struct {
-	forwarded      map[int]bool
 	replanned      map[int]scriptPlan
 	latestVersions map[int]string
 	// absent holds the orders whose library reference admission found
@@ -809,7 +807,7 @@ type Admission struct {
 // collapse.
 func (a Admission) Key() string {
 	var key strings.Builder
-	key.WriteString(a.rejection.key() + "|" + fmt.Sprint(slices.Sorted(maps.Keys(a.forwarded))))
+	key.WriteString(a.rejection.key())
 	key.WriteString("|" + fmt.Sprint(slices.Sorted(maps.Keys(a.absent))))
 	for _, i := range slices.Sorted(maps.Keys(a.replanned)) {
 		fmt.Fprintf(&key, "|%d:%s:%s", i, a.replanned[i].rejection.key(), a.replanned[i].version)

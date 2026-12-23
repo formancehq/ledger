@@ -544,27 +544,6 @@ func TestScript_AdmissionOlderThanApply(t *testing.T) {
 	require.Equal(t, domain.ErrReasonLedgerDeleted, deleted.ApplyAdmitted(forwarded, live.Admit(forwarded)).Reason)
 }
 
-// A forwarded order fails the batch when the FSM reaches it: an earlier
-// order's rejection wins, and a later order is never executed.
-func TestScript_ForwardedOrderFailsInSequence(t *testing.T) {
-	t.Parallel()
-
-	live, _ := scriptFixtures(t)
-
-	missingRevert := oracletest.RevertReqL("L", 999, false)
-	alone := live.Apply(bulkOf(missingRevert))
-	require.False(t, alone.OK)
-	require.NotEqual(t, domain.ErrReasonPreloadUnavailable, alone.Reason)
-
-	res := live.ApplyAdmitted(bulkOf(missingRevert, scriptReq("L", metaReadScript, nil, false)), Admission{forwarded: map[int]bool{1: true}})
-	require.Equal(t, alone.Reason, res.Reason)
-	require.Len(t, res.Orders, 1)
-
-	res = live.ApplyAdmitted(bulkOf(scriptReq("L", metaReadScript, nil, false), missingRevert), Admission{forwarded: map[int]bool{0: true}})
-	require.Equal(t, domain.ErrReasonPreloadUnavailable, res.Reason)
-	require.Len(t, res.Orders, 1)
-}
-
 // The FSM checks the deleted ledger before executing a script with missing metadata.
 func TestScript_AdmissionOnDeletedLedger(t *testing.T) {
 	t.Parallel()
@@ -680,7 +659,7 @@ func TestScript_ReferencePlanningFailureIsLeftToFSM(t *testing.T) {
 
 		verdict := saved.State.Admit(bulk)
 		require.Nil(t, verdict.rejection, selector)
-		require.Empty(t, verdict.forwarded, selector)
+
 		require.Contains(t, verdict.replanned, 0, selector)
 		require.Equal(t, inline.rejection.Reason(), saved.State.ApplyAdmitted(bulk, verdict).Reason, selector)
 	}
@@ -769,29 +748,6 @@ func TestScript_MissingReferenceSavedBeforeApplyIsStale(t *testing.T) {
 	}
 }
 
-// A forwarded order the FSM can skip on its reference is checked against the
-// reference when the FSM reaches it: a reference committed since admission
-// skips the order, a free one fails the batch.
-func TestScript_ForwardedOrderChecksItsReferenceFirst(t *testing.T) {
-	t.Parallel()
-
-	live, _ := scriptFixtures(t)
-
-	bulk := bulkOf(withReference(scriptReq("L", metaReadScript, nil, false), "late", true))
-	verdict := Admission{forwarded: map[int]bool{0: true}}
-	require.Equal(t, domain.ErrReasonPreloadUnavailable, live.ApplyAdmitted(bulk, verdict).Reason)
-
-	taken := live.Apply(bulkOf(oracletest.TxReqRefL("L", "late", "world", "a", "USD", 1)))
-	require.True(t, taken.OK, taken.Reason)
-
-	skipped := taken.State.ApplyAdmitted(bulk, verdict)
-	require.True(t, skipped.OK, skipped.Reason)
-	require.NotNil(t, skipped.Orders[0].Skipped)
-
-	unskippable := bulkOf(withReference(scriptReq("L", metaReadScript, nil, false), "late", false))
-	require.Equal(t, domain.ErrReasonPreloadUnavailable, taken.State.ApplyAdmitted(unskippable, verdict).Reason)
-}
-
 // The compiler rejects scaling before the VM observes the wallet.
 func TestScript_ReplannedCompileFailureIsIndependentOfBalanceChange(t *testing.T) {
 	t.Parallel()
@@ -819,7 +775,6 @@ func TestScript_InlineScalingRejectedBeforeStateRead(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		got := live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, force)))
 		require.True(t, want.equal(got.rejection), "force=%v: %+v", force, got.rejection)
-		require.Empty(t, got.forwarded)
 	}
 }
 

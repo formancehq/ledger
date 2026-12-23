@@ -90,13 +90,8 @@ func (d *DerivedRegistry) GetReverted(key domain.TransactionKey) bool {
 	if slices.Contains(d.PendingReversions, key) {
 		return true
 	}
-	// Check the authoritative bitset
-	bs, ok := d.parent.Reversions[key.LedgerName]
-	if !ok {
-		return false
-	}
 
-	return bs.Test(key.ID)
+	return d.parent.GetReverted(key)
 }
 
 // PutReverted adds a transaction key to the pending reversions.

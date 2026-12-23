@@ -318,22 +318,16 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 		return nil
 	}
 
-	var o *raftcmdpb.CreateTransactionOrder
-	var execute bool
-	switch data := apply.Apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		o = data.CreateTransaction
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		execute = true
-		o = &raftcmdpb.CreateTransactionOrder{Script: data.ExecuteNumscript.GetScript(), NumscriptReference: data.ExecuteNumscript.GetNumscriptReference(), Reference: data.ExecuteNumscript.GetReference()}
-	default:
+	intent, ok := domain.ExecutionIntentFor(apply.Apply)
+	if !ok {
 		return nil
 	}
-	if len(o.GetReference()) > domain.MaxTransactionReferenceLength {
-		return domain.ErrTransactionReferenceTooLong
+	_, execute := apply.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_ExecuteNumscript)
+	if err := intent.ValidateReference(); err != nil {
+		return err
 	}
-	hasPostings := len(o.GetPostings()) > 0
-	hasInlineScript := o.GetScript() != nil && o.GetScript().GetPlain() != ""
+	hasPostings := len(intent.Postings) > 0
+	hasInlineScript := intent.Script != nil && intent.Script.GetPlain() != ""
 	// Two booleans on the reference because the two gates have different needs:
 	//   - refPresent drives the conflict check: any reference (even nameless)
 	//     signals the caller intended the script path, so postings alongside is
@@ -341,8 +335,8 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 	//   - refValid drives the empty-payload check: a nameless reference is not
 	//     real content (the FSM would surface ErrNumscriptNotFound{Name:""}),
 	//     so an order with only `scriptReference: {}` is empty.
-	refPresent := o.GetNumscriptReference() != nil
-	refValid := refPresent && o.GetNumscriptReference().GetName() != ""
+	refPresent := intent.NumscriptReference != nil
+	refValid := refPresent && intent.NumscriptReference.GetName() != ""
 	if execute && !hasInlineScript && !refValid {
 		return domain.ErrScriptRequired
 	}
@@ -354,7 +348,7 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 		return domain.ErrEmptyTransaction
 	}
 
-	for _, posting := range o.GetPostings() {
+	for _, posting := range intent.Postings {
 		if posting.GetAmount() == nil {
 			return ErrPostingAmountRequired
 		}
@@ -366,7 +360,7 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 	// later, and is short-circuited for an order the fold loop predicts the FSM
 	// will skip, so a selector reaching the audit chain is decided here.
 	if refValid {
-		if v := o.GetNumscriptReference().GetVersion(); v != "latest" {
+		if v := intent.NumscriptReference.GetVersion(); v != "latest" {
 			if _, err := semver.Parse(v); err != nil {
 				return &domain.ErrNumscriptInvalidVersion{Version: v}
 			}

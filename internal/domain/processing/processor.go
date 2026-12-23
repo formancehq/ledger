@@ -21,7 +21,7 @@ type RequestProcessor struct {
 	numscriptCache     *numscript.NumscriptCache
 	hashBuf            []byte // reusable buffer for idempotency hash serialization
 	compiledTypesCache map[string][]accounttype.CompiledType
-	assetCache         map[string]cachedAssetPrecision // per-batch cache for ParseAssetPrecision
+	assetCache         domain.AssetPrecisionCache // per-batch cache for ParseAssetPrecision
 
 }
 
@@ -84,7 +84,7 @@ type Context struct {
 	// are cleared at each ProcessOrders call.
 	NumscriptCache *numscript.NumscriptCache
 	CompiledTypes  map[string][]accounttype.CompiledType
-	AssetCache     map[string]cachedAssetPrecision
+	AssetCache     domain.AssetPrecisionCache
 }
 
 // stampTransactionUpdate records the scope date as the last update of an
@@ -118,7 +118,7 @@ func NewRequestProcessor(m metric.Meter, numscriptCacheSize int) (*RequestProces
 		numscriptCache:     cache,
 		hashBuf:            make([]byte, 0, 1024),
 		compiledTypesCache: make(map[string][]accounttype.CompiledType),
-		assetCache:         make(map[string]cachedAssetPrecision),
+		assetCache:         make(domain.AssetPrecisionCache),
 	}, nil
 }
 
@@ -268,21 +268,6 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	stagedTransactions := 0
 
 	for i, order := range orders {
-		// Admission forwarded this order without a preload only so the FSM
-		// dedup gate could replay an earlier outcome under the batch's key.
-		// Reaching it means every earlier order applied and there is nothing
-		// to replay: fail here, in sequence, so an earlier order's definitive
-		// rejection wins over this preparation gap. An order that can skip on
-		// its transaction reference goes on to its handler, which checks the
-		// reference and then fails the same way: that check reads only keys
-		// the request itself declares.
-		journal := order.GetTechnical().GetPreparationReadJournal()
-		if !auditReplay && journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
-			if failure := preparationGapVerdict(order, journal); failure != nil {
-				return nil, failure
-			}
-		}
-
 		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
 		if scopeErr != nil {
 			// Invariant violation surfaced by the FSM: the execution plan
@@ -296,6 +281,11 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			}
 
 			return nil, invalid
+		}
+
+		preparation, preparationErr := prepareOrder(order, auditReplay)
+		if preparationErr != nil {
+			return nil, preparationErr
 		}
 
 		// Per-order rollback for orders that opt in via skippable_reasons:
@@ -325,7 +315,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			processScope = newSkipSafeScope(overlay)
 		}
 
-		payload, err := p.processOrder(order, processScope, ctx)
+		payload, err := p.processOrder(order, processScope, ctx, preparation)
 		if err != nil {
 			if skippedPayload, matched := matchOrderSkip(order, err); matched {
 				// Drop the overlay (no Commit) → all writes the sub-
@@ -524,6 +514,10 @@ func hashOrder(order *raftcmdpb.Order, buf []byte) (hash []byte, grownBuf []byte
 // (tests, recovery flows). It allocates a transient Context wrapping the
 // processor's per-batch caches and forwards to processOrder.
 func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commonpb.LogPayload, domain.Describable) {
+	preparation, failure := prepareOrder(order, false)
+	if failure != nil {
+		return nil, failure
+	}
 	ctx := &Context{
 		metadataBudget:       &commandMetadataBudget{bytes: domain.OrderMetadataSize(order)},
 		NumscriptCache:       p.numscriptCache,
@@ -532,32 +526,40 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 		batchInitialNextTxID: make(map[string]uint64),
 	}
 
-	return p.processOrder(order, s, ctx)
+	return p.processOrder(order, s, ctx, preparation)
 }
 
 // processOrder is the internal dispatcher: it stages per-order ctx.Scope
 // (and clears per-apply fields) before delegating to a wrapper-level
 // dispatcher. The ledger name is passed explicitly to ledger-scoped
 // handlers; system-scoped handlers don't receive it.
-func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
+func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context, preparation orderPreparation) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
-	preparation, preparationErr := decodeOrderPreparation(order, ctx.auditReplay)
-	if preparationErr != nil {
-		return nil, preparationErr
-	}
 	ctx.preparation = preparation
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil
 	ctx.LedgerInfo = nil
 
+	var payload *commonpb.LogPayload
+	var failure domain.Describable
 	switch orderType := order.GetType().(type) {
 	case *raftcmdpb.Order_LedgerScoped:
-		return processLedgerScoped(orderType.LedgerScoped, ctx)
+		payload, failure = processLedgerScoped(orderType.LedgerScoped, ctx)
 	case *raftcmdpb.Order_SystemScoped:
-		return processSystemScoped(orderType.SystemScoped, ctx)
+		payload, failure = processSystemScoped(orderType.SystemScoped, ctx)
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", order.GetType())}
 	}
+	if failure != nil {
+		return nil, failure
+	}
+	// A failed order can stop before reaching its remaining prepared reads.
+	// Require the journal to be complete before accepting a successful order.
+	if failure := ctx.preparation.complete(); failure != nil {
+		return nil, failure
+	}
+
+	return payload, nil
 }
 
 // processLedgerScoped dispatches a ledger-scoped order payload. It
@@ -619,7 +621,7 @@ func processSystemScoped(ss *raftcmdpb.SystemScopedOrder, ctx *Context) (*common
 	case *raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule:
 		return processDeleteQueryCheckpointSchedule(ctx)
 	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
-		return processCreateBucketIndex(payload.CreateBucketIndex, ctx.Scope)
+		return processCreateBucketIndex(payload.CreateBucketIndex, ctx)
 	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
 		return processDropBucketIndex(payload.DropBucketIndex, ctx.Scope)
 	default:

@@ -12,12 +12,22 @@ import (
 // AddVolumeNeed declares a volume and the account incarnation touched by a
 // posting. Color is part of the volume key.
 func AddVolumeNeed(p *plan.Coverage, ledgerName, account, asset, color string) {
-	p.Add(dal.SubAttrVolume, domain.VolumeKey{
-		AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-		Asset:      asset,
-		Color:      color,
-	}.Bytes())
-	p.Add(dal.SubAttrAccountIncarnation, (domain.AccountKey{LedgerName: ledgerName, Account: account}).Bytes())
+	AddVolumeKey(p, domain.NewVolumeKey(ledgerName, account, asset, color))
+}
+
+// AddVolumeKey declares the projected volume and its account incarnation.
+func AddVolumeKey(p *plan.Coverage, key domain.VolumeKey) {
+	p.Add(dal.SubAttrVolume, key.Bytes())
+	p.Add(dal.SubAttrAccountIncarnation, key.AccountKey.Bytes())
+}
+
+// AddPostingNeeds declares both volume cells and account incarnations.
+func AddPostingNeeds(p *plan.Coverage, ledger string, postings []*commonpb.Posting) {
+	for _, posting := range postings {
+		debit, credit := domain.ProjectPostingKeys(ledger, posting.GetSource(), posting.GetDestination(), posting.GetAsset(), posting.GetColor(), nil)
+		AddVolumeKey(p, debit)
+		AddVolumeKey(p, credit)
+	}
 }
 
 // AddAccountMetadataNeed declares a metadata row and the account incarnation.

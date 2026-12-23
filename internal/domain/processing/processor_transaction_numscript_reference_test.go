@@ -65,18 +65,18 @@ func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.
 
 			vars := map[string]string{"destination": "merchants:shop"}
 
-			payload, processErr := processCreateTransaction(ledger, &raftcmdpb.CreateTransactionOrder{
+			payload, processErr := processLedgerExecution(ledger, domain.NewExecutionIntent(&raftcmdpb.CreateTransactionOrder{
 				NumscriptReference: &raftcmdpb.NumscriptReference{
 					Name:    name,
 					Version: tt.selector,
 					Vars:    vars,
 				},
-			}, &Context{
+			}), &Context{
 				Scope:          mockStore,
 				Boundaries:     &raftcmdpb.LedgerBoundaries{NextTransactionId: 1},
 				LedgerInfo:     (&commonpb.LedgerInfo{Name: ledger, Id: 1}).AsReader(),
 				NumscriptCache: processor.numscriptCache,
-				preparation:    orderPreparation{reads: referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true), outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY},
+				preparation:    orderPreparation{reads: referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true), outcome: raftcmdpb.PreparationReadJournal_READY},
 			})
 			require.NoError(t, processErr)
 			require.NotNil(t, payload)
@@ -204,9 +204,9 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 			expectDefaultMetadataLimits(mockStore)
 			tt.setup(mockStore)
 
-			payload, err := processCreateTransaction(ledger, &raftcmdpb.CreateTransactionOrder{
+			payload, err := processLedgerExecution(ledger, domain.NewExecutionIntent(&raftcmdpb.CreateTransactionOrder{
 				NumscriptReference: &raftcmdpb.NumscriptReference{Name: name, Version: tt.selector},
-			}, &Context{
+			}), &Context{
 				Scope:       mockStore,
 				preparation: orderPreparation{reads: referencePreparationReads(t, ledger, name, tt.selector, tt.admittedVersion, "", false)},
 			})

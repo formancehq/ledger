@@ -46,6 +46,13 @@ registration of any active key ID, regardless of algorithm, including a
 duplicate staged earlier in the same batch. A durable historical key-ID reuse
 fence is required if key IDs must remain unique after revocation.
 
+Order preparation observes key-ID presence and the affected descendant set
+for cascading revocations. It starts from the persisted registry in the batch
+snapshot and folds earlier registrations and revocations. Apply verifies the
+logical read and uses the current replicated registry for its verdict and
+the revocation log. These observations are separate from signature verification
+and unsigned-bootstrap authorization.
+
 This change does **not** enable another algorithm. Every key, including Ed25519,
 uses `SubBucketSigningKey` with a versioned, length-framed algorithm, complete
 public key and parent ID. Recovery and listing read only this format, retain

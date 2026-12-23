@@ -81,36 +81,28 @@ func (BackupJobStatus) EnumDescriptor() ([]byte, []int) {
 type PreparationReadJournal_Outcome int32
 
 const (
+	// Verify selector or revert observations. If the order has an executable
+	// Numscript, the remaining entries are its ordered VM reads.
 	PreparationReadJournal_READY PreparationReadJournal_Outcome = 0
 	// Admission could only plan up to a failure. Apply repeats planning
 	// after the usual idempotency and transaction-reference checks.
-	PreparationReadJournal_REPLAN PreparationReadJournal_Outcome = 1
-	// Admission could not prepare the order. The FSM may replay or skip its
-	// order, or reject it as retryable when it reaches the preparation gap.
-	PreparationReadJournal_PRELOAD_UNAVAILABLE PreparationReadJournal_Outcome = 2
-	// Admission hit a read budget. Apply returns the limit after the
-	// transaction prologue if neither replay nor a skip takes precedence.
-	PreparationReadJournal_READ_LIMIT_EXCEEDED PreparationReadJournal_Outcome = 3
-	// Selector observations are followed by the VM's ordered accesses.
-	// Apply verifies them as it executes the script.
-	PreparationReadJournal_EXECUTION_READY PreparationReadJournal_Outcome = 4
+	PreparationReadJournal_VERIFY_PREPARATION_FAILURE PreparationReadJournal_Outcome = 1
+	// Admission hit a read budget. Only the ledger prerequisites remain in
+	// reads. Apply returns the limit after the transaction prologue.
+	PreparationReadJournal_READ_LIMIT_EXCEEDED PreparationReadJournal_Outcome = 2
 )
 
 // Enum value maps for PreparationReadJournal_Outcome.
 var (
 	PreparationReadJournal_Outcome_name = map[int32]string{
 		0: "READY",
-		1: "REPLAN",
-		2: "PRELOAD_UNAVAILABLE",
-		3: "READ_LIMIT_EXCEEDED",
-		4: "EXECUTION_READY",
+		1: "VERIFY_PREPARATION_FAILURE",
+		2: "READ_LIMIT_EXCEEDED",
 	}
 	PreparationReadJournal_Outcome_value = map[string]int32{
-		"READY":               0,
-		"REPLAN":              1,
-		"PRELOAD_UNAVAILABLE": 2,
-		"READ_LIMIT_EXCEEDED": 3,
-		"EXECUTION_READY":     4,
+		"READY":                      0,
+		"VERIFY_PREPARATION_FAILURE": 1,
+		"READ_LIMIT_EXCEEDED":        2,
 	}
 )
 
@@ -270,8 +262,8 @@ type OrderTechnical struct {
 	// proposal validation) go through state.ScopeFactory.NewProposalScope
 	// instead, not through an "empty bits means admit all" convention.
 	CoverageBits []byte `protobuf:"bytes,1,opt,name=coverage_bits,json=coverageBits,proto3" json:"coverage_bits,omitempty"`
-	// Exact logical reads in call order. Successful preparation can have zero
-	// reads. A failed preparation binds the reads that completed before failure.
+	// Logical reads in call order, beginning with covered ledger prerequisites
+	// when present. A failed preparation binds the completed reads.
 	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,2,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
@@ -330,12 +322,8 @@ type PreparationReadJournal struct {
 	Reads         [][]byte                       `protobuf:"bytes,1,rep,name=reads,proto3" json:"reads,omitempty"`
 	Outcome       PreparationReadJournal_Outcome `protobuf:"varint,2,opt,name=outcome,proto3,enum=raft.PreparationReadJournal_Outcome" json:"outcome,omitempty"`
 	LimitExceeded *ExecutionPlanLimit            `protobuf:"bytes,3,opt,name=limit_exceeded,json=limitExceeded,proto3" json:"limit_exceeded,omitempty"`
-	// Sorted, distinct 16-byte fingerprints of predicted volume and account
-	// metadata destinations, including source volumes. Only EXECUTION_READY
-	// uses these to classify an uncovered output after a VM input changes.
-	ExpectedOutputs [][]byte `protobuf:"bytes,4,rep,name=expected_outputs,json=expectedOutputs,proto3" json:"expected_outputs,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PreparationReadJournal) Reset() {
@@ -385,13 +373,6 @@ func (x *PreparationReadJournal) GetOutcome() PreparationReadJournal_Outcome {
 func (x *PreparationReadJournal) GetLimitExceeded() *ExecutionPlanLimit {
 	if x != nil {
 		return x.LimitExceeded
-	}
-	return nil
-}
-
-func (x *PreparationReadJournal) GetExpectedOutputs() [][]byte {
-	if x != nil {
-		return x.ExpectedOutputs
 	}
 	return nil
 }
@@ -6471,19 +6452,15 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x04type\"\x8d\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12V\n" +
-	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xc3\x02\n" +
+	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xfe\x01\n" +
 	"\x16PreparationReadJournal\x12\x14\n" +
 	"\x05reads\x18\x01 \x03(\fR\x05reads\x12>\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2$.raft.PreparationReadJournal.OutcomeR\aoutcome\x12?\n" +
-	"\x0elimit_exceeded\x18\x03 \x01(\v2\x18.raft.ExecutionPlanLimitR\rlimitExceeded\x12)\n" +
-	"\x10expected_outputs\x18\x04 \x03(\fR\x0fexpectedOutputs\"g\n" +
+	"\x0elimit_exceeded\x18\x03 \x01(\v2\x18.raft.ExecutionPlanLimitR\rlimitExceeded\"M\n" +
 	"\aOutcome\x12\t\n" +
-	"\x05READY\x10\x00\x12\n" +
-	"\n" +
-	"\x06REPLAN\x10\x01\x12\x17\n" +
-	"\x13PRELOAD_UNAVAILABLE\x10\x02\x12\x17\n" +
-	"\x13READ_LIMIT_EXCEEDED\x10\x03\x12\x13\n" +
-	"\x0fEXECUTION_READY\x10\x04\"R\n" +
+	"\x05READY\x10\x00\x12\x1e\n" +
+	"\x1aVERIFY_PREPARATION_FAILURE\x10\x01\x12\x17\n" +
+	"\x13READ_LIMIT_EXCEEDED\x10\x02\"R\n" +
 	"\x12ExecutionPlanLimit\x12\x12\n" +
 	"\x04size\x18\x01 \x01(\x03R\x04size\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x03R\x05limit\x12\x12\n" +

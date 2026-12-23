@@ -237,7 +237,6 @@ func (*ErrInvalidOrderType) UncommittedFailure()             {}
 func (*ErrMirrorV2LogIDGap) UncommittedFailure()             {}
 func (*ErrMirrorV2LogIDInvalid) UncommittedFailure()         {}
 func (*ErrNumscriptRuntime) UncommittedFailure()             {}
-func (errPreloadUnavailable) UncommittedFailure()            {}
 func (*ErrSequenceExhausted) UncommittedFailure()            {}
 func (*ErrStaleClusterPolicy) UncommittedFailure()           {}
 func (errStaleInputsResolution) UncommittedFailure()         {}
@@ -373,7 +372,6 @@ const (
 	ErrReasonNumscriptRuntime              = "NUMSCRIPT_RUNTIME"
 	ErrReasonVolumeNotMaterialized         = "VOLUME_NOT_MATERIALIZED"
 	ErrReasonStaleInputsResolution         = "STALE_INPUTS_RESOLUTION"
-	ErrReasonPreloadUnavailable            = "PRELOAD_UNAVAILABLE"
 	ErrReasonMirrorV2LogIDGap              = "MIRROR_V2_LOG_ID_GAP"
 	ErrReasonMirrorV2LogIDInvalid          = "MIRROR_V2_LOG_ID_INVALID"
 	ErrReasonStaleClusterPolicy            = "STALE_CLUSTER_POLICY"
@@ -544,7 +542,7 @@ var ErrStaleProposal Describable = errStaleProposal{}
 //     admission changed before apply. See EN-1406.
 //   - a revert's target observation — the target read as absent at admission
 //     (no read barrier) and apply finds its real postings. See
-//     checkRevertTargetObservation.
+//     classifyRevertTargetDivergence.
 type errStaleInputsResolution struct{}
 
 func (errStaleInputsResolution) Error() string {
@@ -554,28 +552,6 @@ func (errStaleInputsResolution) Kind() ErrorKind { return KindUnavailable }
 func (errStaleInputsResolution) Reason() string  { return ErrReasonStaleInputsResolution }
 
 var ErrStaleInputsResolution Describable = errStaleInputsResolution{}
-
-// ErrPreloadUnavailable — admission could not build the preload set for an order
-// (e.g. Numscript dependency discovery failed against current state). When the
-// batch carries an idempotency key, admission forwards the order to the FSM
-// (marked OrderTechnical.preload_unavailable) so the dedup gate can replay a
-// frozen outcome. Without one, ProcessOrders executes the batch in sequence and
-// fails the forwarded order when it reaches it, so a definitive failure of an
-// earlier order wins and is frozen as usual. This technical interruption is
-// retryable (Kind=Unavailable) and deliberately NOT freezable or audited: it is
-// a preparation gap, not an authoritative business verdict — freezing it could
-// let a preload-unavailable retry shadow the real outcome of a concurrent
-// same-key proposal. A retry re-admits (and re-resolves) or replays the
-// now-frozen outcome. See EN-1406.
-type errPreloadUnavailable struct{}
-
-func (errPreloadUnavailable) Error() string {
-	return "preload unavailable: admission could not build the preload for this order; retry"
-}
-func (errPreloadUnavailable) Kind() ErrorKind { return KindUnavailable }
-func (errPreloadUnavailable) Reason() string  { return ErrReasonPreloadUnavailable }
-
-var ErrPreloadUnavailable Describable = errPreloadUnavailable{}
 
 // ErrWritesBlockedDiskFull is returned by the write gate when disk usage is at
 // or above the configured block threshold. Maps to gRPC ResourceExhausted / HTTP 429.

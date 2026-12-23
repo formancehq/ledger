@@ -48,8 +48,8 @@ func loadLedgerReader(s Scope, name string) (commonpb.LedgerInfoReader, domain.D
 // so it consumes the SubAttrLedger coverage those orders declare and widens no
 // read horizon (invariant #6). DeletedAt is replicated FSM state, so the
 // rejection is identical on every replica (invariant #2).
-func loadLiveLedgerReader(s Scope, name string) (commonpb.LedgerInfoReader, domain.Describable) {
-	info, desc := loadLedgerReader(s, name)
+func loadLiveLedgerReader(ctx *Context, name string) (commonpb.LedgerInfoReader, domain.Describable) {
+	info, desc := loadLedgerReader(ctx.Scope, name)
 	if desc != nil {
 		return nil, desc
 	}
@@ -58,14 +58,18 @@ func loadLiveLedgerReader(s Scope, name string) (commonpb.LedgerInfoReader, doma
 		return nil, &domain.ErrLedgerDeleted{Name: name}
 	}
 
+	if failure := domain.LedgerPrerequisiteFrom(info).Observe(ctx.ledgerPrerequisites(name), name); failure != nil {
+		return nil, failure
+	}
+
 	return info, nil
 }
 
 // loadLiveLedger is the loadLiveLedgerReader counterpart for the
 // Mutate()-clone loader: same tombstone gate, applied before the clone so a
 // rejected order pays no CloneVT.
-func loadLiveLedger(s Scope, name string) (*commonpb.LedgerInfo, domain.Describable) {
-	info, desc := loadLiveLedgerReader(s, name)
+func loadLiveLedger(ctx *Context, name string) (*commonpb.LedgerInfo, domain.Describable) {
+	info, desc := loadLiveLedgerReader(ctx, name)
 	if desc != nil {
 		return nil, desc
 	}

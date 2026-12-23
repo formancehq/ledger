@@ -88,7 +88,7 @@ cursor; the worker reports the error and retries. Reduce the source batch size
 for aggregate overflow, or correct the source/rewrite output or raise the
 replicated limits for an oversized individual entry.
 
-**FSM apply** — `processCreateTransaction`
+**FSM apply** — `processLedgerExecution`
 (`internal/domain/processing/processor_transaction.go`) re-checks the *merged*
 transaction and per-account maps. Admission cannot do this: the union of caller
 metadata and `set_tx_meta` / `set_account_meta` output only exists after the

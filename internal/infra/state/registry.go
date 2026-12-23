@@ -132,12 +132,7 @@ func NewStateRegistry(c *cache.Cache, attrs *attributes.Attributes) *StateRegist
 
 // GetReverted returns whether a transaction has been reverted.
 func (r *StateRegistry) GetReverted(key domain.TransactionKey) bool {
-	bs, ok := r.Reversions[key.LedgerName]
-	if !ok {
-		return false
-	}
-
-	return bs.Test(key.ID)
+	return domain.IsTransactionReverted(key, r.Reversions[key.LedgerName])
 }
 
 // SetReverted marks a transaction as reverted in the bitset.

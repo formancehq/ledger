@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/domaintest"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -106,8 +107,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 			require.Equal(t, sequence, h.machine.State.NextAuditSequenceID)
 			proposal := h.proposals[before]
 			require.Empty(t, proposal.GetRequiredCapabilities())
-			technical := proposal.GetBatch().GetOrders()[0].GetTechnical()
-			reads := technical.GetPreparationReadJournal().GetReads()
+			reads := handlerReads(proposal.GetBatch().GetOrders()[0])
 			expectedReads := 4 // selector and VM reads
 			if changedInput == "posting destination" {
 				expectedReads = 3 // selector and metadata read
@@ -133,7 +133,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 				require.Equal(t, wantAmount, posting.GetAmount().ToBigInt().Uint64())
 			}
 			successful := h.proposals[before+1]
-			success := successful.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads()
+			success := handlerReads(successful.GetBatch().GetOrders()[0])
 			require.Len(t, success, len(reads))
 			if changedInput == "library pointer" {
 				require.NotEqual(t, reads[0], success[0])
@@ -146,12 +146,12 @@ send [USD/2 50] (source = @world destination = $dest)`
 			malformed := successful.CloneVT()
 			malformed.PredictedIndex = 0
 			order := malformed.GetBatch().GetOrders()[0]
-			order.GetTechnical().GetPreparationReadJournal().Reads[0] = nil
+			handlerReads(order)[0] = nil
 			replay := h.apply(malformed)
 			require.NoError(t, replay.Error)
 			require.True(t, replay.Replayed)
 			malformed.Idempotency = nil
-			require.ErrorContains(t, h.apply(malformed).Error, "preparation journal read 0: invalid entry length")
+			require.ErrorContains(t, h.apply(malformed).Error, "preparation journal read 2: invalid entry length")
 			missing := successful.CloneVT()
 			missing.PredictedIndex = 0
 			missing.GetBatch().GetOrders()[0].GetTechnical().PreparationReadJournal = nil
@@ -169,7 +169,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 			skipProposal := h.proposals[len(h.proposals)-1].CloneVT()
 			skipProposal.PredictedIndex = 0
 			skipOrder := skipProposal.GetBatch().GetOrders()[0]
-			skipOrder.GetTechnical().GetPreparationReadJournal().Reads[0] = nil
+			handlerReads(skipOrder)[0] = nil
 			skipOrder.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT}
 			skipped := h.apply(skipProposal)
 			require.NoError(t, skipped.Error)
@@ -188,8 +188,8 @@ send [USD/2 50] (source = @world destination = $dest)`
 			_, err = h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("", execute, laterSave, execute))
 			require.NoError(t, err)
 			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
-			require.NotEqual(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads()[0],
-				orders[2].GetTechnical().GetPreparationReadJournal().GetReads()[0])
+			require.NotEqual(t, handlerReads(orders[0])[0],
+				handlerReads(orders[2])[0])
 		})
 	}
 }
@@ -235,8 +235,8 @@ send $amount (source = @world destination = @merchant)`
 			planned := h.proposals[1].CloneVT()
 			planned.PredictedIndex = 0
 			journal := planned.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
-			require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, journal.GetOutcome())
-			require.NotEmpty(t, journal.GetReads())
+			require.Equal(t, raftcmdpb.PreparationReadJournal_READY, journal.GetOutcome())
+			require.NotEmpty(t, handlerReads(planned.GetBatch().GetOrders()[0]))
 
 			_, err = h.admission.Admit(ctx, deposit)
 			require.NoError(t, err)
@@ -277,14 +277,8 @@ func TestPreparationReadBudgetCountsReadsInsteadOfRepeatedPostings(t *testing.T)
 	require.Equal(t, "alice", tx.GetPostings()[sends-1].GetDestination())
 	proposal := h.proposals[len(h.proposals)-1]
 	journal := proposal.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
-	require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, journal.GetOutcome())
-	require.Len(t, journal.GetReads(), 1)
-	outputs := domain.PreparedExecutionOutputs(journal.GetExpectedOutputs())
-	require.True(t, outputs.IsCanonical())
-	require.Len(t, outputs, 2)
-	for _, account := range []string{"world", "alice"} {
-		require.True(t, outputs.Contains(dal.SubAttrVolume, domain.NewVolumeKey("metadata-replay", account, "USD/2", "")))
-	}
+	require.Equal(t, raftcmdpb.PreparationReadJournal_READY, journal.GetOutcome())
+	require.Len(t, handlerReads(proposal.GetBatch().GetOrders()[0]), 1)
 	var volumes int
 	for _, attribute := range proposal.GetExecutionPlan().GetAttributes() {
 		if attribute.GetAttrCode() == uint32(dal.SubAttrVolume) {
@@ -442,7 +436,7 @@ func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) 
 	require.ErrorAs(t, err, &missing)
 	absent := h.proposals[0]
 	require.Empty(t, absent.GetRequiredCapabilities())
-	require.Len(t, absent.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+	require.Len(t, handlerReads(absent.GetBatch().GetOrders()[0]), 1)
 
 	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("ns", "1.0.0",
 		"vars { account $dest }\nsend [USD/2 100] (source = @world destination = $dest)")))
@@ -461,9 +455,9 @@ func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) 
 	require.ErrorAs(t, err, &failure)
 	require.NotEqual(t, domain.ErrReasonNumscriptNotFound, failure.Reason())
 	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
-	technical := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()[0].GetTechnical()
-	require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, technical.GetPreparationReadJournal().GetOutcome())
-	require.Len(t, technical.GetPreparationReadJournal().GetReads(), 2)
+	order := lastProposedOrder(t, h)
+	require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+	require.Len(t, handlerReads(order), 2)
 }
 
 func TestPreparationReadJournalRejectsChangedDeferredSelector(t *testing.T) {
@@ -492,8 +486,8 @@ func TestPreparationReadJournalRejectsChangedDeferredSelector(t *testing.T) {
 	applyReference := <-h.pendingApplies
 
 	order := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()[0]
-	require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
-	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 2)
+	require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+	require.Len(t, handlerReads(order), 2)
 	applySave()
 	require.NoError(t, <-saveDone)
 	audit := h.machine.State.NextAuditSequenceID
@@ -506,4 +500,542 @@ func TestPreparationReadJournalRejectsChangedDeferredSelector(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.Replayed)
 	require.Len(t, result.Logs, 1)
+}
+
+func TestSkipPredictionChangeUsesActualCoverage(t *testing.T) {
+	t.Parallel()
+
+	const oneofScript = `send [USD/2 50] (
+		source = oneof {
+			@alice
+			@reserve
+		}
+		destination = @merchant
+	)`
+
+	for _, tc := range []struct {
+		name        string
+		reserveRead string
+	}{
+		{name: "covered fallback", reserveRead: "vars { monetary $covered = balance(@reserve, USD/2) }\n"},
+		{name: "uncovered fallback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			_, err := h.admission.Admit(ctx, numscriptReplayBatch("",
+				skipReplayCreate("", false, skipReplayPosting("world", "reserve")),
+			))
+			require.NoError(t, err)
+
+			type admissionResult struct {
+				result *domain.ApplyResult
+				err    error
+			}
+			h.pendingApplies = make(chan func(), 2)
+			queue := func(req *servicepb.ApplyRequest) (<-chan admissionResult, func()) {
+				done := make(chan admissionResult, 1)
+				go func() {
+					result, err := h.admission.Admit(ctx, req)
+					done <- admissionResult{result: result, err: err}
+				}()
+
+				return done, nextPendingApply(t, h, done)
+			}
+
+			// While the reference is still absent in storage, admission folds
+			// the candidate credit to Alice into the follow-up script's view.
+			const reference = "claimed-before-apply"
+			claim, applyClaim := queue(numscriptReplayBatch("",
+				skipReplayCreate(reference, false, skipReplayPosting("world", "other")),
+			))
+			request := numscriptReplayBatch("skip-prediction",
+				skipReplayCreate(reference, true, skipReplayPosting("world", "alice")),
+				stateReadInline("#![feature(\"experimental-oneof\")]\n"+tc.reserveRead+oneofScript),
+			)
+			done, apply := queue(request)
+			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+			require.Len(t, orders, 2)
+			require.Empty(t, handlerReads(orders[0]))
+			require.NotEmpty(t, handlerReads(orders[1]))
+
+			applyClaim()
+			require.NoError(t, (<-claim).err)
+			audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
+			apply()
+			first := <-done
+			h.pendingApplies = nil
+
+			if tc.reserveRead == "" {
+				require.ErrorIs(t, first.err, domain.ErrStaleInputsResolution)
+				require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+				require.Equal(t, sequence, h.machine.State.NextSequenceID)
+				first.result, first.err = h.admission.Admit(ctx, request)
+			}
+			require.NoError(t, first.err)
+			require.False(t, first.result.Replayed)
+			require.Len(t, first.result.Logs, 2)
+			skip := first.result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+			require.NotNil(t, skip.GetDetails().GetTransactionReferenceConflict())
+			postings := first.result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
+			require.Len(t, postings, 1)
+			require.Equal(t, "reserve", postings[0].GetSource())
+			require.Equal(t, "merchant", postings[0].GetDestination())
+			require.Equal(t, uint64(50), postings[0].GetAmount().ToBigInt().Uint64())
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+			require.Equal(t, sequence+2, h.machine.State.NextSequenceID)
+
+			replay, err := h.admission.Admit(ctx, request)
+			require.NoError(t, err)
+			require.True(t, replay.Replayed)
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+			require.Equal(t, sequence+2, h.machine.State.NextSequenceID)
+		})
+	}
+}
+
+func TestExplicitPostingEffectsFeedLaterNumscript(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "metadata-replay"
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	postings := []*commonpb.Posting{
+		{Source: "world", Destination: "alice", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(100)},
+		{Source: "world", Destination: "alice", Asset: "USD/2", Color: "RED", Amount: commonpb.NewUint256FromUint64(200)},
+		{Source: "alice", Destination: "alice", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(30)},
+	}
+	create := skipReplayCreate("", false, &servicepb.CreateTransactionPayload{Postings: postings})
+	script := stateReadInline(`vars { monetary $available = balance(@alice, USD/2) }
+send $available (source = @alice destination = @merchant)`)
+
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("", create, script))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 2)
+	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	require.Len(t, orders, 2)
+	reads := handlerReads(orders[1])
+	journal := domain.VerifyPreparationReadsStrictly(reads)
+	require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrVolume, domain.NewVolumeKey(ledger, "alice", "USD/2", ""), "100", true))
+
+	created := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, created.GetPostings(), 1)
+	require.Equal(t, "alice", created.GetPostings()[0].GetSource())
+	require.Equal(t, "merchant", created.GetPostings()[0].GetDestination())
+	require.EqualValues(t, 100, created.GetPostings()[0].GetAmount().GetV0())
+
+	for _, tc := range []struct {
+		account       string
+		color         string
+		input, output uint64
+	}{
+		{account: "alice", input: 130, output: 130},
+		{account: "alice", color: "RED", input: 200},
+		{account: "merchant", input: 100},
+	} {
+		key := domain.NewVolumeKey(ledger, tc.account, "USD/2", tc.color)
+		volume, err := h.admission.attrs.Volume.Get(h.admission.store, key.Bytes())
+		require.NoError(t, err)
+		require.NotNil(t, volume, "volume for %s/%s", tc.account, tc.color)
+		require.Equal(t, tc.input, volume.GetInput().GetV0())
+		require.Equal(t, tc.output, volume.GetOutput().GetV0())
+	}
+}
+
+func TestRevertPostingEffectsFeedLaterNumscript(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "metadata-replay"
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	posting := func(source, destination, color string, amount uint64) *commonpb.Posting {
+		return &commonpb.Posting{
+			Source: source, Destination: destination, Asset: "USD/2", Color: color,
+			Amount: commonpb.NewUint256FromUint64(amount),
+		}
+	}
+	original := []*commonpb.Posting{
+		posting("world", "alice", "RED", 75),
+		posting("alice", "bob", "RED", 75),
+		posting("world", "alice", "", 100),
+		posting("alice", "bob", "", 100),
+	}
+	created, err := h.admission.Admit(ctx, numscriptReplayBatch("",
+		skipReplayCreate("", false, &servicepb.CreateTransactionPayload{Postings: []*commonpb.Posting{posting("world", "bob", "", 30)}}),
+		skipReplayCreate("", false, &servicepb.CreateTransactionPayload{Postings: original}),
+	))
+	require.NoError(t, err)
+	require.Len(t, created.Logs, 2)
+	target := created.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.NotZero(t, target.GetId())
+
+	revert := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: ledger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_RevertTransaction{
+			RevertTransaction: &servicepb.RevertTransactionPayload{TransactionId: target.GetId()},
+		}},
+	}}}
+	script := stateReadInline(`vars { monetary $available = balance(@bob, USD/2) }
+send $available (source = @bob destination = @merchant)`)
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("", revert, script))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 2)
+
+	batch := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	require.Len(t, batch, 2)
+	targetReads := domain.VerifyPreparationReadsStrictly(handlerReads(batch[0]))
+	targetKey := domain.TransactionKey{LedgerName: ledger, ID: target.GetId()}
+	require.NoError(t, domaintest.ObservePreparationAttribute(targetReads, dal.SubAttrTransaction, targetKey, "", true))
+	require.NoError(t, targetReads.Complete())
+
+	reverted := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction()
+	want := []*commonpb.Posting{
+		posting("bob", "alice", "", 100),
+		posting("alice", "world", "", 100),
+		posting("bob", "alice", "RED", 75),
+		posting("alice", "world", "RED", 75),
+	}
+	require.Len(t, reverted.GetPostings(), len(want))
+	for i, expected := range want {
+		require.True(t, expected.EqualVT(reverted.GetPostings()[i]), "revert posting %d", i)
+	}
+
+	scriptReads := domain.VerifyPreparationReadsStrictly(handlerReads(batch[1]))
+	bobKey := domain.NewVolumeKey(ledger, "bob", "USD/2", "")
+	require.NoError(t, domaintest.ObservePreparationAttribute(scriptReads, dal.SubAttrVolume, bobKey, "30", true))
+	later := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, later.GetPostings(), 1)
+	require.True(t, posting("bob", "merchant", "", 30).EqualVT(later.GetPostings()[0]))
+
+	redKey := domain.NewVolumeKey(ledger, "bob", "USD/2", "RED")
+	volume, err := h.admission.attrs.Volume.Get(h.admission.store, redKey.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, volume)
+	require.EqualValues(t, 75, volume.GetInput().GetV0())
+	require.EqualValues(t, 75, volume.GetOutput().GetV0())
+}
+
+func TestReferenceReadParityStopsBeforeScriptPlanning(t *testing.T) {
+	t.Parallel()
+
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	const reference = "intra-batch"
+	first := skipReplayCreate(reference, false, skipReplayPosting("world", "alice"))
+	scriptedDuplicate := skipReplayExecute(reference, true, skipReplayUnplannableAfterRead())
+	postingPayload := skipReplayPosting("world", "discarded")
+	postingPayload.AccountMetadata = map[string]*commonpb.MetadataMap{
+		"discarded": {Values: map[string]*commonpb.MetadataValue{"marker": commonpb.NewStringValue("unused")}},
+	}
+	postingsDuplicate := skipReplayCreate(reference, true, postingPayload)
+	spend := stateReadInline(`vars { monetary $available = balance(@alice, USD/2) }
+send $available (source = @alice destination = @merchant)`)
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("reference-parity", first, scriptedDuplicate, postingsDuplicate, spend))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 4)
+
+	proposal := h.proposals[len(h.proposals)-1]
+	orders := proposal.GetBatch().GetOrders()
+	require.Len(t, orders, 4)
+	for i := 1; i <= 2; i++ {
+		technical := orders[i].GetTechnical()
+		require.Empty(t, handlerReads(orders[i]))
+
+		bits := technical.GetCoverageBits()
+		for j, attribute := range proposal.GetExecutionPlan().GetAttributes() {
+			covered := j/8 < len(bits) && bits[j/8]&(1<<uint(j%8)) != 0
+			switch attribute.GetAttrCode() {
+			case uint32(dal.SubAttrReference):
+				require.True(t, covered)
+			case uint32(dal.SubAttrVolume), uint32(dal.SubAttrMetadata), uint32(dal.SubAttrAccountIncarnation):
+				require.False(t, covered)
+			}
+		}
+
+		skip := result.Logs[i].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+		require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT, skip.GetReason())
+	}
+
+	original := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	spending := result.Logs[3].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, original.GetPostings(), 1)
+	require.Len(t, spending.GetPostings(), 1)
+	require.True(t, original.GetPostings()[0].GetAmount().EqualVT(spending.GetPostings()[0].GetAmount()))
+}
+
+func TestDeleteMetadataReadParityUsesCurrentPresence(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "metadata-replay"
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	target := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "alice"}}}
+	add := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: ledger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_AddMetadata{
+			AddMetadata: &commonpb.SaveMetadataCommand{Target: target, Metadata: map[string]*commonpb.MetadataValue{
+				"marker": commonpb.NewStringValue("present"),
+			}},
+		}},
+	}}}
+	remove := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger:           ledger,
+		SkippableReasons: []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND},
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_DeleteMetadata{
+			DeleteMetadata: &commonpb.DeleteMetadataCommand{Target: target, Key: "marker"},
+		}},
+	}}}
+	h.pendingApplies = make(chan func(), 2)
+	addDone := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, numscriptReplayBatch("", add))
+		addDone <- err
+	}()
+	applyAdd := nextPendingApply(t, h, addDone)
+
+	type admitResult struct {
+		result *domain.ApplyResult
+		err    error
+	}
+	deleteDone := make(chan admitResult, 1)
+	go func() {
+		result, err := h.admission.Admit(ctx, numscriptReplayBatch("", remove, remove.CloneVT()))
+		deleteDone <- admitResult{result, err}
+	}()
+	applyDelete := nextPendingApply(t, h, deleteDone)
+	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: "alice"}, Key: "marker"}
+	value, err := h.admission.attrs.Metadata.Get(h.admission.store, key.Bytes())
+	require.NoError(t, err)
+	require.Nil(t, value)
+
+	applyAdd()
+	require.NoError(t, <-addDone)
+	applyDelete()
+	outcome := <-deleteDone
+	require.NoError(t, outcome.err)
+	require.Len(t, outcome.result.Logs, 2)
+	require.NotNil(t, outcome.result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetDeletedMetadata())
+	skip := outcome.result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND, skip.GetReason())
+	value, err = h.admission.attrs.Metadata.Get(h.admission.store, key.Bytes())
+	require.NoError(t, err)
+	require.Nil(t, value)
+}
+
+func TestRevertReadParityWithIntraBatchSkip(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "metadata-replay"
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	deposit := func(amount uint64) *servicepb.Request {
+		return skipReplayCreate("", false, &servicepb.CreateTransactionPayload{Postings: []*commonpb.Posting{{
+			Source: "world", Destination: "bob", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(amount),
+		}}})
+	}
+	created, err := h.admission.Admit(ctx, numscriptReplayBatch("", deposit(30), deposit(100)))
+	require.NoError(t, err)
+	require.Len(t, created.Logs, 2)
+	target := created.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
+	require.NotZero(t, target)
+
+	revert := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: ledger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_RevertTransaction{
+			RevertTransaction: &servicepb.RevertTransactionPayload{TransactionId: target},
+		}},
+	}}}
+	repeat := revert.CloneVT()
+	repeat.GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED}
+	spend := stateReadInline(`vars { monetary $available = balance(@bob, USD/2) }
+send $available (source = @bob destination = @merchant)`)
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("", revert, repeat, spend))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 3)
+
+	proposal := h.proposals[len(h.proposals)-1]
+	orders := proposal.GetBatch().GetOrders()
+	require.Len(t, orders, 3)
+	key := domain.TransactionKey{LedgerName: ledger, ID: target}
+	require.Equal(t, domaintest.RevertPreparationReads(key, true), handlerReads(orders[0]))
+	require.Empty(t, handlerReads(orders[1]), "admission must stop before observing TransactionState")
+	bits := orders[1].GetTechnical().GetCoverageBits()
+	for i, attribute := range proposal.GetExecutionPlan().GetAttributes() {
+		switch attribute.GetAttrCode() {
+		case uint32(dal.SubAttrTransaction), uint32(dal.SubAttrVolume):
+			require.True(t, i/8 >= len(bits) || bits[i/8]&(1<<uint(i%8)) == 0,
+				"the successful FSM skip must work without target or volume coverage")
+		}
+	}
+
+	require.NotNil(t, result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction())
+	skipped := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED, skipped.GetReason())
+	bob := domain.NewVolumeKey(ledger, "bob", "USD/2", "")
+	reads := domain.VerifyPreparationReadsStrictly(handlerReads(orders[2]))
+	require.NoError(t, domaintest.ObservePreparationAttribute(reads, dal.SubAttrVolume, bob, "30", true))
+	require.NoError(t, reads.Complete())
+	spending := result.Logs[2].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, spending.GetPostings(), 1)
+	require.EqualValues(t, 30, spending.GetPostings()[0].GetAmount().GetV0())
+
+	balance, err := h.admission.attrs.Volume.Get(h.admission.store, bob.Bytes())
+	require.NoError(t, err)
+	require.EqualValues(t, 130, balance.GetInput().GetV0())
+	require.EqualValues(t, 130, balance.GetOutput().GetV0())
+}
+
+func TestNumscriptPostingEffectsFeedLaterColoredRead(t *testing.T) {
+	t.Parallel()
+
+	const first = `#![feature("experimental-asset-colors")]
+send [USD/2 25] (source = @world destination = @wallet)
+send [USD/2 100] (source = @world \ "RED" destination = @wallet)`
+	const second = `#![feature("experimental-asset-colors")]
+send [USD/2 60] (source = @wallet \ "RED" destination = @merchant)`
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("", stateReadInline(first), stateReadInline(second)))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 2)
+
+	batch := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	require.Len(t, batch, 2)
+	journal := domain.VerifyPreparationReadsStrictly(handlerReads(batch[1]))
+	redWallet := domain.NewVolumeKey("metadata-replay", "wallet", "USD/2", "RED")
+	require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrVolume, redWallet, "100", true))
+
+	tx := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, tx.GetPostings(), 1)
+	require.Equal(t, "RED", tx.GetPostings()[0].GetColor())
+	require.EqualValues(t, 60, tx.GetPostings()[0].GetAmount().GetV0())
+
+	for _, tc := range []struct {
+		account, color string
+		input, output  uint64
+	}{
+		{account: "wallet", color: "RED", input: 100, output: 60},
+		{account: "wallet", input: 25},
+		{account: "merchant", color: "RED", input: 60},
+	} {
+		key := domain.NewVolumeKey("metadata-replay", tc.account, "USD/2", tc.color)
+		volume, err := h.admission.attrs.Volume.Get(h.admission.store, key.Bytes())
+		require.NoError(t, err)
+		require.NotNil(t, volume, "volume for %s/%s", tc.account, tc.color)
+		require.Equal(t, tc.input, volume.GetInput().GetV0())
+		require.Equal(t, tc.output, volume.GetOutput().GetV0())
+	}
+}
+
+func TestMergedAccountMetadataFeedsLaterNumscript(t *testing.T) {
+	t.Parallel()
+
+	const metadataScript = `vars { string $generated = meta(@cfg, "dest") }
+set_account_meta(@cfg, "dest", $generated)
+set_account_meta(@cfg, "script_only", "generated")
+set_account_meta(@cfg, "count", "script value")`
+	const readScript = `vars { account $dest = meta(@cfg, "dest") }
+send [USD/2 50] (source = @world destination = $dest)`
+
+	for _, tc := range []struct {
+		name      string
+		execute   bool
+		withPosts bool
+		wantError error
+	}{
+		{name: "metadata-only execution", execute: true},
+		{name: "transaction", withPosts: true},
+		{name: "create transaction without postings", wantError: domain.ErrEmptyTransaction},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			_, err := h.admission.Admit(ctx, stateReadSetMetadata("users:script"))
+			require.NoError(t, err)
+			ledgerKey := domain.LedgerKey{Name: "metadata-replay"}
+			boundary, err := h.admission.attrs.Boundary.Get(h.admission.store, ledgerKey.Bytes())
+			require.NoError(t, err)
+			require.NotNil(t, boundary)
+
+			caller := &commonpb.MetadataMap{Values: map[string]*commonpb.MetadataValue{
+				"dest":        commonpb.NewStringValue("users:caller"),
+				"count":       commonpb.NewUintValue(7),
+				"caller_only": commonpb.NewStringValue("caller"),
+			}}
+			original := caller.CloneVT()
+			metadata := map[string]*commonpb.MetadataMap{"cfg": caller}
+			script := metadataScript
+			if tc.withPosts {
+				script += "\nsend [USD/2 1] (source = @world destination = @funded)"
+			}
+			write := skipReplayCreate("", false, &servicepb.CreateTransactionPayload{
+				Script:          &commonpb.Script{Plain: script},
+				AccountMetadata: metadata,
+			})
+			if tc.execute {
+				write.GetApply().Action = &servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{
+					ExecuteNumscript: &servicepb.ExecuteNumscriptPayload{
+						Script:          &commonpb.Script{Plain: metadataScript},
+						AccountMetadata: metadata,
+					},
+				}}
+			}
+
+			const reference = "dependent-transaction"
+			read := skipReplayCreate(reference, true, &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: readScript}})
+			before := len(h.proposals)
+			result, err := h.admission.Admit(ctx, numscriptReplayBatch("", write, read))
+			require.Len(t, h.proposals, before+1)
+			require.True(t, original.EqualVT(caller))
+
+			orders := h.proposals[before].GetBatch().GetOrders()
+			require.Len(t, orders, 2)
+			account := domain.AccountKey{LedgerName: "metadata-replay", Account: "cfg"}
+			journal := domain.VerifyPreparationReadsStrictly(handlerReads(orders[1]))
+			destKey := domain.MetadataKey{AccountKey: account, Key: "dest"}
+			referenceKey := domain.TransactionReferenceKey{LedgerName: account.LedgerName, Reference: reference}
+			if tc.wantError != nil {
+				require.ErrorIs(t, err, tc.wantError)
+				require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrMetadata, destKey, "users:script", true))
+				stored, err := h.admission.attrs.Metadata.Get(h.admission.store, destKey.Bytes())
+				require.NoError(t, err)
+				require.True(t, commonpb.NewStringValue("users:script").EqualVT(stored))
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, result.Logs, 2)
+			require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrMetadata, destKey, "users:caller", true))
+			tx := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+			require.Len(t, tx.GetPostings(), 1)
+			require.Equal(t, "users:caller", tx.GetPostings()[0].GetDestination())
+			ref, err := h.admission.attrs.References.Get(h.admission.store, referenceKey.Bytes())
+			require.NoError(t, err)
+			require.NotNil(t, ref)
+			require.Equal(t, tx.GetId(), ref.GetTransactionId())
+
+			log := result.Logs[0].GetPayload().GetApply().GetLog().GetData()
+			if tc.withPosts {
+				require.NotNil(t, log.GetCreatedTransaction())
+			} else {
+				require.NotNil(t, log.GetAccountMetadataUpdated())
+				require.Equal(t, boundary.GetNextTransactionId(), tx.GetId(), "metadata-only execution leaves the next transaction ID available")
+			}
+			for key, expected := range map[string]*commonpb.MetadataValue{
+				"dest":        commonpb.NewStringValue("users:caller"),
+				"count":       commonpb.NewUintValue(7),
+				"caller_only": commonpb.NewStringValue("caller"),
+				"script_only": commonpb.NewStringValue("generated"),
+			} {
+				stored, err := h.admission.attrs.Metadata.Get(h.admission.store, (domain.MetadataKey{AccountKey: account, Key: key}).Bytes())
+				require.NoError(t, err)
+				require.True(t, expected.EqualVT(stored), "metadata %s", key)
+			}
+		})
+	}
 }

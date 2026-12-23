@@ -53,8 +53,8 @@ message OrderTechnical {
   // proposal validation) go through state.ScopeFactory.NewProposalScope
   // instead, not through an "empty bits means admit all" convention.
   bytes coverage_bits = 1;
-  // Exact logical reads in call order. Successful preparation can have zero
-  // reads. A failed preparation binds the reads that completed before failure.
+  // Logical reads in call order, beginning with covered ledger prerequisites
+  // when present. A failed preparation binds the completed reads.
   PreparationReadJournal preparation_read_journal = 2;
 }
 
@@ -65,26 +65,18 @@ message PreparationReadJournal {
   // Each entry contains two 16-byte fingerprints: typed key, then value.
   repeated bytes reads = 1;
   enum Outcome {
+    // Verify selector or revert observations. If the order has an executable
+    // Numscript, the remaining entries are its ordered VM reads.
     READY = 0;
     // Admission could only plan up to a failure. Apply repeats planning
     // after the usual idempotency and transaction-reference checks.
-    REPLAN = 1;
-    // Admission could not prepare the order. The FSM may replay or skip its
-    // order, or reject it as retryable when it reaches the preparation gap.
-    PRELOAD_UNAVAILABLE = 2;
-    // Admission hit a read budget. Apply returns the limit after the
-    // transaction prologue if neither replay nor a skip takes precedence.
-    READ_LIMIT_EXCEEDED = 3;
-    // Selector observations are followed by the VM's ordered accesses.
-    // Apply verifies them as it executes the script.
-    EXECUTION_READY = 4;
+    VERIFY_PREPARATION_FAILURE = 1;
+    // Admission hit a read budget. Only the ledger prerequisites remain in
+    // reads. Apply returns the limit after the transaction prologue.
+    READ_LIMIT_EXCEEDED = 2;
   }
   Outcome outcome = 2;
   ExecutionPlanLimit limit_exceeded = 3;
-  // Sorted, distinct 16-byte fingerprints of predicted volume and account
-  // metadata destinations, including source volumes. Only EXECUTION_READY
-  // uses these to classify an uncovered output after a VM input changes.
-  repeated bytes expected_outputs = 4;
 }
 
 message ExecutionPlanLimit {

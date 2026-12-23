@@ -99,15 +99,6 @@ func (m *PreparationReadJournal) CloneVT() *PreparationReadJournal {
 		}
 		r.Reads = tmpContainer
 	}
-	if rhs := m.ExpectedOutputs; rhs != nil {
-		tmpContainer := make([][]byte, len(rhs))
-		for k, v := range rhs {
-			tmpBytes := make([]byte, len(v))
-			copy(tmpBytes, v)
-			tmpContainer[k] = tmpBytes
-		}
-		r.ExpectedOutputs = tmpContainer
-	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -2543,15 +2534,6 @@ func (this *PreparationReadJournal) EqualVT(that *PreparationReadJournal) bool {
 	}
 	if !this.LimitExceeded.EqualVT(that.LimitExceeded) {
 		return false
-	}
-	if len(this.ExpectedOutputs) != len(that.ExpectedOutputs) {
-		return false
-	}
-	for i, vx := range this.ExpectedOutputs {
-		vy := that.ExpectedOutputs[i]
-		if string(vx) != string(vy) {
-			return false
-		}
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -6699,15 +6681,6 @@ func (m *PreparationReadJournal) MarshalToSizedBufferVT(dAtA []byte) (int, error
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
-	}
-	if len(m.ExpectedOutputs) > 0 {
-		for iNdEx := len(m.ExpectedOutputs) - 1; iNdEx >= 0; iNdEx-- {
-			i -= len(m.ExpectedOutputs[iNdEx])
-			copy(dAtA[i:], m.ExpectedOutputs[iNdEx])
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ExpectedOutputs[iNdEx])))
-			i--
-			dAtA[i] = 0x22
-		}
 	}
 	if m.LimitExceeded != nil {
 		size, err := m.LimitExceeded.MarshalToSizedBufferVT(dAtA[:i])
@@ -12816,12 +12789,6 @@ func (m *PreparationReadJournal) SizeVT() (n int) {
 		l = m.LimitExceeded.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	if len(m.ExpectedOutputs) > 0 {
-		for _, b := range m.ExpectedOutputs {
-			l = len(b)
-			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-		}
-	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -15756,38 +15723,6 @@ func (m *PreparationReadJournal) UnmarshalVT(dAtA []byte) error {
 			if err := m.LimitExceeded.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
-			iNdEx = postIndex
-		case 4:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ExpectedOutputs", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.ExpectedOutputs = append(m.ExpectedOutputs, make([]byte, postIndex-iNdEx))
-			copy(m.ExpectedOutputs[len(m.ExpectedOutputs)-1], dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
