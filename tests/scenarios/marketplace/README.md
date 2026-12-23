@@ -117,9 +117,12 @@ All merchant balances verified at 0.
 | Query | Target | Filter Type | Parameters | Expected Results |
 |-------|--------|-------------|------------|------------------|
 | `customer-query` | ACCOUNTS | Hardcoded address prefix `customer:` | none | paginated customer list |
-| `accounts-by-prefix` | ACCOUNTS | **Parameterized** address prefix `$prefix` | `prefix: StringParam("customer:")` | 50 customers |
-| | | | `prefix: StringParam("merchant:")` | 10 merchants |
-| | | | `prefix: StringParam("platform:")` | >= 1 platform account |
+| `accounts-by-prefix` | ACCOUNTS | Fixed address prefix, updated between executions | `customer:` | 50 customers |
+| | | | update to `merchant:` | 10 merchants |
+| | | | update to `platform:` | >= 1 platform account |
+
+Prefix queries are updated between executions to follow the
+[prepared-query filter limits](../../../docs/technical/architecture/subsystems/read-path/prepared-queries.md#canonical-queryfilter-json-shape-rest--v2-aligned-query-dsl).
 
 - **Update**: change `customer-query` filter to `merchant:` prefix
 - **Delete**: both queries removed, verified via `ListPreparedQueries`

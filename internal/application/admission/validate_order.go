@@ -441,11 +441,7 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			return domain.ErrPreparedQueryTargetUnsupported
 		}
 
-		if err := domain.ValidateFilterForTarget(q.GetFilter(), q.GetTarget()); err != nil {
-			return err
-		}
-
-		return domain.ValidateFilterAdmissionShape(q.GetFilter())
+		return domain.ValidateFilterAdmissionShape(q.GetFilter(), q.GetTarget())
 	case *raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery:
 		if err := domain.ValidatePreparedQueryName(p.UpdatePreparedQuery.GetName()); err != nil {
 			return err
@@ -454,11 +450,8 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 		if !domain.IsPreparedQueryExecutableTarget(p.UpdatePreparedQuery.GetTarget()) {
 			return domain.ErrPreparedQueryTargetUnsupported
 		}
-		if err := domain.ValidateFilterForTarget(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget()); err != nil {
-			return err
-		}
 
-		return domain.ValidateFilterAdmissionShape(p.UpdatePreparedQuery.GetFilter())
+		return domain.ValidateFilterAdmissionShape(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget())
 	case *raftcmdpb.LedgerScopedOrder_DeletePreparedQuery:
 		return domain.ValidatePreparedQueryName(p.DeletePreparedQuery.GetName())
 	default:

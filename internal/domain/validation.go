@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/formancehq/invariants"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -380,26 +382,39 @@ func ValidateFilterLeaf(f *commonpb.QueryFilter) Describable {
 	return nil
 }
 
-// ValidateFilterAdmissionShape rejects filter shapes that the FSM gate
-// (ValidateFilterForTarget) has always accepted but that admission must no
-// longer let through. It is an admission-only gate on purpose: the FSM re-runs
-// ValidateFilterForTarget on apply, and tightening that shared check would make
-// a voter on this release refuse a committed entry an older voter accepted.
+// ValidateFilterAdmissionShape validates a prepared-query definition before it
+// can enter audit history. Public reads and JSON sinks encode stored filters
+// through the JSON DSL, so accepting an unrepresentable filter would poison
+// both its log and every sink that selects it. Check the real target-aware
+// codec rather than maintaining a second list of its representable shapes.
 //
-// It refuses:
-//   - a logId condition with no range message, the same "no value" shape
-//     ValidateFilterLeaf already refuses on the other uint builtins. A range
-//     that is set but has no bound stays valid on every arm: it is a supported
-//     unbounded scan (every entity with a value for a metadata key, every
-//     reverted transaction);
-//   - a parameter name, including an empty one, that the textual grammar
-//     cannot read back as a single `$name` reference
-//     (commonpb.IsTextualFilterParamName), which would export to text that
-//     re-parses as different conditions.
-//
-// The walk is bounded by MaxFilterDepth like ValidateFilterForTarget.
-func ValidateFilterAdmissionShape(f *commonpb.QueryFilter) Describable {
-	return validateFilterAdmissionShape(f, 0)
+// This request-only check also preserves textual parameter names. It does not
+// compile against mutable schema or indexes, and is not part of FSM apply.
+// The depth gate precedes serialization. Codec work is bounded by the encoded
+// size, with a single JSON parse and no storage reads or persisted copies.
+func ValidateFilterAdmissionShape(f *commonpb.QueryFilter, target commonpb.QueryTarget) Describable {
+	if err := ValidateFilterForTarget(f, target); err != nil {
+		return err
+	}
+	if err := validateFilterAdmissionShape(f, 0); err != nil {
+		return err
+	}
+	if f == nil {
+		return nil
+	}
+	encoded, err := f.MarshalJSON()
+	if err != nil {
+		return filterShapeError(fmt.Sprintf("filter cannot be represented as JSON: %v", err))
+	}
+	decoded, err := commonpb.DecodeQueryFilterJSON(encoded, target)
+	if err != nil {
+		return filterShapeError(fmt.Sprintf("filter JSON cannot be read back: %v", err))
+	}
+	if !proto.Equal(f, decoded) {
+		return filterShapeError("filter JSON does not preserve the filter; use a definition that round-trips without changing its meaning")
+	}
+
+	return nil
 }
 
 func validateFilterAdmissionShape(f *commonpb.QueryFilter, depth int) Describable {

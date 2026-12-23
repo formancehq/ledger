@@ -158,7 +158,7 @@ send $amount (
 		actions.CreateBuiltinTxIndexAction(MultiCurrencyLedger, commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_INSERTED_AT),
 		actions.CreatePreparedQueryAction("accounts-by-prefix", MultiCurrencyLedger,
 			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
-			actions.ParamAddressPrefixFilter("prefix"),
+			actions.AddressPrefixFilter("treasury:"),
 		),
 		actions.CreatePreparedQueryAction("account-exact", MultiCurrencyLedger,
 			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
@@ -166,7 +166,7 @@ send $amount (
 		),
 		actions.CreatePreparedQueryAction("volumes-by-prefix", MultiCurrencyLedger,
 			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
-			actions.ParamAddressPrefixFilter("prefix"),
+			actions.AddressPrefixFilter("treasury:"),
 		),
 	}
 }

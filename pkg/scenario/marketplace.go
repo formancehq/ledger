@@ -169,7 +169,7 @@ send $amount (
 		),
 		actions.CreatePreparedQueryAction("accounts-by-prefix", MarketplaceLedger,
 			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
-			actions.ParamAddressPrefixFilter("prefix"),
+			actions.AddressPrefixFilter("customer:"),
 		),
 	}
 }

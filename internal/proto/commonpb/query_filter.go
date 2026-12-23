@@ -1,9 +1,11 @@
 package commonpb
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -551,12 +553,10 @@ func marshalAddressMatch(am *AddressMatch) (map[string]any, error) {
 		// colon is the DSL prefix marker). A prefix WITHOUT a trailing colon (a
 		// byte-level prefix) would be indistinguishable from an exact match under
 		// $match, and the DSL no longer exposes an operator that can carry it
-		// (the $like operator was dropped — EN-1465). It is not producible through
-		// the JSON/REST surface: the $match decoder only builds a HardcodedPrefix
-		// for a trailing-":" value (else a HardcodedExact), so a byte-level prefix
-		// can only arrive on a proto object built by another layer (gRPC, CLI,
-		// pkg/actions). Fail loudly rather than silently emit an exact-looking
-		// $match that would widen the query (invariant #7).
+		// (the $like operator was dropped). Textual HTTP filters and protobuf
+		// callers can produce it, so prepared-query admission refuses it before
+		// it can enter logs consumed by JSON sinks. Fail loudly rather than emit
+		// an exact-looking $match that would change the query (invariant #7).
 		if m.HardcodedPrefix == "" || m.HardcodedPrefix[len(m.HardcodedPrefix)-1] != ':' {
 			return nil, fmt.Errorf("address: byte-level prefix %q is not representable in the query DSL (a prefix must end in ':')", m.HardcodedPrefix)
 		}
@@ -576,11 +576,10 @@ func marshalAddressMatch(am *AddressMatch) (map[string]any, error) {
 	case *AddressMatch_ParamPrefix:
 		// A parameterised prefix cannot carry the trailing ":" marker on the param
 		// value, and the DSL no longer exposes an operator that can carry it (the
-		// $like operator was dropped — EN-1465). It is not producible through the
-		// JSON/REST surface: a $match with a param decodes to ParamExact, never
-		// ParamPrefix, so this arm can only arrive on a proto object built by
-		// another layer. Fail loudly rather than silently drop the prefix intent
-		// (invariant #7).
+		// $like operator was dropped). A $match with a param decodes to
+		// ParamExact, never ParamPrefix. Textual HTTP filters and protobuf
+		// callers can produce ParamPrefix; prepared-query admission refuses it.
+		// Fail loudly rather than drop the prefix intent (invariant #7).
 		return nil, fmt.Errorf("address: parameterised prefix (param %q) is not representable in the query DSL", m.ParamPrefix)
 	case *AddressMatch_ParamExact:
 		return kv(opMatch, field, paramValue(m.ParamExact)), nil
@@ -626,13 +625,35 @@ type filterDecoder struct {
 	target QueryTarget
 }
 
-// decode decodes one DSL node (a JSON object with a single operator key).
+// decode parses the JSON document once. Recursive RawMessage decoding would
+// copy and rescan every descendant at each ancestor, multiplying a large
+// literal's memory and work by the nesting depth. UseNumber preserves exact
+// integer tokens while the tree is traversed; only leaf values are re-encoded.
 func (d filterDecoder) decode(data []byte) (*QueryFilter, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(data, &m); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var node any
+	if err := decoder.Decode(&node); err != nil {
 		return nil, err
 	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, err
+		}
 
+		return nil, errors.New("query filter: unexpected trailing JSON value")
+	}
+
+	return d.decodeNode(node)
+}
+
+// decodeNode converts one already-parsed DSL node to its protobuf condition.
+func (d filterDecoder) decodeNode(node any) (*QueryFilter, error) {
+	m, ok := node.(map[string]any)
+	if !ok && node != nil {
+		return nil, errors.New("query filter: expected an object")
+	}
 	op, raw, err := singleOperator(m)
 	if err != nil {
 		return nil, err
@@ -642,7 +663,7 @@ func (d filterDecoder) decode(data []byte) (*QueryFilter, error) {
 }
 
 // singleOperator returns the single top-level operator key and its raw value.
-func singleOperator(m map[string]json.RawMessage) (string, json.RawMessage, error) {
+func singleOperator(m map[string]any) (string, any, error) {
 	switch len(m) {
 	case 0:
 		return "", nil, errors.New("query filter: empty object (expected a single operator key)")
@@ -656,12 +677,12 @@ func singleOperator(m map[string]json.RawMessage) (string, json.RawMessage, erro
 }
 
 // decodeExpression decodes one DSL node into a QueryFilter.
-func (d filterDecoder) decodeExpression(op string, raw json.RawMessage) (*QueryFilter, error) {
+func (d filterDecoder) decodeExpression(op string, raw any) (*QueryFilter, error) {
 	switch op {
 	case opAnd, opOr:
 		return d.decodeCombinator(op, raw)
 	case opNot:
-		inner, err := d.decode(raw)
+		inner, err := d.decodeNode(raw)
 		if err != nil {
 			return nil, fmt.Errorf("$not: %w", err)
 		}
@@ -674,10 +695,10 @@ func (d filterDecoder) decodeExpression(op string, raw json.RawMessage) (*QueryF
 	}
 }
 
-func (d filterDecoder) decodeCombinator(op string, raw json.RawMessage) (*QueryFilter, error) {
-	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, fmt.Errorf("%s: expected an array: %w", op, err)
+func (d filterDecoder) decodeCombinator(op string, raw any) (*QueryFilter, error) {
+	items, ok := raw.([]any)
+	if !ok && raw != nil {
+		return nil, fmt.Errorf("%s: expected an array", op)
 	}
 	if len(items) == 0 {
 		return nil, fmt.Errorf("%s: must contain at least one filter", op)
@@ -697,7 +718,7 @@ func (d filterDecoder) decodeCombinator(op string, raw json.RawMessage) (*QueryF
 
 	filters := make([]*QueryFilter, 0, len(items))
 	for i, it := range items {
-		sub, err := d.decode(it)
+		sub, err := d.decodeNode(it)
 		if err != nil {
 			return nil, fmt.Errorf("%s[%d]: %w", op, i, err)
 		}
@@ -718,15 +739,15 @@ func (d filterDecoder) decodeCombinator(op string, raw json.RawMessage) (*QueryF
 // foldRangeAnd detects an $and array of exactly two range-bound leaves on the
 // same field with complementary directions (one lower, one upper) and folds them
 // into a single range condition. ok=false leaves the $and intact.
-func (d filterDecoder) foldRangeAnd(items []json.RawMessage) (*QueryFilter, bool, error) {
+func (d filterDecoder) foldRangeAnd(items []any) (*QueryFilter, bool, error) {
 	if len(items) != 2 {
 		return nil, false, nil
 	}
 
 	bounds := make([]bound, 0, 2)
 	for _, it := range items {
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(it, &m); err != nil {
+		m, ok := it.(map[string]any)
+		if !ok {
 			return nil, false, nil
 		}
 		op, body, err := singleOperator(m)
@@ -765,10 +786,10 @@ func (d filterDecoder) foldRangeAnd(items []json.RawMessage) (*QueryFilter, bool
 
 // leafKV decodes the {field: value} body of a leaf operator into its single
 // field name and value.
-func leafKV(op string, raw json.RawMessage) (string, jsonValue, error) {
-	var body map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return "", jsonValue{}, fmt.Errorf("%s: %w", op, err)
+func leafKV(op string, raw any) (string, jsonValue, error) {
+	body, ok := raw.(map[string]any)
+	if !ok && raw != nil {
+		return "", jsonValue{}, fmt.Errorf("%s: expected an object", op)
 	}
 	if len(body) != 1 {
 		return "", jsonValue{}, fmt.Errorf("%s: expected exactly one field", op)
@@ -776,20 +797,24 @@ func leafKV(op string, raw json.RawMessage) (string, jsonValue, error) {
 
 	var (
 		field  string
-		rawVal json.RawMessage
+		rawVal any
 	)
 	for field, rawVal = range body {
 	}
 
+	encoded, err := json.Marshal(rawVal)
+	if err != nil {
+		return "", jsonValue{}, fmt.Errorf("%s.%s: %w", op, field, err)
+	}
 	var v jsonValue
-	if err := json.Unmarshal(rawVal, &v); err != nil {
+	if err := v.UnmarshalJSON(encoded); err != nil {
 		return "", jsonValue{}, fmt.Errorf("%s.%s: %w", op, field, err)
 	}
 
 	return field, v, nil
 }
 
-func (d filterDecoder) decodeLeaf(op string, raw json.RawMessage) (*QueryFilter, error) {
+func (d filterDecoder) decodeLeaf(op string, raw any) (*QueryFilter, error) {
 	field, value, err := leafKV(op, raw)
 	if err != nil {
 		return nil, err

@@ -38,6 +38,39 @@ tests cover lexical round-tripping, complete-body
 validation and the size boundary. The common admission rules affect new
 requests only; do not replay historical records under the new validators.
 
+## Prepared-query serialization admission
+
+Every non-nil prepared-query definition accepted on create or update must encode
+through the public QueryFilter JSON codec and decode with its supplied target
+into the same protobuf definition. Shared admission enforces this before Raft
+for dedicated HTTP routes, atomic HTTP Apply and gRPC Apply, including textual
+HTTP filters. A serialization, decoding or equality failure returns
+`FILTER_COMPILATION_ERROR` (`400` over HTTP, `InvalidArgument` over gRPC).
+Nil remains the match-all definition. See the
+[canonical contract](../architecture/subsystems/read-path/prepared-queries.md#validation).
+
+Exercise explicit accepted and rejected controls for each target, with unchanged
+caller-owned definitions. Include address/source/destination byte-level and
+parameterised prefixes, exact addresses ending in `:`, nested conditions,
+empty combinators and `not`, `includeNull`, empty metadata existence keys and
+ranges without bounds. Require rejection before proposal for definitions that
+the JSON codec cannot preserve. For accepted create/update definitions, check
+query/log JSON and real HTTP JSON sink delivery followed by another event;
+assert both payload preservation and cursor progress. Codec helper tests alone
+do not establish shared admission reachability or sink delivery.
+
+This domain owns the representability check and its observable refusal. Direct
+read filters and canonical query-engine evaluation keep their current contracts.
+The RC.7 fresh-storage scope does not require recovery of invalid logs from
+earlier releases or development builds; general sink retry, cursor durability
+and process recovery retain their existing subsystem owners.
+
+Include large literals beneath deep combinators when assessing admission cost.
+`TestPreparedQueryJSONAdmissionNestedLiteralMemory` and
+`BenchmarkPreparedQueryJSONAdmissionNestedLiteral` guard against copying and
+reparsing descendant JSON at every ancestor: memory and work must scale with
+encoded bytes and tree nodes rather than depth multiplied by literal size.
+
 ## Evidence contract
 
 For a new transaction, exercise the registered HTTP create route, atomic HTTP

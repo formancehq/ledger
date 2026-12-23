@@ -224,7 +224,7 @@ send $amount (
 		),
 		actions.CreatePreparedQueryAction("accounts-by-prefix", LendingLifecycleLedger,
 			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
-			actions.ParamAddressPrefixFilter("prefix"),
+			actions.AddressPrefixFilter("borrower:"),
 		),
 	}
 }

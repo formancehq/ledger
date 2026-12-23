@@ -4,9 +4,9 @@
 
 Prepared queries are **named, parameterizable query templates** registered cluster-wide per ledger. A client creates a prepared query once, optionally with a filter expression, then references it by name at execution time. A query without a filter matches every entity in its target. At execution the server compiles non-nil filters against the locally servable index bindings and returns a page or aggregate in one response. Main-store-only query shapes do not consult the read index.
 
-Creation validates the name, executable target, filter structure, and
-per-target conditions before persisting the definition. It does not compile
-against metadata declarations or verify local index readiness. Those checks
+Creation validates the name, executable target, filter structure, per-target
+conditions, and lossless JSON representation before persisting the definition.
+It does not compile against metadata declarations or verify local index readiness. Those checks
 happen at execution, so a successfully registered query can still fail when
 its schema, parameters, or required index is unsuitable.
 
@@ -69,7 +69,20 @@ The parser produces a `*commonpb.QueryFilter` — a typed proto that the FSM sto
 Two layers, following the project-wide pattern (see [admission / validation.md](../admission/validation.md)):
 
 **Admission (structural)** — `ValidatePreparedQueryName` (`internal/domain/validation.go`): non-empty, printable ASCII, ≤ 256 bytes. HTTP and CLI parse textual input before submission; admission validates the
-protobuf filter structure and target. Both checks happen before the order ever reaches Raft.
+protobuf filter structure and target. `ValidateFilterAdmissionShape(filter, target)`
+also encodes each non-nil filter with the public JSON codec, decodes it with the
+query target, and requires the decoded protobuf to equal the submitted filter.
+An encoding error, decoding error, or changed filter is refused with
+`FILTER_COMPILATION_ERROR` (`400` over HTTP, `InvalidArgument` over gRPC) before
+Raft. This applies to create and update through dedicated HTTP routes, atomic
+HTTP Apply, and gRPC Apply. A refused definition is neither saved nor appended
+to the audit history.
+
+The check prevents a stored definition from breaking prepared-query lists, log
+responses, or JSON event delivery. It is request-only: the depth-bounded
+validation precedes serialization and its work and temporary memory scale with
+the encoded filter size, with no storage reads or extra persisted copies.
+Direct read filters do not pass through this prepared-query admission check.
 
 **FSM (behavioural)** — `processCreatePreparedQuery` (`processor_prepared_query.go:28-59`):
 
@@ -188,14 +201,15 @@ Fields: `metadata[<key>]`, `address`/`source`/`destination`, `reference`,
 `reverted` (bool), `ledger`, `id`, `timestamp`, `insertedAt`, `revertedAt`,
 `date`. A value is a JSON literal or a parameter reference `{"$param": "<name>"}`
 (prepared-query parameters). An address prefix is expressed with a trailing `:` under
-`$match` (e.g. `{"$match": {"address": "users:"}}`); a parameterised prefix has no
-DSL form (a param value cannot carry the trailing `:` marker), and the byte-level
-`AddressMatch_ParamPrefix`/`HardcodedPrefix` proto arms are not producible through
-the JSON/REST surface. Typed metadata uint64 bounds remain decimal strings so
+`$match` (e.g. `{"$match": {"address": "users:"}}`). The textual HTTP form can
+produce arbitrary byte-level prefixes and parameterised prefixes, but the
+structured JSON DSL cannot represent them. Prepared-query admission therefore
+refuses those definitions. Typed metadata uint64 bounds remain decimal strings so
 the decoder can distinguish them from int64 bounds and preserve values above 2^53.
 
-The codec is bidirectional and lossless when decoded with its query target;
-`id` means the log ID on `LOGS` and the transaction ID on `TRANSACTIONS`.
+Every admitted prepared-query filter is bidirectional and lossless through the
+codec when decoded with its query target; `id` means the log ID on `LOGS` and the
+transaction ID on `TRANSACTIONS`.
 `{"$match":{"id":"7"}}` selects one entity, including inside `$or`.
 The legacy `logId` range spelling remains accepted for existing Console clients.
 The codec fails loudly on an unknown operator, an
@@ -208,26 +222,29 @@ arm cannot silently drop a filter. The full DSL is documented under `QueryFilter
 
 The codec itself accepts any non-empty `$param` name, but creating or updating a
 prepared query refuses a name the textual grammar cannot read back as a single
-`$name` reference: it must match `[a-zA-Z_][a-zA-Z0-9_]*`.
-The textual grammar accepts keywords after `$`, including `$address`, while
-retaining their structural meaning elsewhere. A param arm set with an
-empty name is refused too. The same admission gate refuses a `logId`
-condition with no range. A range that is set but has no bound stays valid: it
-is a supported unbounded scan. These checks live in
-`domain.ValidateFilterAdmissionShape` and run at admission only. The FSM still
-re-runs `ValidateFilterForTarget`, which accepts both shapes, so a voter on this
-release applies an entry an older voter admitted exactly as that voter does.
-A prepared query stored before the gate can still hold invalid names or ranges.
-The formatter renders them as `$<invalid param "...">` and `<field> <uint?>` (also
-the rendering of an unbounded range, which has no textual form), which
-the parser refuses, so `ledgerctl ledgers configuration export` keeps working
-and a later `apply` fails loudly instead of re-creating a wider filter.
+`$name` reference: it must match `[a-zA-Z_][a-zA-Z0-9_]*`. The textual grammar
+accepts keywords after `$`, including `$address`, while retaining their
+structural meaning elsewhere. An empty parameter name is refused too.
 
-Existing clients may continue binding a parameter named `address`; no request
-field, protobuf number, or protocol revision changes. During a rolling RC
-upgrade, an older server may still reject creation or update of this definition
-at admission. Both versions apply an admitted committed definition identically:
-the FSM validation and persisted filter encoding are unchanged.
+The serialization check also refuses definitions that the JSON DSL cannot
+preserve, including:
+
+- address, source, or destination prefixes that are empty, lack a trailing `:`,
+  or use a parameter;
+- exact addresses ending in `:`, including inside `in`, because `$match` would
+  decode them as prefixes;
+- empty `and`/`or`, a `not` without a child, an empty metadata key for `exists`,
+  or `exists` with `includeNull`;
+- numeric ranges with no bound, and other protobuf shapes whose JSON encoding
+  fails or decodes to a different filter.
+
+For example, `address ^= "users:"` can be saved, while `address ^= "users"`,
+`address ^= $prefix`, and `address == "users:"` are refused. A supported
+unbounded scan remains executable as a direct protobuf read filter, but cannot
+be saved as a prepared query because it has no lossless JSON form. These checks
+run only at admission; the FSM's `ValidateFilterForTarget` and stored protobuf
+encoding are unchanged. The RC.7 fresh-storage cutover does not recover invalid
+definitions or log entries from earlier releases or development builds.
 
 The textual String token has no escapes, so the formatter single-quotes a
 string value that contains `"`. A value that contains both quote kinds has no

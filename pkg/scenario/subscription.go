@@ -180,7 +180,7 @@ send $amount (
 		actions.CreateAccountMetadataIndexAction(SubscriptionLedger, "retention_score"),
 		actions.CreatePreparedQueryAction("accounts-by-prefix", SubscriptionLedger,
 			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
-			actions.ParamAddressPrefixFilter("prefix"),
+			actions.AddressPrefixFilter("subscriber:"),
 		),
 		actions.CreatePreparedQueryAction("by-plan", SubscriptionLedger,
 			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,

@@ -127,6 +127,14 @@ The remaining asymmetries are operator-level, not field-level:
 | Byte-level address prefix | `address ^= "users"` | only a prefix ending `:` → `{"$match":{"address":"users:"}}` | the JSON DSL has no prefix operator (`$like` was dropped, EN-1465) |
 | Audit `idempotency_key` prefix | `idempotency_key ^= "import-"` | *(none)* | same |
 
+These asymmetries remain available to direct read filters. Prepared-query create
+and update additionally require the filter to survive the public JSON codec
+without changing the protobuf definition. Textual input alone is not proof
+that a filter can be saved: arbitrary byte-level prefixes, parameterised
+prefixes, and exact addresses ending in `:` are refused at admission. See the
+[prepared-query validation contract](prepared-queries.md#validation) and
+[JSON representation restrictions](prepared-queries.md#canonical-queryfilter-json-shape-rest--v2-aligned-query-dsl).
+
 For `TRANSACTIONS` and `LOGS`, `id` is the public exact and range field. The
 query target resolves it to the transaction or log ID condition. For example,
 `id == 7` and `{"$match":{"id":"7"}}` select the same entity, including
@@ -170,8 +178,10 @@ true and selects the whole target universe (the same rows as no filter at all),
 `Or{}` is vacuously false and selects nothing. The compilers
 (`compileAnd`/`compileOr` and their descending twins) and the audit compiler
 (`compileAuditAnd`) all agree on this. The zero-operand form is reachable over
-gRPC only: both serializations of the REST surface require at least one operand
-per combinator (`decodeCombinator`, `internal/proto/commonpb/query_filter.go`).
+direct protobuf read requests only: both serializations of the REST surface
+require at least one operand per combinator (`decodeCombinator`,
+`internal/proto/commonpb/query_filter.go`), and prepared-query admission rejects
+zero-operand combinators even when submitted through Apply.
 
 On ACCOUNTS, "the universe" is the main store's volume ∪ metadata rows
 (`NewPebbleAccountIterator`). A conjunction that acquires a universe operand

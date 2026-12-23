@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/scenario"
-	"github.com/stretchr/testify/require"
-
 	"github.com/formancehq/ledger/v3/tests/scenarios/scenariotest"
 )
 
@@ -242,20 +242,18 @@ func TestSubscriptionBillingCycle(t *testing.T) {
 			return indexStatus.GetLag() == 0 && actions.CountIndexBackfillsInProgress(indexStatus) == 0
 		}, 15*time.Second, 200*time.Millisecond, "index backfill should complete")
 
-		// 1. Parameterized address prefix — reusable across different prefixes
-		resp, err := actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("subscriber:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(subscriber:) failed")
+		// 1. Fixed address prefix — update the query to select a different prefix
+		resp, err := actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(subscriber:) failed")
 		require.Equal(t, numSubscribers, len(resp.GetCursor().GetAccountData()),
 			"prefix=subscriber: should return all subscribers")
 
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("revenue:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(revenue:) failed")
+		require.NoError(t, actions.UpdatePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, actions.AddressPrefixFilter("revenue:")))
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(revenue:) failed")
 		require.GreaterOrEqual(t, len(resp.GetCursor().GetAccountData()), 2,
 			"prefix=revenue: should return deferred + recognized + adjustment")
 

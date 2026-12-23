@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/scenario"
-	"github.com/stretchr/testify/require"
-
 	"github.com/formancehq/ledger/v3/tests/scenarios/scenariotest"
 )
 
@@ -469,33 +469,37 @@ send $amount (
 		require.NoError(t, err, "ExecutePreparedQuery failed")
 		require.NotNil(t, execResp, "execute response should not be nil")
 
-		// 2. Parameterized address prefix — reusable query, different prefixes at runtime
+		// 2. Fixed address prefix — update the query before selecting a different prefix
 		// Execute with prefix=customer: → should return all customers
-		resp, err := actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100, map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("customer:")})
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(customer:) failed")
+		resp, err := actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(customer:) failed")
 		cursor := resp.GetCursor()
 		require.NotNil(t, cursor, "expected cursor result")
 		require.Equal(t, numCustomers, len(cursor.GetAccountData()),
-			"parameterized query with prefix=customer: should return %d accounts", numCustomers)
+			"query with prefix=customer: should return %d accounts", numCustomers)
 
 		// Execute same query with prefix=merchant: → should return all merchants
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100, map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("merchant:")})
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(merchant:) failed")
+		require.NoError(t, actions.UpdatePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, actions.AddressPrefixFilter("merchant:")))
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(merchant:) failed")
 		cursor = resp.GetCursor()
 		require.NotNil(t, cursor, "expected cursor result for merchants")
 		require.Equal(t, numMerchants, len(cursor.GetAccountData()),
-			"parameterized query with prefix=merchant: should return %d accounts", numMerchants)
+			"query with prefix=merchant: should return %d accounts", numMerchants)
 
 		// Execute with prefix=platform: → should return platform accounts
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100, map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("platform:")})
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(platform:) failed")
+		require.NoError(t, actions.UpdatePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, actions.AddressPrefixFilter("platform:")))
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(platform:) failed")
 		cursor = resp.GetCursor()
 		require.NotNil(t, cursor, "expected cursor result for platform")
 		require.GreaterOrEqual(t, len(cursor.GetAccountData()), 1,
-			"parameterized query with prefix=platform: should return at least 1 account")
+			"query with prefix=platform: should return at least 1 account")
 
 		// 3. Update the hardcoded query, then delete both
 		err = actions.UpdatePreparedQuery(ctx, client, ledger, "customer-query", commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,

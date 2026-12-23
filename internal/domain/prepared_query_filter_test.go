@@ -190,6 +190,8 @@ func TestValidateFilterForTarget_RejectsDeeplyNestedFilter(t *testing.T) {
 			err := domain.ValidateFilterForTarget(build(wrap), commonpb.QueryTarget_QUERY_TARGET_LOGS)
 			require.NotNil(t, err, "deeply-nested %s filter must trip the depth guard", name)
 			require.Contains(t, err.Error(), "nesting depth")
+			require.ErrorIs(t, domain.ValidateFilterAdmissionShape(build(wrap), commonpb.QueryTarget_QUERY_TARGET_LOGS), domain.ErrFilterTooDeep,
+				"admission must reject depth before attempting the JSON codec")
 		})
 	}
 
@@ -451,14 +453,12 @@ func TestValidateFilterForTargetStillAcceptsLogIdWithoutCondition(t *testing.T) 
 
 	f := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_LogId{LogId: &commonpb.LogIdCondition{}}}
 	require.NoError(t, domain.ValidateFilterForTarget(f, commonpb.QueryTarget_QUERY_TARGET_LOGS))
-	require.ErrorContains(t, domain.ValidateFilterAdmissionShape(f), "logId condition has no value")
+	require.ErrorContains(t, domain.ValidateFilterAdmissionShape(f, commonpb.QueryTarget_QUERY_TARGET_LOGS), "logId condition has no value")
 }
 
-// TestValidateFilterAdmissionShapeAcceptsUnboundedRanges pins that a range set
-// with no bound stays admissible on every uint/int arm: it is a supported
-// unbounded scan (the model driver generates it on metadata), unlike a logId
-// condition with no range message at all.
-func TestValidateFilterAdmissionShapeAcceptsUnboundedRanges(t *testing.T) {
+// TestValidateFilterAdmissionShapeRejectsUnboundedRanges pins that executable
+// scans with no bound cannot be saved: the public JSON DSL cannot encode them.
+func TestValidateFilterAdmissionShapeRejectsUnboundedRanges(t *testing.T) {
 	t.Parallel()
 
 	empty := &commonpb.UintCondition{MaxExclusive: true}
@@ -472,6 +472,14 @@ func TestValidateFilterAdmissionShapeAcceptsUnboundedRanges(t *testing.T) {
 	}
 
 	for name, f := range cases {
-		require.NoError(t, domain.ValidateFilterAdmissionShape(f), name)
+		target := commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS
+		switch name {
+		case "logId", "log builtin":
+			target = commonpb.QueryTarget_QUERY_TARGET_LOGS
+		case "builtin":
+			target = commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS
+		}
+		require.NoError(t, domain.ValidateFilterForTarget(f, target), name)
+		require.ErrorContains(t, domain.ValidateFilterAdmissionShape(f, target), "range has no bound", name)
 	}
 }

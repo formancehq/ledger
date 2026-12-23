@@ -1679,15 +1679,17 @@ parameter as `"banks:" + iban` in the client before execution.
 
 Check whether the old address filter matched exactly or by prefix. In the
 structured JSON form, a parameterized address match is exact; a trailing `:`
-denotes a prefix only for a hardcoded value. For a dynamic prefix such as
-`"banks:${iban}:"`, create one REST prepared query with the textual filter
-`address ^= $prefix`. At execution, construct the complete `prefix` parameter
-as `"banks:" + iban + ":"` in the client. The textual `^=` operator retains
-prefix matching without changing the prepared query for each value. This query
-can execute through REST, but `GET /prepared-queries` cannot serialize its
-parameterized prefix and fails for the ledger. Use the gRPC
-`ListPreparedQueries` response to inspect such definitions, or use a hardcoded
-prefix filter when REST listing is required.
+denotes a prefix only for a hardcoded value. Prepared-query create
+and update reject dynamic prefixes such as `address ^= $prefix` with
+`FILTER_COMPILATION_ERROR` on both REST and gRPC: the public JSON DSL cannot
+preserve their prefix semantics. Construct the complete prefix in the client
+and send a direct textual read filter, for example
+`address ^= "banks:DE123:"`, to the accounts or volumes endpoint. When saving a
+prepared query, use a hardcoded prefix ending in `:`, for example
+`{"$match":{"address":"banks:DE123:"}}`; changing that prefix requires updating
+the definition. Supplying a trailing `:` as an exact-match parameter does not
+turn it into a prefix. See the
+[prepared-query JSON restrictions](../architecture/subsystems/read-path/prepared-queries.md#canonical-queryfilter-json-shape-rest--v2-aligned-query-dsl).
 
 Review every v2 string value containing `$name` or `${name}` before migrating a
 template, including metadata, address, source, destination and reference conditions.

@@ -193,7 +193,7 @@ send $amount (
 		actions.CreateAccountMetadataIndexAction(GamingWalletLedger, "tier"),
 		actions.CreatePreparedQueryAction("accounts-by-prefix", GamingWalletLedger,
 			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
-			actions.ParamAddressPrefixFilter("prefix"),
+			actions.AddressPrefixFilter("player:"),
 		),
 		actions.CreatePreparedQueryAction("account-exact", GamingWalletLedger,
 			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,

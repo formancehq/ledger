@@ -117,7 +117,10 @@ Metadata index created: `status` (backfill awaited).
 | Query | Target | Filter | Parameter | Type | Executions |
 |-------|--------|--------|-----------|------|------------|
 | `loans-by-status` | ACCOUNTS | ParamStringMetadata(`status`, `$status_value`) | `status_value` | StringParam | `"written-off"` -> 2 (borrowers 3, 7); `"repaid-early"` -> 1 (borrower 5); `"active"` -> 0 |
-| `accounts-by-prefix` | ACCOUNTS | ParamAddressPrefix(`$prefix`) | `prefix` | StringParam | `"borrower:"` -> 20 (10 x 2 accounts); `"funding:"` -> 1 |
+| `accounts-by-prefix` | ACCOUNTS | AddressPrefix(`"borrower:"`), updated between executions | none | none | `"borrower:"` -> 20 (10 x 2 accounts); `"funding:"` -> 1 |
+
+Prefix queries are updated between executions to follow the
+[prepared-query filter limits](../../../docs/technical/architecture/subsystems/read-path/prepared-queries.md#canonical-queryfilter-json-shape-rest--v2-aligned-query-dsl).
 
 All queries deleted after verification.
 

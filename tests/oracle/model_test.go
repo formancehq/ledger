@@ -911,8 +911,8 @@ func TestGlobalState_MalformedPreparedQueryRefusedAtAdmission(t *testing.T) {
 
 // TestPreparedQueryAdmissionReasonMirrorsAdmissionShapeGate pins that the
 // oracle predicts the admission-only filter shape refusals on create and
-// update (an empty param name, a nil logId range), while the payload check it
-// shares with the FSM mirror keeps accepting them.
+// update (invalid parameter names, ranges and JSON representations), while the
+// payload check it shares with the FSM mirror keeps accepting them.
 func TestPreparedQueryAdmissionReasonMirrorsAdmissionShapeGate(t *testing.T) {
 	t.Parallel()
 
@@ -920,21 +920,31 @@ func TestPreparedQueryAdmissionReasonMirrorsAdmissionShapeGate(t *testing.T) {
 		Cond: &commonpb.StringCondition{Value: &commonpb.StringCondition_Param{Param: ""}},
 	}}}
 	nilLogID := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_LogId{LogId: &commonpb.LogIdCondition{}}}
+	bytePrefix := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Address{Address: &commonpb.AddressMatch{
+		Match: &commonpb.AddressMatch_HardcodedPrefix{HardcodedPrefix: "users"},
+	}}}
+	ambiguousExact := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Address{Address: &commonpb.AddressMatch{
+		Match: &commonpb.AddressMatch_HardcodedExact{HardcodedExact: "users:"},
+	}}}
 
 	cases := map[string]struct {
 		filter *commonpb.QueryFilter
 		target commonpb.QueryTarget
 	}{
-		"empty param": {emptyParam, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS},
-		"nil logId":   {nilLogID, commonpb.QueryTarget_QUERY_TARGET_LOGS},
+		"empty param":     {emptyParam, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS},
+		"nil logId":       {nilLogID, commonpb.QueryTarget_QUERY_TARGET_LOGS},
+		"byte prefix":     {bytePrefix, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS},
+		"ambiguous exact": {ambiguousExact, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS},
 	}
 
 	for name, tc := range cases {
-		want := domain.ValidateFilterAdmissionShape(tc.filter)
+		want := domain.ValidateFilterAdmissionShape(tc.filter, tc.target)
 		require.NotNil(t, want, name)
 
 		require.Equal(t, want.Reason(), preparedQueryAdmissionRejection(pqReq("q", tc.target, tc.filter)).Reason(), "create %s", name)
-		require.Equal(t, want.Reason(), preparedQueryAdmissionRejection(pqUpdateReq("q", tc.filter)).Reason(), "update %s", name)
+		update := pqUpdateReq("q", tc.filter)
+		update.GetUpdatePreparedQuery().Target = tc.target.Enum()
+		require.Equal(t, want.Reason(), preparedQueryAdmissionRejection(update).Reason(), "update %s", name)
 		require.Nil(t, preparedQueryPayloadRejection(&commonpb.PreparedQuery{Name: "q", Target: tc.target, Filter: tc.filter}),
 			"the FSM mirror must not refuse %s", name)
 	}
