@@ -13,12 +13,15 @@ import (
 )
 
 // resolveNumscriptReference supplies the admission view to the shared resolver.
-func (v *preparationView) resolveNumscriptReference(overlay *numscriptLibraryOverlay, ledgerName string, name, version string, journal *domain.PreparationReadJournal) (string, string, error) {
+func (v *preparationView) resolveNumscriptReference(overlay *numscriptLibraryOverlay, ledgerName string, name, version string, journal *domain.PreparationReadJournal, needs *plan.Coverage) (string, error) {
 	info, failure, readErr := numscript.ResolveReference(ledgerName, name, version, journal,
 		func(key domain.NumscriptVersionKey) (string, error) {
+			needs.Add(dal.SubAttrNumscriptVersion, key.Bytes())
+
 			return v.latestNumscriptVersion(overlay, key)
 		},
 		func(key domain.NumscriptEntryKey) (commonpb.NumscriptInfoReader, error) {
+			needs.Add(dal.SubAttrNumscriptContent, key.Bytes())
 			if content, ok := overlay.numscriptEntries[key]; ok {
 				return (&commonpb.NumscriptInfo{Content: content, Version: key.Version}).AsReader(), nil
 			}
@@ -27,19 +30,18 @@ func (v *preparationView) resolveNumscriptReference(overlay *numscriptLibraryOve
 			if err != nil {
 				return nil, err
 			}
-			attrs := v.admission.attrs
-			info, err := query.ReadNumscript(attrs.NumscriptVersion, attrs.NumscriptContent, snapshot, key.LedgerName, key.Name, key.Version)
+			info, err := v.admission.attrs.NumscriptContent.Get(snapshot, key.Bytes())
 
 			return info.AsReader(), err
 		})
 	if failure != nil {
-		return "", "", failure
+		return "", failure
 	}
 	if readErr != nil {
-		return "", "", readErr
+		return "", readErr
 	}
 
-	return info.GetContent(), info.GetVersion(), nil
+	return info.GetContent(), nil
 }
 
 func (v *preparationView) latestNumscriptVersion(overlay *numscriptLibraryOverlay, key domain.NumscriptVersionKey) (string, error) {

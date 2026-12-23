@@ -52,10 +52,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder)
 	ledgerBytes := ledgerKey.Bytes()
 
 	switch payload := ls.GetPayload().(type) {
-	case *raftcmdpb.LedgerScopedOrder_CreateLedger:
-		p.Add(dal.SubAttrLedger, ledgerBytes)
 	case *raftcmdpb.LedgerScopedOrder_DeleteLedger:
-		p.Add(dal.SubAttrLedger, ledgerBytes)
 		// processDeleteLedger deletes the Boundary through the gated
 		// Scope (Scope.Boundaries().Delete with the command-envelope key),
 		// so this SubAttrBoundary declaration is consumed on the gated
@@ -65,42 +62,28 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder)
 		// lazy-fabricates a Gen0 tombstone from Gen1's tag if a concurrent
 		// write raced with the rotation.
 		p.Add(dal.SubAttrBoundary, ledgerBytes)
-	case *raftcmdpb.LedgerScopedOrder_PromoteLedger:
-		p.Add(dal.SubAttrLedger, ledgerBytes)
 	case *raftcmdpb.LedgerScopedOrder_MirrorIngest:
 		p.Add(dal.SubAttrLedger, ledgerBytes)
 		p.Add(dal.SubAttrBoundary, ledgerBytes)
 		coverage.AddMirrorIngestNeeds(p, ledgerName, payload.MirrorIngest)
-	case *raftcmdpb.LedgerScopedOrder_CreatePreparedQuery:
-		p.Add(dal.SubAttrLedger, ledgerBytes)
-		p.Add(dal.SubAttrPreparedQuery, domain.PreparedQueryKey{LedgerName: ledgerName, Name: payload.CreatePreparedQuery.GetQuery().GetName()}.Bytes())
-	case *raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery:
-		p.Add(dal.SubAttrLedger, ledgerBytes)
-		p.Add(dal.SubAttrPreparedQuery, domain.PreparedQueryKey{LedgerName: ledgerName, Name: payload.UpdatePreparedQuery.GetName()}.Bytes())
-	case *raftcmdpb.LedgerScopedOrder_DeletePreparedQuery:
-		p.Add(dal.SubAttrLedger, ledgerBytes)
-		// processDeletePreparedQuery calls PreparedQueries.Delete →
-		// KeyStore.Tombstone. Declare coverage; Tombstone lazy-
-		// fabricates a Gen0 tombstone from Gen1's tag if a concurrent
-		// Create + rotation raced with admission.
-		p.Add(dal.SubAttrPreparedQuery, domain.PreparedQueryKey{LedgerName: ledgerName, Name: payload.DeletePreparedQuery.GetName()}.Bytes())
-	case *raftcmdpb.LedgerScopedOrder_SaveNumscript:
-		p.Add(dal.SubAttrLedger, ledgerBytes)
+	case *raftcmdpb.LedgerScopedOrder_CreateLedger,
+		*raftcmdpb.LedgerScopedOrder_PromoteLedger,
+		*raftcmdpb.LedgerScopedOrder_CreatePreparedQuery,
+		*raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery,
+		*raftcmdpb.LedgerScopedOrder_DeletePreparedQuery,
+		*raftcmdpb.LedgerScopedOrder_SaveNumscript:
+		// These keys are collected when the ordered preparation reads them.
 	case *raftcmdpb.LedgerScopedOrder_SaveLedgerMetadata:
-		p.Add(dal.SubAttrLedger, ledgerBytes)
 		for key := range payload.SaveLedgerMetadata.GetMetadata() {
 			p.Add(dal.SubAttrLedgerMetadata, domain.LedgerMetadataKey{LedgerName: ledgerName, Key: key}.Bytes())
 		}
 	case *raftcmdpb.LedgerScopedOrder_DeleteLedgerMetadata:
-		p.Add(dal.SubAttrLedger, ledgerBytes)
 		// Delete's apply calls KeyStore.Tombstone.
 		// Declare coverage (invariant #6 / #9); Tombstone lazy-
 		// fabricates a Gen0 tombstone from Gen1's tag if a concurrent
 		// Save + rotation raced with admission.
 		p.Add(dal.SubAttrLedgerMetadata, domain.LedgerMetadataKey{LedgerName: ledgerName, Key: payload.DeleteLedgerMetadata.GetKey()}.Bytes())
 	case *raftcmdpb.LedgerScopedOrder_Apply:
-		p.Add(dal.SubAttrBoundary, ledgerBytes)
-		p.Add(dal.SubAttrLedger, ledgerBytes)
 
 		switch applyData := payload.Apply.GetData().(type) {
 		case *raftcmdpb.LedgerApplyOrder_CreateTransaction, *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
@@ -151,12 +134,6 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder)
 				addTransactionTargetNeeds(p, ledgerName, tx.TransactionId)
 			}
 
-		case *raftcmdpb.LedgerApplyOrder_CreateIndex:
-			// processCreateIndex reads the registry to reject duplicates.
-			// Declare and preload the key for deterministic existence checks,
-			// including when another creation commits before this proposal.
-			p.Add(dal.SubAttrIndex, domain.IndexKey{LedgerName: ledgerName, Canonical: indexes.Canonical(applyData.CreateIndex.GetId())}.Bytes())
-
 		case *raftcmdpb.LedgerApplyOrder_DropIndex:
 			// processDropIndex calls DeleteIndex unconditionally.
 			// indexes.Remove → w.Delete → KeyStore.Tombstone.
@@ -168,26 +145,10 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder)
 				Canonical:  indexes.Canonical(applyData.DropIndex.GetId()),
 			}.Bytes())
 
-		case *raftcmdpb.LedgerApplyOrder_SetMetadataFieldType:
-			// Schema changes bump the matching metadata index entry's
-			// forward_encoding_version; preload so
-			// processSetMetadataFieldType finds the current row.
-			p.Add(dal.SubAttrIndex, domain.IndexKey{
-				LedgerName: ledgerName,
-				Canonical:  indexes.Canonical(indexes.MetadataID(applyData.SetMetadataFieldType.GetTargetType(), applyData.SetMetadataFieldType.GetKey())),
-			}.Bytes())
-
-		case *raftcmdpb.LedgerApplyOrder_RemoveMetadataFieldType:
-			// Removing a schema field cascades into dropping the index;
-			// processRemoveMetadataFieldType probes the registry first.
-			// The cascade Find→indexes.Remove reaches Tombstone on hit.
-			// Declare coverage; Tombstone lazy-fabricates a Gen0
-			// tombstone from Gen1's tag across a
-			// CreateIndex→RemoveMetadataFieldType race.
-			p.Add(dal.SubAttrIndex, domain.IndexKey{
-				LedgerName: ledgerName,
-				Canonical:  indexes.Canonical(indexes.MetadataID(applyData.RemoveMetadataFieldType.GetTargetType(), applyData.RemoveMetadataFieldType.GetKey())),
-			}.Bytes())
+		case *raftcmdpb.LedgerApplyOrder_CreateIndex,
+			*raftcmdpb.LedgerApplyOrder_SetMetadataFieldType,
+			*raftcmdpb.LedgerApplyOrder_RemoveMetadataFieldType:
+			// The catalog read also covers a replacement or cascade delete.
 		}
 	default:
 		// Loud failure for an unmapped ledger-scoped payload. The processor
@@ -213,23 +174,12 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder)
 // rather than degrade to a silent cache miss at apply time.
 func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder) {
 	switch payload := ss.GetPayload().(type) {
-	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
-		p.Add(dal.SubAttrIndex, indexes.KeyFor("", payload.CreateBucketIndex.GetId()).Bytes())
 	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
 		p.Add(dal.SubAttrIndex, indexes.KeyFor("", payload.DropBucketIndex.GetId()).Bytes())
-	case *raftcmdpb.SystemScopedOrder_AddEventsSink:
-		p.Add(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: payload.AddEventsSink.GetConfig().GetName()}.Bytes())
-	case *raftcmdpb.SystemScopedOrder_RemoveEventsSink:
-		// LogPayload_RemovedEventsSink cascades via WriteSet.Absorb into
-		// b.Derived.SinkConfigs.Delete(...) directly (NOT via
-		// gatedAccessor.Delete — the Absorb path calls the concrete
-		// DerivedKeyStore), then flushes at Merge to KeyStore.Tombstone.
-		// The coverage gate is therefore NOT enforced
-		// on this cascade; the SinkConfig preload declared here is what
-		// makes the FSM's cache read horizon match admission's intent
-		// under invariant #6. Tombstone lazy-fabricates a Gen0 tombstone
-		// from Gen1's tag across an Add→Remove race.
-		p.Add(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: payload.RemoveEventsSink.GetName()}.Bytes())
+	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex,
+		*raftcmdpb.SystemScopedOrder_AddEventsSink,
+		*raftcmdpb.SystemScopedOrder_RemoveEventsSink:
+		// The typed catalog read declares coverage for the row and any write.
 
 	// Explicit no-op cases: every other system-scoped variant intentionally
 	// touches no cache attribute. Listed individually (not lumped into

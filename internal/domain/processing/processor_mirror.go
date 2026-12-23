@@ -564,8 +564,8 @@ func processPromoteLedger(ledger string, ctx *Context) (*commonpb.LogPayload, do
 		return nil, loadErr
 	}
 
-	if info.GetMode() != commonpb.LedgerMode_LEDGER_MODE_MIRROR {
-		return nil, &domain.ErrLedgerNotInMirrorMode{Name: ledger}
+	if failure := domain.LedgerPrerequisiteFrom(info.AsReader()).AllowPromote(ledger); failure != nil {
+		return nil, failure
 	}
 
 	info.Mode = commonpb.LedgerMode_LEDGER_MODE_NORMAL

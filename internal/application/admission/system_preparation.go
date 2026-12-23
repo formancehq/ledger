@@ -29,7 +29,10 @@ func (s *systemPreparation) prepare(view *preparationView, order *raftcmdpb.Orde
 	if err != nil {
 		return preparationReadFailure(err)
 	}
-	if failure != nil {
+	switch failure.(type) {
+	case nil, *domain.ErrCheckpointLimitReached, *domain.ErrCheckpointNotFound, *domain.ErrSigningKeyAlreadyExists:
+		// Business refusals still reach apply after its idempotency lookup.
+	default:
 		return failure
 	}
 	if len(journal.Reads()) > 0 {
@@ -61,7 +64,7 @@ func (s *systemPreparation) observe(view *preparationView, order *raftcmdpb.Syst
 
 		// The create trigger is always last. Its ID and sequence are assigned
 		// by apply and no later order can depend on them here.
-		return domain.ObserveCheckpointCapacity(journal, limit, count), nil
+		return domain.CheckCheckpointCapacity(journal, limit, count), nil
 
 	case *raftcmdpb.SystemScopedOrder_DeleteQueryCheckpoint:
 		if err := s.loadCheckpoints(view); err != nil {
@@ -69,9 +72,12 @@ func (s *systemPreparation) observe(view *preparationView, order *raftcmdpb.Syst
 		}
 		id := op.DeleteQueryCheckpoint.GetCheckpointId()
 		_, present := s.checkpoints[id]
-		delete(s.checkpoints, id)
+		failure := domain.CheckCheckpointDeletion(journal, id, present)
+		if failure == nil {
+			delete(s.checkpoints, id)
+		}
 
-		return domain.ObserveSystemRead(journal, domain.CheckpointPresenceRead(id), "", present), nil
+		return failure, nil
 
 	case *raftcmdpb.SystemScopedOrder_RegisterSigningKey:
 		if err := s.loadSigningKeys(view); err != nil {
@@ -80,11 +86,12 @@ func (s *systemPreparation) observe(view *preparationView, order *raftcmdpb.Syst
 		registration := op.RegisterSigningKey
 		id := registration.GetKeyId()
 		_, present := s.signingKeys[id]
-		if !present {
+		failure := domain.CheckSigningKeyRegistration(journal, id, present)
+		if failure == nil {
 			s.signingKeys[id] = query.SigningKeyEntry{ParentKeyID: registration.GetParentKeyId()}
 		}
 
-		return domain.ObserveSystemRead(journal, domain.SigningKeyPresenceRead(id), "", present), nil
+		return failure, nil
 
 	case *raftcmdpb.SystemScopedOrder_RevokeSigningKey:
 		if err := s.loadSigningKeys(view); err != nil {
@@ -95,6 +102,9 @@ func (s *systemPreparation) observe(view *preparationView, order *raftcmdpb.Syst
 		if op.RevokeSigningKey.GetCascade() {
 			descendants := processing.SigningKeyDescendants(id, s.signingKeyChildren)
 			failure = domain.ObserveSigningKeyCascade(journal, id, descendants)
+			if failure != nil {
+				return failure, nil
+			}
 			for _, child := range descendants {
 				delete(s.signingKeys, child)
 			}

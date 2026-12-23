@@ -42,6 +42,44 @@ func ObserveCheckpointCapacity(journal *PreparationReadJournal, limit, count uin
 	return ObserveSystemRead(journal, CheckpointCapacityRead, strconv.FormatUint(limit, 10)+"/"+strconv.FormatUint(count, 10), true)
 }
 
+// CheckCheckpointCapacity records the current limit and count before making
+// the create decision. A zero limit denotes the unrestricted startup state.
+func CheckCheckpointCapacity(journal *PreparationReadJournal, limit, count uint64) Describable {
+	if failure := ObserveCheckpointCapacity(journal, limit, count); failure != nil {
+		return failure
+	}
+	if limit != 0 && count >= limit {
+		return &ErrCheckpointLimitReached{Limit: limit}
+	}
+
+	return nil
+}
+
+// CheckCheckpointDeletion records whether the checkpoint is live before
+// deciding whether to project its removal.
+func CheckCheckpointDeletion(journal *PreparationReadJournal, id uint64, present bool) Describable {
+	if failure := ObserveSystemRead(journal, CheckpointPresenceRead(id), "", present); failure != nil {
+		return failure
+	}
+	if !present {
+		return &ErrCheckpointNotFound{CheckpointID: id}
+	}
+
+	return nil
+}
+
+// CheckSigningKeyRegistration records the key slot before rejecting duplicates.
+func CheckSigningKeyRegistration(journal *PreparationReadJournal, id string, present bool) Describable {
+	if failure := ObserveSystemRead(journal, SigningKeyPresenceRead(id), "", present); failure != nil {
+		return failure
+	}
+	if present {
+		return &ErrSigningKeyAlreadyExists{KeyID: id}
+	}
+
+	return nil
+}
+
 // ObserveSigningKeyCascade binds the set of affected IDs. The FSM traversal
 // order still determines the order of the revocation log.
 func ObserveSigningKeyCascade(journal *PreparationReadJournal, keyID string, descendants []string) Describable {

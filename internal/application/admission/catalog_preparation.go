@@ -4,6 +4,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
+	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -18,24 +19,23 @@ type catalogPreparation struct {
 	sinks   map[domain.SinkConfigKey]*commonpb.SinkConfig
 }
 
-func (c *catalogPreparation) prepare(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget) error {
-	attrs := view.admission.attrs
+func (c *catalogPreparation) prepare(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage) error {
 	if system := order.GetSystemScoped(); system != nil {
 		switch op := system.GetPayload().(type) {
 		case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
 			key := indexes.KeyFor("", op.CreateBucketIndex.GetId())
 
-			return observeCatalogOrder(view, order, budget, attrs.Index.Get, dal.SubAttrIndex, key, &c.indexes, catalogPresent)
+			return c.prepareIndex(view, order, budget, needs, key, catalogPresent)
 		case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
 			recordCatalogPresence(&c.indexes, indexes.KeyFor("", op.DropBucketIndex.GetId()), false)
 		case *raftcmdpb.SystemScopedOrder_AddEventsSink:
 			key := domain.SinkConfigKey{Name: op.AddEventsSink.GetConfig().GetName()}
 
-			return c.prepareSink(view, order, budget, key, op.AddEventsSink.GetConfig(), true, "")
+			return c.prepareSink(view, order, budget, needs, key, op.AddEventsSink.GetConfig(), true, "")
 		case *raftcmdpb.SystemScopedOrder_RemoveEventsSink:
 			key := domain.SinkConfigKey{Name: op.RemoveEventsSink.GetName()}
 
-			return c.prepareSink(view, order, budget, key, nil, false, op.RemoveEventsSink.GetControllerId())
+			return c.prepareSink(view, order, budget, needs, key, nil, false, op.RemoveEventsSink.GetControllerId())
 		}
 
 		return nil
@@ -47,31 +47,31 @@ func (c *catalogPreparation) prepare(view *preparationView, order *raftcmdpb.Ord
 	case *raftcmdpb.LedgerScopedOrder_CreatePreparedQuery:
 		key := domain.PreparedQueryKey{LedgerName: name, Name: op.CreatePreparedQuery.GetQuery().GetName()}
 
-		return c.prepareQuery(view, order, budget, key, op.CreatePreparedQuery.GetQuery(), nil, true)
+		return c.prepareQuery(view, order, budget, needs, key, op.CreatePreparedQuery.GetQuery(), nil, true)
 	case *raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery:
 		key := domain.PreparedQueryKey{LedgerName: name, Name: op.UpdatePreparedQuery.GetName()}
 
-		return c.prepareQuery(view, order, budget, key, nil, op.UpdatePreparedQuery, false)
+		return c.prepareQuery(view, order, budget, needs, key, nil, op.UpdatePreparedQuery, false)
 	case *raftcmdpb.LedgerScopedOrder_DeletePreparedQuery:
 		key := domain.PreparedQueryKey{LedgerName: name, Name: op.DeletePreparedQuery.GetName()}
 
-		return c.prepareQuery(view, order, budget, key, nil, nil, false)
+		return c.prepareQuery(view, order, budget, needs, key, nil, nil, false)
 	case *raftcmdpb.LedgerScopedOrder_Apply:
 		switch apply := op.Apply.GetData().(type) {
 		case *raftcmdpb.LedgerApplyOrder_CreateIndex:
 			key := indexes.KeyFor(name, apply.CreateIndex.GetId())
 
-			return observeCatalogOrder(view, order, budget, attrs.Index.Get, dal.SubAttrIndex, key, &c.indexes, catalogPresent)
+			return c.prepareIndex(view, order, budget, needs, key, catalogPresent)
 		case *raftcmdpb.LedgerApplyOrder_DropIndex:
 			recordCatalogPresence(&c.indexes, indexes.KeyFor(name, apply.DropIndex.GetId()), false)
 		case *raftcmdpb.LedgerApplyOrder_SetMetadataFieldType:
 			key := indexes.KeyFor(name, indexes.MetadataID(apply.SetMetadataFieldType.GetTargetType(), apply.SetMetadataFieldType.GetKey()))
 
-			return observeCatalogOrder(view, order, budget, attrs.Index.Get, dal.SubAttrIndex, key, &c.indexes, catalogUnchanged)
+			return c.prepareIndex(view, order, budget, needs, key, catalogUnchanged)
 		case *raftcmdpb.LedgerApplyOrder_RemoveMetadataFieldType:
 			key := indexes.KeyFor(name, indexes.MetadataID(apply.RemoveMetadataFieldType.GetTargetType(), apply.RemoveMetadataFieldType.GetKey()))
 
-			return observeCatalogOrder(view, order, budget, attrs.Index.Get, dal.SubAttrIndex, key, &c.indexes, catalogAbsent)
+			return c.prepareIndex(view, order, budget, needs, key, catalogAbsent)
 		}
 	}
 
@@ -86,12 +86,6 @@ const (
 	catalogAbsent
 )
 
-type catalogKey interface {
-	domain.AttributeKey
-	comparable
-	Bytes() []byte
-}
-
 func recordCatalogPresence[K comparable](overlay *map[K]bool, key K, present bool) {
 	if *overlay == nil {
 		*overlay = make(map[K]bool)
@@ -99,13 +93,11 @@ func recordCatalogPresence[K comparable](overlay *map[K]bool, key K, present boo
 	(*overlay)[key] = present
 }
 
-func observeCatalogOrder[K catalogKey, V comparable](
-	view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget,
-	load func(dal.PebbleGetter, []byte) (V, error), code byte, key K, overlay *map[K]bool, effect catalogEffect,
-) error {
+func (c *catalogPreparation) prepareIndex(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage, key domain.IndexKey, effect catalogEffect) error {
 	journal := budget.NewJournal()
-	_, failure, err := domain.ReadCatalogPresence(&journal, code, key, func() (bool, error) {
-		if present, ok := (*overlay)[key]; ok {
+	_, failure, err := processing.ReadIndexTarget(&journal, key, func(key domain.IndexKey) (bool, error) {
+		needs.Add(dal.SubAttrIndex, key.Bytes())
+		if present, ok := c.indexes[key]; ok {
 			return present, nil
 		}
 
@@ -113,10 +105,9 @@ func observeCatalogOrder[K catalogKey, V comparable](
 		if err != nil {
 			return false, err
 		}
-		value, err := load(snapshot, key.Bytes())
-		var zero V
+		value, err := view.admission.attrs.Index.Get(snapshot, key.Bytes())
 
-		return value != zero, err
+		return value != nil, err
 	})
 	if err != nil {
 		return preparationReadFailure(err)
@@ -127,15 +118,16 @@ func observeCatalogOrder[K catalogKey, V comparable](
 
 	recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
 	if effect != catalogUnchanged {
-		recordCatalogPresence(overlay, key, effect == catalogPresent)
+		recordCatalogPresence(&c.indexes, key, effect == catalogPresent)
 	}
 
 	return nil
 }
 
-func (c *catalogPreparation) prepareSink(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, key domain.SinkConfigKey, next *commonpb.SinkConfig, adding bool, controllerID string) error {
+func (c *catalogPreparation) prepareSink(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage, key domain.SinkConfigKey, next *commonpb.SinkConfig, adding bool, controllerID string) error {
 	journal := budget.NewJournal()
 	failure, err := processing.ReadEventsSinkTarget(&journal, key, adding, controllerID, func() (commonpb.SinkConfigReader, error) {
+		needs.Add(dal.SubAttrSinkConfig, key.Bytes())
 		if sink, ok := c.sinks[key]; ok {
 			return sink.AsReader(), nil
 		}
@@ -161,9 +153,10 @@ func (c *catalogPreparation) prepareSink(view *preparationView, order *raftcmdpb
 	return nil
 }
 
-func (c *catalogPreparation) prepareQuery(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, key domain.PreparedQueryKey, next *commonpb.PreparedQuery, update *raftcmdpb.UpdatePreparedQueryOrder, creating bool) error {
+func (c *catalogPreparation) prepareQuery(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage, key domain.PreparedQueryKey, next *commonpb.PreparedQuery, update *raftcmdpb.UpdatePreparedQueryOrder, creating bool) error {
 	journal := budget.NewJournal()
 	current, failure, err := processing.ReadPreparedQueryTarget(&journal, key, creating, func() (commonpb.PreparedQueryReader, error) {
+		needs.Add(dal.SubAttrPreparedQuery, key.Bytes())
 		if query, ok := c.queries[key]; ok {
 			return query.AsReader(), nil
 		}

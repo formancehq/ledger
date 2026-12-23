@@ -4,8 +4,10 @@ import (
 	"time"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // ledgerPreparation projects the prerequisites that can change within a
@@ -15,12 +17,14 @@ type ledgerPreparation struct {
 	boundaries map[string]bool
 }
 
-func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget) error {
+func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage) error {
 	ledger := order.GetLedgerScoped()
 	if ledger == nil || ledger.GetMirrorIngest() != nil {
 		return nil
 	}
 	name := ledger.GetLedger()
+	key := domain.LedgerKey{Name: name}
+	needs.Add(dal.SubAttrLedger, key.Bytes())
 	if p.ledgers == nil {
 		p.ledgers = make(map[string]domain.LedgerPrerequisite)
 		p.boundaries = make(map[string]bool)
@@ -33,7 +37,7 @@ func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Orde
 			return preparationReadFailure(err)
 		}
 		start := view.measurements.start()
-		info, err := view.admission.attrs.Ledger.Get(handle, domain.LedgerKey{Name: name}.Bytes())
+		info, err := view.admission.attrs.Ledger.Get(handle, key.Bytes())
 		if view.measurements != nil {
 			view.measurements.ledgerStorage += time.Since(start)
 		}
@@ -52,6 +56,7 @@ func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Orde
 	case *raftcmdpb.LedgerScopedOrder_Apply:
 		// Still declare the boundary identity when the observed ledger was
 		// deleted. A current live ledger can reach this already covered read.
+		needs.Add(dal.SubAttrBoundary, key.Bytes())
 		present, known := p.boundaries[name]
 		if !known {
 			handle, err := view.snapshot()
@@ -59,7 +64,7 @@ func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Orde
 				return preparationReadFailure(err)
 			}
 			start := view.measurements.start()
-			value, err := view.admission.attrs.Boundary.Get(handle, domain.LedgerKey{Name: name}.Bytes())
+			value, err := view.admission.attrs.Boundary.Get(handle, key.Bytes())
 			if view.measurements != nil {
 				view.measurements.ledgerStorage += time.Since(start)
 			}
@@ -73,7 +78,7 @@ func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Orde
 			return failure
 		}
 	case *raftcmdpb.LedgerScopedOrder_CreateLedger:
-		if !state.Present {
+		if state.AllowCreate(name) == nil {
 			p.ledgers[name] = domain.LedgerPrerequisite{Present: true, Mode: payload.CreateLedger.GetMode()}
 			p.boundaries[name] = true
 		}
@@ -82,8 +87,10 @@ func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Orde
 		p.ledgers[name] = state
 		p.boundaries[name] = false
 	case *raftcmdpb.LedgerScopedOrder_PromoteLedger:
-		state.Mode = commonpb.LedgerMode_LEDGER_MODE_NORMAL
-		p.ledgers[name] = state
+		if state.AllowPromote(name) == nil {
+			state.Mode = commonpb.LedgerMode_LEDGER_MODE_NORMAL
+			p.ledgers[name] = state
+		}
 	}
 
 	recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)

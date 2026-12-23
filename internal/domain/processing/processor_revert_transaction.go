@@ -171,9 +171,7 @@ func loadRevertTarget(txKey domain.TransactionKey, metadata map[string]*commonpb
 		interceptor.Journal = ctx.preparation.reads
 	}
 
-	state, failure, err := domain.InterceptAttributeRead(interceptor, attrcode.Transaction, txKey,
-		func() (commonpb.TransactionStateReader, error) { return ctx.Scope.TransactionStates().Get(txKey) },
-		func(commonpb.TransactionStateReader) (string, bool) { return "", true })
+	state, failure, err := ReadRevertTarget(interceptor, txKey, ctx.Scope.TransactionStates().Get)
 	if errors.Is(err, domain.ErrNotFound) {
 		assert.Unreachable("revert target has allocated transaction state", map[string]any{
 			"ledger": txKey.LedgerName, "transactionId": txKey.ID,
@@ -192,6 +190,22 @@ func loadRevertTarget(txKey domain.TransactionKey, metadata map[string]*commonpb
 	}
 
 	return state.Mutate(), nil
+}
+
+// ReadRevertTarget observes the presence of the typed transaction slot. Apply
+// supplies its validation-before-observation hook to preserve the failure order.
+func ReadRevertTarget[T comparable](
+	interceptor domain.AttributeReadInterceptor[T],
+	key domain.TransactionKey,
+	load func(domain.TransactionKey) (T, error),
+) (T, domain.Describable, error) {
+	return domain.InterceptAttributeRead(interceptor, attrcode.Transaction, key,
+		func() (T, error) { return load(key) },
+		func(state T) (string, bool) {
+			var absent T
+
+			return "", state != absent
+		})
 }
 
 // A target created earlier in this batch will remain invisible to admission

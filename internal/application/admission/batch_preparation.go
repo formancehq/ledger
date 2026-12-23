@@ -151,7 +151,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 	batch := batchPreparation{effects: newBatchEffects(), library: overlay}
 
 	for orderIdx, order := range orders {
-		if err := batch.prepareFixed(view, order); err != nil {
+		if err := batch.prepareFixed(view, order, perOrder[orderIdx]); err != nil {
 			return err
 		}
 
@@ -217,9 +217,8 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 				continue
 			}
 
-			addTransactionTargetNeeds(perOrder[orderIdx], ledgerName, applyData.RevertTransaction.GetTransactionId())
 			key := domain.TransactionKey{LedgerName: ledgerName, ID: applyData.RevertTransaction.GetTransactionId()}
-			postings, err := view.prepareRevertTarget(key, order)
+			postings, err := view.prepareRevertTarget(key, order, perOrder[orderIdx])
 			if err != nil {
 				return fmt.Errorf("observing revert target: %w", err)
 			}
@@ -268,7 +267,6 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 		var scriptText string
 		var scriptVars map[string]string
 		ref := intent.NumscriptReference
-		var resolvedVersion string
 		journal := batch.readBudget.NewJournal()
 		outcome := raftcmdpb.PreparationReadJournal_READY
 
@@ -280,14 +278,13 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 		case domain.ExecutionLibraryScript:
 			// The selector is already gated structurally (validateOrderContent),
 			// so it is either "latest" or a full semver here.
-			content, rv, err := view.resolveNumscriptReference(batch.library, ledgerName, ref.GetName(), ref.GetVersion(), &journal)
-			if notFound, missing := errors.AsType[*domain.ErrNumscriptNotFound](err); missing {
+			content, err := view.resolveNumscriptReference(batch.library, ledgerName, ref.GetName(), ref.GetVersion(), &journal, orderNeeds)
+			if _, missing := errors.AsType[*domain.ErrNumscriptNotFound](err); missing {
 				// The library is mutable replicated state (a ledger delete purges
 				// it), so the definitive refusal belongs to the FSM after
 				// idempotency lookup: a fresh refusal is audited, a retry replays.
 				// Declare only its selector reads and bind their observations. A
 				// save before apply makes this journal stale before execution.
-				declareNumscriptReferenceCoverage(orderNeeds, ledgerName, ref.GetName(), notFound.Version, ref.GetVersion() == "latest")
 				recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
 
 				continue
@@ -307,7 +304,6 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 
 			scriptText = content
 			scriptVars = ref.GetVars()
-			resolvedVersion = rv
 		case domain.ExecutionInlineScript:
 			scriptText = intent.Script.GetPlain()
 			scriptVars = intent.Script.GetVars()
@@ -338,7 +334,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 			continue
 		}
 
-		valueSource := &admissionValueSource{view: view, ledgerName: ledgerName, effects: batch.effects}
+		valueSource := &admissionValueSource{view: view, ledgerName: ledgerName, effects: batch.effects, needs: orderNeeds}
 
 		var discovered *numscript.DiscoveryResult
 		if program := compiled[orderIdx]; program != nil {
@@ -387,17 +383,9 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 			outcome = raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE
 		}
 
-		declareScriptCoverage(orderNeeds, ledgerName, discovered)
+		declareScriptWrites(orderNeeds, ledgerName, discovered)
 
 		recordPreparationReads(order, journal.Reads(), outcome)
-
-		// For references: preload the content for the version admission observed
-		// (the discovered greatest for "latest", or the exact semver). The FSM
-		// verifies the selector against the dual-gen cache. If "latest"
-		// advanced since planning, apply retries before reading its content.
-		if ref != nil {
-			declareNumscriptReferenceCoverage(orderNeeds, ledgerName, ref.GetName(), resolvedVersion, ref.GetVersion() == "latest")
-		}
 
 		// A failed execution contributes no effects to later preparation.
 		if err != nil || discovered.ExecutionFailed {
@@ -438,9 +426,9 @@ type batchPreparation struct {
 	readBudget domain.PreparationReadBudget
 }
 
-func (b *batchPreparation) prepareFixed(view *preparationView, order *raftcmdpb.Order) error {
+func (b *batchPreparation) prepareFixed(view *preparationView, order *raftcmdpb.Order, needs *plan.Coverage) error {
 	start := view.measurements.start()
-	err := b.ledger.prepare(view, order, &b.readBudget)
+	err := b.ledger.prepare(view, order, &b.readBudget, needs)
 	if view.measurements != nil {
 		view.measurements.ledger += time.Since(start)
 	}
@@ -449,7 +437,7 @@ func (b *batchPreparation) prepareFixed(view *preparationView, order *raftcmdpb.
 	}
 
 	start = view.measurements.start()
-	err = b.catalog.prepare(view, order, &b.readBudget)
+	err = b.catalog.prepare(view, order, &b.readBudget, needs)
 	if err == nil {
 		err = b.system.prepare(view, order, &b.readBudget)
 	}
@@ -460,29 +448,11 @@ func (b *batchPreparation) prepareFixed(view *preparationView, order *raftcmdpb.
 	return err
 }
 
-// declareScriptCoverage declares every key a script read or may write.
-func declareScriptCoverage(orderNeeds *plan.Coverage, ledgerName string, discovered *numscript.DiscoveryResult) {
-	// Volume reads and writes both need preloading: the FSM apply path
-	// reads every touched source balance and mutates both source and
-	// destination volumes. The union is preloaded so every read/mutate
-	// resolves from cache. #1560 (EN-1406) threads color: a discovered key
-	// may carry a non-empty key.Color, so preloading passes it through to
-	// the segregated (account, asset, color) bucket. Scope-qualified
-	// balances are still rejected upstream.
-	for key := range discovered.ReadVolumes {
-		addVolumeNeed(orderNeeds, key.LedgerName, key.Account, key.Asset, key.Color)
-	}
-
+// declareScriptWrites covers the predicted posting and metadata destinations.
+// The FSM reads the posting accumulators as it stages the effects.
+func declareScriptWrites(orderNeeds *plan.Coverage, ledgerName string, discovered *numscript.DiscoveryResult) {
 	for key := range discovered.WriteVolumes {
 		addVolumeNeed(orderNeeds, key.LedgerName, key.Account, key.Asset, key.Color)
-	}
-
-	// meta() needs covered values in memory. Admission also declares
-	// predicted metadata destinations and their account incarnations.
-	// The FSM stages metadata assignments directly; the indexer resolves
-	// the previous value from its reverse map.
-	for key := range discovered.ReadMetadata {
-		addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
 	}
 
 	for account, metadata := range discovered.AccountMetadata {
@@ -491,23 +461,3 @@ func declareScriptCoverage(orderNeeds *plan.Coverage, ledgerName string, discove
 		}
 	}
 }
-
-// declareNumscriptReferenceCoverage declares the library reads the FSM makes to
-// resolve a reference: the content of the version admission observed and, for a
-// "latest" selector, the per-name pointer. An empty version means admission
-// observed no version at all, so the FSM stops at the pointer.
-func declareNumscriptReferenceCoverage(orderNeeds *plan.Coverage, ledgerName, name, version string, isLatest bool) {
-	if version != "" {
-		contentKey := domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}.Bytes()
-		orderNeeds.Add(dal.SubAttrNumscriptContent, contentKey)
-	}
-
-	if isLatest {
-		pointerKey := domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name}.Bytes()
-		orderNeeds.Add(dal.SubAttrNumscriptVersion, pointerKey)
-	}
-}
-
-// requestToOrder converts one wire request into the corresponding Raft order.
-// The family converters keep each protobuf request-to-payload mapping explicit.
-// Validation remains after conversion so every family uses the same storage rules.

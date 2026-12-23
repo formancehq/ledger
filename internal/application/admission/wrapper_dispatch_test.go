@@ -444,6 +444,8 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 
 			needs := plan.NewCoverage()
 			extractLedgerScopedNeeds(needs, tc.payload)
+			order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: tc.payload}}
+			prepareFixedCoverage(t, order, needs)
 			tc.assert(t, needs)
 		})
 	}
@@ -457,22 +459,26 @@ func TestExtractSystemScopedNeeds(t *testing.T) {
 	t.Run("add_events_sink", func(t *testing.T) {
 		t.Parallel()
 		needs := plan.NewCoverage()
-		extractSystemScopedNeeds(needs, &raftcmdpb.SystemScopedOrder{
+		order := &raftcmdpb.SystemScopedOrder{
 			Payload: &raftcmdpb.SystemScopedOrder_AddEventsSink{AddEventsSink: &raftcmdpb.AddEventsSinkOrder{
 				Config: &commonpb.SinkConfig{Name: "kafka-main"},
 			}},
-		})
+		}
+		extractSystemScopedNeeds(needs, order)
+		prepareFixedCoverage(t, &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: order}}, needs)
 		require.True(t, needs.Has(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: "kafka-main"}.Bytes()))
 	})
 
 	t.Run("remove_events_sink", func(t *testing.T) {
 		t.Parallel()
 		needs := plan.NewCoverage()
-		extractSystemScopedNeeds(needs, &raftcmdpb.SystemScopedOrder{
+		order := &raftcmdpb.SystemScopedOrder{
 			Payload: &raftcmdpb.SystemScopedOrder_RemoveEventsSink{RemoveEventsSink: &raftcmdpb.RemoveEventsSinkOrder{
 				Name: "kafka-main",
 			}},
-		})
+		}
+		extractSystemScopedNeeds(needs, order)
+		prepareFixedCoverage(t, &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: order}}, needs)
 		require.True(t, needs.Has(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: "kafka-main"}.Bytes()))
 	})
 
@@ -489,6 +495,7 @@ func TestExtractSystemScopedNeeds(t *testing.T) {
 			t.Parallel()
 			needs := plan.NewCoverage()
 			extractSystemScopedNeeds(needs, order)
+			prepareFixedCoverage(t, &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: order}}, needs)
 			require.True(t, needs.Has(dal.SubAttrIndex, indexes.KeyFor("", auditID).Bytes()))
 			require.Equal(t, 1, needs.Count(dal.SubAttrIndex))
 			require.Zero(t, needs.Count(dal.SubAttrLedger))
@@ -548,4 +555,12 @@ func TestWrapHelpers_SetEnvelopeOnOrder(t *testing.T) {
 		require.Same(t, ss, order.GetSystemScoped())
 		require.Nil(t, order.GetLedgerScoped())
 	})
+}
+
+func prepareFixedCoverage(t *testing.T, order *raftcmdpb.Order, needs *plan.Coverage) {
+	t.Helper()
+	admission, _ := createTestAdmission(t, createTestStore(t))
+	view := newTestPreparationView(t, admission)
+	var batch batchPreparation
+	require.NoError(t, batch.prepareFixed(view, order, needs))
 }

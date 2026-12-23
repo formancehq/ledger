@@ -25,11 +25,8 @@ func processCreateQueryCheckpoint(order *raftcmdpb.CreateQueryCheckpointOrder, c
 		if limit != 0 {
 			count = s.LiveQueryCheckpointCount()
 		}
-		if failure := domain.ObserveCheckpointCapacity(ctx.currentReadJournal(), limit, count); failure != nil {
+		if failure := domain.CheckCheckpointCapacity(ctx.currentReadJournal(), limit, count); failure != nil {
 			return nil, failure
-		}
-		if limit != 0 && count >= limit {
-			return nil, &domain.ErrCheckpointLimitReached{Limit: limit}
 		}
 	}
 
@@ -68,11 +65,8 @@ func processDeleteQueryCheckpoint(order *raftcmdpb.DeleteQueryCheckpointOrder, c
 	}
 
 	present := ctx.Scope.QueryCheckpointExists(id)
-	if failure := domain.ObserveSystemRead(ctx.currentReadJournal(), domain.CheckpointPresenceRead(id), "", present); failure != nil {
+	if failure := domain.CheckCheckpointDeletion(ctx.currentReadJournal(), id, present); failure != nil {
 		return nil, failure
-	}
-	if !present {
-		return nil, &domain.ErrCheckpointNotFound{CheckpointID: id}
 	}
 
 	ctx.Scope.DeleteQueryCheckpoint(id)

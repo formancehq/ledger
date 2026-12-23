@@ -457,6 +457,14 @@ deletion still wins over boundaries and handler preparation. The prerequisite re
 prerequisite values do not relax subsequent checks. A read-limit journal
 retains the prerequisite prefix and has no handler observations.
 
+Use the [admission and apply matrix](../architecture/subsystems/admission/pipeline.md#admission-and-apply-by-order-family)
+to trace each typed read from admission coverage through the ordered journal
+and apply gate. Include the explicit declarations for write-only attributes
+and branches admittable after a changed covered read. Trace ledger apply's
+current deletion, boundary and mirror-mode verdicts independently of its
+preparation prefix. A present boundary paired with an absent ledger passes
+a nil ledger reader to dispatch.
+
 For SaveNumscript, run `TestNumscriptSaveProjectsLatestAcrossOrders`,
 `TestNumscriptSaveIntraBatchDuplicateRollsBack`, and
 `TestNumscriptSaveUsesChangedCoveredPointer`. Compare the projected latest

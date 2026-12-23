@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing"
+	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -123,19 +125,18 @@ func (v *preparationView) transactionReverted(ledgerName string, txID uint64, ef
 
 // prepareRevertTarget records the presence read that supplies posting coverage.
 // A projected already-reverted skip stops before this read, as it does in apply.
-func (v *preparationView) prepareRevertTarget(key domain.TransactionKey, order *raftcmdpb.Order) ([]*commonpb.Posting, error) {
+func (v *preparationView) prepareRevertTarget(key domain.TransactionKey, order *raftcmdpb.Order, needs *plan.Coverage) ([]*commonpb.Posting, error) {
 	var journal domain.PreparationReadJournal
-	state, journalErr, readErr := domain.ReadPreparationAttribute(&journal, dal.SubAttrTransaction, key,
-		func() (*commonpb.TransactionState, error) {
+	state, journalErr, readErr := processing.ReadRevertTarget(
+		domain.AttributeReadInterceptor[*commonpb.TransactionState]{Journal: &journal}, key,
+		func(key domain.TransactionKey) (*commonpb.TransactionState, error) {
+			addTransactionTargetNeeds(needs, key.LedgerName, key.ID)
 			snapshot, err := v.snapshot()
 			if err != nil {
 				return nil, err
 			}
 
 			return v.admission.attrs.Transaction.Get(snapshot, key.Bytes())
-		},
-		func(state *commonpb.TransactionState) (string, bool) {
-			return "", state != nil
 		})
 	if readErr != nil {
 		return nil, fmt.Errorf("reading transaction state: %w", readErr)

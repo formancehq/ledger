@@ -8,9 +8,17 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
+// ReadIndexTarget binds the registry slot used by creation and schema
+// changes. Admission can project just its presence; apply retains the row.
+func ReadIndexTarget[T comparable](journal *domain.PreparationReadJournal, key domain.IndexKey, load func(domain.IndexKey) (T, error)) (T, domain.Describable, error) {
+	return domain.ReadCatalogPresence(journal, attrcode.Index, key, func() (T, error) { return load(key) })
+}
+
 func readOrderIndex(ctx *Context, ledger string, id *commonpb.IndexID, operation string) (commonpb.IndexReader, domain.Describable) {
-	index, journalErr, err := domain.ReadCatalogPresence(ctx.currentReadJournal(), attrcode.Index, indexes.KeyFor(ledger, id),
-		func() (commonpb.IndexReader, error) { return indexes.Find(ctx.Scope.Indexes(), ledger, id) })
+	index, journalErr, err := ReadIndexTarget(ctx.currentReadJournal(), indexes.KeyFor(ledger, id),
+		func(domain.IndexKey) (commonpb.IndexReader, error) {
+			return indexes.Find(ctx.Scope.Indexes(), ledger, id)
+		})
 	if err != nil {
 		return nil, domain.StoreFailure(operation, err)
 	}

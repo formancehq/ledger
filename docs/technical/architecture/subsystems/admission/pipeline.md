@@ -139,11 +139,11 @@ audit. See [the replay contract](idempotency.md#replay-after-metadata-limits-tig
 ### 5. Preload coverage extraction
 
 `prepareBatchOrders()` converts requests to orders, then calls
-`collectPreloadNeeds()` once for the batch. The collector fills
-`perOrder` with coverage from each request and its bound targets. The
-proposal-wide coverage is the union of those declarations after enrichment,
-and the same per-order sets determine `coverage_bits`. RC.7 applies the current
-business rules without capability declarations on these proposals.
+`collectPreloadNeeds()` once for the batch. The collector initializes each
+order's coverage with the keys the request declares independently of a
+preparation read. The ordered preparation pass adds the keys it reads and
+the writes it predicts. The union supplies the proposal-wide preload and
+the per-order sets determine `coverage_bits`.
 
 For `CreateTransaction` and `ExecuteNumscript`, admission declares coverage
 for caller-supplied account metadata and each target account's incarnation.
@@ -189,6 +189,36 @@ Admission and apply reuse the sink registry and prepared query target checks.
 Only predicted successes update the admission projection. Apply repeats the
 checks with current state after its gates and remains responsible for the
 authoritative verdict and audit.
+
+### Admission and apply by order family
+
+The order position matters for each row below. Admission reads its pinned
+snapshot plus preceding projected effects. Apply reads the current covered
+state after idempotency, and a failure can end the order before its journal
+is exhausted. Later preparation sees only the effects relevant to its reads.
+IDs, timestamps, mutation, and audit remain on the apply path.
+
+| Dispatch family | Prepared reads and projected effects | Apply prerequisites and explicit coverage |
+|---|---|---|
+| CreateLedger | Ledger slot and shared name-availability decision. A predicted create makes the ledger and boundary available to later orders. | Existing or deleted ledger verdict precedes its observation. Apply validates metadata and initial account types, then allocates identity and writes the new boundary. |
+| DeleteLedger | Ledger slot. Later preparation sees a deleted ledger and absent boundary. | Boundary tombstone is declared explicitly. Apply owns the deletion cascade and can restamp an existing tombstone. |
+| PromoteLedger | Ledger slot and shared mirror-mode decision. Later preparation sees the promoted mode. | Apply rejects missing or deleted ledgers before checking the source mode. |
+| SaveLedgerMetadata / DeleteLedgerMetadata | Common ledger prefix. Ledger metadata does not feed the script store. | Request keys cover update and tombstone operations. Apply owns current-value and metadata-policy checks. |
+| SaveNumscript | Target version slot, then latest pointer on an empty slot. The shared decision projects the immutable entry and resulting pointer. | The known pointer is also declared for the duplicate prediction. Static validation and the live-ledger check precede both reads. |
+| CreatePreparedQuery / UpdatePreparedQuery / DeletePreparedQuery | Shared target presence and update decision, with preceding writes and tombstones visible to later queries. | Live-ledger and request-shape checks retain their precedence. The target read also covers a replacement or delete. |
+| Apply: postings / inline script / library script | Ledger and boundary prefix, reference skip prediction when enabled, and typed selector or VM reads when reached. Shared posting, metadata and result projections feed later orders. | Reference and caller-metadata keys come from the request. Posting destinations, including color and account incarnation, come from the intent or VM output. Apply owns validation, allocation, and final posting effects. |
+| Apply: RevertTransaction | Reversion-bit lookup for predicted skips, then shared typed transaction presence. A successful prediction contributes reversing posting effects. | A repeat skip needs no target or volume keys. Apply checks the original state and metadata before observing the target and classifies an intra-batch target against the initial ID horizon. |
+| Apply: AddMetadata / DeleteMetadata | Account assignments and tombstones feed later script reads. A successful or allowed missing-key delete leaves the same absent value. | Request target declares the account attributes or transaction row. Apply alone needs the live target, metadata policy, and transaction timestamp. |
+| Apply: CreateIndex / DropIndex | Creation observes registry presence and leaves a projected entry. Drop projects a tombstone without observing the registry. | Creation uses the covered row and current ledger schema. Drop declares the write key independently. |
+| Apply: SetMetadataFieldType / RemoveMetadataFieldType | Registry presence is observed. Removal projects the index tombstone for later orders. | Ledger configuration is validated and updated in apply. The registry read covers the index-version bump or conditional cascade. |
+| Apply: AddAccountType / RemoveAccountType / UpdateDefaultEnforcementMode | Common ledger and boundary prefix. Admission does not simulate the apply validator against earlier configuration writes. | Apply uses and updates the covered ledger configuration. The boundary write is covered by the prefix. |
+| MirrorIngest: FillGap / CreatedTransaction / RevertedTransaction / SavedMetadata / DeletedMetadata | The mirror worker supplies coverage from source actions. No admission-path prediction or journal prefix. | The FSM checks the mirror ledger and boundary, then applies the source log. Source posting, metadata and target dependencies are declared by the mirror producer. |
+| CreateBucketIndex / DropBucketIndex | Shared typed registry slot for create, projected entry or tombstone. | Drop declares its tombstone independently and reads no row. Both handlers check the audit-field target. |
+| AddEventsSink / RemoveEventsSink | Shared slot and controller decision. The projected row or tombstone supplies subsequent reads. | Apply preserves batch-size validation and uses the current covered sink. The slot also covers the logged mutation. |
+| CreateQueryCheckpoint / DeleteQueryCheckpoint | Shared capacity and presence decisions over the replicated checkpoint set. A preceding delete reduces the projected count. | No cache keys. Apply assigns identity at the terminal create trigger and performs the durable checkpoint operation. |
+| RegisterSigningKey / RevokeSigningKey | Shared duplicate decision and cascade traversal. The ordered registry view includes earlier registrations and revocations. | No cache keys. A noncascade revoke writes only its target and records no observation. Apply validates identifiers before changing the registry. |
+| SetSigningConfig / SetMaintenanceMode | No preparation reads or projected effects. | Apply records the requested replicated setting. Admission-only eligibility checks do not become FSM inputs. |
+| SetQueryCheckpointSchedule / DeleteQueryCheckpointSchedule | No preparation reads or projected effects. | Apply validates and logs the schedule change. |
 
 For index creation and metadata schema changes, prepared query mutations, and
 sink mutations, the journal records the presence of the target attribute.

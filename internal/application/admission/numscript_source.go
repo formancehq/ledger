@@ -5,6 +5,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
+	"github.com/formancehq/ledger/v3/internal/infra/plan"
 )
 
 // admissionValueSource layers preceding orders' effects over the pinned batch
@@ -16,6 +17,7 @@ type admissionValueSource struct {
 	view       *preparationView
 	ledgerName string
 	effects    *batchEffects
+	needs      *plan.Coverage
 }
 
 func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, error) {
@@ -24,6 +26,9 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 	// still rejected upstream via domain.ErrScopedBalanceUnsupported). The
 	// batch-effects lookup below is keyed by the same colored VolumeKey.
 	key := domain.NewVolumeKey(s.ledgerName, account, asset, color)
+	if s.needs != nil {
+		addVolumeNeed(s.needs, key.LedgerName, key.Account, key.Asset, key.Color)
+	}
 
 	snapshot, err := s.view.snapshot()
 	if err != nil {
@@ -54,6 +59,10 @@ func (s *admissionValueSource) Metadata(account, key string) (string, bool, erro
 	metaKey := domain.MetadataKey{
 		AccountKey: domain.AccountKey{LedgerName: s.ledgerName, Account: account},
 		Key:        key,
+	}
+
+	if s.needs != nil {
+		addAccountMetadataNeed(s.needs, metaKey.LedgerName, metaKey.Account, metaKey.Key)
 	}
 
 	// An earlier same-batch order's metadata mutation wins over the pre-batch

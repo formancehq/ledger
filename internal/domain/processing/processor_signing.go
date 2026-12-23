@@ -19,11 +19,8 @@ func processRegisterSigningKey(order *raftcmdpb.RegisterSigningKeyOrder, ctx *Co
 		}
 	}
 	present := ctx.Scope.HasSigningKey(order.GetKeyId())
-	if failure := domain.ObserveSystemRead(ctx.currentReadJournal(), domain.SigningKeyPresenceRead(order.GetKeyId()), "", present); failure != nil {
+	if failure := domain.CheckSigningKeyRegistration(ctx.currentReadJournal(), order.GetKeyId(), present); failure != nil {
 		return nil, failure
-	}
-	if present {
-		return nil, &domain.ErrSigningKeyAlreadyExists{KeyID: order.GetKeyId()}
 	}
 
 	ctx.Scope.AddSigningKey(order.GetKeyId(), order.GetAlgorithm(), order.GetPublicKey(), order.GetParentKeyId())

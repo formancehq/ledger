@@ -218,9 +218,11 @@ was consumed under its verification rules and any preparation failure marker
 was handled.
 An independent business check can decide an order before its observations
 are needed. After idempotency lookup and journal envelope validation, shared
-ledger prerequisites read current covered state. A missing, deleted or
-mirror-mode ledger can reject a ledger apply before its handler runs,
-regardless of order type. The FSM returns the ledger verdict and does not
+ledger prerequisites read current covered state. Ledger apply checks deletion,
+then loads the boundary, then checks whether the action may run in mirror
+mode. An absent boundary returns `LEDGER_NOT_FOUND`. If a boundary exists
+without a ledger row, dispatch receives a nil ledger reader and the action
+keeps its own verdict. The FSM returns the ledger verdict and does not
 require the handler's later observations to be consumed. A definitive
 failure is audited and retained under a fresh idempotency key. A matching
 retry replays the outcome without a second audit entry.

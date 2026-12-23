@@ -20,6 +20,27 @@ func LedgerPrerequisiteFrom(info commonpb.LedgerInfoReader) LedgerPrerequisite {
 	return LedgerPrerequisite{Present: true, Deleted: info.GetDeletedAt() != nil, Mode: info.GetMode()}
 }
 
+// AllowCreate rejects both live and soft-deleted ledger names.
+func (l LedgerPrerequisite) AllowCreate(name string) Describable {
+	if l.Deleted {
+		return &ErrLedgerDeleted{Name: name}
+	}
+	if l.Present {
+		return &ErrLedgerAlreadyExists{Name: name}
+	}
+
+	return nil
+}
+
+// AllowPromote is evaluated after loading an existing, live ledger in apply.
+func (l LedgerPrerequisite) AllowPromote(name string) Describable {
+	if l.Mode != commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+		return &ErrLedgerNotInMirrorMode{Name: name}
+	}
+
+	return nil
+}
+
 func (l LedgerPrerequisite) Observe(journal *PreparationReadJournal, name string) Describable {
 	if journal == nil {
 		return nil

@@ -18,12 +18,8 @@ func processCreateLedger(ledger string, order *raftcmdpb.CreateLedgerOrder, ctx 
 		return nil, domain.StoreFailure("loading ledger", err)
 	}
 
-	if err == nil {
-		if existing.GetDeletedAt() != nil {
-			return nil, &domain.ErrLedgerDeleted{Name: ledger}
-		}
-
-		return nil, &domain.ErrLedgerAlreadyExists{Name: ledger}
+	if failure := domain.LedgerPrerequisiteFrom(existing).AllowCreate(ledger); failure != nil {
+		return nil, failure
 	}
 
 	if failure := (domain.LedgerPrerequisite{}).Observe(ctx.ledgerPrerequisites(ledger), ledger); failure != nil {
