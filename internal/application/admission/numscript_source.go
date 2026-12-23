@@ -54,16 +54,12 @@ func newBatchEffects() *batchEffects {
 	}
 }
 
-// recordReference notes that a preceding successful CreateTransaction registered
-// a transaction reference, so a later same-batch create carrying the same
-// reference is predicted to hit TRANSACTION_REFERENCE_CONFLICT — matching the
-// FSM, which sees the reference in its mutated WriteSet.
+// recordReference notes that a preceding create projects a transaction and
+// reserves its reference in the view used to prepare later orders.
 func (b *batchEffects) recordReference(key domain.TransactionReferenceKey) {
 	b.createdReferences[key] = struct{}{}
 }
 
-// hasReference reports whether a preceding same-batch order registered the
-// reference.
 func (b *batchEffects) hasReference(key domain.TransactionReferenceKey) bool {
 	_, ok := b.createdReferences[key]
 

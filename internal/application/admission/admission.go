@@ -1811,9 +1811,16 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 		// skipped folds nothing (skip parity above).
 		switch applyData := applyPayload.Apply.GetData().(type) {
 		case *raftcmdpb.LedgerApplyOrder_CreateTransaction, *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-			// Handled below (script resolution + effect folding). A predicted
-			// skip is planned like any other script, because only the FSM
-			// decides the skip. It contributes no effects.
+			if skip {
+				// The reference check precedes all posting and metadata reads.
+				// Retain the ledger, boundaries, reference and idempotency keys.
+				needs := perOrder[orderIdx]
+				delete(needs.Attributes, dal.SubAttrVolume)
+				delete(needs.Attributes, dal.SubAttrMetadata)
+				delete(needs.Attributes, dal.SubAttrAccountIncarnation)
+
+				continue
+			}
 		case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
 			// A predicted repeat skip needs no target or volume read. Any
 			// preceding revert of this target either succeeds, confirms it
@@ -1839,10 +1846,6 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 
 			continue
 		case *raftcmdpb.LedgerApplyOrder_AddMetadata:
-			if skip {
-				continue
-			}
-
 			// Only account-targeted metadata is observable by a later meta();
 			// transaction-targeted metadata is not.
 			if acct, isAcct := applyData.AddMetadata.GetTarget().GetTarget().(*commonpb.Target_Account); isAcct {
@@ -1851,12 +1854,9 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 
 			continue
 		case *raftcmdpb.LedgerApplyOrder_DeleteMetadata:
-			if skip {
-				continue
-			}
-
-			// A preceding account-metadata delete tombstones the key so a
-			// later meta() resolves absent, matching the FSM's post-delete state.
+			// Every path that reaches the next order leaves the key absent:
+			// a successful delete removes it and a missing-key skip confirms
+			// absence. Keep the metadata coverage for apply's current-state check.
 			if acct, isAcct := applyData.DeleteMetadata.GetTarget().GetTarget().(*commonpb.Target_Account); isAcct {
 				effects.deleteMetadata(domain.MetadataKey{
 					AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: acct.Account.GetAddr()},
@@ -1924,10 +1924,6 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 			scriptText = intent.Script.GetPlain()
 			scriptVars = intent.Script.GetVars()
 		case domain.ExecutionPostings:
-			if skip {
-				continue
-			}
-
 			// Postings-only — its preload keys are handled by extractPreloadNeeds,
 			// but its balance effects still feed later orders' resolution in this
 			// batch (EN-1406 P1-1), so fold them into the accumulator before moving
@@ -1996,7 +1992,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 			//     missing on one attempt (a frozen NUMSCRIPT_NOT_FOUND) can exist
 			//     on the next;
 			canVerifyFailure := hasIdempotencyKey && (ref != nil || intent.ReferenceConflictIsSkippable(applyPayload.Apply.GetSkippableReasons()))
-			if planningFailureIsTerminal(err) || (!skip && !canVerifyFailure) {
+			if planningFailureIsTerminal(err) || !canVerifyFailure {
 				return preparationFailure(err)
 			}
 
@@ -2015,9 +2011,8 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 			declareNumscriptReferenceCoverage(orderNeeds, ledgerName, ref.GetName(), resolvedVersion, ref.GetVersion() == "latest")
 		}
 
-		// Skip parity: an order the FSM drops, or one that can only fail, leaves
-		// no trace for later orders of the batch.
-		if skip || err != nil || discovered.ExecutionFailed {
+		// A failed execution contributes no effects to later preparation.
+		if err != nil || discovered.ExecutionFailed {
 			continue
 		}
 

@@ -718,6 +718,113 @@ send $available (source = @bob destination = @merchant)`)
 	require.EqualValues(t, 75, volume.GetOutput().GetV0())
 }
 
+func TestReferenceReadParityStopsBeforeScriptPlanning(t *testing.T) {
+	t.Parallel()
+
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	const reference = "intra-batch"
+	first := skipReplayCreate(reference, false, skipReplayPosting("world", "alice"))
+	scriptedDuplicate := skipReplayExecute(reference, true, skipReplayUnplannableAfterRead())
+	postingPayload := skipReplayPosting("world", "discarded")
+	postingPayload.AccountMetadata = map[string]*commonpb.MetadataMap{
+		"discarded": {Values: map[string]*commonpb.MetadataValue{"marker": commonpb.NewStringValue("unused")}},
+	}
+	postingsDuplicate := skipReplayCreate(reference, true, postingPayload)
+	spend := stateReadInline(`vars { monetary $available = balance(@alice, USD/2) }
+send $available (source = @alice destination = @merchant)`)
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("reference-parity", first, scriptedDuplicate, postingsDuplicate, spend))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 4)
+
+	proposal := h.proposals[len(h.proposals)-1]
+	orders := proposal.GetBatch().GetOrders()
+	require.Len(t, orders, 4)
+	for i := 1; i <= 2; i++ {
+		technical := orders[i].GetTechnical()
+		require.Nil(t, technical.GetPreparationReadJournal())
+
+		bits := technical.GetCoverageBits()
+		for j, attribute := range proposal.GetExecutionPlan().GetAttributes() {
+			covered := j/8 < len(bits) && bits[j/8]&(1<<uint(j%8)) != 0
+			switch attribute.GetAttrCode() {
+			case uint32(dal.SubAttrReference):
+				require.True(t, covered)
+			case uint32(dal.SubAttrVolume), uint32(dal.SubAttrMetadata), uint32(dal.SubAttrAccountIncarnation):
+				require.False(t, covered)
+			}
+		}
+
+		skip := result.Logs[i].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+		require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT, skip.GetReason())
+	}
+
+	original := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	spending := result.Logs[3].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, original.GetPostings(), 1)
+	require.Len(t, spending.GetPostings(), 1)
+	require.True(t, original.GetPostings()[0].GetAmount().EqualVT(spending.GetPostings()[0].GetAmount()))
+}
+
+func TestDeleteMetadataReadParityUsesCurrentPresence(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "metadata-replay"
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	target := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "alice"}}}
+	add := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: ledger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_AddMetadata{
+			AddMetadata: &commonpb.SaveMetadataCommand{Target: target, Metadata: map[string]*commonpb.MetadataValue{
+				"marker": commonpb.NewStringValue("present"),
+			}},
+		}},
+	}}}
+	remove := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger:           ledger,
+		SkippableReasons: []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND},
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_DeleteMetadata{
+			DeleteMetadata: &commonpb.DeleteMetadataCommand{Target: target, Key: "marker"},
+		}},
+	}}}
+	h.pendingApplies = make(chan func(), 2)
+	addDone := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, numscriptReplayBatch("", add))
+		addDone <- err
+	}()
+	applyAdd := nextPendingApply(t, h, addDone)
+
+	type admitResult struct {
+		result *domain.ApplyResult
+		err    error
+	}
+	deleteDone := make(chan admitResult, 1)
+	go func() {
+		result, err := h.admission.Admit(ctx, numscriptReplayBatch("", remove, remove.CloneVT()))
+		deleteDone <- admitResult{result, err}
+	}()
+	applyDelete := nextPendingApply(t, h, deleteDone)
+	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: "alice"}, Key: "marker"}
+	value, err := h.admission.attrs.Metadata.Get(h.admission.store, key.Bytes())
+	require.NoError(t, err)
+	require.Nil(t, value)
+
+	applyAdd()
+	require.NoError(t, <-addDone)
+	applyDelete()
+	outcome := <-deleteDone
+	require.NoError(t, outcome.err)
+	require.Len(t, outcome.result.Logs, 2)
+	require.NotNil(t, outcome.result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetDeletedMetadata())
+	skip := outcome.result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND, skip.GetReason())
+	value, err = h.admission.attrs.Metadata.Get(h.admission.store, key.Bytes())
+	require.NoError(t, err)
+	require.Nil(t, value)
+}
+
 func TestRevertReadParityWithIntraBatchSkip(t *testing.T) {
 	t.Parallel()
 

@@ -424,6 +424,13 @@ Verify that
 confirmed absence does not reach the VM, a newly present selector requests
 re-admission, and a matching script executes even with an empty VM trace.
 
+`TestReferenceReadParityStopsBeforeScriptPlanning` checks that an occupied
+reference bypasses selector and VM preparation. The order keeps the
+coverage needed to audit the skip. `TestDeleteMetadataReadParityUsesCurrentPresence`
+checks that a metadata delete keeps coverage when the value is absent
+at admission. An intervening write makes the first delete succeed at
+apply and the next delete audit a missing-key skip.
+
 An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
 before proposal submission. Verify that a failed read followed by a
 successful retry leaves the audit horizon and idempotency result unchanged

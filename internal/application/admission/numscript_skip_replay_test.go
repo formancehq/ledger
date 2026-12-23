@@ -139,7 +139,7 @@ func TestAdmitSkippedScriptReplaysAfterLedgerDelete(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, original.Replayed)
 				require.Len(t, original.Logs, 1)
-				require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome(), "a predicted skip is still planned")
+				require.Nil(t, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal(), "a durable conflict stops before script planning")
 
 				_, err = h.admission.Admit(ctx, numscriptReplayBatch("", &servicepb.Request{Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: numscriptReplayLedger}}}))
 				require.NoError(t, err)

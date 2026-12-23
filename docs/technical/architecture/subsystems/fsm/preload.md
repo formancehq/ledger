@@ -250,14 +250,23 @@ Raft apply contract. When evolving which attributes a handler reads, review
 whether previously written journals remain replayable and how the decoder
 will select the corresponding verification rules for supported entries.
 
-Admission also predicts reference conflicts, repeat reverts and account
-metadata misses to build the view used to prepare later orders. Admission
-and apply share the optional attribute read and the interpretation of a
-transaction's reversion bit. Admission layers its predicted writes over
-the store, and apply reads its current scope. These predictions add no
-journal entries. If a changed skip changes a later Numscript observation,
-the VM can use the current covered inputs and requests re-admission
-before reading a newly reached uncovered key.
+Admission predicts reference conflicts and repeat reverts in the view
+formed by storage and preceding orders. A transaction reference present in
+storage or guaranteed by an earlier order stays occupied on every path
+that reaches the next order. An earlier order carrying that reference
+either creates a transaction, skips the same conflict, or aborts the batch.
+Execution whose output is metadata-only rejects a transaction reference.
+When a conflict is predicted and the caller allows the skip, admission
+stops before script preparation and supplies coverage for the apply
+prerequisites and reference check. Apply owns the skip verdict.
+
+An account metadata delete projects the key as absent regardless of whether
+apply deletes an existing value or skips a missing key. Admission can fold
+that effect without a separate presence read. Apply retains coverage for the
+metadata key and account incarnation and decides from current state. If a
+changed skip changes a later Numscript observation, the VM can use the
+current covered inputs and requests re-admission before reading a newly
+reached uncovered key.
 
 The journal verifier starts in strict mode. A handler can switch to covered
 verification after consuming its strict prefix. For a live `READY` Numscript,

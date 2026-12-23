@@ -9,14 +9,11 @@ import (
 	"github.com/formancehq/ledger/v3/internal/query"
 )
 
-// predictOrderSkip estimates whether an order contributes effects to later
-// preparation. It checks only the predicates whose outcomes can change this
-// view: reference existence, reversion status and account metadata presence.
+// predictOrderSkip finds conflicts that persist on every path reaching a
+// later order. Apply decides whether to audit the skip using its current state.
 func (a *Admission) predictOrderSkip(order *raftcmdpb.Order, ledgerName string, effects *batchEffects) (bool, error) {
 	allowed := order.GetLedgerScoped().GetApply().GetSkippableReasons()
 	if len(allowed) == 0 {
-		// No opt-in: matchOrderSkip never converts a failure into a skip, so
-		// the order either applies (effects count) or fails the whole batch.
 		return false, nil
 	}
 
@@ -35,30 +32,14 @@ func (a *Admission) predictOrderSkip(order *raftcmdpb.Order, ledgerName string, 
 		}
 
 		return a.transactionReverted(ledgerName, data.RevertTransaction.GetTransactionId(), effects)
-
-	case *raftcmdpb.LedgerApplyOrder_DeleteMetadata:
-		// Only account-targeted deletes leave a fold-relevant tombstone; a
-		// transaction-targeted delete is not observable by a later meta().
-		acct, isAcct := data.DeleteMetadata.GetTarget().GetTarget().(*commonpb.Target_Account)
-		if !isAcct {
-			return false, nil
-		}
-
-		if !slices.Contains(allowed, commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND) {
-			return false, nil
-		}
-
-		return a.accountMetadataAbsent(ledgerName, acct.Account.GetAddr(), data.DeleteMetadata.GetKey(), effects)
-
 	default:
 		return false, nil
 	}
 }
 
-// referenceExists reports whether a transaction reference is already registered,
-// checking the intra-batch createdReferences set first (a preceding successful
-// create in this batch) then Pebble — mirroring processCreateTransaction's read
-// of TransactionReferences against the FSM's mutated WriteSet.
+// referenceExists reads the same reference attribute that apply checks before
+// execution. A predecessor carrying a reference must either create a
+// transaction, skip because the reference already exists, or abort the batch.
 func (a *Admission) referenceExists(ledgerName, reference string, effects *batchEffects) (bool, error) {
 	key := domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: reference}
 
@@ -102,28 +83,4 @@ func (a *Admission) transactionReverted(ledgerName string, txID uint64, effects 
 	}
 
 	return domain.IsTransactionReverted(key, bs), nil
-}
-
-// accountMetadataAbsent reports whether an account-metadata key resolves absent,
-// checking the intra-batch metadataWrites first (a preceding set makes it
-// present; a preceding delete makes it absent) then Pebble — mirroring the state
-// the FSM's DeleteMetadata handler sees.
-func (a *Admission) accountMetadataAbsent(ledgerName, account, metaKey string, effects *batchEffects) (bool, error) {
-	key := domain.MetadataKey{
-		AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-		Key:        metaKey,
-	}
-
-	if effects != nil {
-		if write, ok := effects.metadataWrites[key]; ok {
-			return write.deleted, nil
-		}
-	}
-
-	value, err := a.readAccountMetadata(key)
-	if err != nil {
-		return false, err
-	}
-
-	return value == nil, nil
 }

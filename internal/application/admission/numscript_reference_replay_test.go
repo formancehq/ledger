@@ -297,8 +297,8 @@ func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, result.Logs, 2)
 
-			// A missing reference before a save can skip. A later order
-			// in the same batch can read the key it observed as present.
+			// The occupied transaction reference decides the skip before the
+			// library lookup. A later order still resolves the saved script.
 			skippable := numscriptReplayReference("other", selector)
 			skippable.GetApply().GetAction().GetCreateTransaction().Reference = "occupied"
 			skippable.GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT}
@@ -308,7 +308,7 @@ func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
 			require.Len(t, result.Logs, 3)
 			require.NotNil(t, result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
 			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
-			require.Len(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+			require.Nil(t, orders[0].GetTechnical().GetPreparationReadJournal())
 			require.NotNil(t, orders[2].GetTechnical().GetPreparationReadJournal())
 		})
 	}
