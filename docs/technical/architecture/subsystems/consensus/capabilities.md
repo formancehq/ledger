@@ -745,3 +745,12 @@ volume changes only after both checks pass. A self-transfer stages one value
 with both counters updated. Failed proposals already discard the write set,
 so this does not change committed results, error precedence, replay or wire
 formats. No capability activation is required.
+
+## ReadIndex scheduling
+
+The [local Ready schedule](raft-consensus.md#processing-interval-precondition)
+can dispatch an isolated ReadIndex earlier. Peers exchange the same Raft
+messages and opaque request contexts, and a read still requires the quorum
+certificate and local applied-index barrier. Committed entries, their
+encoding, and FSM apply semantics are identical across binaries with either
+schedule. The scheduling change requires no capability declaration.

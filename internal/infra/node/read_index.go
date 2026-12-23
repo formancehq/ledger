@@ -55,6 +55,7 @@ func (node *Node) ReadIndex(ctx context.Context) (uint64, error) {
 		}
 
 		node.rawNode.ReadIndex(rctx)
+		node.readIndexQueued = true
 
 		return nil
 	}); err != nil {

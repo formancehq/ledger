@@ -523,9 +523,13 @@ default). These are local scheduling settings, never committed apply inputs.
 ticker while a Ready is in flight and resets it to the same effective value
 when `finishReady` leaves no further Ready work. Explicit positive overrides
 therefore survive every idle rearm. Message and local-storage response fast
-paths still check `HasReady` immediately; polling is not a delay imposed on
-every commit. Tests exercise both shorter and longer overrides through real
-message-only Ready completion under `synctest`, alongside default cadence.
+paths check `HasReady` immediately. A locally dispatched `ReadIndex` also
+checks immediately unless a successful local proposal is waiting for its
+first Ready. In that case the read uses the existing Ready schedule so the
+proposal keeps its batching window. If a Ready is already in flight, its
+completion checks for more work before rearming the timer. Tests exercise both
+shorter and longer overrides through real message-only Ready completion under
+`synctest`, alongside default cadence.
 No WAL, FSM, audit or recovery write ordering changes.
 
 ### Timeout Calculation

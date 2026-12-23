@@ -334,6 +334,12 @@ horizon. A forwarded fallback must not become an unbarriered local read merely
 because leadership changed during resolution; explicit stale mode remains the
 only expected bypass.
 
+Use `TestOrchestrateReadIndexScheduling` to distinguish dispatch from
+certification. An idle leader emits the quorum heartbeat immediately and an
+idle follower emits the forwarded request immediately. When the leader already
+has a local proposal awaiting a Ready, the test requires the proposal entry
+and read traffic in the same tick-driven Ready.
+
 ReadIndex evidence must also track the complete request context across caller
 process incarnations. Retain an outstanding leader-side read at `C`, reconstruct
 the follower from retained storage with unchanged member identity, leader and
