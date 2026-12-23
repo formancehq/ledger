@@ -89,9 +89,10 @@ Each `AuditItem` (one per order in the proposal) is encoded by `state.BuildPerIt
 | `LogSequence` | `uint64` BE |
 | `SerializedOrder` | length-prefixed (the order's canonical vtprotobuf bytes) |
 
-Native policy controls produce no audit items. Historical policy orders retain
-`serialized_order` and their exact hash preimages. The current policy row and
-operational quota checks are outside checker scope; actual business effects
+An applied cluster policy produces no audit items; its policy bytes are bound
+by the [cluster-policy outcome sub-payload](#cluster-policy-outcome-sub-payload).
+The checker compares the stored policy row with the last audited policy.
+Isolated replay does not re-apply operational quotas; actual business effects
 remain verified.
 
 Items are concatenated in `OrderIndex` order before being fed into the hash. A single byte changed in any order, or any reordering, invalidates the hash.
