@@ -24,7 +24,6 @@ type handshakeListener struct {
 	net.Listener
 
 	retention time.Duration
-	now       func() time.Time
 
 	mu       sync.Mutex
 	accepted []acceptedConn
@@ -38,7 +37,7 @@ type acceptedConn struct {
 
 func newHandshakeListener(lis net.Listener) *handshakeListener {
 	// Twice the timeout: gRPC arms its deadline after Accept returns.
-	return &handshakeListener{Listener: lis, retention: 2 * handshakeTimeout, now: time.Now}
+	return &handshakeListener{Listener: lis, retention: 2 * handshakeTimeout}
 }
 
 func (l *handshakeListener) Accept() (net.Conn, error) {
@@ -58,7 +57,7 @@ func (l *handshakeListener) Accept() (net.Conn, error) {
 		return conn, nil
 	}
 
-	now := l.now()
+	now := time.Now()
 	expired := 0
 	for expired < len(l.accepted) && now.Sub(l.accepted[expired].at) >= l.retention {
 		expired++

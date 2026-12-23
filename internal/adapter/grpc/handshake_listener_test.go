@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -108,44 +109,64 @@ type grpcStopper interface {
 
 func (s *baseServer) base() *baseServer { return s }
 
-func TestHandshakeListenerForgetsExpiredConnections(t *testing.T) {
+func TestHandshakeListenerReturnsTCPConn(t *testing.T) {
 	t.Parallel()
 
 	lis, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = lis.Close() })
 
-	clock := time.Unix(0, 0)
-	handshakes := newHandshakeListener(lis)
-	handshakes.now = func() time.Time { return clock }
+	peer, err := net.Dial("tcp4", lis.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = peer.Close() })
+	conn, err := newHandshakeListener(lis).Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
 
-	accept := func() net.Conn {
-		peer, err := net.Dial("tcp4", lis.Addr().String())
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = peer.Close() })
-		conn, err := handshakes.Accept()
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = conn.Close() })
-		_, isTCP := conn.(*net.TCPConn)
-		require.True(t, isTCP, "gRPC sets TCP_USER_TIMEOUT only on *net.TCPConn")
+	_, isTCP := conn.(*net.TCPConn)
+	require.True(t, isTCP, "gRPC sets TCP_USER_TIMEOUT only on *net.TCPConn")
+}
 
-		return conn
-	}
+func TestHandshakeListenerForgetsExpiredConnections(t *testing.T) {
+	t.Parallel()
 
-	old := accept()
-	clock = clock.Add(handshakes.retention)
-	recent := accept()
+	synctest.Test(t, func(t *testing.T) {
+		handshakes := newHandshakeListener(fakeListener{})
+		accept := func() *fakeConn {
+			conn, err := handshakes.Accept()
+			require.NoError(t, err)
 
-	require.Len(t, handshakes.accepted, 1)
-	require.Same(t, recent, handshakes.accepted[0].conn)
+			return conn.(*fakeConn)
+		}
 
-	handshakes.closeAccepted()
-	_, err = recent.Write([]byte{0})
-	require.ErrorIs(t, err, net.ErrClosed)
-	_, err = old.Write([]byte{0})
-	require.NoError(t, err, "a connection past the retention window is left to gRPC")
+		old := accept()
+		time.Sleep(handshakes.retention)
+		recent := accept()
 
-	late := accept()
-	_, err = late.Write([]byte{0})
-	require.ErrorIs(t, err, net.ErrClosed, "a connection accepted while stopping is closed at once")
+		require.Len(t, handshakes.accepted, 1)
+		require.Same(t, recent, handshakes.accepted[0].conn)
+
+		handshakes.closeAccepted()
+		require.True(t, recent.closed)
+		require.False(t, old.closed, "a connection past the retention window is left to gRPC")
+
+		require.True(t, accept().closed, "a connection accepted while stopping is closed at once")
+	})
+}
+
+// fakeListener hands out fakeConns; only Accept is called.
+type fakeListener struct{ net.Listener }
+
+func (fakeListener) Accept() (net.Conn, error) { return &fakeConn{}, nil }
+
+type fakeConn struct {
+	net.Conn
+
+	closed bool
+}
+
+func (c *fakeConn) Close() error {
+	c.closed = true
+
+	return nil
 }
