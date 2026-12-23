@@ -94,12 +94,11 @@ are not trusted forwarding hops. When authentication is
 disabled and no cluster secret is configured, the peer listener performs no
 application-level credential check, so network isolation is the only boundary.
 
-Persisted membership records advertise the peer service address, including its
-peer port. After WAL replay or snapshot installation, Ledger runs the one-shot
-rc.4 → rc.5 migration for records that still contain the public service port,
-records the store-level membership format revision in Pebble, and then uses the
-peer port for all subsequent writes. rc.4 and rc.5 are not mixed during this
-migration.
+Committed membership records advertise the peer service address, including its
+peer port. RC.7 restores these routes from the Raft WAL before business-state
+recovery; it does not migrate older Pebble membership rows. The
+[RC.7 fresh-storage boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception)
+excludes RC.4 and RC.5 stores.
 
 ### Connection Example
 
@@ -615,7 +614,7 @@ The fixture also passes the actual forwarded close error to
 | `ALREADY_EXISTS` | Ledger already exists, idempotency key conflict, reference conflict |
 | `INVALID_ARGUMENT` | Invalid request parameters, Numscript parse error, validation error |
 | `FAILED_PRECONDITION` | Insufficient balance, transaction already reverted, balance not found |
-| `UNAVAILABLE` | No leader, local Raft stopped, a required capability unavailable during upgrade, or a request deadline expiring while admission waits for activation (client should retry) |
+| `UNAVAILABLE` | No leader, local Raft stopped, or another retryable admission/serving prerequisite is unavailable |
 | `INTERNAL` | Internal invariant or implementation failure; unknown errors are sanitized |
 
 ### Error Reason Constants
@@ -636,12 +635,10 @@ changes no protobuf fields or service protocol revision 40.
 
 All business errors carry an `ErrorInfo` detail with a machine-readable reason. The reason constants are defined in `internal/domain/errors.go` and shared between server and client.
 
-When activation is pending, admission re-prepares the request until it commits.
-If the request deadline expires first, the server converts the context deadline
-to gRPC `UNAVAILABLE` without the `CAPABILITY_UNAVAILABLE` reason. A client or
-intermediary may instead observe `DEADLINE_EXCEEDED` when its own deadline
-expires before that server status arrives; either result calls for a retry with
-the original idempotency key after activation.
+RC.7 advertises no negotiable capability IDs and does not run an activation
+dispatcher or re-prepare requests in an activation wait loop. The retained
+capability framework does not make earlier RC binaries compatible with the
+RC.7 cluster. See [the capability contract](../consensus/capabilities.md).
 
 The caller-attribution guard is not a business error: it is an internal
 trust-boundary violation. It has no `ErrorReason`, `ErrorInfo`, or public
@@ -654,10 +651,10 @@ only `INTERNAL` with the generic `internal error` message.
 | Ledger already exists | `ALREADY_EXISTS` | `LEDGER_ALREADY_EXISTS` | `name` |
 | Ledger not found | `NOT_FOUND` | `LEDGER_NOT_FOUND` | `name` |
 | Idempotency key conflict | `ALREADY_EXISTS` | `IDEMPOTENCY_KEY_CONFLICT` | `key` |
-| Transaction reference conflict | `ALREADY_EXISTS` | `TRANSACTION_REFERENCE_CONFLICT` | `ledger`, `reference`, optional `existingTransactionId` |
+| Transaction reference conflict | `ALREADY_EXISTS` | `TRANSACTION_REFERENCE_CONFLICT` | `ledger`, `reference`, `existingTransactionId` (including zero) |
 | Transaction not found | `NOT_FOUND` | `TRANSACTION_NOT_FOUND` | `transactionId` |
 | Transaction already reverted | `FAILED_PRECONDITION` | `TRANSACTION_ALREADY_REVERTED` | `transactionId` |
-| Insufficient funds | `FAILED_PRECONDITION` | `INSUFFICIENT_FUNDS` | `account`, `asset`, `amount`, `balance` |
+| Insufficient funds | `FAILED_PRECONDITION` | `INSUFFICIENT_FUNDS` | Direct postings: `account`, `asset`, `color`, `amount`, `balance`; Numscript: `asset`, `amount`, `balance` |
 | Balance not found | `FAILED_PRECONDITION` | `BALANCE_NOT_FOUND` | `account`, `asset` |
 | Balance not preloaded | `UNAVAILABLE` | `BALANCE_NOT_PRELOADED` | `account`, `asset`, `color` (public context; no audited facts) |
 | Numscript parse error | `INVALID_ARGUMENT` | `NUMSCRIPT_PARSE_ERROR` | *(none; use the rendered status message)* |
@@ -708,7 +705,7 @@ if err != nil {
             default:
                 fmt.Printf("Business error [%s]: %s\n", info.Reason, st.Message())
             }
-            return
+            return err
         }
     }
 
@@ -746,7 +743,7 @@ Processor (returns typed error)
 ## Store Check
 
 Verify store integrity (hash chain and derived data consistency). The endpoint
-uses `OPS_READ`. It returns `FailedPrecondition` before sending any events when
+requires `ledger:ReadOps` (`AUTH_SCOPE_OPS_READ`). It returns `FailedPrecondition` before sending any events when
 the target node has not
 [enabled the experimental checker](../../../../ops/correctness.md#enable-the-experimental-store-checker).
 A successful
@@ -779,11 +776,11 @@ for {
 
 ## Audit Entries
 
-Public audit and system-log reads project connection credentials out of
-historical records. The projection also covers serialized orders and signed
-batch payloads. A redacted payload is not the original audit hash or signature
-preimage; signature bytes are omitted when its payload changes. The stored
-audit and log records remain intact. See [historical secret projection](historical-secret-projection.md).
+Public audit reads return `AuditEntryView`, which omits serialized orders,
+signed request payloads and signature bytes. Public system-log reads return
+detached credential-safe projections. A projected log is not the original
+signature preimage. Stored audit and log records remain intact. See
+[historical secret projection](historical-secret-projection.md).
 
 List audit trail entries (success and failure):
 
@@ -840,7 +837,7 @@ if err != nil {
 
 if metrics.Available {
     m := metrics.Metrics
-    fmt.Printf("Block Cache: hits=%d misses=%d\n", 
+    fmt.Printf("Block Cache: hits=%d misses=%d\n",
         m.BlockCache.Hits, m.BlockCache.Misses)
     fmt.Printf("MemTable: size=%d count=%d\n",
         m.MemTable.Size, m.MemTable.Count)
@@ -874,7 +871,10 @@ ledgerctl transactions create --ledger my-ledger \
 
 ## Request Forwarding
 
-When a gRPC request reaches a follower node, it is automatically forwarded to the leader via the **ServiceConnectionPool** (connecting to the leader's peer service port, `8889` by default and configurable via `--grpc-peer-port`):
+When a write or other leader-only gRPC request reaches a follower node, it is
+forwarded through the **ServiceConnectionPool** to the leader's peer service
+port (`8889` by default, configurable via `--grpc-peer-port`). Ordinary reads
+run on the serving replica under their selected consistency mode:
 
 ```
 ┌────────────┐   gRPC:8888   ┌────────────┐  Forward:8889  ┌────────────┐

@@ -15,8 +15,8 @@ is an **index and query contract**, not a storage-conversion contract:
   version;
 - query conditions are checked against the type bound to the version being
   served;
-- schema changes are O(1) in the FSM and any attached index is re-encoded by
-  each replica's indexbuilder;
+- schema changes do not scan entity values in the FSM, and any attached index
+  is re-encoded by each replica's indexbuilder;
 - no field-level conversion state exists.
 
 Account and transaction metadata indexes are supported. Ledger metadata can be
@@ -80,10 +80,12 @@ created. Later changes use one-key operations:
 Both operations leave existing account, transaction, and ledger metadata values
 untouched. Removing a declaration does not convert values to strings.
 
-The apply path remains deterministic and O(1): it updates cached primary
-projections and emits audit evidence, but performs no Pebble scan and starts no
-leader-side converter. `Proposal` has no metadata-conversion batch or completion
-payloads.
+The apply path remains deterministic: it clones the ledger configuration,
+updates cached primary projections and emits audit evidence, without scanning
+stored entity values or starting a leader-side converter. Its cloning and
+serialization work grows with the ledger configuration's size, not the number
+of stored metadata rows. `Proposal` has no metadata-conversion batch or
+completion payloads.
 
 ## Index versioning and schema rewrite
 
@@ -234,7 +236,7 @@ schema-rewrite barrier.
 | `misc/proto/common.proto` | Typed values, declared types, and schema maps. |
 | `misc/proto/bucket.proto` | Schema RPC requests and declared-type response. |
 | `misc/proto/raft_cmd.proto` | Set/remove schema orders. |
-| `internal/domain/processing/processor_metadata_schema.go` | O(1) schema and index-registry updates. |
+| `internal/domain/processing/processor_metadata_schema.go` | Schema and index-registry updates without an entity-value scan. |
 | `internal/proto/commonpb/metadata_convert.go` | Deterministic index coercion matrix. |
 | `internal/application/indexbuilder/schema_resolver.go` | Resolves raw values and coercion for a bound version. |
 | `internal/application/indexbuilder/backfill.go` | Pending-version schema rewrite and atomic switch. |

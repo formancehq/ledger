@@ -135,7 +135,7 @@ wrappers around this shared implementation. The constructor takes the reader,
 prefix, lower/upper suffixes and entity length; the prefix length determines
 the entity offset. The keyspace must contain one key per entity: ledger logs
 use `[0x09][ledger 64B][logID_BE]`, and canonical transaction attributes use
-`[0x01][0x03][ledger 64B][0x02][txID_BE]`. Transaction updates replace the value at
+`[0x09][bucketID BE8][0x01][0x03][ledger 64B][0x02][txID_BE]`. Transaction updates replace the value at
 the same canonical key; there are no by-log suffix entries in this namespace.
 Both leaves therefore advance with Pebble `Next`, without computing an ID
 successor or wrapping after `MaxUint64`. Multi-key entity indexes require a

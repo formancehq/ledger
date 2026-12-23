@@ -36,14 +36,14 @@ send [USD/2 1500] (
 
 ### Why It Matters
 
-Parsed Numscript ASTs are cached using a blake3 hash of the script content. Every unique script text triggers a full parse (CPU-bound, allocations). The same text with different variable values is a cache hit.
+Parsed Numscript ASTs are cached using an XXH3-128 hash of the script content. Every unique script text triggers a full parse (CPU-bound, allocations). The same text with different variable values is a cache hit.
 
 | Pattern | Cache behavior | Parse cost |
 |---------|---------------|------------|
 | Variables (`$source`, `$amount`) | 1 parse, all subsequent calls hit cache | Amortized to ~0 |
 | Hardcoded values | 1 parse **per unique script** | Linear with traffic |
 
-The cache is bounded (LRU, default 1024 entries). If you generate more than 1024 unique scripts, older entries get evicted and must be re-parsed.
+Each parsed or compiled cache is bounded (default 1024 entries). Eviction uses approximate LRU ordering; read hits do not refresh it. If you generate more than 1024 unique scripts, evicted entries must be parsed or compiled again.
 
 ### Practical Guidelines
 
@@ -133,13 +133,23 @@ Each distinct account in a Numscript execution requires:
 Fewer accounts per script = faster admission + faster apply.
 
 ```numscript
+vars {
+  monetary $amount
+  account $source
+  account $destination
+  account $primary
+  account $secondary
+  account $backup
+  monetary $limit
+}
+
 // GOOD: 2 accounts
 send $amount (
   source = $source
   destination = $destination
 )
 
-// LESS IDEAL: 4 accounts (more locks, more preloads)
+// MORE ACCOUNTS: up to 4 accounts (more coverage and preloads)
 send $amount (
   source = {
     $primary
@@ -160,17 +170,17 @@ Use multi-source/multi-destination patterns when the business logic requires it,
 
 The bulk API (`POST /v3/{ledger}/bulk` or gRPC `Apply` with multiple actions) amortizes the Raft consensus overhead across many transactions.
 
-| Approach | Raft entries | Network roundtrips |
+| Approach | Apply proposals | Client roundtrips |
 |----------|--------------|--------------------|
 | 50 individual requests | 50 | 50 |
-| 1 bulk of 50 | 1 | 1 |
+| 1 atomic bulk of 50 | 1 | 1 |
 
 Our benchmarks use a bulk size of **50 transactions** with atomic mode enabled.
 
 ### Atomic vs Non-Atomic
 
-- **Atomic** (`?atomic=true`): All-or-nothing. One business error (e.g., insufficient funds) rolls back the entire bulk. Best for cross-ledger transfers where consistency matters.
-- **Non-atomic** (default): Each transaction is independent. Faster for ingestion workloads where partial success is acceptable.
+- **Atomic** (`?atomic=true`): All-or-nothing within the HTTP route's ledger. One business error (e.g., insufficient funds) rolls back the entire bulk. For cross-ledger atomic operations, use gRPC `Apply` or HTTP `POST /v3/_/apply`.
+- **Non-atomic** (default): Each transaction is independent. Use this mode when partial success is acceptable.
 
 ### Recommended Bulk Size
 
@@ -199,9 +209,15 @@ The balance is the current entry. See [Balance Storage Model](../technical/archi
 ### Recommendations
 
 - Hot accounts (central wallets, fee collectors) are no longer a throughput bottleneck
-- Use unbounded overdraft for accounts like `@world` or known-funded sources to avoid unnecessary balance checks:
+- Use unbounded overdraft only when the accounting rules permit a negative balance, such as for an external funding account. This avoids balance checks but removes the insufficient-funds guard:
 
 ```numscript
+vars {
+  monetary $amount
+  account $source
+  account $destination
+}
+
 send $amount (
   source = $source allowing unbounded overdraft
   destination = $destination
@@ -231,7 +247,7 @@ The default configuration is tuned for write-heavy workloads:
 | CacheSize | 1 GB | Block cache for read performance |
 | MaxConcurrentCompactions | 2 | Parallel compaction threads |
 
-**L0 compaction and cold starts:** The low `L0CompactionThreshold` (4) ensures Pebble keeps L0 clean natively, so L0 files never accumulate excessively. Combined with the extended block cache warmup covering `[0xF1, 0xFF)` on startup, cold start read latency is minimal without needing manual startup or periodic compaction.
+**L0 compaction and cold starts:** `L0CompactionThreshold` (4) triggers automatic compaction, but L0 files can still accumulate when writes outpace compaction. Before FSM startup, Ledger warms system keys; after the servers start, it warms the default bucket's attributes in the background. Warmup can compete with reads for I/O and does not guarantee low cold-start latency.
 
 Monitor these metrics for write stalls:
 ```promql
@@ -293,7 +309,7 @@ ledger-server run --hash-algorithm xxh3 [other flags...]
 ledger-server run --hash-algorithm blake3 [other flags...]
 ```
 
-The setting is cluster-wide and replicated via Raft. Changing it takes effect on the next log produced — existing logs retain their original hash and remain verifiable via the `hash_version` field stored on each log. See [audit hash chain — Hash primitive](../technical/architecture/subsystems/checker/audit-chain.md#hash-primitive) for details.
+The setting is cluster-wide and replicated via Raft. Changing it takes effect on subsequent audit entries. Existing audit entries retain their original hash and remain verifiable via the `hash_version` field stored on each entry. See [audit hash chain — Hash primitive](../technical/architecture/subsystems/checker/audit-chain.md#hash-primitive) for details.
 
 ### 5.6 Numscript Cache Size
 
@@ -314,7 +330,7 @@ Client Request
     │
     ▼
 Admission (leader, parallel)
-    ├─ Numscript parse (cached via blake3 hash)
+    ├─ Numscript parse (cached via XXH3-128 hash)
     ├─ Dependency and coverage planning
     ├─ Cache check: gen0 ∪ gen1 (RAM)
     ├─ Preload from Pebble (only for uncached accounts)

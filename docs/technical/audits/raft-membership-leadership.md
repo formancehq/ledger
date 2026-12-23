@@ -77,6 +77,13 @@ question rather than inventing a membership guarantee.
 
 ### Capability evidence and policy activation
 
+`internal/infra/capabilities/` owns capability decisions, bootstrap wiring lives
+in `internal/bootstrap/module.go`, and
+`internal/application/admission/capability_activation_retry_test.go` covers
+pre-submission retry ownership. RC.7 advertises no negotiable capability IDs.
+The activation scenarios below describe the retained framework and its
+requirements for future capabilities, not a way to activate retired RC rules.
+
 Configuration and capability state use independent control payloads and rows.
 The revision fences all flag-derived settings in ClusterPolicy. An activation
 changes only CapabilityState. A field-10 policy control changes only

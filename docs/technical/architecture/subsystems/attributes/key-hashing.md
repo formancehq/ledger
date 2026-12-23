@@ -173,9 +173,12 @@ No mutex, no Reset/Write/Sum cycle, no pre-allocated buffers — just two statel
 BLAKE3 remains the correct choice for:
 
 - **Log hash chaining** (`internal/domain/processing/hash.go`) — cryptographic integrity of the audit trail
-- **Numscript cache** (`internal/domain/processing/numscript/cache.go`) — content-addressed deduplication
 - **Idempotency content hash** (`internal/domain/processing/processor.go`) — conflict detection for same-key-different-content
 - **Hash chain verification** (`internal/application/check/checker.go`) — integrity checking
+
+The Numscript parse/VM cache instead uses XXH3-128 through `HashScript` in
+`internal/domain/processing/numscript/cache.go`; see
+[the scripting cache contract](../scripting/numscript-library.md#execution--script-text-is-the-committed-input).
 
 ## Benchmark Results
 

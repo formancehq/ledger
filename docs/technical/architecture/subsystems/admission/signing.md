@@ -204,13 +204,14 @@ Keys are managed by Raft-replicated orders (`processor_signing.go`):
 | `RevokeSigningKey` | Revoke a key, and with `cascade` every key descended from it (BFS over the parent relation). |
 | `SetSigningConfig` | Update the default bucket's `require_signatures` flag. |
 
-The **first** `RegisterSigningKey` is the bootstrap: it has no parent because no signing key exists yet to authorise it. `authorizeUnsignedBatch()` in admission allows that single unsigned bootstrap to land. Every subsequent registration must be signed by an existing key.
+`authorizeUnsignedBatch()` permits unsigned `RegisterSigningKey` requests when the current key store has no keys and no undecodable signing rows. These registrations have no parent. The condition also holds after all keys have been revoked; there is no persisted "ever registered" gate. Ordinary authentication and scopes still apply. While a key exists, registration must be signed by an existing key. Undecodable rows close the unsigned path even when no usable keys remain.
 
 RC.7 enforces strict creation on every registration at Raft apply.
 An ID already present in the committed key store or staged earlier in the
 same batch yields `SIGNING_KEY_ALREADY_EXISTS` (`AlreadyExists` / HTTP 409).
 The existing registration stays valid. To replace key material or change the
-parent, revoke the ID first, then register it with a valid signer. Idempotent
+parent, revoke the ID first, then register it with a valid signer or through
+the unsigned bootstrap path when its empty-store condition holds. Idempotent
 retries replay their recorded result before execution. Earlier releases
 supported upserts for unmarked registrations. The
 [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7)
@@ -228,7 +229,7 @@ Two consequences inside a single signed batch, both following from "the last reg
 - A key revoked earlier in the batch and then **re-registered** under the revoke target **is** cascaded. The registration supersedes the removal, so the key is back in the subtree when the cascade runs.
 - A key revoked and then **registered under a new parent** is cascaded if the new parent is inside the subtree. A parent outside the subtree leaves the key outside the cascade.
 
-Since the parent is the batch signer, reassignment means submitting the registration in a batch signed by the intended new parent, and an empty parent is reachable only for the unsigned bootstrap registration — once any key exists, `authorizeUnsignedBatch` rejects unsigned registration, so every registration is signed and therefore parented. The FSM still handles an empty `ParentKeyId` deterministically: recovery rebuilds roots from parent-less persisted rows.
+Since the parent is the batch signer, reassignment means submitting the registration in a batch signed by the intended new parent, and an empty parent is reachable through unsigned bootstrap registration. While any key exists, `authorizeUnsignedBatch` rejects unsigned registration, so each registration is signed and parented. Revoking all keys reopens bootstrap if no undecodable rows remain. The FSM still handles an empty `ParentKeyId` deterministically: recovery rebuilds roots from parent-less persisted rows.
 
 A batch boundary does not change either answer: the same ordered operations produce the same surviving key set whether they are submitted as one signed batch or several. Deriving the cascade from an unordered view of the staged updates is what made those two disagree (EN-2011).
 

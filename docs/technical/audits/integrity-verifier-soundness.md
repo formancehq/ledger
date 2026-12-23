@@ -35,7 +35,7 @@ save. `TestCheckerFSMDetectsTamperedTransactionUpdatedAt` covers a changed store
 timestamp. `TestCheckerFSMTransactionUpdatedAtAfterAuditBreak` checks that the
 checker reports the hash mismatch and suppresses timestamp comparisons that
 depend on the broken chain. `TestBackup_TransactionUpdatedAtRestoreParity` checks
-native timestamp parity after incremental restore.
+native timestamp parity after restoring the second complete checkpoint.
 
 For referenced, conflict-skippable `ExecuteNumscript` orders, a suppressed
 replay leaves the order-derived caller account metadata uncertain: the
@@ -115,7 +115,7 @@ fixtures exercise the verifier independently of RPC availability.
 | Reconstruction | `checker.go`, `replay_store.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
 | Projection coverage | Inventory volumes, metadata, transactions and post-commit volumes, reversions, exclusions, idempotency outcomes, indexes, mirror position, numscript content/latest pointers, ledger presence/schema/account types/boundaries/references, signing and query checkpoints from actual calls. For query checkpoints include live rows, the next-ID allocator and schedule; derive the allocator from all audited creations even after deletion, and fold schedule set/delete in order. Map each field to expected-source and stored-row scans, including deletion and unmatched rows. This discovery list must be refreshed on the audited SHA. |
 | Storage boundary | `internal/storage/dal/`, `internal/infra/attributes/`: primary snapshot and cursor semantics. The checker does not read peer-store data for a verdict. Broad globs are counterevidence sources, not a general storage or index audit. |
-| Result consumption | `internal/adapter/grpc/server_bucket.go` (`CheckStore`), `server_restore.go` (`CheckRestore`), `cmd/ledgerctl/store/check.go`, `bootstrap.go`: trace events, transport errors and final decisions. A staged store has no peer readstore; it cannot certify peer contents. Restore correctness itself belongs to the persistence domain. |
+| Result consumption | `internal/adapter/grpc/server_bucket.go` (`CheckStore`) and `cmd/ledgerctl/store/check.go`: trace events, transport errors and final decisions. RC.7 restore finalization and offline bootstrap do not invoke Checker. Run `CheckStore` separately after normal startup with the target node opted in; it cannot certify peer readstore contents. Restore correctness itself belongs to the persistence domain. |
 | Existing evidence | `internal/application/check/*_test.go`, `internal/domain/replay/*_test.go`, relevant `tests/e2e/business/` and `tests/e2e/cluster/`: record assertions actually reached, not test names or line coverage as proof. |
 
 At the discovery base, `Check` continues other work after some chain-break
@@ -240,7 +240,7 @@ files and one corrupted store do not justify duplicate issues.
 | --- | --- |
 | `integrity-verifier-soundness` | Missing or unsound verifier pass/field/range, unchecked source dependency, incomplete/error signal lost within checker-specific consumption. A faulty producer can be counterevidence or a trigger, but the finding must establish an independently missing checker protection. |
 | `accounting-invariants` | Business outcomes, conservation, posting/amount semantics and deterministic application. If producer and checker share a defect, this domain owns only a distinct detection gap with an independent witness; cross-reference the accounting root cause rather than cloning it. |
-| `read-consistency-projections` | Query/index content correctness, GC and per-replica detect/drop/rebuild. Readstore integrity remains in this domain; the main-store checker does not validate peer data. |
+| `read-consistency-projections` | Query/index content correctness, GC and per-replica detect/drop/rebuild. Readstore integrity belongs to that projection domain; the main-store checker does not validate peer data. |
 | `persistence-restore-replay` | Durability, snapshots, backup checkpoint recovery and restore parity, including corruption introduced there. Here a restored store is only an input to the verifier; a restore loss already owned elsewhere remains there. |
 | `idempotency-retries-partial-failures` | Outcome retention/reuse and retry semantics. This domain checks the applicable frozen-outcome verification, not a new TTL policy. |
 | `api-boundary-contracts` | Generic RPC/CLI adaptation and transport error handling. Checker-specific loss of the distinction between mismatch, incomplete and healthy is examined here, but a shared adapter defect remains API-owned. |
@@ -324,9 +324,10 @@ chain. `Check` must read key and entries from one pinned snapshot. With history,
 missing or malformed bytes are terminal errors; a different valid 32-byte key
 must produce a hash-mismatch finding. Recovery additionally recomputes genesis
 before allowing new writes. A coordinated rewrite of key and full history is
-outside the checker threat model without an independent anchor. Staged restore
-and CLI consumers must preserve the terminal/error distinction and cannot use
-the source or destination cluster ID as a fallback key.
+outside the checker threat model without an independent anchor. Checker RPC and
+CLI consumers must preserve the terminal/error distinction and cannot use the source or destination cluster ID as a fallback key. Restore
+finalization does not invoke Checker; startup recovery validates the audit key
+separately.
 
 ## Atomic creation metadata (EN-2686)
 
@@ -420,8 +421,6 @@ between two complete checkpoints, restores the second checkpoint, and checks
 the restored policy row and recovered FSM policy independently of the business
 checker result.
 
-## Account incarnation projection
-
 ## Retained volume count evidence
 
 AuditSuccess.new_volume_counts is the deterministic, ledger-sorted count of new retained account/asset/color cells at successful proposal commit. The audit header binds every ledger and count; changing a count or ledger must fail chain verification. The checker does not open the peer usagestore, whose counters rebuild from these audit-bound counts.
@@ -432,6 +431,7 @@ Pair initial creation with repeated writes to one cell, distinct colors, a drain
 
 Successful proposal ranges are stored only in `AuditSuccess`. There is no
 separate applied-proposal journal or indexer proposal cursor. The read index
-folds committed logs using its native log cursor and Raft certificate; a missing
+folds complete audit entries with one audit resume cursor, retaining a log
+watermark and Raft certificate for their distinct bounds; a missing
 retired journal row cannot abort live fold or backfill. Checker bounds continue
 to come from the verified audit stream, including empty and rejected outcomes.

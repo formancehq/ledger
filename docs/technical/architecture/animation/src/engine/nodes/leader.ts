@@ -8,16 +8,14 @@ import { Node } from "./base";
 // Tracks matchIdx per follower; on each AppendResp checks quorum and
 // advances commitIdx. When commitIdx advances, two independent
 // emissions fire:
-//   1. ApplyTrigger(commitIdx) to fsmL — leader's own apply.
-//   2. AppendEntries(entries=[], leaderCommit=commitIdx) to F1 & F2 —
-//      the heartbeat AE that carries the new commit to the followers
-//      so they can advance their own commit and apply.
-// FsmAck from fsmL closes the loop with a ClientResp routed back up
+//   1. ApplyTrigger(commitIdx) to applierL — leader's own apply.
+//   2. AppendEntries carrying the new leaderCommit to F1 & F2.
+//      The model includes already-known entries to color the animation.
+// FsmAck from applierL closes the loop with a ClientResp routed back up
 // the reverse chain.
 //
-// What's NOT modeled in Phase 1: batching window (each Propose triggers
-// its own AE round), ApplyStager 4-tier (FSM is treated as always
-// available), term/election (term stays at 1).
+// Proposals handled in one tick are batched by flush(). The model omits
+// production batching timers, leader changes, and elections (term stays at 1).
 
 const TERM = 1;
 

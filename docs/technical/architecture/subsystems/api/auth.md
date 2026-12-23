@@ -57,10 +57,10 @@ If no bearer is present, the request is treated as **anonymous** and given whate
 
 1. Decode the token (`grpc_auth.go:validateToken`).
 2. Parse claims (`oidc.AccessTokenClaims`).
-3. Verify signature against the composite keyset (Ed25519 statics + the JWKS of the issuer the token names).
+3. Verify signature against the composite keyset (static Ed25519 keys + the JWKS of the issuer the token names).
 4. For OIDC, verify the issuer is trusted.
-5. Verify expiration.
-6. For Ed25519, enforce the key's scope allowlist (`ed25519_keys.go:enforceAllowedScopes`). Each claimed scope must be listed verbatim by the key, or expand through the scope mapping to a non-empty granular set covered by the key's expanded allowlist. A key allowed `ledger:read` can therefore sign a `ledger:ReadTransaction`-only token; an unknown scope never passes by expansion.
+5. For Ed25519, enforce the key's scope allowlist (`ed25519_keys.go:enforceAllowedScopes`) and superuser policy. Each claimed scope must be listed verbatim by the key, or expand through the scope mapping to a non-empty granular set covered by the key's expanded allowlist. A key allowed `ledger:read` can therefore sign a `ledger:ReadTransaction`-only token; an unknown scope never passes by expansion.
+6. Verify expiration.
 
 Token validation is separate from key retrieval. Boot discovers the issuer's JWKS endpoint and installs a remote keyset; the HTTP timeout also bounds its
 JWKS reads. Do not assume that validating an OIDC token can never require a

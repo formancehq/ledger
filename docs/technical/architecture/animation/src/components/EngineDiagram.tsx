@@ -272,7 +272,7 @@ export default function EngineDiagram(_: EngineDiagramProps) {
           <text className="node-title" x={box.x + box.w / 2} y={box.y + 22} textAnchor="middle" fill="#82aaff">FOLLOWER</text>
           <text className="sublabel"   x={box.x + box.w / 2} y={box.y + 40} textAnchor="middle">append entries → ack</text>
           <FlashText value={follower?.log.length ?? 0} className="sublabel" x={box.x + 30} y={box.y + 60} textAnchor="start">log idx {follower?.log.length ?? 0}</FlashText>
-          <FlashText value={follower?.commitIdx ?? 0} className="sublabel" x={box.x + 30} y={box.y + 74} textAnchor="start">commited index {follower?.commitIdx ?? 0}</FlashText>
+          <FlashText value={follower?.commitIdx ?? 0} className="sublabel" x={box.x + 30} y={box.y + 74} textAnchor="start">committed index {follower?.commitIdx ?? 0}</FlashText>
         </Box>
       ))}
 
@@ -280,7 +280,7 @@ export default function EngineDiagram(_: EngineDiagramProps) {
         <text className="node-title" x={BOXES.leader.x + BOXES.leader.w / 2} y={BOXES.leader.y + 22} textAnchor="middle" fill="#ffcb6b">LEADER (raft)</text>
         <text className="sublabel"   x={BOXES.leader.x + BOXES.leader.w / 2} y={BOXES.leader.y + 40} textAnchor="middle">propose &amp; replicate</text>
         <FlashText value={leader?.log.length ?? 0} className="sublabel" x={BOXES.leader.x + 30} y={BOXES.leader.y + 68} textAnchor="start">log idx {leader?.log.length ?? 0}</FlashText>
-        <FlashText value={leader?.commitIdx ?? 0} className="sublabel" x={BOXES.leader.x + 30} y={BOXES.leader.y + 80} textAnchor="start">commited index {leader?.commitIdx ?? 0}</FlashText>
+        <FlashText value={leader?.commitIdx ?? 0} className="sublabel" x={BOXES.leader.x + 30} y={BOXES.leader.y + 80} textAnchor="start">committed index {leader?.commitIdx ?? 0}</FlashText>
       </Box>
 
       {[BOXES.walF2, BOXES.walF1].map(walBox => (
@@ -304,7 +304,7 @@ export default function EngineDiagram(_: EngineDiagramProps) {
       </Box>
       <Box box={BOXES.fsmL} highlights={activeNodes}>
         <text className="label" x={BOXES.fsmL.x + BOXES.fsmL.w / 2} y={BOXES.fsmL.y + 18} textAnchor="middle">FSM</text>
-        <FlashText value={fsmL?.appliedIdx ?? 0} className="applied-idx-leader" x={BOXES.fsmL.x + BOXES.fsmL.w / 2} y={BOXES.fsmL.y + 34} textAnchor="middle">lastPersistedIndex = {fsmL?.appliedIdx ?? 0}</FlashText>
+        <FlashText value={fsmL?.appliedIdx ?? 0} className="applied-idx-leader" x={BOXES.fsmL.x + BOXES.fsmL.w / 2} y={BOXES.fsmL.y + 34} textAnchor="middle">prepared through {fsmL?.appliedIdx ?? 0}</FlashText>
       </Box>
 
       {/* Buffering edges (QueueEdge / ChannelEdge) — each carries a

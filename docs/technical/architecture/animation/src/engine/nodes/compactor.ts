@@ -2,10 +2,10 @@ import { NODE } from "../topology";
 import type { Emit, Msg, TickCtx } from "../types";
 import { Node } from "./base";
 
-// Compactor — background WAL compaction (one shot per "Compact" click).
-// Real Raft compactors are timer-driven goroutines; this engine has no
-// wall-clock, so the user manually pokes the compactor via the Compact
-// button on EngineControls (which inject a Compact msg here).
+// Compactor — modeled WAL compaction. Scheduler injects Compact every
+// 15 logical ticks; EngineHandle.triggerCompaction can also inject it.
+// The model uses only the Pebble commit watermark and omits production
+// fsync, snapshot, Raft apply-acknowledgement, and retention-margin gates.
 //
 // Flow per Compact click:
 //   1. Compact         → ReadPersisted (call) to Pebble.

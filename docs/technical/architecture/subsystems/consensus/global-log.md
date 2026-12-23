@@ -164,7 +164,7 @@ to the proposal and its persisted `AuditEntry`.
 The complete internal schemas are in
 [raft_cmd.proto](../../../../../misc/proto/raft_cmd.proto) and
 [audit.proto](../../../../../misc/proto/audit.proto). Technical updates use
-`Proposal.technical_updates` and do not produce ordinary ledger logs.
+`Proposal.batch.technical_updates` and do not produce ordinary ledger logs.
 
 ### Atomic Execution
 

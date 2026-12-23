@@ -2,7 +2,7 @@
 
 This document describes every component that contributes to the memory footprint of a Ledger v3 node, the configuration parameters that control each component, and the trade-offs involved when tuning them.
 
-At startup the server logs an estimated memory breakdown and warns if it exceeds `GOMEMLIMIT`. The estimate is intentionally conservative (rounds up).
+At startup the server logs an estimated memory breakdown and warns if it exceeds `GOMEMLIMIT`. This is a sizing heuristic, not an upper bound: workload-dependent allocations, including retained idempotency outcomes and Numscript artifacts, are not fully represented.
 
 ---
 
@@ -16,7 +16,7 @@ At startup the server logs an estimated memory breakdown and warns if it exceeds
 | [Raft transport buffers](#raft-transport-buffers) | 10 MiB/peer | `--raft-transport-buffer-size` | Yes |
 | [FSM cache](#fsm-cache) | ~18 MiB | `--cache-rotation-threshold` | Yes |
 | [Numscript cache](#numscript-cache) | ~5 MiB | `--numscript-cache-size` | Yes |
-| [gRPC buffers](#grpc-buffers) | ~82 MiB/conn | -- | No (constants) |
+| [gRPC buffers](#grpc-buffers) | Allocation varies with traffic | -- | No (constants) |
 | [Go runtime](#go-runtime) | ~200 MiB | `GOMEMLIMIT` | Partially |
 | **Estimated per node in a 3-node cluster** | **~3.2 GiB** | | |
 
@@ -152,7 +152,7 @@ Queue capacities affect the number of in-flight message batches, not byte-level 
 **Flag:** `--cache-rotation-threshold`
 **Default:** `1000`
 
-The FSM cache holds recently-written attribute data (volumes, account metadata, ledger info, etc.) in 9 `AttributeCache` instances, each with two generations (Gen0 = current, Gen1 = previous).
+The FSM cache holds recently-written attribute data (volumes, account metadata, ledger info, etc.) in 13 `AttributeCache` instances, each with two generations (Gen0 = current, Gen1 = previous). The current fields are declared in [`cache.Cache`](../../internal/infra/cache/cache.go).
 
 When the Raft applied index crosses a generation boundary (`index % threshold`), Gen1 is discarded and Gen0 becomes Gen1.
 
@@ -168,19 +168,25 @@ FSM cache ~= 2 generations * threshold * 30 keys/entry * 300 bytes/key
 | 5,000 | ~90 MiB |
 | 10,000 | ~180 MiB |
 
-The 9 caches and their approximate per-entry sizes:
+The cached value types are:
 
-| Cache | Value type | ~bytes/entry |
-|-------|-----------|-------------|
-| Volumes | 4x Uint256 | 232 |
-| AccountMetadata | metadata map | 128 |
-| Ledgers | LedgerInfo proto | 848 |
-| Boundaries | LedgerBoundaries | 348 |
-| IdempotencyKeys | key value | 65 |
-| References | tx reference | 72 |
-| SinkConfigs | sink config | 128 |
-| NumscriptVersions | string | 64 |
-| NumscriptEntries | bool | 33 |
+| Cache | Value type |
+|-------|------------|
+| Volumes | `VolumePair` |
+| AccountMetadata | `MetadataValue` |
+| References | `TransactionReferenceValue` |
+| Ledgers | `LedgerInfo` |
+| Boundaries | `LedgerBoundaries` |
+| Transactions | `TransactionState` |
+| SinkConfigs | `SinkConfig` |
+| NumscriptVersions | `NumscriptVersionValue` |
+| NumscriptContents | `NumscriptInfo` |
+| PreparedQueries | `PreparedQuery` |
+| LedgerMetadata | `MetadataValue` |
+| Indexes | `Index` |
+| AccountIncarnations | `AccountIncarnation` |
+
+Actual entry sizes vary with protobuf contents and map overhead. Idempotency outcomes use a separate in-memory map, restored from all retained persisted keys. Generation rotation does not evict them; replicated TTL eviction does. With `--idempotency-ttl 0`, retained keys and their memory usage can grow indefinitely. The generation-cache estimate above does not cover that map.
 
 **Impact of changing:**
 
@@ -200,9 +206,9 @@ The 9 caches and their approximate per-entry sizes:
 **Flag:** `--numscript-cache-size`
 **Default:** `1024` (entries)
 
-LRU cache of parsed Numscript ASTs, keyed by BLAKE3 hash of the script text. Each cached program is typically 1-10 KiB depending on complexity.
+Parsed Numscript ASTs and compiled FSM programs use separate bounded caches keyed by the XXH3-128 hash of the script text. Admission and FSM processing use separate cache instances. Eviction uses approximate LRU ordering: read hits do not refresh it. Entry size depends on the script and compiled artifacts.
 
-**Estimated memory:** `numscript-cache-size * ~5 KiB` = ~5 MiB at default.
+**Illustrative parse-only estimate:** `numscript-cache-size * ~5 KiB` = ~5 MiB per filled parsed cache at default. This excludes compiled programs and VM state and is not the total Numscript memory budget.
 
 **Impact of changing:**
 

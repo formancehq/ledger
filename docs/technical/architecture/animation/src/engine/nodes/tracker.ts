@@ -4,11 +4,11 @@ import { Node } from "./base";
 
 // IndexTracker — the preloader's predicted next-Raft-index source.
 //
-// Real flow (internal/infra/preload/preloader.go +
+// Real flow (internal/infra/plan/builder.go +
 // internal/infra/node/index_tracker.go):
-//   - Preloader.Next() peeks the predicted index — NON mutating.
-//   - rawNode.Propose() calls IndexTracker.Increment(1) under
-//     tracker.Lock at the moment of appending to raftLog.
+//   - Builder.TrackerNext() peeks the predicted index without advancing it.
+//   - Node.Propose pre-increments the tracker under the proposal guard
+//     before enqueueing the proposal, and rolls it back if enqueueing fails.
 //
 // We model the two as distinct messages:
 //   - ReadTracker      → predict only, no state change.

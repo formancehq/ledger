@@ -26,7 +26,7 @@ Uses CockroachDB's Pebble key-value store, a high-performance LSM-tree based sto
 ### Library
 
 ```
-github.com/cockroachdb/pebble
+github.com/cockroachdb/pebble/v2
 ```
 
 ### Characteristics
@@ -69,7 +69,7 @@ fresh volumes with schema 5 and writes to bucket ID zero.
 |------|------|-------------|
 | Cluster Retained | `0x06` | Cluster policy, configuration, HLC and the ledger ID allocator |
 | Cluster Transient | `0x07` | Backup jobs, publication and drain state |
-| Cluster Persistent | `0x08` | Applied index, identity, peers and Bloom blocks |
+| Cluster Persistent | `0x08` | Applied index, persisted boot configuration and Bloom blocks |
 | Bucket | `0x09` | Bucket ID followed by a bucket-local key |
 
 #### Zones inside a bucket
@@ -201,10 +201,11 @@ Each write overwrites the previous value. The in-memory cache tracks two generat
 │   ├── MANIFEST-000001
 │   ├── OPTIONS-000001
 │   └── ...
-├── checkpoints/             # Checkpoint directories for snapshots
-│   ├── 0/                   # Initial checkpoint
-│   └── N/                   # Subsequent checkpoints
-└── ...                      # Checkpoint metadata is managed by the store
+├── checkpoints/
+│   └── 0/                   # Finalized backup-restore seed, when present
+├── incoming-checkpoint/     # Current follower transfer, removed after install
+├── tmp/                     # Temporary donor and backup checkpoints
+└── ...                      # Read/usage stores and query-checkpoint artifacts
 ```
 
 ### Startup and Checkpoint System
@@ -212,9 +213,10 @@ Each write overwrites the previous value. The in-memory cache tracks two generat
 With incremental cache persistence (cache zone written in each Pebble batch), the `live/` directory is always up-to-date after each commit. On startup:
 
 1. **Normal restart**: If `live/` exists, open it directly — no checkpoint restoration needed. Pebble's own WAL ensures crash safety.
-2. **Fresh start**: If `live/` does not exist, create a new Pebble database.
-3. **Follower sync**: Checkpoints are created on Raft snapshot and used by followers joining the cluster via `SynchronizeWithLeader`.
-4. **Efficiency**: Checkpoints use hard links, so they don't duplicate data.
+2. **Finalized backup restore**: If `live/` is absent, a validated restore marker permits seeding it from `checkpoints/0`.
+3. **Fresh start**: Without an existing store or restore seed, create a new Pebble database.
+4. **Follower sync**: The donor creates a temporary checkpoint on demand. The receiver installs it through `incoming-checkpoint/` and releases the transfer files afterward. Periodic Raft snapshots do not create Pebble checkpoints.
+5. **Efficiency**: Checkpoints hard-link immutable table files on the same filesystem. Retaining those links can keep old tables on disk until the checkpoint is removed.
 
 ### L0 Compaction Management
 
@@ -270,7 +272,10 @@ ledger-server run \
   --pebble-wal-min-sync-interval=0
 ```
 
-The main Pebble store always keeps its WAL enabled so membership writes can be made durable before Raft records their ConfState.
+The main Pebble store always keeps its WAL enabled. Background maintenance
+synchronizes that WAL before advancing the Raft snapshot beyond the persisted
+FSM index. Membership configuration, peer routes, and retired identities are
+durable in the separate Raft WAL. See [membership recovery](../consensus/raft-consensus.md#recovering-committed-membership-after-restart).
 
 Or via environment variables:
 

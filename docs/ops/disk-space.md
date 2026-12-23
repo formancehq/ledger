@@ -187,7 +187,7 @@ Disk usage metrics are exposed via OpenTelemetry:
 
 ### Grafana Dashboard
 
-The Grafana dashboard includes panels for disk usage visualization. See the `misc/devenv/config/grafana/provisioning/dashboards/` directory for pre-configured dashboards.
+The Grafana dashboard includes panels for disk usage visualization. See the `misc/devenv/monitoring-dashboards/config/dashboards/` directory for pre-configured dashboards.
 
 ### Recommended Alerts
 

@@ -35,15 +35,10 @@ incomplete coverage before commit, including a plan with zero incarnation
 entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 5
 stores. Incarnation coverage reuses the existing proposal and audit encodings.
 
-The account current-state purge extends the incarnation, plan and log payloads
-at the RC.7 fresh-storage boundary. Coverage-only declarations
-resolve the current incarnation at apply. Disk-loaded account attribute seeds
-carry their source birth. Apply rejects births at or beyond the next log
-sequence, and reads only reach the current lifetime’s cache slots.
-Account-type-only proposals do not scan or reclassify older accounts.
-Later account writes use the final chart and can convert an existing NORMAL
-incarnation to EPHEMERAL. These changes use the fresh-volume cutover and
-require no capability activation.
+RC.7 retains account current state when balances reach zero. Account types
+define address patterns and segment constraints, without selecting a persistence
+mode. Account-type-only proposals do not scan or rewrite existing accounts.
+See the [account lifetime contract](../attributes/account-lifecycle.md).
 
 ## RC.7 bucket audit indexes
 

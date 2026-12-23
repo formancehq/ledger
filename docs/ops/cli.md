@@ -299,7 +299,6 @@ scripting against the CLI predictable across resources.
 | Pagination | `--cursor` | string | Page token printed by a previous page (`next_cursor` or `previous_cursor`). Pass the same `--reverse` and `--filter` on every page of a walk. See [Page tokens](#page-tokens). |
 | Pagination | `--reverse` | bool | Reverse iteration order. Available on commands whose server endpoint supports it. |
 | Pagination | `--all` | bool | Fetch every page at once (no interactive pagination). Available on `accounts`, `transactions` and `queries execute`. |
-
 | Filter | `--filter` | string | Boolean filter expression — textual `filterexpr` grammar OR the structured JSON `QueryFilter` DSL (dual-format). |
 | Filter | `--prefix` | string | Account-address prefix shortcut. Only on `accounts list` (server-side `HardcodedPrefix` optimization). |
 | Consistency | `--checkpoint-id` | uint64 | Read from a named query checkpoint instead of the live store. |
@@ -493,7 +492,7 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 | `--json` | `false` | Output as JSON |
 | `--timeout` | `10s` | Request timeout |
 
-**Schema format:** `target:key:type` where target is `account` or `transaction`, and type is one of: `string`, `int64`, `bool`, `uint64`, `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32`, `datetime`.
+**Schema format:** `target:key:type` where target is `account`, `transaction`, or `ledger`, and type is one of: `string`, `int64`, `bool`, `uint64`, `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32`, `datetime`.
 
 **Behavior:**
 - In interactive mode (no `--schema` flags), prompts "Add metadata schema?" and loops through target/key/type selection
@@ -751,7 +750,7 @@ ledgerctl ledgers set-metadata-type [flags]
 - Always O(1): stored metadata values and log payloads are immutable. The
   declared type only affects the forward-index encoding. Type changes —
   including back-to-back retypes — apply immediately. Range-query indexes
-  are rebuilt asynchronously; `ledgerctl ledgers list-indexes` shows
+  are rebuilt asynchronously; `ledgerctl indexes list --ledger <name>` shows
   `READY (vN, rewriting → vM)` while a replica rebuilds, and the new
   encoding is fully indexed there once its `currentVersion` has advanced
   past the pre-retype value with no rewrite pending (per-replica version
@@ -794,7 +793,7 @@ ledgerctl ledgers remove-metadata-type [flags]
 **Behavior:**
 - Prompts for confirmation before removing (use `-y` to skip)
 - Missing flags will be prompted interactively
-- Always O(1): the declared type is removed from the schema atomically;
+- The declared type is removed from the schema atomically without scanning entity values;
   stored values are left as-is and subsequent reads return them in their
   original type.
 
@@ -1180,9 +1179,9 @@ Configuration for ledger: myledger
 
  Indexes
 
-TYPE             TARGET       KEY        STATUS
-address          -            -          READY
-metadata         account      category   READY
+TYPE             TARGET       KEY
+address          -            -
+metadata         account      category
 
  Prepared Queries
 
@@ -1282,10 +1281,11 @@ or_expr        := and_expr ("or" and_expr)*
 and_expr       := unary_expr ("and" unary_expr)*
 unary_expr     := "not" unary_expr | primary
 primary        := "(" expression ")" | condition
-condition      := metadata_cond | address_cond | has_asset_cond | field_cond
+condition      := metadata_cond | address_cond | has_asset_cond | balance_cond | field_cond
 metadata_cond  := "metadata" "[" KEY "]" ("==" VALUE | "!=" VALUE | ">" VALUE | ">=" VALUE | "<" VALUE | "<=" VALUE | "between" VALUE "and" VALUE | "exists" | "in" "(" VALUE ("," VALUE)* ")")
 address_cond   := ("address" | "source" | "destination") ("==" VALUE | "^=" VALUE | "in" "(" VALUE ("," VALUE)* ")")
 has_asset_cond := "has" "asset" ASSET_BASE ["/" PRECISION]
+balance_cond   := "balance" "[" ASSET_BASE ["/" PRECISION] ["," COLOR] "]" ("==" VALUE | "!=" VALUE | ">" VALUE | ">=" VALUE | "<" VALUE | "<=" VALUE | "between" VALUE "and" VALUE)
 field_cond     := FIELD ("==" VALUE | "^=" VALUE | ">" VALUE | ">=" VALUE | "<" VALUE | "<=" VALUE | "between" VALUE "and" VALUE | "in" "(" VALUE ("," VALUE)* ")")
 ```
 
@@ -1325,8 +1325,9 @@ audit-only conditions are rejected on other list endpoints.
 | `source ^= value` | Source address prefix match (transactions only) |
 | `destination == value` | Exact destination address match (transactions only) |
 | `destination ^= value` | Destination address prefix match (transactions only) |
-| `has asset BASE` | Accounts holding a volume cell of asset `BASE` with precision 0, in any color. EPHEMERAL accounts stop matching once drained and purged; TRANSIENT accounts match only through a cell persisted before their type became TRANSIENT, until it is drained (requires `account:asset` index) |
+| `has asset BASE` | Accounts holding a retained volume cell of asset `BASE` with precision 0, in any color, including zero-balance cells (requires `account:asset` index) |
 | `has asset BASE/PRECISION` | Accounts holding a volume cell of asset `BASE` with the given precision, under the same rules (requires `account:asset` index) |
+| `balance[BASE/PRECISION,COLOR] OP value` | Exact signed integer balance comparison for an asset and color (accounts only; requires `account:balance`). Omit `COLOR` for the default color or precision for 0. Missing cells do not match; retained zero cells do. See the [balance filter contract](../technical/architecture/subsystems/read-path/query-filter.md#account-balance-predicates). |
 | `reference == value` / `reference in (v1, v2)` | Transaction reference exact match (transactions only; requires `reference` index). JSON: `{"$match":{"reference":"…"}}` |
 | `reverted == true` / `reverted == false` | Transaction revert status (transactions only). JSON: `{"$match":{"reverted":true}}` |
 | `id OP value` | Transaction ID for transaction queries, ledger-local log ID for log queries: `==`, `>`, `>=`, `<`, `<=`, `between` on raw unsigned integers. JSON: `{"$match":{"id":3}}`, `{"$gte":{"id":3}}` |
@@ -1441,7 +1442,7 @@ textual grammar and the JSON DSL cover the same fields under the same names:
 
 | Target | Fields (textual and JSON DSL) |
 |--------|-------------------------------|
-| accounts (`accounts list`, `accounts aggregate-volumes`) | `metadata[key]`, `address`, `has asset` (JSON: `$exists` on `asset`) |
+| accounts (`accounts list`, `accounts aggregate-volumes`) | `metadata[key]`, `address`, `has asset` (JSON: `$exists` on `asset`), `balance[asset,color]` |
 | transactions (`transactions list`) | `metadata[key]`, `address`, `source`, `destination`, `reference`, `reverted`, `id`, `timestamp`, `insertedAt`, `revertedAt` |
 | logs (`logs list`) | `id`, `date`, `ledger`; legacy `logId` ranges remain accepted |
 | audit (`audit list`) | the bare audit fields, see [audit list](#audit-list) |
@@ -2086,8 +2087,8 @@ This is useful for monitoring deployed nodes and spotting version skew across a 
 
 ### store dump
 
-Decoded output describes live log and applied-proposal index values as audit
-references. Use the log and audit commands to inspect the corresponding records.
+Decoded output includes stored log and audit records. Use the live log and
+audit commands for their public API projections.
 
 
 Offline dump of the Pebble store contents. This is a diagnostic tool that reads the store directly without starting a server.
@@ -2225,7 +2226,7 @@ ledgerctl store check [flags]
 
 **Checks performed:**
 - **SEQUENCE_GAP**: Missing log entries in the sequence
-- **HASH_MISMATCH**: Log hash does not match expected hash chain value
+- **HASH_MISMATCH**: Audit entry hash does not match the expected hash chain value
 - **VOLUME_MISMATCH**: Stored volume (input/output) does not match expected value from log replay
 - **METADATA_MISMATCH**: Stored account metadata does not match expected value from log replay
 
@@ -2403,7 +2404,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 | `--azure-account-key` | | Azure storage account key (omit to use `DefaultAzureCredential`) |
 | `--azure-container` | | Azure Blob Storage container name (required when `driver=azure`) |
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
-| `--bucket-id` | `default` | Namespace prefix for backup files (default: uses cluster-id from config) |
+| `--bucket-id` | `default` | Source namespace prefix for backup files; set it explicitly when the backup used another cluster ID |
 | `--data-dir` | | Target data directory (required, must be fresh) |
 | `-y, --yes` | `false` | Skip confirmation prompt |
 
@@ -2414,7 +2415,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 3. Rejects manifests with legacy exports or cluster-policy overrides; the checkpoint already contains the complete persisted state
 4. Opens the staging as a read-only Pebble database, requires a readable source persisted config with storage schema 5, and displays a preview (ledger count, timestamps). Earlier signing schemas are rejected before preparation; this does not verify business integrity
 5. Prompts for confirmation (unless `--yes`)
-6. Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Global business and governance state and the attribute zone remain intact
+6. Clears source cluster identity, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Retained cluster governance state and bucket attributes remain intact. Normal startup initializes fresh membership in the destination WAL
 7. Hard-links staging to `checkpoints/0`, writes `RESTORED` marker
 8. Cleans up the staging directory
 
@@ -2574,9 +2575,7 @@ full-chain scan.
 - Streams audit entries from the server, oldest first by default / chronological (`--reverse` for newest first)
 - Each entry shows: sequence number, timestamp, proposal ID, and outcome (OK/FAIL)
 - By default, shows the order count summary; use `--expand` to show order positions and log sequences
-- Below each entry, all orders are listed in a tree structure with:
-  - Order type and details (ledger name, reference, etc.)
-  - Consecutive identical orders are grouped compactly (e.g. `MirrorIngest x500`)
+- With `--expand`, lists each public order summary's position and committed log sequence. Original order types, payloads, and signatures are not exposed by the public audit view
 - After the page, the command prints the [page hints](#page-tokens): `Previous page — go back with --cursor <token>` when an earlier page exists and `More results available — resume with --cursor <token>` when a later one does
 
 **Example:**
@@ -3558,7 +3557,7 @@ ledgerctl signing generate-key ./my-keys
 
 # Use the generated files
 ledgerctl signing register-key --key-id admin --public-key-file ./my-keys/pubkey.hex
-ledgerctl --signing-key ./my-keys/seed.hex ledgers create my-ledger
+ledgerctl --signing-key ./my-keys/seed.hex --signing-key-id admin ledgers create my-ledger
 ```
 
 #### signing register-key
@@ -3947,7 +3946,7 @@ ledgerctl restore preview
 
 #### restore finalize
 
-Commit the staged backup as live data and shut down the server.
+Commit the staged backup as the seed for normal startup. The restore-mode server remains running; stop it and restart without `--restore` to serve the data.
 
 A fully downloaded staged backup can be finalized without running Checker.
 Download checks verify format, confined paths, file size, and SHA-256, not
@@ -4120,7 +4119,7 @@ The cluster policy is a Raft-replicated record of settings that must apply ident
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--cluster-policy-revision` | uint64 | `1` | Desired revision of all flag-derived cluster settings. After unified-config activation, bump it for changes to cache rotation, Bloom settings, or the hash algorithm as well as the policy limits. Must be greater than zero. |
+| `--cluster-policy-revision` | uint64 | `1` | Desired revision of all flag-derived cluster settings. Bump it for changes to cache rotation, Bloom settings, or the hash algorithm as well as the policy limits. Must be greater than zero. |
 | `--query-checkpoint-limit` | uint64 | `10` | Maximum number of live query checkpoints, carried in the cluster policy. Must be greater than zero. |
 | `--backup-history-limit` | uint64 | `100` | Maximum number of terminal backup jobs retained across destinations, carried in the cluster policy. Must be greater than zero. |
 | `--metadata-max-entries` | uint64 | `128` | Maximum metadata entries one command may carry for a single entity (transaction, account or ledger). Must be greater than zero. |
@@ -4129,9 +4128,9 @@ The cluster policy is a Raft-replicated record of settings that must apply ident
 | `--metadata-max-entity-bytes` | uint64 | `65536` | Maximum total metadata bytes one command may carry for a single entity. Must be greater than zero and not exceed `--metadata-max-command-bytes`. |
 | `--metadata-max-command-bytes` | uint64 | `1048576` | Maximum total metadata bytes one command may carry across every entity it touches. Must be greater than zero. |
 
-Capability activation is independent of this revision and requires no flag.
-The leader activates implemented IDs after every voter and learner advertises
-support. See [migration and rollback](upgrades.md#configuration-and-capability-state).
+RC.7 uses unified configuration from first boot without capability activation.
+The generic capability lifecycle is independent of this revision. See the
+[historical migration and rollback notes](upgrades.md#configuration-and-capability-state).
 
 To change a policy value, raise `--cluster-policy-revision` so the new policy supersedes the applied one:
 
@@ -4152,10 +4151,8 @@ committed policy carrying no ceilings when `--cluster-policy-revision` cannot
 supersede it. See the [metadata size limits
 contract](../technical/architecture/subsystems/admission/metadata-limits.md).
 
-After the unified-config capability activates, `--cache-rotation-threshold`,
-`--hash-algorithm`, and every Bloom flag follow the same revision rule. The
-activation imports the last committed technical config into the existing
-revision; it does not require an operator bump. Subsequent value changes do.
+`--cache-rotation-threshold`, `--hash-algorithm`, and every Bloom flag follow
+the same revision rule in RC.7.
 
 ---
 
@@ -4420,7 +4417,7 @@ ledger-server run --raft-compaction-margin 5000 [other flags...]
 # Smaller spool segments (rotate/seal more often, e.g. for chaos testing)
 ledger-server run --spool-segment-max-bytes 256Ki [other flags...]
 
-# More frequent maintenance (WAL snapshot + Pebble checkpoint)
+# More frequent maintenance (Pebble WAL sync, Raft snapshot, and compaction)
 ledger-server run --maintenance-interval 15s [other flags...]
 
 # Increase propose queue for high-throughput clusters
@@ -4439,12 +4436,12 @@ Configure the inter-node Raft transport layer. These flags control per-priority 
 | `--raft-transport-send-queues` | int slice | `10,512,512` | Comma-separated list of send queue capacities per priority |
 | `--raft-transport-buffer-size` | ByteSize | `10Mi` | Per-peer send buffer capacity (0 = use default 10Mi) |
 
-Each entry in the queue lists corresponds to a priority level. For example, `10,512,512,512,128` sets priority-0 to 10, priority-1 to 512, and so on.
+Each queue list must contain exactly three capacities for high, medium, and low priority. Negative capacities and values above 1,048,576 are rejected at startup.
 
 ```bash
-# Custom queue capacities for 5 priority levels
-ledger-server run --raft-transport-reception-queues 10,512,512,512,128 \
-  --raft-transport-send-queues 10,512,512,512,128 [other flags...]
+# Custom queue capacities for the 3 priority levels
+ledger-server run --raft-transport-reception-queues 32,512,1024 \
+  --raft-transport-send-queues 32,512,1024 [other flags...]
 
 # Increase per-peer buffer for large messages
 ledger-server run --raft-transport-buffer-size 50Mi [other flags...]
@@ -4877,6 +4874,7 @@ ledger-server run --auth-scope-mapping-file /etc/ledger/scope-mapping.json [othe
 ```bash
 ledger-server run --auth-enabled --auth-issuer https://auth.example.com \
   --tls-mode required --tls-cert-file /etc/ledger/tls.crt --tls-key-file /etc/ledger/tls.key \
+  --cluster-secret "$CLUSTER_SECRET" \
   --auth-anonymous-scopes "*:read"
 ```
 
@@ -4899,7 +4897,7 @@ When `--auth-anonymous-scopes` is omitted (default), the historical strict behav
 
 ### Server Flight Recorder Flags
 
-The flight recorder continuously buffers trace data in memory. When an error or slow operation occurs, the buffered traces provide context for debugging without requiring an always-on trace exporter.
+The flight recorder continuously buffers Go runtime trace data in memory. While enabled, `GET /debug/flight-recorder` downloads a snapshot of that buffer. It does not automatically capture errors or slow requests and does not retain OpenTelemetry spans.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
@@ -5104,7 +5102,7 @@ ledgerctl --server ledger.example.com:8888 --insecure ledgers list
 
 ## Numscript Support
 
-Use `ledgerctl numscripts execute --file` to run a Numscript. Experimental features require an explicit per-script pragma, for example `#![feature("experimental-account-interpolation")]`. Asset colors are supported; scope-qualified balances and metadata are rejected by Ledger's runtime.
+Use `ledgerctl numscripts execute --file` to run a Numscript. Account interpolation, asset colors, mid-script calls, `get_amount()`, and `get_asset()` are enabled without a feature pragma. Asset scaling and scope-qualified balances and metadata are rejected by Ledger's runtime.
 
 For complete documentation, see:
 - [Numscript Guide](../technical/contributing/numscript.md) - Complete guide with all features
@@ -5137,13 +5135,13 @@ ledgerctl ledgers create demo
 
 # 2. Fund the bank from world
 ledgerctl numscripts execute --ledger demo \
-  --file numscript/examples/world_funding.num \
+  --file misc/numscript/examples/world_funding.num \
   --var "destination=bank" \
   --var "amount=USD/2 100000"
 
 # 3. Transfer to a user
 ledgerctl numscripts execute --ledger demo \
-  --file numscript/examples/simple_transfer.num \
+  --file misc/numscript/examples/simple_transfer.num \
   --var "source=bank" \
   --var "destination=users:alice" \
   --var "amount=USD/2 1000"

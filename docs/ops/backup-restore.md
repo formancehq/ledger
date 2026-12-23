@@ -368,7 +368,7 @@ Backup preparation is performed on the **restore side** (during `FinalizeRestore
 1. **Preserve lastAppliedIndex as the genesis boundary**: The checkpoint's applied index is kept (a genesis checkpoint at index 0 gets the fallback boundary 1; MaxUint64 is refused). The restored bootstrap plants its WAL snapshot at this index, so the new log starts just above it and any fresh peer is routed through the snapshot → checkpoint-sync path (plain log replay from index 1 would land on an empty store and miss the restored state). The boundary labels the new log's start, not the source cluster's identity.
 2. **Mark query-checkpoint metadata as restored**: Physical query-checkpoint directories are not part of the restored Pebble store. Surviving rows are marked `restored_from_backup`. The read-index builder uses this provenance to skip physical capture and keep source-cluster Raft indexes out of destination-cluster certificates.
 3. **Wipe the cluster-transient zone**: In-flight-only tracking (e.g. running backup jobs) has no meaning on the restored cluster.
-4. **Wipe the cluster-persistent zone**: One range delete removes source node/cluster identity, Raft peers, removed-member tombstones and stale Bloom blocks. The destination re-seeds its identity and membership and rebuilds Bloom from attributes. The restored genesis boundary is written back to this zone after the delete in the same batch.
+4. **Wipe the cluster-persistent zone**: One range delete removes source node/cluster identity, applied progress and stale Bloom blocks. The destination re-seeds its identity and rebuilds Bloom from attributes. Raft membership and removal history live in the source WAL, which is not included in the backup; the destination creates fresh WAL membership. The restored genesis boundary is written back to the persistent zone after the delete in the same batch.
 5. **Clear the cache zone**: Source-cluster cache rows are not valid in the destination cluster; the restored node boots with a cold cache and re-seeds from the preserved attribute zone on first touch.
 
 **File**: `internal/infra/attributes/prepare.go` — `PrepareForBackup()`
@@ -387,16 +387,21 @@ validation does not authenticate a coordinated rewrite of key and history.
 
 The backup is a complete Pebble database that contains:
 
-| Zone | Prefix | Contents |
-|------|--------|----------|
-| Attributes | `0x01` | Volumes, account metadata, ledger metadata, references, ledger info, boundaries |
-| Cache | `0x02` | Derived/cached state |
-| Per-Ledger | `0x03` | Per-ledger data (reversion bitset words, pending cleanups, mirror state) |
-| History | `0x04` | Transaction logs (`{0x04, 0x01}`), audit entries (`{0x04, 0x02}`) |
-| Idempotency | `0x05` | Idempotency keys |
-| Global | `0x06` | Retained business and governance state: last applied timestamp, signing keys/config, sink config/cursors/status, replicated cluster config and policy, query checkpoints |
-| Cluster transient | `0x07` | Backup jobs and publication references scoped to each destination; removed on cross-cluster restore |
-| Cluster persistent | `0x08` | Source applied index, node/cluster identity, Raft members and removal tombstones, Bloom blocks; removed on cross-cluster restore except for the rewritten genesis boundary |
+| Scope | Contents |
+|-------|----------|
+| Bucket attributes | Volumes, metadata, references, ledger projections, boundaries, and other cached attributes |
+| Bucket cache | Generation cache rows and rotation metadata; cleared during restore preparation |
+| Bucket per-ledger state | Reversion bitsets, prepared-query state, and mirror progress |
+| Bucket history | Business logs, audit entries, and audit items |
+| Bucket idempotency | Retained outcomes and their expiry index |
+| Bucket settings | Ledger records, signing and audit keys, signing configuration, sink cursors/status, maintenance mode, and query checkpoints |
+| Cluster retained | Last applied timestamp, ledger ID allocator, replicated cluster configuration and policy, and capability state |
+| Cluster transient | Backup jobs, publication references, and drain state; cleared during cross-cluster restore |
+| Cluster persistent | Source applied index, node/cluster identity, and Bloom state; cleared during cross-cluster restore except for the rewritten genesis boundary |
+
+Bucket keys include the nine-byte bucket envelope. See the canonical
+[main-store key map](../technical/architecture/subsystems/storage/storage-drivers.md#key-schema)
+for physical prefixes; the Raft WAL and its membership history are separate.
 
 This pre-RC change altered the physical Pebble layout. An older development store is rejected
 at startup through its old boot anchor; take a new backup with the matching
@@ -591,7 +596,7 @@ Protocol revision 40 remains unchanged by the RPC removal.
 
 Finalization performs these steps:
 
-1. Prepares the staged store ([Backup Preparation on Restore](#backup-preparation-on-restore): applied index preserved as the genesis boundary, persisted config/bloom/peers/cache reset).
+1. Prepares the staged store ([Backup Preparation on Restore](#backup-preparation-on-restore): applied index preserved as the genesis boundary, source identity/Bloom/cache reset).
 2. Reads back `lastAppliedIndex` and `lastAppliedTimestamp` from the prepared store.
 3. Closes the staging Pebble handle, creates `{dataDir}/checkpoints/`, and removes any existing `checkpoints/0` path.
 4. Hard-links staging into a temporary checkpoint directory, then renames it to `{dataDir}/checkpoints/0`.
@@ -600,7 +605,9 @@ Finalization performs these steps:
 
 One finalization owns the staged generation from preparation through publication and cleanup. A concurrent call fails with `FailedPrecondition` without changing the owner's staging or checkpoint. A repeated call after success also fails because the staging handle is gone; it does not return success again. Shutdown waits for an admitted finalizer before closing restore resources.
 
-If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. Finalization can be retried in the same restore-mode process: the source persisted-config presence check is retained for this staging handle even if preparation removed that config before a flush failure. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process. A marker-write failure removes the newly placed checkpoint; if that rollback fails, remove the leftover checkpoint manually. Restart restore mode with a fresh target and repeat download before retrying. Never treat a failed finalization as a committed restore.
+If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. Finalization can be retried in the same restore-mode process: the source persisted-config presence check is retained for this staging handle even if preparation removed that config before a flush failure. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process.
+
+If marker publication fails before its rename, finalization attempts to remove the newly placed checkpoint. If that rollback fails, remove the leftover checkpoint manually before retrying with a fresh target and a new download. If the marker rename succeeds but synchronizing its parent directory fails, finalization returns an error and retains both marker and checkpoint. Their crash durability is uncertain: preserve them and inspect the target before recovery. Do not delete the checkpoint described by a present marker or assume that a failed RPC left the target uncommitted.
 
 On next startup, the server validates the `RESTORED` marker and seeds the new live store from `checkpoints/0`. After the live store and its Raft snapshot are durable, it removes the seed and synchronizes its parent directory before removing the marker. If this cleanup is interrupted, the next startup retries it, including when the Raft snapshot already exists.
 
@@ -663,7 +670,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 | `--azure-account-key` | | Azure storage account key (omit to use `DefaultAzureCredential`) |
 | `--azure-container` | | Azure Blob Storage container name (required when `driver=azure`) |
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
-| `--bucket-id` | | Namespace prefix for backup files (default: uses cluster-id from config) |
+| `--bucket-id` | `default` | Source namespace prefix for backup files; set it explicitly when the backup used another cluster ID |
 | `--data-dir` | | Target data directory (required, must be fresh) |
 | `-y, --yes` | `false` | Skip confirmation prompt |
 
@@ -673,8 +680,8 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 2. **Download**: Reads the versioned manifest from the configured backend, creates or opens the selected data directory, then inspects `restore-staging/` with rooted `Lstat`. An existing symlink (even to a target inside the data directory) or non-directory is rejected. Any old real staging directory is removed through the data-directory root before a fresh directory is created and opened. Downloads checkpoint files sequentially through a filesystem root opened on staging. Each manifest filename is converted from slash-separated form and must be lexically local before parent creation, object lookup or file creation for that entry. Rooted parent and file creation reject symlink escapes. Each checkpoint file is verified against its manifest size and the sha256 in its object key; a mismatch aborts bootstrap and names the file. An unversioned manifest or a manifest without checkpoint files is rejected before staging.
 3. **Preview**: Opens the staging as a read-only Pebble database, requires a readable source persisted config, reads metadata (last applied index, timestamp, ledger list), and displays a summary table. This structural check does not verify audit or business integrity.
 4. **Confirm**: Unless `--yes` is set, prompts for user confirmation.
-5. **Prepare**: Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index back as the destination genesis boundary (the restored genesis' WAL-snapshot index). Global business and governance state and the attribute zone remain intact.
-6. **Finalize**: After closing the prepared store and rereading its metadata, hard-links staging into a temporary checkpoint directory and renames it to `{data-dir}/checkpoints/0`. Only then writes the atomic `RESTORED` commit marker. A marker-write failure attempts to remove the placed checkpoint; remove it manually if rollback fails.
+5. **Prepare**: Clears source cluster identity, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index back as the destination genesis boundary (the restored genesis' WAL-snapshot index). Retained cluster governance state and bucket attributes remain intact. The destination initializes fresh membership in its own WAL on normal startup.
+6. **Finalize**: After closing the prepared store and rereading its metadata, hard-links staging into a temporary checkpoint directory and renames it to `{data-dir}/checkpoints/0`. Only then writes the atomic `RESTORED` commit marker. A marker failure before rename attempts to remove the placed checkpoint; remove it manually if rollback fails. A directory-sync failure after marker rename returns an error and retains marker and checkpoint, with uncertain crash durability. Preserve both and inspect the target before recovery.
 7. **Cleanup**: Removes the staging directory. A cleanup error is reported as a warning after the restore has committed.
 
 Use the target directory exclusively while this offline command runs. Every
@@ -738,10 +745,9 @@ On startup, the node detects the `RESTORED` marker in `NewNode()`:
 
 1. WAL is empty (first start) AND `RESTORED` marker exists:
    - Calls `Recovery.RecoverState()` to recover in-memory FSM counters from Pebble:
-     - `nextLedgerID` from the highest existing ledger ID
+     - `nextLedgerID` from the persisted next-ID allocator
      - `nextSequenceID` from the last log sequence
      - `lastAuditHash` and `nextAuditSequenceID` from the last audit entry
-   - Creates an FSM snapshot (`fsm.CreateSnapshot()`)
    - Creates a WAL snapshot at `marker.LastAppliedIndex` with `ConfState{Voters: [nodeID]}` (single-node bootstrap); a marker carrying 0 is refused — the snapshot must sit above the log start so joiners are forced through checkpoint sync
    - Removes the restore seed and then the RESTORED marker
    - Continues with normal Raft startup
@@ -779,12 +785,14 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 ```json
 {
   "lastAppliedIndex": 8500,
-  "lastAppliedTimestamp": 1700000000000000
+  "lastAppliedTimestamp": 1700000000000000,
+  "storageSchemaVersion": 5
 }
 ```
 
 - `lastAppliedIndex`: The Raft index the restored genesis occupies in the new log — the checkpoint's applied index preserved by backup preparation (1 for a genesis checkpoint, never 0). The restored bootstrap creates its WAL snapshot at this index. It labels the restored checkpoint in the destination log.
 - `lastAppliedTimestamp`: The HLC timestamp (microseconds) of the last applied entry.
+- `storageSchemaVersion`: The source checkpoint schema validated before preparation. RC.7 requires `5`; a marker without this field is rejected on normal startup.
 
 **File**: `internal/infra/node/restored_marker.go`
 
@@ -796,7 +804,7 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 |-----------|-----------|
 | **Consistent snapshot** | Backup checkpoint is created as a direct Pebble checkpoint. Boundaries are always up-to-date in Pebble (written on every commit), so the checkpoint is consistent without Raft consensus or FSM gating. |
 | **Content deduplication** | Every checkpoint file is hashed; identical content is reused. Filesystem backup prunes unreferenced checkpoint objects after publication; S3 and Azure keep them pending a retention design. |
-| **Self-contained on restore** | During restore finalize, the applied index is preserved as the genesis boundary and persisted config and bloom blocks are reset (Global-zone); the attribute zone is preserved byte-for-byte. The new log's index space starts at the boundary; nothing depends on the original cluster's later Raft indices. |
+| **Self-contained on restore** | During restore finalize, the applied index is preserved as the genesis boundary and the cluster-persistent identity and Bloom state are reset; the bucket attribute zone is preserved byte-for-byte. The new log's index space starts at the boundary; nothing depends on the original cluster's later Raft indices. |
 | **Checkpoint transfer integrity** | Manifest paths are confined to staging; each downloaded file must match its declared size and content-addressed SHA-256. These checks do not authenticate a coordinated rewrite of manifest and objects or verify business state. |
 | **Fresh directory required** | Restore mode refuses to start if existing checkpoints are found in `checkpoints/`, preventing accidental overwrites. |
 | **Atomic finalize** | Checkpoint placement uses `HardLink()` (temp directory + atomic `os.Rename`) for crash safety. |

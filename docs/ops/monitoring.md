@@ -340,8 +340,8 @@ The Write-Ahead Log (WAL) metrics track the performance of the WAL append operat
 
 | Metric | Type | Unit | Description |
 |--------|------|------|-------------|
-| `raft.node.maintenance.snapshot_creation.duration` | Histogram | s | Time spent creating the snapshot during a maintenance task, excluding the spool replay. Snapshots are taken periodically to compact the log. |
-| `raft.node.maintenance.replay_spool.duration` | Histogram | s | Time spent replaying the spooled entries after the snapshot is created in a maintenance task. |
+| `raft.node.maintenance.snapshot_creation.duration` | Histogram | s | Time spent in an applier gated task (follower synchronization or query-checkpoint creation), excluding subsequent spool replay. Periodic Raft WAL snapshot maintenance does not record this histogram. |
+| `raft.node.maintenance.replay_spool.duration` | Histogram | s | Time spent replaying spooled entries after the gated snapshot task. |
 
 ### Propose Queue Metrics
 
@@ -688,10 +688,11 @@ not distinguish that state from an incomplete rebuild.
 
 ## Background Indexer Metrics
 
-Three background workers tail an upstream sequence into a derived store: the
-index builder (main store logs into the read index), the usage builder (audit
-chain into the usage store) and the index builder’s audit-search fold (audit chain into the audit
-index). Each reports how far it has got and how far it lags.
+Two background workers tail primary history into derived stores. The joint
+index builder folds business logs and audit-search entries into the read index
+in one commit, while the usage builder folds audit entries into the usage store.
+The business, audit-search, and usage metrics report their respective sequence
+positions and lag.
 
 | Metric | Type | Unit | Description |
 |--------|------|------|-------------|

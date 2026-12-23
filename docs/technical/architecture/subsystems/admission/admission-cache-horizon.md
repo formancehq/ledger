@@ -82,7 +82,7 @@ follow-up) to make this observable to SREs.
 
 ## Tests
 
-- `cache_test.go` / `TestAttributeCache_IsGuaranteedInCache_TwoGenerationsAhead`
+- `cache_test.go` / `TestAttributeCache_CheckCache_TwoGenerationsAhead`
   — `CheckCache` returns `CacheUnreachable` for the default case (both with
   and without a stored value).
 - `builder_test.go` / `TestBuildPreloads_RejectsCacheHorizonExceeded` —

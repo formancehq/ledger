@@ -57,18 +57,18 @@ graph TB
         Transport[Transport Layer]
         ConnPool[Raft Connection Pool<br/>Port 7777]
         PeerConn[Peer Connection]
-        
+
         subgraph "Priority Streams"
             HighStream[High Priority Stream<br/>Heartbeats]
             MedStream[Medium Priority Stream<br/>Votes/Responses]
             LowStream[Low Priority Stream<br/>Data]
         end
     end
-    
+
     subgraph "Node B"
         GRPCServer[Raft gRPC Server<br/>Port 7777]
         RaftService[RaftTransportService]
-        
+
         subgraph "Recv Queues"
             HighQ[High Queue]
             MedQ[Medium Queue]
@@ -76,25 +76,25 @@ graph TB
         end
         Merger[Node priority selection]
     end
-    
+
     Transport --> ConnPool
     ConnPool --> PeerConn
     PeerConn --> HighStream
     PeerConn --> MedStream
     PeerConn --> LowStream
-    
+
     HighStream -.-> RaftService
     MedStream -.-> RaftService
     LowStream -.-> RaftService
-    
+
     RaftService --> HighQ
     RaftService --> MedQ
     RaftService --> LowQ
-    
+
     HighQ --> Merger
     MedQ --> Merger
     LowQ --> Merger
-    
+
     RaftService --> GRPCServer
 ```
 
@@ -144,13 +144,13 @@ graph TB
         MedQ[Medium Priority Queue<br/>Votes, Responses]
         LowQ[Low Priority Queue<br/>Data/AppendEntries]
     end
-    
+
     subgraph "gRPC Streams"
         HighS[High Priority Stream]
         MedS[Medium Priority Stream]
         LowS[Low Priority Stream]
     end
-    
+
     subgraph "Peer Node"
         Recv[Receive & Classify]
         HighR[High Priority Recv Queue]
@@ -159,24 +159,24 @@ graph TB
         Merge[Node priority selection]
         Out[Raft Step]
     end
-    
+
     Send --> Classify
     Classify --> HighQ
     Classify --> MedQ
     Classify --> LowQ
-    
+
     HighQ --> HighS
     MedQ --> MedS
     LowQ --> LowS
-    
+
     HighS --> Recv
     MedS --> Recv
     LowS --> Recv
-    
+
     Recv --> HighR
     Recv --> MedR
     Recv --> LowR
-    
+
     HighR --> Merge
     MedR --> Merge
     LowR --> Merge
@@ -207,7 +207,7 @@ with node/cluster identities and advertised endpoints.
 The priority is transmitted via gRPC metadata:
 
 ```go
-ctx := metadata.AppendToOutgoingContext(ctx, 
+ctx := metadata.AppendToOutgoingContext(ctx,
     "nodeID", strconv.FormatUint(nodeID, 16),
     "priority", "high",  // or "medium", "low"
 )
@@ -263,7 +263,7 @@ When the server receives a batch of messages, it groups them by priority before 
 // In StreamMessages()
 for _, raftMsg := range m.Raft.Messages {
     msg := unmarshal(raftMsg)
-    
+
     switch msg.Type {
     case raftpb.MsgHeartbeat, raftpb.MsgHeartbeatResp:
         highPriorityMsgs = append(highPriorityMsgs, msg)
@@ -335,14 +335,14 @@ Instead of unary RPC calls for each message, the transport uses bidirectional st
 sequenceDiagram
     participant Node1 as Node 1
     participant Node2 as Node 2
-    
+
     Note over Node1,Node2: Open 3 priority streams
     Node1->>Node2: Open High Stream (priority=high)
     Node1->>Node2: Open Medium Stream (priority=medium)
     Node1->>Node2: Open Low Stream (priority=low)
-    
+
     Note over Node1,Node2: Streams remain open
-    
+
     par High Priority (Heartbeats)
         loop Heartbeat Exchange
             Node1->>Node2: Heartbeat batch
@@ -359,7 +359,7 @@ sequenceDiagram
             Node2->>Node1: Response batch
         end
     end
-    
+
     Note over Node1: Connection lost
     Node1->>Node2: Automatic Reconnect (all 3 streams)
 ```
@@ -419,7 +419,7 @@ sequenceDiagram
     participant OldPod as Node 2 (old pod)
     participant K8s as Kubernetes
     participant NewPod as Node 2 (new pod)
-    
+
     Node1->>OldPod: Stream active
     K8s->>OldPod: Terminate pod
     OldPod--xNode1: Connection broken
@@ -482,7 +482,7 @@ Metrics exposed:
 
 The transport tracks pending Raft message responses:
 
-- `raft.transport.sending.pending_response.count`: Counter of messages awaiting acknowledgment
+- `raft.transport.sending.pending_response.count`: UpDownCounter of messages awaiting acknowledgment
 
 This helps detect connection issues where messages are sent but responses are not received.
 

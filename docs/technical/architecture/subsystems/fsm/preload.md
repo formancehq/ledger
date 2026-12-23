@@ -67,12 +67,12 @@ type WriteOperation struct {
 }
 ```
 
-The two fields are independent, and the common no-read case is **not** "both nil". Every technical-update producer whose handler reads no cache state — the events emitter, the backup proposer, cluster config, idempotency eviction — still sets `Target` to the technical update's `CoverageBits` and leaves only `Coverage` nil, so the empty bitset is always stamped:
+The two fields are independent, and the common no-read case is **not** "both nil". Every technical-update producer whose handler reads no cache state — the events emitter, the backup proposer, idempotency eviction — still sets `Target` to the technical update's `CoverageBits` and leaves only `Coverage` nil, so the empty bitset is always stamped:
 
 ```go
 operations := []plan.WriteOperation{{
     Coverage: nil, // apply reads no FSM cache state
-    Target:   &proposal.GetTechnicalUpdates()[0].CoverageBits,
+    Target:   &proposal.GetBatch().GetTechnicalUpdates()[0].CoverageBits,
 }}
 ```
 

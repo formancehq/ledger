@@ -134,23 +134,23 @@ sequenceDiagram
     participant Follower1 as Follower Node 1
     participant Follower2 as Follower Node 2
     participant FSM as FSM
-    
+
     Client->>Leader: Write Request
     Leader->>Leader: Append to Local Log (WAL)
     Leader->>Follower1: AppendEntries RPC (term, entries)
     Leader->>Follower2: AppendEntries RPC (term, entries)
-    
+
     Follower1->>Follower1: Validate Term & Append to WAL
     Follower1-->>Leader: Success
-    
+
     Follower2->>Follower2: Validate Term & Append to WAL
     Follower2-->>Leader: Success
-    
+
     Leader->>Leader: Majority Confirmed (Commit)
     Leader->>FSM: Apply Entry
     FSM-->>Leader: Result
     Leader-->>Client: Response
-    
+
     Note over Follower1,Follower2: Followers apply entry<br/>after commit notification
 ```
 
@@ -185,7 +185,7 @@ sequenceDiagram
 
 ### Overview
 
-When a follower joins the cluster or recovers after a failure, it must synchronize with the leader. This process involves two levels of synchronization:
+When a follower joins the cluster or recovers after a failure, it may need a checkpoint from another member. Recovery combines:
 1. **Checkpoint transfer** via SnapshotService gRPC when the local main store cannot recover from its retained state
 2. **Committed-entry replay** from the WAL and Spool to advance the installed store
 
@@ -193,95 +193,71 @@ When a follower joins the cluster or recovers after a failure, it must synchroni
 
 ### Node Synchronization State Machine
 
-The **Applier** (owned by the Node) manages the synchronization process through a five-state machine. For the complete cluster lifecycle (bootstrap, join, synchronization, and learner promotion), see [Cluster Lifecycle](../../ops/cluster-operations.md).
+The **Applier** (owned by the Node) manages the synchronization process through four statuses and a separate gating reason. For the complete cluster lifecycle (bootstrap, join, synchronization, and learner promotion), see [Cluster Lifecycle](../../ops/cluster-operations.md).
 
 | Status | Value | Description |
 |--------|-------|-------------|
 | `statusNormal` | 0 | Normal operation: committed entries applied directly to FSM (pipelined) |
-| `statusSyncing` | 1 | Pebble checkpoint fetch from leader in progress: entries spooled |
-| `statusSnapshotting` | 2 | Local checkpoint creation in progress (QueryCheckpoint): entries spooled |
-| `statusOutOfSync` | 3 | Store behind the WAL snapshot, or fresh member without a durable cluster configuration: waiting for the next donor attempt |
-| `statusInstallingSnapshot` | 4 | Leader snapshot being installed by processReadies: entries spooled, unspool skipped |
+| `statusGated` | 1 | Background work gates apply: entries spooled. `gatingReasonSyncing` identifies donor synchronization; `gatingReasonQueryCheckpoint` identifies query-checkpoint creation. |
+| `statusOutOfSync` | 2 | Store behind the WAL snapshot, or fresh member without a durable cluster configuration: waiting for the next donor attempt |
+| `statusInstallingSnapshot` | 3 | Leader snapshot being installed by processReadies: entries spooled, unspool skipped |
 
 #### State Transitions
 
+```mermaid
+stateDiagram-v2
+    [*] --> statusNormal: store ready
+    [*] --> statusOutOfSync: donor checkpoint required
+    statusNormal --> statusGated: create query checkpoint
+    statusOutOfSync --> statusGated: fetch donor checkpoint
+    statusGated --> statusNormal: task and spool replay complete
+    statusGated --> statusOutOfSync: synchronization failed
+    statusNormal --> statusInstallingSnapshot: install Raft snapshot
+    statusInstallingSnapshot --> statusNormal: store covers snapshot
+    statusInstallingSnapshot --> statusOutOfSync: donor checkpoint required
 ```
-                    ┌────────────────────────────────────────────┐
-                    │                                            │
-                    ▼                                            │
-             ┌─────────────┐                                    │
-  startup ──►│ statusNormal │◄──────────────────────┐           │
-             └──────┬───────┘                       │           │
-                    │                               │           │
-    checkpoint      │                    replay      │           │
-    required        │                    complete    │           │
-    (QueryCheckpoint) │                               │           │
-                    ▼                               │           │
-           ┌─────────────────┐               ┌──────┴──────┐   │
-           │statusSnapshotting│──── done ────►│ unspool &   │   │
-           └─────────────────┘               │ resume      │   │
-                                             └─────────────┘   │
-                                                    ▲           │
-  startup ──►┌──────────────┐  donor     ┌─────────────────┐   │
-  (needs     │statusOutOfSync│──picked──►│  statusSyncing   │──┘
-   donor)    └──────────────┘            └────────┬────────┘
-                    ▲                             │
-                    │   donor unavailable or       │
-                    │   resynchronizing itself     │
-                    └─────────────────────────────┘
-```
+
+Periodic Raft snapshot maintenance synchronizes Pebble's WAL and runs without
+this query-checkpoint creation gate.
 
 #### Synchronization Trigger
 
-When the node starts with an out-of-date store, a fresh member has no durable
-cluster configuration, or a `MsgSnap` is received from the leader:
+An out-of-date store or a fresh member without durable cluster membership
+starts out of sync. On an incoming `MsgSnap`, the node first installs the WAL
+snapshot and restores FSM metadata, then determines whether the main store
+needs a donor checkpoint. An out-of-sync node follows these steps:
 
-1. Snapshot is applied to WAL and FSM state is restored (fast, in-memory)
-2. If the store is behind, or the fresh member lacks a durable cluster configuration, status transitions to `statusOutOfSync`
-3. On the next Ready, `processReady` picks a donor (`Node.syncDonor`) and status transitions to `statusSyncing`
-4. A background task fetches the Pebble checkpoint from the donor via gRPC
-5. A fresh member rejects a checkpoint without a committed cluster configuration
-   and retries another donor attempt. Once an acceptable checkpoint is installed,
-   spooled entries are replayed and status returns to `statusNormal`.
+1. `processReady` chooses a preferred donor and enqueues synchronization.
+2. The applier drains its pending commit, stores `gatingReasonSyncing`, then
+   enters `statusGated` and starts the background task.
+3. The task tries complete donor sessions until it installs an acceptable
+   Pebble checkpoint. A fresh member requires committed cluster membership.
+4. Successful synchronization replays the spooled suffix before normal apply
+   resumes. An unsuccessful synchronization returns to `statusOutOfSync`.
 
 #### Donor Selection
 
-Attempts rotate through the known leader first, then the other voters in
-ascending ID order, each peer once per round. The node is never its own
-donor. Attempts are at least `syncRetryInterval` (1s) apart, and the attempt
-counter resets once the applier is back in `statusNormal` or a new `MsgSnap`
-is installed.
+The node rotates its preferred donor through the known leader and then the
+other voters in ascending ID order, excluding itself. Node-level retry attempts
+are at least `syncRetryInterval` (1s) apart; the counter resets after returning
+to `statusNormal` or installing a new `MsgSnap`.
 
-The leader is not always a usable donor. A node elected while out of sync
-leads on its log while its store is behind (see
-[Elections While Out of Sync](#elections-while-out-of-sync)); until it has
-fetched a checkpoint itself it cannot serve one. A donor in that state refuses
-`PrepareSnapshot` with `FailedPrecondition` (`Applier.WaitForCheckpointable`),
-which the fetcher treats as final, so the requester falls back to
-`statusOutOfSync` and moves on to the next voter instead of waiting out its
-`PrepareSnapshot` budget. An unreachable donor produces the same fallback.
-Any voter whose applied index covers the requester's WAL snapshot index is a
-valid donor: applied entries are committed, and committed entries are
-identical on every node.
+Within one background task, the applier tries that preferred donor followed by
+other members from the WAL-owned membership snapshot, in deterministic order.
+The fetcher probes readiness before requesting a checkpoint and can fall back
+to another donor between sessions. It resets staging and progress before
+changing donors. Local staging or restore errors stop recovery rather than
+being hidden by donor fallback. See the
+[session and donor-fallback contract](subsystems/storage/follower-sync.md#donor-fallback).
+
+An elected leader may itself be out of sync and unable to serve a checkpoint.
+A donor must have a checkpointable store covering the requester's minimum
+applied index; committed entries are identical across replicas. Readiness
+probes and `PrepareSnapshot` enforce that boundary.
 
 #### Entry Processing During Sync
 
-While synchronization is in progress (`status != statusNormal`), entry processing behaves differently. The Applier goroutine routes committed entries to either the FSM or the Spool:
-
-```go
-// In the Applier.Run() goroutine:
-case work := <-a.ch:
-    switch a.status.Load() {
-    case statusNormal:
-        // Normal: pipelined apply (PrepareEntries + async CommitPreparedBatch)
-        a.applyEntriesPipelined(ctx, work.entries...)
-
-    default: // statusSyncing, statusSnapshotting
-        // Drain any pending commit, then spool entries for later
-        a.waitPendingCommit(ctx)
-        a.spool.AppendCommittedEntries(ctx, work.entries...)
-    }
-```
+While synchronization is in progress (`status != statusNormal`), entry processing behaves differently. In [`Applier.Run`](../../../internal/infra/node/applier.go), normal work reaches `applyDecodedEntriesToFSM`, which feeds the pipelined apply path. In a non-normal state, the applier releases the unused decoded proposals, drains any pending commit, and calls `Spool.AppendCommittedEntries` with the raw entries. It checks each error before continuing and sends the local Raft apply responses after successful spooling.
 
 In normal mode, the Applier uses a pipelined approach: `PrepareEntries()` (CPU-bound: process orders, build Pebble batch) runs immediately while the previous batch's `CommitPreparedBatch()` (I/O-bound) completes in a dedicated committer goroutine. At most one commit is in-flight at a time. Before switching to spool mode, the Applier drains any pending commit to ensure consistency.
 
@@ -291,7 +267,7 @@ The `processReadies` goroutine submits entries asynchronously via `node.applier.
 
 A node whose store is behind still holds a complete, durable Raft log, and
 elections are decided on the log alone. `rawNode.Tick()` therefore keeps
-firing in `statusSyncing` and `statusOutOfSync` (`shouldTickRaft`): the node
+firing during gated synchronization and in `statusOutOfSync` (`shouldTickRaft`): the node
 times out, votes, campaigns, and may win. Withholding its ticks would be
 unsafe for availability, not for consistency: when the voters holding the
 newest log are the resynchronizing ones, no candidate with an older log can
@@ -310,13 +286,13 @@ What needs the store is gated on its own:
 
 #### Sync Completion
 
-When the background sync completes:
-
-1. The `gatingTerminated` channel is closed
-2. The `Applier` goroutine detects this and calls `unspoolAndResume`:
-   - Replays remaining spooled entries
-   - Prunes applied spool entries
-   - Sets status to `statusNormal`
+When background synchronization succeeds, the maintenance task replays the
+spool to its captured watermark, sends a successful `gatingResult`, and closes
+`gatingTerminated`. The `Applier` goroutine receives that result and calls
+`unspoolAndResume`. It replays the remaining spooled entries, sets
+`statusNormal`, then prunes the applied spool entries. A final prune error
+terminates the applier after the status change. A failed synchronization result
+instead returns the node to `statusOutOfSync` without resuming normal apply.
 
 #### Complete Timeline
 
@@ -344,7 +320,7 @@ sequenceDiagram
         FSM-->>Applier: Sync complete
         Applier->>Spool: ReplayUntil(watermark)
         Spool-->>FSM: Apply spooled entries
-        Applier->>Applier: close(gatingTerminated)
+        Applier->>Applier: send successful gatingResult, close channel
     and Normal Raft Operations (overlapped WAL + FSM)
         Note over Node: New entries committed
         Node->>WAL: Append entries
@@ -353,10 +329,11 @@ sequenceDiagram
         Note over Spool: Entries buffered
     end
 
-    Applier->>Applier: Detect gatingTerminated closed
+    Applier->>Applier: Receive successful gatingResult
     Applier->>Applier: unspoolAndResume()
-    Applier->>Spool: ReplayUntil() + Prune()
+    Applier->>Spool: ReplayUntil()
     Applier->>Applier: status = Normal
+    Applier->>Spool: Prune()
     Applier->>FSM: Apply directly
 ```
 
@@ -485,8 +462,10 @@ Because old WAL entries are compacted:
 
 ### Configuration
 
+For an operator-managed `Cluster`, configure the Raft settings under `spec`:
+
 ```yaml
-config:
+spec:
   raft:
     maintenanceInterval: "30s"  # Periodic maintenance interval (Raft WAL snapshots and compaction)
     compactionMargin: 1000      # Minimum WAL entries retained after compaction for follower catch-up
@@ -614,17 +593,17 @@ sequenceDiagram
     participant BulkHandler
     participant RaftNode
     participant FSM
-    
+
     Client->>BulkHandler: POST /v3/{ledger}/bulk
     BulkHandler->>BulkHandler: Parse Elements
-    
+
     loop for each element
         BulkHandler->>RaftNode: Apply(action)
         RaftNode->>FSM: Raft Command (single action)
         FSM-->>RaftNode: Result
         RaftNode-->>BulkHandler: Log
     end
-    
+
     BulkHandler-->>Client: Results
 ```
 
@@ -639,7 +618,7 @@ sequenceDiagram
     participant BulkHandler
     participant RaftNode
     participant FSM
-    
+
     Client->>BulkHandler: POST /v3/{ledger}/bulk?atomic=true
     BulkHandler->>BulkHandler: Parse All Elements
     BulkHandler->>RaftNode: Apply(action1, action2, ..., actionN)

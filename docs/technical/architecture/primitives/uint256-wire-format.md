@@ -20,8 +20,10 @@ This decision applies to persisted buckets and posting amounts. The 32-byte
 limb payload is not the complete protobuf wire size: each nonzero limb also
 uses a one-byte field tag, excluding any outer-message framing. API volume
 projections use canonical `BigUint`/`SignedBigInt` messages: collapsing several color
-buckets may legitimately produce a total beyond 256 bits, and the public JSON
-projection renders those values as exact quoted decimals.
+buckets may legitimately produce a total beyond 256 bits. HTTP responses render
+these values as exact decimal JSON numbers by default; clients can opt into
+quoted decimals with `Formance-Bigint-As-String: true`. See
+[large-integer response negotiation](../subsystems/api/http-api.md#large-integers-and-the-string-opt-in).
 
 ```protobuf
 message Uint256 {

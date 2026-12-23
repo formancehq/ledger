@@ -2,7 +2,10 @@
 
 ## Overview
 
-Idempotency keys provide a mechanism to safely retry requests without risking duplicate operations. When a client includes an idempotency key with a request, the system guarantees that the operation will only be executed once, even if the request is sent multiple times.
+Idempotency keys let a client recover a request's frozen outcome while its key
+remains retained and unexpired. Retrying with the same key and content returns
+that success or definitive failure without executing the business orders again.
+After expiration, the same key can identify a new execution.
 
 Idempotency keys are stored under the dedicated `BucketZoneIdempotency` zone (`0x05`) with an in-memory bridge map for inter-proposal visibility. They are not part of the shared attribute/cache system.
 
@@ -27,7 +30,7 @@ flowchart TD
     CHECK -->|No| PROCESS[Process request normally]
     PROCESS --> STORE[Store key + hash + sequence + created_at + expires_at]
     STORE --> RETURN[Return response]
-    
+
     CHECK -->|Yes| EXPIRED{TTL expired?}
     EXPIRED -->|Yes| PROCESS
     EXPIRED -->|No| HASH{Hash matches?}
@@ -41,7 +44,7 @@ When processing a request with an idempotency key:
 
 1. **Hash computation**: The request content (excluding the idempotency key itself) is hashed using BLAKE3
 2. **Storage**: The idempotency key maps to:
-   - `LogSequence`: The global log sequence number of the original response
+   - Outcome: the original success log range or typed definitive failure
    - `Hash`: BLAKE3 hash of the request content
    - `CreatedAt`: HLC microsecond timestamp from the Raft entry
    - `ExpiresAt`: absolute HLC-microsecond expiry, frozen from the committed policy TTL (`created_at + ttl`; 0 = never)
@@ -56,7 +59,7 @@ It is not a single-log-only cache.
 | Scenario | Result |
 |----------|--------|
 | New idempotency key | Process normally, store key |
-| Same key + same content (within TTL) | Return reference to original log |
+| Same key + same content (within TTL) | Return the original frozen success or definitive failure |
 | Same key + different content (within TTL) | Return `idempotency key conflict` error |
 | Same key (after TTL expiration) | Process normally (key treated as new) |
 | No idempotency key | Process normally, no idempotency tracking |

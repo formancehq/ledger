@@ -2,7 +2,7 @@
 
 The protocol names the signing algorithm explicitly. Ed25519 is currently the only supported value, including for newly registered keys. The zero value selects Ed25519. An unsupported request or key-registration algorithm is rejected; it is never interpreted as Ed25519. A client that requests a future response algorithm must verify the returned algorithm before consuming the response.
 
-The server stores every key and audit proof in an algorithm-bound format in preparation for a later algorithm. No operator setting enables another algorithm today. Schema 5 requires a fresh store and rejects all earlier persisted schema versions; existing volumes, checkpoints and audit proofs cannot be carried forward. Upgrade every voter at a stopped boundary. Rollback on schema-5 volumes is unsupported. After an algorithm is implemented, deploy its readers and verifiers to every voter before admitting its first key or signature. Keep the Ed25519 response signer configured for clients that use it.
+The server stores every key and audit proof in an algorithm-bound format in preparation for a later algorithm. No operator setting enables another algorithm today. Schema 5 requires a fresh store and rejects all earlier persisted schema versions; existing volumes, checkpoints and audit proofs cannot be carried forward. Follow the [RC.7 fresh-storage cutover](upgrades.md#rc7-operator-cutover-procedure). Rollback to an earlier schema on schema-5 volumes is unsupported. After an algorithm is implemented, deploy its readers and verifiers to every voter before admitting its first key or signature. Keep the Ed25519 response signer configured for clients that use it.
 
 The ledger supports Ed25519 signing in two directions:
 
@@ -34,15 +34,15 @@ Signing is **optional by default**. It can be made mandatory via the `signing re
                     │  2. Ed25519.Verify(pubkey, payload)          │
                     │  3. Unmarshal(payload) → trusted ApplyBatch  │
                     │  4. Convert each request → Order (1 Proposal)│
-                    │  5. Put SignedApplyBatch on Proposal.Signature│
+                    │  5. Put signature on Proposal               │
                     └──────────────────┬───────────────────────────┘
                                        │ Raft Proposal
                                        ▼
                     ┌──────────────────────────────────────────────┐
                     │              FSM (all replicas)              │
                     │                                              │
-                    │  Proposal.Signature → every Log.Signature    │
-                    │  Log → AuditEntry (contains signature proof) │
+                    │  Proposal.Signature → AuditEntry            │
+                    │  Audit items link orders to committed logs  │
                     └──────────────────────────────────────────────┘
 ```
 
@@ -67,6 +67,7 @@ message SignedApplyBatch {
   string key_id = 1;    // ID of the public key used to sign
   bytes signature = 2;  // Ed25519 signature (64 bytes)
   bytes payload = 3;    // Exact serialized ApplyBatch bytes signed by the client
+  Algorithm algorithm = 4; // Zero means Ed25519
 }
 ```
 
@@ -281,7 +282,7 @@ Keys are managed via gRPC API calls, replicated through Raft consensus:
 
 ### Hierarchical Keys
 
-Keys form a **parent-child hierarchy**. When a new key is registered by signing the request with an existing key, the signing key becomes the **parent** of the new key. The first key (bootstrap) has no parent.
+Keys form a **parent-child hierarchy**. When a new key is registered by signing the request with an existing key, the signing key becomes the **parent** of the new key. A key registered through the unsigned bootstrap path has no parent.
 
 ```
           root-key (bootstrap, no parent)
@@ -295,7 +296,8 @@ The parent relationship is:
 - **Fixed while registered**: from the first RC.7 order, registering an existing
   ID returns `SIGNING_KEY_ALREADY_EXISTS` and preserves its public key and parent.
   To reuse an ID or change its key material or parent, revoke it first, then
-  register it again with a valid signer. See the
+  register it again with a valid signer, or use the unsigned bootstrap path
+  when the key store is empty and has no undecodable signing rows. See the
   [RC.7 fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7)
   for the boundary with earlier releases.
 - **Persisted**: stored in Pebble alongside the public key and restored on startup
@@ -308,10 +310,10 @@ By default, revoking a key only removes that specific key. Use `--cascade` to al
 # Given: root-key → ops-key → ci-key
 
 # Revoke only ops-key (ci-key remains valid)
-ledgerctl signing revoke-key --key-id ops-key --signing-key ./root-keys/seed.hex
+ledgerctl signing revoke-key --key-id ops-key --signing-key ./root-keys/seed.hex --signing-key-id root-key
 
 # Revoke ops-key AND ci-key (cascade)
-ledgerctl signing revoke-key --key-id ops-key --cascade --signing-key ./root-keys/seed.hex
+ledgerctl signing revoke-key --key-id ops-key --cascade --signing-key ./root-keys/seed.hex --signing-key-id root-key
 ```
 
 When `--cascade` is used, the revocation log includes a `cascaded_key_ids` field listing all descendant keys that were also revoked, providing a complete audit trail. Each descendant is listed once, and the target key itself is not repeated there.
@@ -337,7 +339,7 @@ Rows two and three are the pair to be careful with: reassigning a key only saves
 
 The first row is the one worth remembering operationally: revoking a key and immediately issuing a replacement for it in the same batch does **not** protect that replacement from a cascade of its parent later in that batch.
 
-Note that the new parent is never chosen explicitly — it is always the key that signed the batch (see [Hierarchical Keys](#hierarchical-keys)). So "re-register `child` under a different parent" means submitting that registration in a batch signed by the intended new parent, and that signer must be outside the subtree about to be revoked. Registering a key with *no* parent is only possible for the unsigned bootstrap registration on a cluster that has no keys yet; once any key exists, every registration is signed and therefore parented.
+Note that the new parent is never chosen explicitly — it is always the key that signed the batch (see [Hierarchical Keys](#hierarchical-keys)). So "re-register `child` under a different parent" means submitting that registration in a batch signed by the intended new parent, and that signer must be outside the subtree about to be revoked. Registering a key with *no* parent is possible through unsigned registration when no keys or undecodable signing rows remain; while any key exists, every registration is signed and therefore parented.
 
 `cascaded_key_ids` on the revocation log lists exactly the keys the cascade removed, so the audit trail always shows which of these applied.
 
@@ -357,19 +359,19 @@ Output includes key ID, public key (hex), and parent key ID. Root keys (bootstra
 
 ### Bootstrap
 
-The first `RegisterSigningKey` can be **unsigned** — this is the bootstrap path. Once at least one key is registered, all key management operations must be signed by an existing key.
+`RegisterSigningKey` can be **unsigned** while the key store is empty and has no undecodable signing rows. While at least one key is registered, all key management operations must be signed by an existing key.
 
-The bootstrap path opens only on a cluster that has genuinely never registered a key. It stays **closed** when the store holds signing-key rows that failed to decode, even though skipping them can leave the in-memory key store empty. Boot deliberately survives an undecodable row — logging it, and letting `CheckStore` report it as `SIGNING_KEY_MISMATCH` — rather than crash-looping the replica, so "no usable keys" no longer implies "fresh cluster". Reopening the bootstrap path there would let whoever corrupted the rows register their own key unsigned, and because that registration takes the normal path it would be **audited**: the checker would see a legitimately chain-bound key and flag only the corrupt row it replaced. A cluster in that state therefore refuses all signing management until an operator restores the rows (from a backup, or by rebuilding the projection from the audit log).
+Unsigned registration is allowed when the current key store has no keys and no undecodable signing rows. This includes a fresh cluster and a cluster whose keys have all been revoked; there is no persisted "ever registered" gate. Ordinary authentication and scopes still apply. The exception stays **closed** when the store holds signing-key rows that failed to decode, even though skipping them can leave the in-memory key store empty. Boot logs undecodable rows and lets `CheckStore` report them as `SIGNING_KEY_MISMATCH`. Restore the signing state through a validated recovery procedure before attempting key management in that state.
 
 ```bash
 # Step 1: Bootstrap — register the first key (no --signing-key needed)
 ledgerctl signing register-key --key-id admin --public-key-file /path/to/pubkey.hex
 
 # Step 2: Register additional keys (must be signed)
-ledgerctl signing register-key --key-id ops --public-key <hex> --signing-key /path/to/admin-seed
+ledgerctl signing register-key --key-id ops --public-key <hex> --signing-key /path/to/admin-seed --signing-key-id admin
 
 # Step 3: Optionally enforce mandatory signatures
-ledgerctl signing require true --signing-key /path/to/admin-seed
+ledgerctl signing require true --signing-key /path/to/admin-seed --signing-key-id admin
 ```
 
 ### Key Format
@@ -379,7 +381,7 @@ ledgerctl signing require true --signing-key /path/to/admin-seed
 
 ## Persistence
 
-Signing keys and configuration are persisted in **Pebble** under the Global zone (`0x06`), using compound keys `{0x06, 0x04}` for keys and `{0x06, 0x05}` for config. They are applied atomically in the same batch as other state changes via `WriteSet.Merge()`.
+Signing keys and configuration are persisted in **Pebble** under the default bucket's settings zone: `DefaultBucketKey(BucketZoneSettings, SubBucketSigningKey)` for key rows and `DefaultBucketKey(BucketZoneSettings, SubBucketSigningConfig)` for configuration. See the [main-store key map](../technical/architecture/subsystems/storage/storage-drivers.md#key-schema). They are applied atomically in the same batch as other state changes via `WriteSet.Merge()`.
 
 - **On startup**: keys are loaded from Pebble into the in-memory KeyStore
 - **On follower snapshot restore**: keys are reloaded from the restored Pebble checkpoint (`SynchronizeWithLeader`)
@@ -390,10 +392,10 @@ Signing keys and configuration are persisted in **Pebble** under the Global zone
 The batch signature is carried through the entire pipeline for audit purposes:
 
 ```
-ApplyRequest.signed (SignedApplyBatch) → Proposal.Signature → every Log.Signature → AuditEntry
+ApplyRequest.signed (SignedApplyBatch) → Proposal.Signature → AuditEntry.Signature
 ```
 
-The same signature is shared by every log the batch commits. An auditor with the original stored signed batch verifies it by calling `Ed25519.Verify(pubkey, signature.Payload, signature.Signature)` — `payload` is the serialized `ApplyBatch`, so the proof covers the whole atomic operation (its requests and their order), and verifying one log pulls in its batch-mates. Non-repudiation is therefore **per batch**, not per individual request. Public historical audit reads project credential-bearing batches: they return a redacted payload without the original signature. Those projected entries cannot be verified through the public API, and there is no public endpoint for exporting the original signed evidence. See [historical secret projection](../technical/architecture/subsystems/api/historical-secret-projection.md).
+The audit entry retains the batch signature; individual business logs do not carry the original request signature. Its payload is the serialized `ApplyBatch`, so the proof covers the whole atomic operation, including its requests and their order. Public historical audit reads expose the signing key ID but omit signed payloads, original signatures, and serialized orders. There is no public endpoint for exporting the original signed evidence. See the [public audit view](../technical/architecture/subsystems/api/historical-secret-projection.md).
 
 ## Design Decisions
 
@@ -429,7 +431,7 @@ This is inherent to the Raft consensus model where all state changes are eventua
 | `internal/domain/crypto/keystore/` | Thread-safe in-memory key cache (`sync.RWMutex`) |
 | `internal/application/admission/` | Signature verification, bootstrap logic, Request → Order conversion |
 | `internal/infra/state/write_set.go` | Signing key changes accumulated during processing, applied in `Merge()` |
-| `internal/storage/dal/` | Pebble persistence for signing keys (compound keys `{0x06, 0x04}`/`{0x06, 0x05}` within the Global zone) |
+| `internal/storage/dal/` | Default-bucket settings key layout for signing keys and configuration |
 | `misc/proto/signature.proto` | `SignedApplyBatch` and `SignedLog` protobuf messages |
 
 ## CLI Reference
@@ -462,29 +464,29 @@ ledgerctl signing generate-key ./root-keys
 ledgerctl signing register-key --key-id root --public-key-file ./root-keys/pubkey.hex
 
 # 3. Sign write commands with the key
-ledgerctl --signing-key ./root-keys/seed.hex ledgers create my-ledger
-ledgerctl --signing-key ./root-keys/seed.hex transactions create --ledger my-ledger --posting "world,bank,1000,USD"
+ledgerctl --signing-key ./root-keys/seed.hex --signing-key-id root ledgers create my-ledger
+ledgerctl --signing-key ./root-keys/seed.hex --signing-key-id root transactions create --ledger my-ledger --posting "world,bank,1000,USD"
 
 # 4. Register child keys (signed by root → parent is root)
 ledgerctl signing generate-key ./ops-keys
-ledgerctl signing register-key --key-id ops --public-key-file ./ops-keys/pubkey.hex --signing-key ./root-keys/seed.hex
+ledgerctl signing register-key --key-id ops --public-key-file ./ops-keys/pubkey.hex --signing-key ./root-keys/seed.hex --signing-key-id root
 
 # 5. Register grandchild keys (signed by ops → parent is ops)
 ledgerctl signing generate-key ./ci-keys
-ledgerctl signing register-key --key-id ci --public-key-file ./ci-keys/pubkey.hex --signing-key ./ops-keys/seed.hex
+ledgerctl signing register-key --key-id ci --public-key-file ./ci-keys/pubkey.hex --signing-key ./ops-keys/seed.hex --signing-key-id ops
 
 # 6. List all registered keys and their hierarchy
 ledgerctl signing list-keys
 
 # 7. Revoke a key only (ops is revoked, ci and root remain)
-ledgerctl signing revoke-key --key-id ops --signing-key ./root-keys/seed.hex
+ledgerctl signing revoke-key --key-id ops --signing-key ./root-keys/seed.hex --signing-key-id root
 
 # 7b. Or revoke a key and its descendants (ops + ci are revoked, root remains)
-ledgerctl signing revoke-key --key-id ops --cascade --signing-key ./root-keys/seed.hex
+ledgerctl signing revoke-key --key-id ops --cascade --signing-key ./root-keys/seed.hex --signing-key-id root
 
 # 8. Enable/disable mandatory signatures (must be signed)
-ledgerctl signing require true --signing-key ./root-keys/seed.hex
-ledgerctl signing require false --signing-key ./root-keys/seed.hex
+ledgerctl signing require true --signing-key ./root-keys/seed.hex --signing-key-id root
+ledgerctl signing require false --signing-key ./root-keys/seed.hex --signing-key-id root
 ```
 
 ---
@@ -564,10 +566,10 @@ The RPC has already completed when the response is verified. A verification fail
 
 ### Kubernetes Deployment
 
-In Helm, configure response signing via a Kubernetes secret:
+In the Operator's Cluster resource, configure response signing via a Kubernetes secret:
 
 ```yaml
-config:
+spec:
   responseSigning:
     enabled: true
     secretName: "ledger-response-signing-key"
@@ -588,6 +590,7 @@ message SignedLog {
   string key_id = 1;    // SHA256 fingerprint of server public key
   bytes signature = 2;  // Ed25519 signature (64 bytes)
   bytes payload = 3;    // Exact serialized Log bytes that were signed
+  Algorithm algorithm = 4; // Zero means Ed25519
 }
 ```
 

@@ -1,8 +1,8 @@
 // Engine — message-passing core types.
 //
 // One node per box (id mirrors BOXES.id from layout.ts). Each node owns
-// a typed state, a FIFO mailbox, and a handler. A tick drains ONE msg
-// per node and dispatches the resulting emits — either as a visual token
+// a typed state, a FIFO mailbox, and a handler. A tick drains each node's
+// captured mailbox and dispatches the resulting emits — either as a visual token
 // animating along an SVG path (landing in the dst mailbox at anim end)
 // or as instant intra-node delivery.
 
@@ -23,12 +23,12 @@ export type EdgePath    = EdgeSegment | EdgeSegment[];
 //   - "send" (default): asynchronous one-way hop. Caller emits, token
 //     animates forward to the dst, msg lands in dst's mailbox at the
 //     next tick boundary. Network transfers + queue hops are sends.
-//   - "call":  synchronous RPC. Caller emits, scheduler invokes the
+//   - "call": synchronous modeled function call. The scheduler invokes the
 //     callee's handler IN THE SAME TICK, captures its response, then
 //     spawns ONE token that animates forward + reverse along the same
 //     path. On anim end the response lands in the CALLER's mailbox.
 //     Used for function-call edges (admission ↔ tracker/cache/pebble,
-//     fsm ↔ cache/pebble/processing).
+//     fsm ↔ cache/processing, and applier ↔ fsm).
 export type EdgeKind = "send" | "call";
 
 // Message kinds. New kinds get added as nodes start emitting them.
@@ -63,7 +63,7 @@ export type Msg =
   // FSM signals the applier that PrepareEntries finished — cache
   // mutations are done, processing has run, and the Pebble batch is
   // ready. The applier hands it off to its committer queue (cap-1)
-  // for the pebble fsync + notifier broadcast.
+  // for the Pebble commit and subsequent notifications. Server commits use NoSync.
   | { kind: "PreparedBatch";    batch: Batch; from: NodeId }
   | { kind: "FsmAck";           batch: Batch; from: NodeId }
   | { kind: "ClientResp";       txId: number; ok: boolean }
@@ -83,10 +83,9 @@ export type Msg =
   // as a call edge round-trip.
   | { kind: "WriteWAL";         batch: Batch; from: NodeId }
   | { kind: "WALAck";           batch: Batch; from: NodeId }
-  // Background WAL compaction (manually triggered via the Compact
-  // button — no wall-clock timer in this model). Compactor reads the
-  // last persisted index from Pebble, then truncates the leader's WAL
-  // up to that point.
+  // Modeled WAL compaction, injected every 15 logical ticks or explicitly
+  // through EngineHandle.triggerCompaction. It uses only the Pebble commit
+  // watermark; production compaction has additional durability gates.
   | { kind: "Compact" }
   | { kind: "ReadPersisted";     from: NodeId }
   | { kind: "ReadPersistedResp"; upTo: number }
@@ -114,8 +113,7 @@ export type Msg =
   | { kind: "ReadPebble";           txId: number; from: NodeId }
   | { kind: "ReadPebbleResp";       txId: number };
 
-// Domain shapes — kept skeletal here; full versions live in lib/tx.ts
-// for now and may be ported into engine/domain.ts later.
+// Simplified teaching shapes. The server's wire types live in misc/proto/.
 export interface Order {
   ledger:      string;
   source:      string;
@@ -167,8 +165,8 @@ export interface Emit {
 // by calling back into the scheduler.
 //
 // `peek` lets a sender inspect another node's state read-only, used by
-// nodes that need to pre-check downstream capacity (e.g., admission
-// checking the proposeCh queue's depth before emitting).
+// nodes that need to pre-check downstream capacity (for example, the leader
+// checking its apply edge before emitting).
 //
 // `upstreamPressure` returns the count of msgs already heading toward
 // a node but not yet visible in its state — pending in its mailbox

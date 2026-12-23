@@ -180,14 +180,24 @@ See the [assertion catalog and applicability](../../../contributing/antithesis-a
 main-store leaves and enrichment all use that **one** handle. Read-index
 iterators use a separate snapshot certified at the main handle's applied-index
 horizon. The projection may be ahead, so `query.MainHorizonKeep` still trims by
-the main snapshot's native log sequence for TRANSACTIONS and LOGS (ACCOUNTS are
-served as folded). The Raft certificate does not replace this native trimming
+the main snapshot's native log sequence for TRANSACTIONS and LOGS. Account
+metadata, existence, balance and has-asset event leaves resolve membership at
+that pin directly. The Raft certificate does not replace this native trimming
 cursor. The detailed per-target rules live in
 [read-snapshot-consistency.md](read-snapshot-consistency.md#cross-store-alignment).
 The main handle and reclamation reservation live with the returned cursor; the
 projection snapshot and read lease are released after index iteration.
 
-The page token carries only the exclusive resume position and its direction (for example, an account address or transaction ID); it does not identify or retain the Pebble snapshot. Within one request/page, results are served under the coordinated consistency contract described above: main-store leaves and enrichment reflect that request's single pin, subject to the per-target cross-store exceptions — ACCOUNTS membership is served as folded, so a page may include index members absent from the pinned main store. Because the cursor does not retain that snapshot state, there is no general snapshot-consistency guarantee across separate pages. Inserts, deletes, or updates committed between requests may therefore affect later pages according to the documented cursor ordering and filtering semantics. Duplications or omissions across pages under concurrent writes are not, by themselves, evidence of a product defect unless an API contract explicitly promises a cross-page snapshot.
+The page token carries only the exclusive resume position and its direction
+(for example, an account address or transaction ID); it does not identify or
+retain the Pebble snapshot. Within one request/page, selection and enrichment
+use the coordinated pin described above. Because the cursor does not retain
+that snapshot state, there is no general snapshot-consistency guarantee across
+separate pages. Inserts, deletes, or updates committed between requests may
+therefore affect later pages according to the documented cursor ordering and
+filtering semantics. Duplications or omissions across pages under concurrent
+writes are not, by themselves, evidence of a product defect unless an API
+contract explicitly promises a cross-page snapshot.
 
 Multiple concurrent readers share snapshots cheaply (Pebble's snapshot is a versioned reference, not a copy).
 

@@ -152,7 +152,7 @@ transports differ:
 | | gRPC | HTTP |
 |---|---|---|
 | `deliver_duration_us` | sum of `stream.Send()`: marshal + transport write + flow-control wait | always 0 — not measurable, see below |
-| `first_row_duration_us` | populated for streaming reads | always 0 — the response is buffered, there is no per-row hand-off |
+| `first_row_duration_us` | populated for streaming reads | always 0 — the handler collects results before writing the response |
 | row production charged to `execute` | per row in the send loop | once around the `drainCursor` loop |
 
 The HTTP delivery gap is structural. The profile travels in the
@@ -160,12 +160,12 @@ The HTTP delivery gap is structural. The profile travels in the
 before the body is written — which puts the body write out of reach by
 construction (`finishProfile` in `internal/adapter/http/response.go`).
 
-Only the marshal step could in principle be measured, by buffering the body. That
-was deliberately rejected: the four profiled routes use three different writers
-(`writeOK`, `writeOKChecked`, `writeJSONResponse`) whose sonic configurations
-differ in HTML escaping and map-key ordering, so funnelling them through one
-buffered marshaller would silently change their JSON output. A partial number is
-not worth an unrelated wire change.
+All four profiled HTTP routes call `finishProfile` before their response writer.
+Account and transaction lists use `writePageOK`, aggregation uses `writeOK`, and
+prepared-query execution uses `writeJSONResponse`. Serialization therefore runs
+after the profile is finalized, including when a writer buffers encoded bytes
+before sending headers. The writers share the request-scoped JSON options in
+`response.go`; they do not use separate Sonic configurations.
 
 The requirement that actually matters is unaffected: `server_duration_us` excludes
 row serialisation on **both** surfaces, so the headline number stays comparable.

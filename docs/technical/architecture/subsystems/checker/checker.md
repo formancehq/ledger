@@ -102,9 +102,9 @@ Notes:
 - **Account metadata and transaction projection keys must decode.** A surplus row with a valid protobuf value but a malformed canonical key emits `METADATA_MISMATCH` or `TRANSACTION_UPDATE_MISMATCH`, respectively. The event includes the raw key and decoding error; identity fields remain unset because partial decoding is not authoritative. Each malformed key counts as an error, and checking continues over the remaining rows.
 
 - **`compareIndexes` covers presence and identity.** Bucket audit indexes use the creation timestamp as their registry incarnation. The checker verifies that `CreatedAt` is present and equals the chain-verified audit timestamp of the most recent creation that survives replay. Only a chain-verified creation supplies a timestamp expectation. `IndexVersionState` is local and can legitimately differ across nodes mid-rewrite (see [indexer / indexes.md](../indexer/indexes.md)).
-- **`compareIndexes` requires canonical registry keys.** A stored key must equal the canonical encoding of the `IndexKey` it decodes to. Decoding stops at the first NUL of the fixed-width ledger-name padding, so a key with nonzero bytes after it decodes to a valid logical key while canonical point lookups miss the row. Such a row emits `INDEX_MISMATCH` with the raw key and never satisfies an expected entry, so the audit-derived registration is also reported missing. The check runs before the bucket-scoped skip because it needs no audit oracle.
+- **`compareIndexes` requires canonical registry keys.** A stored key must equal the canonical encoding of the `IndexKey` it decodes to. Decoding stops at the first NUL of the fixed-width ledger-name padding, so a key with nonzero bytes after it decodes to a valid logical key while canonical point lookups miss the row. Such a row emits `INDEX_MISMATCH` with the raw key and never satisfies an expected entry, so the audit-derived registration is also reported missing. The check runs before the legacy non-audit bucket-scoped skip because it needs no audit oracle.
 - **`compareReversions` requires canonical reversion-word keys.** The shared `ReadReversions` scan accepts only the exact word-key length and the canonical encoding of the decoded ledger name and word index. A padded ledger-name alias is reported as a malformed `REVERTED_MISMATCH` and cannot satisfy an audit-derived revert. Recovery skips the same row before populating its bitset, so an alias cannot overwrite a canonical word; incremental rebuild rejects malformed checkpoint rows.
-- **`compareIndexes` decides membership from the physical key alone.** Every production writer sets `Index.Id`, so a stored value without one is malformed identity. At a surplus ledger-scoped key it is reported as having no matching `CreateIndex`; at an audited key it is reported as `Id` drift. Only the bucket-scoped key exemption skips a decodable row.
+- **`compareIndexes` decides membership from the physical key alone.** Every production writer sets `Index.Id`, so a stored value without one is malformed identity. At a surplus ledger-scoped key it is reported as having no matching `CreateIndex`; at an audited key it is reported as `Id` drift. Only legacy non-audit bucket-scoped keys are exempt; bucket audit declarations are compared normally.
 - **`compareIndexes` has no unmatched-row tolerance.** An unmatched stored registry entry is a mismatch against the replayed registry.
 - **`compareNumscripts`** re-derives both numscript projections from the audit chain. The library is immutable and append-only: a `SavedNumscript` writes an immutable content entry and advances the per-name latest pointer to the greatest stored semver (versions may be saved out of order). It catches altered/missing/extra content and a latest pointer that is not the greatest saved semver. A stored row the replay never produced is flagged as surplus.
 - **Physical key identity:** ledger metadata and both Numscript projections compare each decoded key's re-encoding with its stored bytes before using it as evidence for an expected row. In particular, a nonzero byte after the first NUL in the fixed-width ledger-name padding cannot stand in for the canonical row. The checker reports the alias and the missing canonical row in physical scan order followed by sorted missing keys. This adds one linear comparison per scanned row and does not change the persisted key format or normal readers.
@@ -152,7 +152,7 @@ Three error types, emitted only after the findings are sorted by (class, key ID,
 | `SIGNING_CONFIG_MISMATCH` | The stored require-signatures flag differs from the value the audited `SetSigningConfig` orders derive |
 | `SIGNING_VERIFICATION_INCOMPLETE` | The audit fold was cut short by a hash chain break, so signing orders past the break are unread |
 
-`SIGNING_VERIFICATION_INCOMPLETE` marks a **partial result, not a failed check**, and its absence is what makes a silent pass meaningful.
+`SIGNING_VERIFICATION_INCOMPLETE` marks an incomplete verification. The RPC can complete successfully, but this event prevents a healthy verdict for the unchecked signing state.
 
 **Incomplete coverage suppresses the key and config comparisons.** A truncated fold leaves the expectation a *prefix* of the real history, which is unsound in both directions: a revoke in the unread part leaves its key expected (read as missing from the store), and a register in it leaves its row unexpected (read as injected). Both are false positives against a healthy store, so the run reports only that it could not verify. Suppressing detection for that run is the honest outcome; claiming a mismatch that cannot be substantiated is worse than admitting the gap. The malformed-row class stays outside the suppression: a row too short to decode is a fact about that row and needs no audit oracle.
 
@@ -166,7 +166,7 @@ Public-key **bytes never appear in an event message**. The key ID plus the name 
 
 ### Stored log bounds
 
-The log stream is the one dataset that is neither hash-bound nor re-derivable: a `Log` row's content is a projection of the orders in its audit entry, but the *set of positions* the stream occupies is stated nowhere except in the audit success ranges. `logBoundsVerifier` (`internal/application/check/log_bounds.go`) closes that gap by comparing the highest stored log KEY sequence to the highest sequence those ranges account for.
+The audit entry binds log contents through its committed-effects digest. The *set of positions* the log stream occupies is declared by the audit success ranges. `logBoundsVerifier` (`internal/application/check/log_bounds.go`) closes that gap by comparing the highest stored log KEY sequence to the highest sequence those ranges account for.
 
 **The interior gap scan cannot see a deleted tail.** Pass 1's scan fires when a sequence is missing *between* two surviving rows, so it needs a surviving row above the hole — and, since the row closing a hole is what makes the claim "these positions held rows" evidence rather than guesswork, a surviving row *inside the audited range*. A row above the bound closes nothing: the run beneath it is the audited tail, which this pass owns. That split is also what keeps the scan honest about positions the FSM never allocated, and it emits **one event per contiguous run** rather than one per position, so a single row forged at a high key cannot make the run enumerate the range beneath it. Drop the top *N* rows instead and there is none. Nothing else notices either: a cross-cluster restore that loses the tail rebuilds every projection from the surviving prefix, so volumes, transaction states, boundaries and the reversion bitsets all agree with the logs that are left, and the whole run reports nothing. That is the failure mode this pass exists to catch, and it is a correctness bug in a restore path far more than a tampering scenario.
 
@@ -219,7 +219,7 @@ context, but defer the presence
 verdict for the rest of that check. The original integrity finding remains;
 the checker does not add a speculative `INVALID_SKIP`.
 
-Three building blocks under `internal/domain/replay/`:
+The shared log replay helper lives under `internal/domain/replay/`:
 
 | Function | Purpose |
 |----------|---------|
@@ -259,9 +259,10 @@ execution failure remains evidence that the check is unhealthy.
 
 Independently, the checker scans the **entire retained AuditItem prefix** on the
 pinned primary snapshot, rather than only items reached from an audit entry or a
-log. This includes zero-log items. A valid physical key is exactly 14 bytes:
+log. This includes zero-log items. A valid physical key is exactly 23 bytes: the nine-byte bucket envelope,
 the two-byte history/item prefix, an eight-byte parent sequence and a four-byte
-order index. The parent sequence must be nonzero. The parent must exist at that
+order index. The verifier strips the bucket envelope before checking the
+remaining 14-byte key. The parent sequence must be nonzero. The parent must exist at that
 sequence and its payload sequence must agree with its key; the item's payload
 `OrderIndex` must agree with the index encoded in its own key. Malformed keys,
 orphans and identity disagreements emit the existing `HASH_MISMATCH` type.
@@ -311,7 +312,7 @@ flowchart TB
     B --> N[compareNumscripts]
     B -->|"on success: fold signing orders"| P["signingVerifier.compare"]
     B -->|"complete isolated replay"| Q["ledgerPolicyVerifier.compare"]
-    D & E & F & G & I & J & L & M & N --> K[stream errors as they happen]
+    D & E & F & G & J & L & M & N --> K[stream errors as they happen]
     C --> K
     P --> K
     Q --> K

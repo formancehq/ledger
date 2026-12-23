@@ -1,6 +1,6 @@
 # Plan intent verification
 
-**Status**: in force since EN-1242.
+**Status**: in force.
 **Owning code**: `internal/infra/plan/`, `internal/infra/state/machine.go` (Preload path), `internal/infra/state/cache_snapshotter.go`, `internal/infra/cache/cache.go` (`AttributeCache.Get`), `internal/infra/attributes/key_store.go` (`KeyStore.Tombstone`).
 **Related invariants**: [Ledger architecture invariants](../../../../AGENTS.md#invariants) 1, 3, 6, 7, and 9.
 
@@ -86,9 +86,9 @@ Callers that need to distinguish Gen0 from Gen1 explicitly (`MirrorPreload`'s ge
 
 ## `value` is pure seeding
 
-`value` is the only case where an AttributeCoverage carries a payload. Admission's Pebble scan resolved a fresh value, so the FSM seeds Gen0+Gen1 via `MirrorPreload`. Gen1-wins semantics apply: if a concurrent Save committed and populated Gen1 with a fresher value between admission's scan and apply, `MirrorPreload` skips seeding Gen0 (gen1 wins), and the FSM apply path reads the fresher value through the gen0→gen1 fallback.
+`value` is the only case where an AttributeCoverage carries a payload. Admission's Pebble scan resolved a value, so the FSM seeds missing Gen0 and Gen1 entries via `MirrorPreload`. If Gen1 already contains a value, that value becomes the seed for an absent Gen0 entry. An existing Gen0 value remains unchanged, and a matching tombstone in either generation prevents seeding. A stale scanned value therefore cannot overwrite a cached update or resurrect a cached deletion.
 
-Verifying `value` at Preload would require either a Pebble re-read (violates invariant #3) or a hash comparison against the seed (adds cost without a known bug to fix). The gen1-wins path is enough.
+`Preload` validates the complete plan before changing cache or idempotency state, including seed decoding and identity checks. It does not re-read Pebble to compare a seed with current storage. The existing-entry and tombstone rules preserve newer cached state without violating invariant #3.
 
 ## Delete-like handlers
 
@@ -105,7 +105,7 @@ Delete cascades route through `KeyStore.Tombstone`, which writes an explicit tom
 | `DeleteLedger` (Boundaries cascade) | Boundaries | `admission.go` `LedgerScopedOrder_DeleteLedger` |
 | `RemoveEventsSink` (SinkConfigs cascade) | SinkConfigs | `admission.go` `SystemScopedOrder_RemoveEventsSink` |
 
-Any new tombstone site MUST declare coverage for the deleted key. Coverage alone is sufficient — Tombstone's lazy fabrication and Get's fallback handle the race safety.
+Any new tombstone site MUST declare coverage for the deleted key. Coverage alone is sufficient — lazy tombstone fabrication and the `Get` fallback handle the race safety.
 
 ## Cross-references
 

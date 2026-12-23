@@ -30,13 +30,15 @@ Repository scripts and contributor workflows must not rely on host-installed CLI
 
 | Shell | Command | Contents |
 |---|---|---|
-| `default` | `nix develop` (loaded by direnv) | `ci` plus everyday local tools: `trufflehog` and `uv` (pre-commit hooks set up by `.envrc`), the `ginkgo` CLI, `grpcurl`, `acli` (Jira publication) and `setup-envtest`. Operator integration recipes resolve `KUBEBUILDER_ASSETS` on demand so shell startup stays fast. |
-| `ci` | `nix develop .#ci` | Only the tools CI jobs run: Go, Just, golangci-lint, protoc and its plugins, mockgen, jsonnet, `jq`, Python, Helm, GoReleaser Pro. |
+| `default` | `nix develop` (loaded by direnv) | `ci` plus everyday local tools: `trufflehog` and `uv` (pre-commit hooks set up by `.envrc`), `gh`, `grpcurl`, `acli` (Jira publication) and `setup-envtest`. Operator integration recipes resolve `KUBEBUILDER_ASSETS` on demand so shell startup stays fast. |
+| `ci` | `nix develop .#ci` | Only the tools CI jobs run: Go, Just, golangci-lint, protoc and its plugins, mockgen, jsonnet, `jq`, Python, Helm, GoReleaser Pro, `ginkgo`, Lychee and pre-commit. |
 | `release` | `nix develop .#release --command just release` | `ci` plus Syft for tagged release archive SBOMs. |
 | `sdk` | `nix develop .#sdk --command just test-sdk-bigint` | `ci` plus Speakeasy and Node.js. |
 | `perf` | `nix develop .#perf` | `ci` plus `k6`, Pulumi, `kubectl`, AWS CLI, Docker CLI, Node.js for workflow tests and `benchstat` (goperf). See [performance benchmarks](performance-benchmarks.md). |
 | `operator-tests` | `nix develop .#operator-tests` | `ci` plus pinned `setup-envtest` for Docker-free operator admission tests; select Kubernetes 1.32.x with `setup-envtest use 1.32.x -p path`. |
 | `codegraph` | `nix develop .#codegraph` | Optional local code index. See [CodeGraph setup](local-validation.md#optional-codegraph-index). |
+| `formal` | `nix develop .#formal` | Go, Just, TLC and Gobra for the [formal suites](testing.md#formal-verification-tests-tla--tlc-and-gobra). `just test-formal` enters this shell automatically. |
+| `upgrade` | `nix develop .#upgrade` | `ci` plus Chainsaw, kind, `kubectl`, Docker CLI, `gh` and `grpcurl` for the [binary upgrade harness](testing.md#pinned-binary-rolling-upgrade-chainsaw). |
 
 Add a tool to `ci` only when a workflow step, or a recipe or script that a workflow step runs, executes it. Every CI job downloads the `ci` closure when its Nix cache is cold. A tool needed only by one local workflow goes in a task shell, not in `default`. To reproduce a CI step with exactly CI's tools, run it with `nix develop .#ci --command …`.
 

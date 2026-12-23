@@ -1,13 +1,27 @@
 # Admission terminal verdicts: audit
 
-This audit classifies every path that returns an error to a client for a write
-before its proposal reaches Raft. Each path is checked against the
+This historical audit classifies the paths that returned an error to a client
+for a write before its proposal reached Raft at the revision below. Each path is checked against the
 [terminal-verdict criterion](admission-terminal-verdicts.md). It was done by
 hand at `main` `c0fe3f548`; `scripts/ai-audit` needs `codex`, which the Nix
 development environment does not provide. Line numbers refer to that revision.
 Rows A25, A29, A30, A33 and A35 were brought up to date with
 [#2508](https://github.com/formancehq/ledger/pull/2508), which also added A36.
 Paths in the admission table are relative to `internal/application/admission/`.
+
+## Current behavior that supersedes this inventory
+
+The tables retain their revision-specific evidence and are not a complete
+inventory of current admission:
+
+- Query-checkpoint admission no longer consults the derived audit projection;
+  A13 and A14 describe removed gates. See [checkpoint creation](../read-path/query-checkpoints.md#creation-flow).
+- Prepared-query HTTP updates require an explicit target and filter and retain
+  their batch idempotency key; P8 describes the former route. See
+  [prepared-query validation](../read-path/prepared-queries.md#validation).
+- Completed-read Numscript business failures are forwarded as `EXECUTION_READY`,
+  including unkeyed requests. The current classification is in
+  [dependency-resolution failures](idempotency.md#numscript-dependency-resolution-failures).
 
 ## Classifications
 

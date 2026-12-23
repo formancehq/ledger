@@ -178,15 +178,14 @@ cannot be suppressed by `continueOnFailure`, and all processing outcomes remain 
 Forwarded signing failures use dedicated validated `ledger.signing` ErrorInfo
 details; bare/foreign gRPC auth failures retain the existing 500 contract.
 
-After `StrictSigningKeyCreate` activates, a fresh
+In RC.7, a fresh
 `RegisterSigningKey` for an existing ID returns gRPC `AlreadyExists` with
 `SIGNING_KEY_ALREADY_EXISTS` (HTTP 409 through the public error mapping),
 including a duplicate later in one batch. It leaves the original public key,
 parent, and signing authority unchanged. A replay of an idempotent batch retains
 its frozen outcome; revocation followed by registration may reuse the ID.
-This is a behavior change under protocol revision 40. The proposal's existing
-capability declaration carries `StrictSigningKeyCreate`; the failure reason is an additive wire field. Existing service methods and fields
-retain their identities.
+This behavior uses protocol revision 40 and no capability declaration.
+Existing service methods and fields retain their identities.
 
 The 4 MiB body budget includes the whole wrapper and base64, reducing usable
 signed capacity. Upgrade receiving HTTP nodes before clients opt in. No protobuf,
@@ -196,17 +195,14 @@ are unchanged. See [HTTP request signing](../../ops/signing.md#http-request-sign
 
 ## Transaction metadata address validation
 
-V3 transaction proposals prepared after the producer observes committed
-`StrictAccountTypes` activation carry its marker and enforce the ledger's STRICT
-account types for account metadata, including Numscript `set_account_meta`.
-An unmarked proposal prepared earlier retains legacy validation even if
-submitted or committed after activation; its persisted marker controls apply
-and replay.
+RC.7 transaction proposals enforce the ledger's STRICT account types for
+account metadata, including Numscript `set_account_meta`, without an activation
+marker. The fresh-storage cutover excludes earlier RC proposals from replay.
 Unmatched addresses fail with the existing `ACCOUNT_NOT_MATCHING_TYPE` error.
 AUDIT mode and previously committed transactions keep their prior outcome.
 The v3 wire shape and service protocol revision 40 do not change; clients
 whose STRICT transaction metadata names untyped accounts must update those
-requests before preparing marked proposals.
+requests before submitting them to RC.7.
 
 Transaction creation (including bulk) rejects malformed `accountMetadata`
 addresses at admission using the existing `VALIDATION` error contract. When
@@ -501,8 +497,8 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | **Logs** |
 | List logs | ✅ | ✅ | HTTP `GET /v3/{ledgerName}/logs` accepts text or structured JSON `id` filters (exact/range); the gRPC stream accepts the equivalent `QueryFilter` protobuf. `ledger == "foo"` selects one ledger when its opt-in index is ready. |
 | **Import/Export** |
-| Import logs | ⚠️ | ✅ | Interface defined but not implemented |
-| Export logs | ⚠️ | ✅ | Interface defined but not implemented |
+| Import logs | ❌ | ✅ | Use mirror ingestion for supported v2 history translation |
+| Export logs | ❌ | ✅ | Use paginated log reads for inspection and checkpoint backups for recovery |
 | **Idempotency** |
 | Idempotency key | ✅ | ✅ | |
 | **Reference Uniqueness** |
@@ -665,7 +661,7 @@ for the full discriminator list and the information retained in the projection.
 transaction creation. It returns a transaction when the script emits postings,
 or HTTP 204 when it updates account metadata without postings.
 
-**Numscript Experimental Features (available, require `#![feature(...)]` opt-in):**
+**Numscript features:**
 - ✅ Account interpolation (dynamic addresses like `@escrow:$order_id`)
 - ✅ Asset colors — promoted to first-class posting field. Postings carry
   `color: string` and balances are strictly segregated per
@@ -675,8 +671,10 @@ or HTTP 204 when it updates account metadata without postings.
   semantics" below.
 - ✅ `get_amount()` / `get_asset()` functions
 - ✅ Mid-script function calls (balance queries during execution)
-- ✅ `oneof` selector (conditional routing)
-- ✅ `overdraft()` function (dynamic overdraft calculation)
+- ✅ `oneof` selector (conditional routing), requiring `#![feature("experimental-oneof")]`
+- ✅ `overdraft()` function (current overdraft amount), requiring `#![feature("experimental-overdraft-function")]`
+
+The other features above need no pragma.
 
 **Color of money semantics (new in v3):**
 - `Posting.color` is exposed on every read/write path. Direct postings
@@ -914,9 +912,7 @@ The v2 schemaVersion/parallel options are not added to v3 by this correction.
 
 **`updatedAt`.** A transaction's `updatedAt` starts at its insertion date and
 moves to the date of each later metadata save, metadata delete or revert of
-that transaction. Changes committed before `TransactionUpdatedAt` activated leave the
-insertion date in place (see
-[capabilities](../architecture/subsystems/consensus/capabilities.md)). As in
+that transaction. RC.7 applies this rule without capability activation. As in
 `release/v2.4` (`internal/storage/ledger/transactions.go`), a save that only
 rewrites current values succeeds but does not move `updatedAt`.
 

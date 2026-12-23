@@ -117,9 +117,11 @@ cmd/ledgerctl/
   accounttypes/   # Account type commands
   audit/          # Audit commands
   auth/           # Authentication commands
+  backup/         # Backup status and history commands
   cluster/        # Cluster management
   cmdutil/        # Command utilities
   events/         # Event/sink commands
+  indexes/        # Index commands
   ledgers/        # Ledger commands
   logs/           # Log commands
   numscripts/     # Numscript commands

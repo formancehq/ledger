@@ -21,7 +21,7 @@ export default function App() {
         <header className="top-bar">
           <div className="brand">
             <h1>Ledger v3 — Architecture overview</h1>
-            <div className="sub">Message-passing engine · node graph · tick-driven</div>
+            <div className="sub">Teaching model · message-passing engine · tick-driven</div>
           </div>
         </header>
 

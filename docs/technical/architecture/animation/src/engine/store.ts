@@ -2,9 +2,7 @@ import { createStore } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type { Msg, NodeId, TokenInFlight } from "./types";
 
-// Engine-side store, kept fully separate from src/store/index.ts so the
-// legacy animation keeps running while the new engine is built up next
-// to it.
+// Per-engine store shared by the scheduler and the React components.
 //
 // Snapshots:
 //   - tick:   monotonic logical clock, advances 1 per Scheduler step.

@@ -21,7 +21,7 @@ the figures cannot be reproduced from this page alone.
 |------------|---------|
 | p50 (median) | ~38-40 ms |
 | p90 | ~48-50 ms |
-| p95 | ~60-62 ms |
+| p95 | ~59-63 ms |
 | p99 | ~72-74 ms |
 
 ### Infrastructure (per node)
@@ -42,10 +42,13 @@ the figures cannot be reproduced from this page alone.
 
 The reported leader CPU range is higher than the followers’ range. These observations alone do not establish the cause or the capacity available under a different workload.
 
-### Memory Usage
+### Charted Go Memory Usage
 
 - **Peak**: ~1.5-2 GiB per node
 - **Pattern**: Staircase growth (batch allocations) with periodic GC
+
+The screenshot charts Go memory categories rather than process RSS or the full
+container memory footprint.
 
 ## Test Configuration
 
@@ -89,4 +92,3 @@ Each HTTP request is a bulk operation containing 50 transactions.
 ![Performance Overview](./benchmarks-assets/2026-01-29-staging/performance-overview.png)
 ![CPU Usage](./benchmarks-assets/2026-01-29-staging/cpu-usage.png)
 ![Memory Usage](./benchmarks-assets/2026-01-29-staging/memory-usage.png)
-

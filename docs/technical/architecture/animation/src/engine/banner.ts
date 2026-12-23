@@ -2,7 +2,7 @@ import { NODE } from "./topology";
 import type { Msg, NodeId } from "./types";
 
 // Human-readable labels for the topology nodes. Keeps the banner text
-// terse and consistent — "Leader" reads better than "nodeL" in a
+// terse and consistent — "Leader" reads better than an internal node ID in a
 // narrative line, and grouping followers under generic "F1 / F2" hides
 // implementation detail.
 const NODE_LABELS: Record<NodeId, string> = {
@@ -242,7 +242,7 @@ export function describeMsg(node: NodeId, msg: Msg): string {
     case "WritePebble":
       return `${at} ← batch.Commit upTo=${msg.batch.upTo}`;
     case "PebbleAck":
-      return `${at} ← pebble fsync ack upTo=${msg.batch.upTo}`;
+      return `${at} ← pebble commit ack upTo=${msg.batch.upTo}`;
 
     case "WriteWAL":
       return `${at} ← fsync WAL upTo=${msg.batch.upTo}`;
@@ -277,7 +277,7 @@ export function describeMsgLong(node: NodeId, msg: Msg): { title: string; desc: 
     case "Propose":
       return {
         title: `${at} — Propose tx#${msg.txId}`,
-        desc:  `Admission has finished preloading and reserved an index for tx#${msg.txId} (${msg.order.source} → ${msg.order.destination}, ${msg.order.amount} ${msg.order.asset}). The Propose now sits in the leader's proposeCh until the next Ready loop, where it'll be folded into the next AppendEntries batch alongside any other proposals received this tick.`,
+        desc:  `The model carries tx#${msg.txId} (${msg.order.source} → ${msg.order.destination}, ${msg.order.amount} ${msg.order.asset}) through client, gRPC, controller and admission. After preload and tracker reservation, it reaches proposeCh. The leader batches proposals handled in the same tick.`,
       };
     case "AppendEntries": {
       if (msg.batch.entries.length === 0) {
@@ -289,13 +289,13 @@ export function describeMsgLong(node: NodeId, msg: Msg): { title: string; desc: 
       const idxs = msg.batch.entries.map(e => e.index).join(",");
       return {
         title: `${at} — AppendEntries (${msg.batch.entries.length} entr${msg.batch.entries.length > 1 ? "ies" : "y"})`,
-        desc:  `Leader broadcasts indices [${idxs}] with leaderCommit=${msg.leaderCommit}. Receiving followers fsync the entries to their local WAL, then AppendResp with their new matchIdx so the leader can recompute quorum. In real Raft this is one batch per Ready emission — drain-all in the scheduler models that "all proposes received this tick collapse into one AE" behavior.`,
+        desc:  `Leader broadcasts indices [${idxs}] with leaderCommit=${msg.leaderCommit}. Receiving followers send fresh entries to their modeled WAL before acknowledging them. Already-known entries are deduplicated and acknowledged without another write. In real Raft this is one batch per Ready emission — drain-all in the scheduler models that "all proposes received this tick collapse into one AE" behavior.`,
       };
     }
     case "AppendResp":
       return {
         title: `${at} — AppendResp(${msg.matchIdx})`,
-        desc:  `${labelFor(msg.from)} confirms its WAL is fsync'd through matchIdx=${msg.matchIdx}. The leader updates its matchIdx[${labelFor(msg.from)}] and recomputes quorum (the k-th highest matchIdx for k = quorum size). Crossing a new watermark advances commitIdx and triggers ApplyTrigger to fsmL + a heartbeat AE to propagate to the other followers.`,
+        desc:  `${labelFor(msg.from)} confirms its WAL is fsync'd through matchIdx=${msg.matchIdx}. The leader updates its matchIdx[${labelFor(msg.from)}] and recomputes quorum (the k-th highest matchIdx for k = quorum size). Crossing a new watermark advances commitIdx. The leader dispatches apply work through its applier and propagates the new commit to followers.`,
       };
     case "ApplyTrigger":
       return {
@@ -305,17 +305,17 @@ export function describeMsgLong(node: NodeId, msg: Msg): { title: string; desc: 
     case "ApplyTriggerAck":
       return {
         title: `${at} — fsm.PrepareEntries returned`,
-        desc:  `Synchronous response to the applier's call into the FSM. The cache mutations + Pebble batch have been built (or — in the animation — the cache phase has been kicked off). The applier now hands the prepared batch to its async committer; the FsmAck will follow once the pebble fsync + notifier broadcast complete.`,
+        desc:  `Synchronous response to the applier's call into the FSM. The cache mutations + Pebble batch have been built (or — in the animation — the cache phase has been kicked off). In the animation, preparation continues after this visual call return. PreparedBatch arrives later, and FsmAck follows the modeled Pebble commit.`,
       };
     case "PreparedBatch":
       return {
         title: `${at} — PreparedBatch(upTo=${msg.batch.upTo})`,
-        desc:  `FSM finished PrepareEntries: cache mutations are committed in-memory, the pebble batch is built. The applier picks it up, ships it through its cap-1 committer channel to Pebble (synchronous batch.Commit), then fans out via the notifier once durability is confirmed.`,
+        desc:  `FSM finished PrepareEntries: cache mutations are committed in-memory, the pebble batch is built. The applier sends it through the modeled committer channel. The server commits with pebble.NoSync; crash recovery also depends on the durable Raft WAL.`,
       };
     case "FsmAck":
       return {
         title: `${at} — FsmAck(applied=${msg.batch.upTo})`,
-        desc:  `${labelFor(msg.from)}'s FSM finished applying through index ${msg.batch.upTo}. On the leader this triggers ClientResp messages for every newly-applied tx (routed back via the reverse network chain), plus the 4-tier stager promotes the gestating slot to inflight so the next batch can start.`,
+        desc:  `${labelFor(msg.from)}'s FSM finished applying through index ${msg.batch.upTo}. On the leader this triggers ClientResp messages for newly applied transactions. The model advances its next prepare slot when preparation finishes, independently of this commit acknowledgement.`,
       };
     case "ClientResp":
       return {
@@ -336,7 +336,7 @@ export function describeMsgLong(node: NodeId, msg: Msg): { title: string; desc: 
     case "IncrementTracker":
       return {
         title: `${at} — IndexTracker.Increment(1)`,
-        desc:  `Admission reserves an actual Raft index for tx#${msg.txId} by atomically bumping the tracker. Mirrors raft.Node.Propose's internal call under tracker.Lock — this guarantees each in-flight proposal gets a unique, monotonic index even when many run concurrently.`,
+        desc:  `The model reserves a predicted Raft index for tx#${msg.txId} by incrementing the tracker. This illustrates Node.Propose pre-incrementing its prediction under the proposal guard before enqueueing. The real tracker can roll back dropped proposals; a prediction is not an assigned Raft index.`,
       };
     case "IncrementTrackerResp":
       return {
@@ -354,18 +354,18 @@ export function describeMsgLong(node: NodeId, msg: Msg): { title: string; desc: 
     case "ReadPebbleResp":
       return {
         title: `${at} — preload pebble lazy-load`,
-        desc:  `Admission reads from Pebble (durable KV) for the keys the cache didn't already hold. This is the slow path of preload — Pebble I/O is fsync-bounded. The values fetched here will be mirrored into Cache by the FSM's MirrorPreload during apply.`,
+        desc:  `Admission reads from Pebble for keys unresolved by its cache and Bloom checks. A read may use Pebble caches or storage; it does not require an fsync. The values fetched here will be mirrored into Cache by the FSM's MirrorPreload during apply.`,
       };
 
     case "ConsultCache":
       return {
         title: `${at} — MirrorPreload`,
-        desc:  `FSM consults the cache to mirror the apply batch's preload payload into Gen0 (populating any keys the apply will touch). On the leader's pipeline this is the first apply phase, before numscript runs. Synchronous from the FSM's view.`,
+        desc:  `This model illustrates cache preparation before processing. In the server, MirrorPreload seeds missing Gen0 and Gen1 entries, preserves existing values and matching tombstones, and skips coverage-only entries. These are local function calls.`,
       };
     case "CacheResp":
       return {
         title: `${at} — cache responded`,
-        desc:  `Cache acked the consult. The FSM advances to the next apply phase (processing for preload, or completion for the commit phase).`,
+        desc:  `Cache acknowledged the modeled preload consult. The FSM schedules the processing phase next.`,
       };
     case "ConsultProcessing":
       return {
@@ -375,17 +375,17 @@ export function describeMsgLong(node: NodeId, msg: Msg): { title: string; desc: 
     case "ProcessingResp":
       return {
         title: `${at} — processing complete`,
-        desc:  `Numscript / validation done; the apply batch enters the commit phase — TWO parallel emits from the FSM: ConsultCache (audit trail of mirror writes) + WritePebble (durable batch.Commit). The FSM waits for both before acking the leader and emitting NotifyLogs.`,
+        desc:  `Modeled processing is complete. The FSM returns PreparedBatch to the applier, which sends WritePebble through its committer edge. PebbleAck later triggers FsmAck and NotifyLogs.`,
       };
     case "WritePebble":
       return {
         title: `${at} — batch.Commit (NoSync)`,
-        desc:  `FSM submits the apply batch to Pebble's writer queue. Capacity-1 send (same shape as the leader→fsm applier slot). The Pebble fsync completes durability — afterwards the entry's effects are persisted independent of Raft.`,
+        desc:  `The applier submits the prepared batch through the modeled committer queue. The server commits with pebble.NoSync, which updates Pebble without waiting for an fsync. Recovery relies on the durable Raft WAL until the main store is synchronized.`,
       };
     case "PebbleAck":
       return {
         title: `${at} — pebble persisted`,
-        desc:  `Pebble has fsync'd the apply batch up through index ${msg.batch.upTo}. Combined with the parallel CacheResp from this commit phase, the FSM can now ack the leader and emit NotifyLogs to fan out to subscribers.`,
+        desc:  `The modeled Pebble commit completed through index ${msg.batch.upTo}. The applier emits FsmAck to Raft and NotifyLogs to subscribers. This acknowledgement does not represent a Pebble fsync.`,
       };
 
     case "WriteWAL":
@@ -396,34 +396,34 @@ export function describeMsgLong(node: NodeId, msg: Msg): { title: string; desc: 
     case "WALAck":
       return {
         title: `${at} — WAL fsync done`,
-        desc:  `WAL fsync of ${labelFor(msg.from)} reported up through index ${msg.batch.upTo}. ${node === "nodeL" ? "Leader can now count itself toward quorum." : "Follower can now reply AppendResp."}`,
+        desc:  `WAL fsync of ${labelFor(msg.from)} reported up through index ${msg.batch.upTo}. ${node === NODE.leader ? "Leader can now count itself toward quorum." : "Follower can now reply AppendResp."}`,
       };
 
     case "NotifyLogs":
       return {
         title: `${at} — NotifyLogsCommitted`,
-        desc:  `Leader's FSM signals the notifier that entries up through ${msg.batch.upTo} are now committed. The notifier fans out to all subscribers — Index Builder, Event Sinks — each of which does its own thing on its own schedule.`,
+        desc:  `The leader's modeled applier signals the notifier after Pebble commit through index ${msg.batch.upTo}. The notifier fans out to all subscribers — Index Builder, Event Sinks — each of which does its own thing on its own schedule.`,
       };
 
     case "Compact":
       return {
         title: `${at} — compaction kicked`,
-        desc:  `User-triggered WAL compaction. The compactor reads Pebble's highestPersistedIdx (= safe floor), then asks the leader's WAL to truncate everything below it. Frees disk space; doesn't affect commit / apply semantics.`,
+        desc:  `The model compacts automatically every 15 ticks or when explicitly triggered. It uses highestPersistedIdx alone. Production maintenance synchronizes Pebble and also respects the Raft snapshot, apply acknowledgement, and compaction margin.`,
       };
     case "ReadPersisted":
       return {
         title: `${at} — read Pebble.highestPersistedIdx`,
-        desc:  `Compactor queries Pebble for the durable FSM floor and combines it with the snapshot and the Raft apply-ack frontier. Anything below the minimum is safe to drop; entries still awaiting MsgStorageApplyResp must remain available to RawNode.`,
+        desc:  `The model reads its Pebble commit watermark. It does not simulate the additional snapshot, Raft apply-acknowledgement, fsync, and margin checks required by production WAL compaction.`,
       };
     case "ReadPersistedResp":
       return {
         title: `${at} — safe floor = ${msg.upTo}`,
-        desc:  `Pebble reports durable progress through index ${msg.upTo}. Compactor applies the snapshot/FSM/Raft-ack minimum before issuing TruncateWAL — an entry is replayable from Pebble only after the corresponding Raft apply acknowledgement.`,
+        desc:  `The model reports commit progress through index ${msg.upTo} and uses it directly for TruncateWAL. This is a teaching simplification, not evidence that production compaction is safe at that index.`,
       };
     case "TruncateWAL":
       return {
         title: `${at} — wal.Truncate(${msg.upTo})`,
-        desc:  `Compactor asks ${labelFor(msg.from)} to drop WAL entries through index ${msg.upTo}. Atomic from the WAL's perspective — the bounds advance, the disk space is reclaimable.`,
+        desc:  `The modeled compactor advances the WAL bounds past index ${msg.upTo}. No files are deleted by this animation.`,
       };
     case "TruncateWALAck":
       return {

@@ -19,7 +19,7 @@ Each index is described by a `common.Index` proto, persisted in the `SubAttrInde
 |-------|------|
 | `id` (`IndexID`) | Tagged identifier — built-in (txn/log/account) or `Metadata(target, key)`. |
 | `created_at` | Bookkeeping. |
-| `ledger` | Empty for bucket-scoped indexes (e.g. address ranges); set for ledger-scoped indexes. |
+| `ledger` | Empty for bucket-scoped audit indexes; set for ledger-scoped indexes. |
 | `forward_encoding_version` | **Cluster-wide** version bumped on every audit event that requires the indexer to rewrite the forward index (`CreateIndex`, `SetMetadataFieldType`). |
 
 Source: `internal/proto/commonpb/common.pb.go`.

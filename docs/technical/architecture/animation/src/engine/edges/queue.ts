@@ -14,11 +14,10 @@ import { Edge, type SchedulerHooks } from "./base";
 //      `drainPerTick` head msgs by spawning a fresh token on path[1]
 //      (midpoint → dst). Those tokens land normally in the dst mailbox.
 //
-// Behavior contract — preserved verbatim from the old queue nodes
-// (nodes/queue.ts):
-//   - cap=N FIFO. Senders are expected to peek via ctx.peekEdge and
-//     hold locally rather than overflow; the defensive `rejected`
-//     counter only fires if a sender ignores the back-pressure.
+// Model behavior:
+//   - cap=N FIFO with an unbounded overflow buffer in `held`.
+//     Unlike the real bounded Go proposal channel, this teaching edge
+//     accepts surplus messages without blocking the producer.
 //   - Default drainPerTick=1 so accumulation is visible in the diagram.
 //   - Filter by msg.kind: msgs of the wrong kind are dropped (matches
 //     legacy makeQueueNode behavior).
@@ -157,7 +156,7 @@ export class QueueEdge extends Edge {
     this.state.held.length  = 0;
     this.state.forwarded    = 0;
     this.state.rejected     = 0;
-    // mailboxSize is always 0 on disk; the live in-transit count is
+    // mailboxSize is always 0 in the stored snapshot; the in-transit count is
     // re-derived by the scheduler's peekEdge from the tokens map.
   }
 }

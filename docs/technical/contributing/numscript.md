@@ -152,7 +152,7 @@ Track the origin of funds using asset coloring:
 #![feature("experimental-asset-colors")]
 
 // Send specifically colored funds: the color qualifies the source bucket.
-// Colors are uppercase (validated against ^[A-Z]*$).
+// Colors match ^[A-Z]{0,32}$.
 send [USD/2 100] (
   source = @marketing:budget \ "PROMO"
   destination = @users:alice
@@ -171,10 +171,10 @@ Extract the amount from a monetary value:
 ```numscript
 vars {
   monetary $payment
+  number $amount = get_amount($payment)
 }
 
-// Get just the numeric amount
-amount = get_amount($payment)
+set_tx_meta("amount", $amount)
 
 send $payment (
   source = @treasury
@@ -189,10 +189,10 @@ Extract the asset from a monetary value:
 ```numscript
 vars {
   monetary $payment
+  asset $asset = get_asset($payment)
 }
 
-// Get just the asset (e.g., "USD/2")
-asset = get_asset($payment)
+set_tx_meta("asset", $asset)
 
 send $payment (
   source = @treasury
@@ -209,8 +209,8 @@ vars {
   account $user
 }
 
-// Query balance mid-script
-current_balance = balance($user, USD/2)
+// Record the balance at this point in execution.
+set_tx_meta("current_balance", balance($user, USD/2))
 
 send [USD/2 100] (
   source = $user
@@ -223,6 +223,8 @@ send [USD/2 100] (
 Conditional routing based on fund availability:
 
 ```numscript
+#![feature("experimental-oneof")]
+
 vars {
   monetary $amount
 }
@@ -241,15 +243,17 @@ The `oneof` selector tries each source in order until one has sufficient funds.
 
 ### 7. Overdraft Function
 
-Calculate available overdraft dynamically:
+Read the amount by which an account is overdrawn:
 
 ```numscript
+#![feature("experimental-overdraft-function")]
+
 vars {
   account $user
+  monetary $overdraft = overdraft($user, USD/2)
 }
 
-// Calculate how much overdraft is available
-available = overdraft($user, USD/2)
+set_tx_meta("overdraft", $overdraft)
 
 send [USD/2 1000] (
   source = $user allowing overdraft up to [USD/2 500]
@@ -341,7 +345,7 @@ Send whatever is left after specific amounts:
 send [USD/2 1000] (
   source = @treasury
   destination = {
-    [USD/2 100] to @platform:fees
+    max [USD/2 100] to @platform:fees
     remaining to @merchant
   }
 )
@@ -413,7 +417,7 @@ ledgerctl numscripts execute --ledger demo \
 ### Create Transaction with Script
 
 ```bash
-curl -X POST "http://localhost:9000/demo/transactions" \
+curl -X POST "http://localhost:9000/v3/demo/transactions" \
   -H "Content-Type: application/json" \
   -d '{
     "script": {
@@ -431,12 +435,12 @@ curl -X POST "http://localhost:9000/demo/transactions" \
 
 ### Insufficient Funds
 
-If a source account doesn't have enough balance (and no overdraft is allowed):
+For example, if a Numscript source has no balance and needs 100 units (with no overdraft allowed):
 
 ```json
 {
-  "errorCode": "INSUFFICIENT_FUND",
-  "errorMessage": "account users:alice has insufficient funds for asset USD/2"
+  "errorCode": "INSUFFICIENT_FUNDS",
+  "errorMessage": "numscript insufficient funds: amount=\"100\", asset=\"USD/2\", balance=\"0\""
 }
 ```
 
@@ -447,7 +451,7 @@ If the Numscript syntax is invalid:
 ```json
 {
   "errorCode": "NUMSCRIPT_PARSE_ERROR",
-  "errorMessage": "numscript parse error: unexpected token at line 3"
+  "errorMessage": "numscript parse error"
 }
 ```
 

@@ -3,9 +3,9 @@ import type { Emit, Msg, NodeId, TickCtx } from "../types";
 import { Node } from "./base";
 
 // Notifier — the signal.FanOut subscribers proxy. Receives NotifyLogs
-// from the leader's FSM, broadcasts to all four workers. Real notifier
-// is buffered-1 per subscriber with a 100 ms ticker fallback; Phase 2
-// models the fan-out only.
+// from the leader's applier and broadcasts to the two modeled workers.
+// The real notifier uses buffered-1 signals per subscriber; this model
+// illustrates fan-out without notification coalescing or consumer work.
 
 const WORKERS: readonly NodeId[] = [
   NODE.workerIndex,
