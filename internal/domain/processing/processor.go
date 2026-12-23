@@ -235,16 +235,16 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // Successive calls return independent scopes — the previous scope's
 // coverage map is never mutated. Per-order isolation is therefore
 // structural: order N's scope cannot read keys declared by order M.
-func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, mirrorProgress ...func(string) (uint64, bool)) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, false, mirrorProgress...)
+func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, mirrorProgress func(string) (uint64, bool)) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, false, mirrorProgress)
 }
 
 // ProcessAuditedOrders replays recorded business effects without operational quotas.
 func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, true)
+	return p.processOrders(orders, scopeFactory, sink, true, nil)
 }
 
-func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, mirrorProgress ...func(string) (uint64, bool)) (*OrdersResult, domain.Describable) {
+func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, mirrorProgress func(string) (uint64, bool)) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
 
@@ -259,9 +259,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		AssetCache:           p.assetCache,
 		batchInitialNextTxID: make(map[string]uint64),
 	}
-	if len(mirrorProgress) != 0 {
-		ctx.MirrorPromotionProgress = mirrorProgress[0]
-	}
+	ctx.MirrorPromotionProgress = mirrorProgress
 
 	ctx.metadataBudget = &commandMetadataBudget{}
 	for _, order := range orders {

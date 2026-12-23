@@ -101,7 +101,7 @@ func TestMirrorIngestTransactionUpdatedAt(t *testing.T) {
 				Payload: &raftcmdpb.LedgerScopedOrder_MirrorIngest{MirrorIngest: &raftcmdpb.MirrorIngestOrder{Entry: entry}},
 			}}}
 
-			_, processErr := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{})
+			_, processErr := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, nil)
 			if tc.wantErr {
 				var invalid *domain.ErrInvalidExecutionPlan
 				require.ErrorAs(t, processErr, &invalid)
@@ -155,7 +155,7 @@ func TestMirrorRevertTransactionUpdatedAt(t *testing.T) {
 			}},
 		}}},
 	}}}
-	_, processErr := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{})
+	_, processErr := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, nil)
 	require.Nil(t, processErr)
 	require.NotNil(t, orig)
 	require.True(t, sourceDate.EqualVT(orig.GetUpdatedAt()))

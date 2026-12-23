@@ -56,7 +56,7 @@ func TestProcessOrdersMirrorMetadataRejectsBeforeMutation(t *testing.T) {
 			before := HashOrders(orders)
 			processor, err := NewRequestProcessor(nil, 0)
 			require.NoError(t, err)
-			result, processErr := processor.ProcessOrders(orders, mockFactory(scope), NewMockSignalSink(ctrl))
+			result, processErr := processor.ProcessOrders(orders, mockFactory(scope), NewMockSignalSink(ctrl), nil)
 			require.Nil(t, result)
 			require.NotNil(t, processErr)
 			if tc.unconfigured {
@@ -108,7 +108,7 @@ func TestProcessOrdersMirrorMetadataExactCommandBoundary(t *testing.T) {
 	sink.EXPECT().Absorb(gomock.Any(), gomock.Any()).Times(2)
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
-	result, processErr := processor.ProcessOrders(orders, mockFactory(scope), sink)
+	result, processErr := processor.ProcessOrders(orders, mockFactory(scope), sink, nil)
 	require.Nil(t, processErr)
 	require.Len(t, result.CreatedLogs, 2)
 	require.Equal(t, 2, writes)
