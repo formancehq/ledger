@@ -228,6 +228,11 @@ The number of *live* query checkpoints is bounded by the Raft-replicated cluster
 
 The live-id set is deterministic FSM state (`FSMState.LiveQueryCheckpointIDs`), rehydrated at boot by scanning the `SubBucketQueryCheckpoint` rows and updated by the create/delete handlers, so apply enforces the cap and existence without a Pebble read. The rows are a checker-verified projection: `compareQueryCheckpoints` re-derives the live set (with each row's `max_sequence`, `created_at`, and `applied_index`) from the `CreatedQueryCheckpoint` / `DeletedQueryCheckpoint` logs and diffs it against the stored rows, and the audit-rebuild path recreates the rows from those logs.
 
+Admission observes live IDs and the replicated capacity policy from the batch
+preparation snapshot. Earlier deletes in the batch update that view. Apply
+checks journal read identities and decides from its current live set and
+policy. The checkpoint ID, sequence, and Raft index come from apply.
+
 Because enforcement sits after the idempotency gate, a keyed retry replays the first apply's frozen outcome: a create that filled the cap replays its original success, and a create that hit the limit replays that rejection (`ErrCheckpointLimitReached` is a definitive, freezable outcome) even after a slot later frees — one outcome per idempotency key.
 
 The `pkg/actions.CreateQueryCheckpoint` and `DeleteQueryCheckpoint` helpers assign

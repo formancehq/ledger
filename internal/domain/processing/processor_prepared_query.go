@@ -9,7 +9,7 @@ import (
 
 func lookupPreparedQuery(ctx *Context, ledger, name string) (commonpb.PreparedQueryReader, domain.Describable) {
 	key := domain.PreparedQueryKey{LedgerName: ledger, Name: name}
-	pq, journalErr, err := domain.ReadCatalogPresence(ctx.catalogReads(), attrcode.PreparedQuery, key,
+	pq, journalErr, err := domain.ReadCatalogPresence(ctx.currentReadJournal(), attrcode.PreparedQuery, key,
 		func() (commonpb.PreparedQueryReader, error) { return ctx.Scope.PreparedQueries().Get(key) })
 	if err != nil {
 		return nil, domain.StoreFailure("getting prepared query", err)

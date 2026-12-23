@@ -9,7 +9,7 @@ import (
 )
 
 func readOrderIndex(ctx *Context, ledger string, id *commonpb.IndexID, operation string) (commonpb.IndexReader, domain.Describable) {
-	index, journalErr, err := domain.ReadCatalogPresence(ctx.catalogReads(), attrcode.Index, indexes.KeyFor(ledger, id),
+	index, journalErr, err := domain.ReadCatalogPresence(ctx.currentReadJournal(), attrcode.Index, indexes.KeyFor(ledger, id),
 		func() (commonpb.IndexReader, error) { return indexes.Find(ctx.Scope.Indexes(), ledger, id) })
 	if err != nil {
 		return nil, domain.StoreFailure(operation, err)

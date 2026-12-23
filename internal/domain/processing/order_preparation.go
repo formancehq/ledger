@@ -78,9 +78,9 @@ func prepareOrder(order *raftcmdpb.Order, auditReplay bool) (orderPreparation, d
 	return decodeOrderPreparation(order.GetTechnical().GetPreparationReadJournal())
 }
 
-// catalogReads verifies the fixed lookup's identity and lets the handler use
-// current state for its business verdict. The scope still enforces coverage.
-func (ctx *Context) catalogReads() *domain.PreparationReadJournal {
+// currentReadJournal verifies the lookup identity and lets the handler use
+// current state for its business verdict. Cached attributes still pass coverage.
+func (ctx *Context) currentReadJournal() *domain.PreparationReadJournal {
 	journal := ctx.preparation.reads
 	if journal != nil {
 		journal.VerifyCoveredReads(nil)

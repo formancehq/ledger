@@ -19,12 +19,18 @@ func processCreateQueryCheckpoint(order *raftcmdpb.CreateQueryCheckpointOrder, c
 	// default before any policy is committed and means "no cap" (write readiness
 	// gates business writes until a policy is committed, so a real create sees a
 	// configured limit).
-	var limit uint64
 	if !ctx.auditReplay {
-		limit = s.GetClusterPolicy().GetQueryCheckpointLimit()
-	}
-	if limit != 0 && s.LiveQueryCheckpointCount() >= limit {
-		return nil, &domain.ErrCheckpointLimitReached{Limit: limit}
+		limit := s.GetClusterPolicy().GetQueryCheckpointLimit()
+		var count uint64
+		if limit != 0 {
+			count = s.LiveQueryCheckpointCount()
+		}
+		if failure := domain.ObserveCheckpointCapacity(ctx.currentReadJournal(), limit, count); failure != nil {
+			return nil, failure
+		}
+		if limit != 0 && count >= limit {
+			return nil, &domain.ErrCheckpointLimitReached{Limit: limit}
+		}
 	}
 
 	checkpointID := s.IncrementNextQueryCheckpointID()
@@ -61,7 +67,11 @@ func processDeleteQueryCheckpoint(order *raftcmdpb.DeleteQueryCheckpointOrder, c
 		return nil, domain.ErrCheckpointIDRequired
 	}
 
-	if !ctx.Scope.QueryCheckpointExists(id) {
+	present := ctx.Scope.QueryCheckpointExists(id)
+	if failure := domain.ObserveSystemRead(ctx.currentReadJournal(), domain.CheckpointPresenceRead(id), "", present); failure != nil {
+		return nil, failure
+	}
+	if !present {
 		return nil, &domain.ErrCheckpointNotFound{CheckpointID: id}
 	}
 

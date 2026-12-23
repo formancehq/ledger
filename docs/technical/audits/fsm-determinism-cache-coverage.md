@@ -442,6 +442,13 @@ the lookup identity, preserves prerequisites and coverage, and decides from
 the current row even if presence changed. Index drops retain coverage for
 their tombstone.
 
+`TestCheckpointReadParityAfterBatchDelete` and
+`TestSigningKeyReadParityAcrossCascade` check journal observations over the
+ordered proposal view. Verify these observations use the same durable base
+as other preparation reads and remain separate from cache coverage. Apply
+uses current replicated state for capacity, existence, duplicate registration,
+and cascade verdicts after idempotency.
+
 An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
 before proposal submission. Verify that a failed read followed by a
 successful retry leaves the audit horizon and idempotency result unchanged

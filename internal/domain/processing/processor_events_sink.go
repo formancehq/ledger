@@ -8,7 +8,7 @@ import (
 )
 
 func readOrderSink(ctx *Context, name string) (commonpb.SinkConfigReader, domain.Describable) {
-	sink, journalErr, err := domain.ReadCatalogPresence(ctx.catalogReads(), attrcode.SinkConfig, domain.SinkConfigKey{Name: name},
+	sink, journalErr, err := domain.ReadCatalogPresence(ctx.currentReadJournal(), attrcode.SinkConfig, domain.SinkConfigKey{Name: name},
 		func() (commonpb.SinkConfigReader, error) { return ctx.Scope.GetSinkConfig(name) })
 	if err != nil {
 		return nil, domain.StoreFailure("checking existing sink "+name, err)
