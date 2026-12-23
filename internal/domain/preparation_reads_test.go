@@ -197,7 +197,7 @@ func TestAttributeReadInterceptorChecksCoverageBeforeTheJournalAndLookup(t *test
 	var journal PreparationReadJournal
 	uncovered := errors.New("uncovered attribute")
 	loads := 0
-	interceptor := AttributeReadInterceptor{
+	interceptor := AttributeReadInterceptor[string]{
 		CheckCoverage: func(code byte, readKey AttributeKey) error {
 			require.Equal(t, kind, code)
 			require.Equal(t, key, readKey)
@@ -226,4 +226,44 @@ func TestAttributeReadInterceptorChecksCoverageBeforeTheJournalAndLookup(t *test
 	require.Equal(t, "ledger state", value)
 	require.Equal(t, 1, loads)
 	require.Len(t, journal.Reads(), 1)
+}
+
+func TestAttributeReadInterceptorValidatesBeforeComparingPresence(t *testing.T) {
+	t.Parallel()
+
+	const kind = attrcode.Transaction
+	key := TransactionKey{LedgerName: "ledger", ID: 42}
+	presence := func(present bool) (string, bool) { return "", present }
+	var recorded PreparationReadJournal
+	_, failure, err := ReadPreparationAttribute(&recorded, kind, key,
+		func() (bool, error) { return false, nil }, presence)
+	require.NoError(t, err)
+	require.NoError(t, failure)
+	invalid := &ErrTransactionStateInconsistent{TransactionID: key.ID, Operation: "test"}
+	loads := 0
+	load := func() (bool, error) {
+		loads++
+
+		return true, nil
+	}
+	interceptor := AttributeReadInterceptor[bool]{
+		Journal: VerifyPreparationReadsStrictly(recorded.Reads()),
+		ValidateBeforeObservation: func(present bool) Describable {
+			require.True(t, present)
+
+			return invalid
+		},
+	}
+
+	_, failure, err = InterceptAttributeRead(interceptor, kind, key, load, presence)
+	require.NoError(t, err)
+	require.ErrorIs(t, failure, invalid)
+	require.Equal(t, 1, loads)
+	require.ErrorContains(t, interceptor.Journal.Complete(), "unconsumed reads")
+
+	interceptor.ValidateBeforeObservation = func(bool) Describable { return nil }
+	_, failure, err = InterceptAttributeRead(interceptor, kind, key, load, presence)
+	require.NoError(t, err)
+	require.ErrorIs(t, failure, ErrStaleInputsResolution)
+	require.Equal(t, 2, loads)
 }

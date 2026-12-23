@@ -42,31 +42,20 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 	return preparation, nil
 }
 
-// verifySingleObservation checks a journal containing one observation of an
-// attribute already loaded through the covered scope.
-func (p orderPreparation) verifySingleObservation(code byte, key domain.AttributeKey, value string, present bool, auditReplay bool) domain.Describable {
-	if auditReplay {
-		return nil
-	}
+// requireSingleReadyRead validates the journal shape for a single prepared
+// attribute read. The interceptor checks the key and projected value.
+func (p orderPreparation) requireSingleReadyRead() domain.Describable {
 	if p.outcome != raftcmdpb.PreparationReadJournal_READY {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "single observation verification requires a READY preparation journal"}
 	}
-	journal := p.reads
-	if journal == nil {
+	if p.reads == nil {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "missing preparation journal"}
 	}
-
-	if len(journal.Reads()) > 1 {
+	if len(p.reads.Reads()) > 1 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal must contain exactly one observation"}
 	}
-	_, failure, _ := domain.ReadPreparationAttribute(journal, code, key,
-		func() (string, error) { return value, nil },
-		func(value string) (string, bool) { return value, present })
-	if failure != nil {
-		return failure
-	}
 
-	return journal.Complete()
+	return nil
 }
 
 func (p orderPreparation) complete() domain.Describable {

@@ -115,20 +115,36 @@ func ReadOptionalAttribute[K AttributeKey, V any](key K, load func(K) (V, error)
 // AttributeReadInterceptor applies coverage and observes reads by attribute
 // code and canonical key. Coverage-only reads use CheckCoverage. Preparation
 // reads use a Journal and a projection of the value supplied by their loader.
-type AttributeReadInterceptor struct {
+type AttributeReadInterceptor[T any] struct {
 	CheckCoverage func(byte, AttributeKey) error
 	Journal       *PreparationReadJournal
+
+	// ValidateBeforeObservation gives the loaded value's prerequisites
+	// precedence over the journal. Ordinary reads check the call identity
+	// before loading.
+	ValidateBeforeObservation func(T) Describable
 }
 
 // InterceptAttributeRead keeps coverage and loader failures distinct from
-// journal disagreements. It authorizes the key before invoking the loader.
+// validation and journal disagreements. It authorizes the key before loading.
 func InterceptAttributeRead[T any](
-	interceptor AttributeReadInterceptor, code byte, key AttributeKey,
+	interceptor AttributeReadInterceptor[T], code byte, key AttributeKey,
 	load func() (T, error), project func(T) (value string, present bool),
-) (value T, journalErr Describable, readErr error) {
+) (value T, failure Describable, readErr error) {
 	if interceptor.CheckCoverage != nil {
 		if err := interceptor.CheckCoverage(code, key); err != nil {
 			return value, nil, err
+		}
+	}
+
+	validate := interceptor.ValidateBeforeObservation
+	if validate != nil {
+		value, readErr = load()
+		if readErr != nil {
+			return value, nil, readErr
+		}
+		if failure := validate(value); failure != nil {
+			return value, failure, nil
 		}
 	}
 
@@ -137,7 +153,9 @@ func InterceptAttributeRead[T any](
 		return value, failure, nil
 	}
 
-	value, readErr = load()
+	if validate == nil {
+		value, readErr = load()
+	}
 	if readErr != nil || observation.journal == nil {
 		return value, nil, readErr
 	}
@@ -154,7 +172,7 @@ func ReadPreparationAttribute[T any](
 	journal *PreparationReadJournal, code byte, key AttributeKey,
 	load func() (T, error), project func(T) (value string, present bool),
 ) (value T, journalErr Describable, readErr error) {
-	return InterceptAttributeRead(AttributeReadInterceptor{Journal: journal}, code, key, load, project)
+	return InterceptAttributeRead(AttributeReadInterceptor[T]{Journal: journal}, code, key, load, project)
 }
 
 // ReadCoveredAttribute intercepts a live attribute read through the order's
@@ -162,7 +180,7 @@ func ReadPreparationAttribute[T any](
 func ReadCoveredAttribute[T any](
 	checkCoverage func(byte, AttributeKey) error, code byte, key AttributeKey, load func() (T, error),
 ) (T, error) {
-	value, _, err := InterceptAttributeRead(AttributeReadInterceptor{CheckCoverage: checkCoverage}, code, key, load, nil)
+	value, _, err := InterceptAttributeRead(AttributeReadInterceptor[T]{CheckCoverage: checkCoverage}, code, key, load, nil)
 
 	return value, err
 }

@@ -148,52 +148,50 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 // loadRevertTarget validates the covered current state before verifying the
 // observation that determined which volume keys admission declared.
 func loadRevertTarget(txKey domain.TransactionKey, metadata map[string]*commonpb.MetadataValue, ctx *Context) (*commonpb.TransactionState, domain.Describable) {
-	s := ctx.Scope
-	ledger := txKey.LedgerName
+	interceptor := domain.AttributeReadInterceptor[commonpb.TransactionStateReader]{
+		ValidateBeforeObservation: func(state commonpb.TransactionStateReader) domain.Describable {
+			if state.GetPostings().Len() == 0 {
+				assert.Unreachable("revert target has nonempty original postings", map[string]any{
+					"ledger": txKey.LedgerName, "transactionId": txKey.ID,
+				})
 
-	// The boundary check has already established that the ID was allocated.
-	// An absent state or an empty posting list signals a broken projection.
-	origStateReader, err := s.TransactionStates().Get(txKey)
+				return &domain.ErrTransactionStateInconsistent{TransactionID: txKey.ID, Operation: "revert"}
+			}
+			if failure := validateMetadataAtApply(metadata, ctx); failure != nil {
+				return failure
+			}
+			if ctx.auditReplay {
+				return nil
+			}
+
+			return ctx.preparation.requireSingleReadyRead()
+		},
+	}
+	if !ctx.auditReplay {
+		interceptor.Journal = ctx.preparation.reads
+	}
+
+	state, failure, err := domain.InterceptAttributeRead(interceptor, attrcode.Transaction, txKey,
+		func() (commonpb.TransactionStateReader, error) { return ctx.Scope.TransactionStates().Get(txKey) },
+		func(commonpb.TransactionStateReader) (string, bool) { return "", true })
 	if errors.Is(err, domain.ErrNotFound) {
 		assert.Unreachable("revert target has allocated transaction state", map[string]any{
-			"ledger": ledger, "transactionId": txKey.ID,
+			"ledger": txKey.LedgerName, "transactionId": txKey.ID,
 		})
 
 		return nil, &domain.ErrTransactionStateInconsistent{TransactionID: txKey.ID, Operation: "revert"}
 	}
-
 	if err != nil {
 		return nil, domain.StoreFailure("getting original transaction state", err)
 	}
-
-	origState := origStateReader.Mutate()
-
-	originalPostings := origState.GetPostings()
-	if len(originalPostings) == 0 {
-		assert.Unreachable("revert target has nonempty original postings", map[string]any{
-			"ledger": ledger, "transactionId": txKey.ID,
-		})
-		// Create rejects empty transactions, so a stored state always carries
-		// at least one posting; an empty set here is an inconsistent projection
-		// (invariant #7), not a revertable transaction.
-		return nil, &domain.ErrTransactionStateInconsistent{TransactionID: txKey.ID, Operation: "revert"}
+	if errors.Is(failure, domain.ErrStaleInputsResolution) {
+		return nil, classifyRevertTargetDivergence(txKey, ctx.batchInitialNextTxID)
 	}
-
-	// Caller metadata can decide the order before a stale observation.
-	if err := validateMetadataAtApply(metadata, ctx); err != nil {
-		return nil, err
-	}
-
-	// A newly visible target can introduce volume keys absent from the plan.
-	if failure := ctx.preparation.verifySingleObservation(attrcode.Transaction, txKey, "", true, ctx.auditReplay); failure != nil {
-		if errors.Is(failure, domain.ErrStaleInputsResolution) {
-			return nil, classifyRevertTargetDivergence(txKey, ctx.batchInitialNextTxID)
-		}
-
+	if failure != nil {
 		return nil, failure
 	}
 
-	return origState, nil
+	return state.Mutate(), nil
 }
 
 // A target created earlier in this batch will remain invisible to admission

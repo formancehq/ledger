@@ -402,8 +402,8 @@ key without another audit entry. Run
 `TestFSMApplyRevertChecksPreparationWhenItNeedsTheTarget` and
 `TestFSMApplyExplicitPostingsCheckPreparationAfterReference`. A deferred
 Numscript marker must reject an order that reaches target verification or
-posting application. The generic single-observation verifier runs after the revert handler
-validates the covered state; the handler classifies a newly visible target.
+posting application. The attribute interceptor checks revert target presence after validating
+the covered state and metadata. The handler classifies a newly visible target.
 The same order must produce the normal audited skip
 once an already-reverted target or a conflicting reference decides it.
 `TestRevertReadParityWithIntraBatchSkip` exercises a successful revert,
