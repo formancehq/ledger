@@ -816,7 +816,7 @@ const (
 	// A fresh signing-key registration targets an existing ID.
 	ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS ErrorReason = 72
 	// A mirror cannot become writable until it reaches the observed source head.
-	ErrorReason_ERROR_REASON_MIRROR_NOT_CAUGHT_UP ErrorReason = 76
+	ErrorReason_ERROR_REASON_MIRROR_NOT_CAUGHT_UP ErrorReason = 73
 )
 
 // Enum value maps for ErrorReason.
@@ -895,7 +895,7 @@ var (
 		70: "ERROR_REASON_NUMSCRIPT_COMPILE_ERROR",
 		71: "ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR",
 		72: "ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS",
-		76: "ERROR_REASON_MIRROR_NOT_CAUGHT_UP",
+		73: "ERROR_REASON_MIRROR_NOT_CAUGHT_UP",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":                      0,
@@ -971,7 +971,7 @@ var (
 		"ERROR_REASON_NUMSCRIPT_COMPILE_ERROR":          70,
 		"ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR":        71,
 		"ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS":       72,
-		"ERROR_REASON_MIRROR_NOT_CAUGHT_UP":             76,
+		"ERROR_REASON_MIRROR_NOT_CAUGHT_UP":             73,
 	}
 )
 
@@ -23512,7 +23512,7 @@ const file_common_proto_rawDesc = "" +
 	"\x1asigning_key_already_exists\x18\x99\x01 \x01(\v2&.common.SigningKeyAlreadyExistsDetailsB\x04\x80\xbd\x18HH\x00R\x17signingKeyAlreadyExists\x12x\n" +
 	"\x1enumscript_description_too_long\x18\x97\x01 \x01(\v2*.common.NumscriptDescriptionTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\x1bnumscriptDescriptionTooLong\x12\x84\x01\n" +
 	"\"numscript_description_invalid_char\x18\x98\x01 \x01(\v2..common.NumscriptDescriptionInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x1fnumscriptDescriptionInvalidChar\x12Z\n" +
-	"\x14mirror_not_caught_up\x18\x9a\x01 \x01(\v2 .common.MirrorNotCaughtUpDetailsB\x04\x80\xbd\x18LH\x00R\x11mirrorNotCaughtUpB\x06\n" +
+	"\x14mirror_not_caught_up\x18\x9a\x01 \x01(\v2 .common.MirrorNotCaughtUpDetailsB\x04\x80\xbd\x18IH\x00R\x11mirrorNotCaughtUpB\x06\n" +
 	"\x04kind\"\x1c\n" +
 	"\x1aAccountAddressEmptyDetails\"#\n" +
 	"!AccountAddressEmptySegmentDetails\"\"\n" +
@@ -24631,7 +24631,7 @@ const file_common_proto_rawDesc = "" +
 	"$ERROR_REASON_NUMSCRIPT_COMPILE_ERROR\x10F\x12*\n" +
 	"&ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR\x10G\x12+\n" +
 	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10H\x12%\n" +
-	"!ERROR_REASON_MIRROR_NOT_CAUGHT_UP\x10L*Q\n" +
+	"!ERROR_REASON_MIRROR_NOT_CAUGHT_UP\x10I*Q\n" +
 	"\x14ChartEnforcementMode\x12\x1c\n" +
 	"\x18CHART_ENFORCEMENT_STRICT\x10\x00\x12\x1b\n" +
 	"\x17CHART_ENFORCEMENT_AUDIT\x10\x01*\xa7\x02\n" +

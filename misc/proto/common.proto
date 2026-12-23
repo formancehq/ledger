@@ -2265,7 +2265,7 @@ enum ErrorReason {
   // A fresh signing-key registration targets an existing ID.
   ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 72;
   // A mirror cannot become writable until it reaches the observed source head.
-  ERROR_REASON_MIRROR_NOT_CAUGHT_UP = 76;
+  ERROR_REASON_MIRROR_NOT_CAUGHT_UP = 73;
 }
 
 // IdempotencyFailure captures a definitive business rejection so a retried key
