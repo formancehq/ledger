@@ -107,6 +107,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run internal tests with optional features and coverage
         run: >
           nix develop .#ci --command just test-internal-coverage
@@ -134,6 +136,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run store command tests with optional features and coverage
         run: >
           nix develop .#ci --command just test-store-coverage
@@ -161,6 +165,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run PostgreSQL mirror integration regressions
         run: >
           nix develop .#ci --command just test-postgres-mirror-coverage
@@ -188,6 +194,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run Antithesis assertion-emission contract tests
         run: >
           nix develop .#ci --command just test-antithesis-assertions
@@ -215,6 +223,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run Antithesis oracle, numscriptgen, and harness tests
         run: >
           nix develop .#ci --command just test-antithesis-unit
@@ -234,6 +244,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run scripts module tests with race detection
         run: >
           nix develop .#ci --command just test-scripts
@@ -255,6 +267,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run formal verification
         run: >
           nix develop .#formal --command just test-formal
