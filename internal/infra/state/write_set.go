@@ -604,16 +604,7 @@ func (b *WriteSet) finalizeMerge(batch *dal.WriteSession) error {
 		}
 	}
 	for _, w := range b.pendingMirrorSyncs {
-		progress := b.fsm.State.MirrorPromotion[w.LedgerName]
-		if w.SourceLogCount > 0 {
-			progress.Head = w.SourceLogCount
-		}
-		if w.ClearError {
-			progress.SyncError = false
-		} else if w.Error != nil {
-			progress.SyncError = true
-		}
-		b.fsm.State.MirrorPromotion[w.LedgerName] = progress
+		b.fsm.State.MirrorPromotion[w.LedgerName] = applyMirrorPromotionSync(b.fsm.State.MirrorPromotion[w.LedgerName], w)
 	}
 	for _, ledgerName := range b.deletedLedgers {
 		delete(b.fsm.State.MirrorPromotion, ledgerName)
@@ -635,17 +626,23 @@ func (b *WriteSet) mirrorPromotionProgress(ledger string) (uint64, bool) {
 		if w.LedgerName != ledger {
 			continue
 		}
-		if w.SourceLogCount > 0 {
-			progress.Head = w.SourceLogCount
-		}
-		if w.ClearError {
-			progress.SyncError = false
-		} else if w.Error != nil {
-			progress.SyncError = true
-		}
+		progress = applyMirrorPromotionSync(progress, w)
 	}
 
 	return progress.Head, progress.SyncError
+}
+
+func applyMirrorPromotionSync(progress mirrorPromotionState, w MirrorSyncWrite) mirrorPromotionState {
+	if w.SourceLogCount > 0 {
+		progress.Head = w.SourceLogCount
+	}
+	if w.ClearError {
+		progress.SyncError = false
+	} else if w.Error != nil {
+		progress.SyncError = true
+	}
+
+	return progress
 }
 
 func NewWriteSet(fsm *Machine) *WriteSet {

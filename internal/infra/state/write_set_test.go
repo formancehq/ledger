@@ -577,6 +577,28 @@ func TestWriteSetMergeDrainsMirrorSyncs(t *testing.T) {
 	require.Nil(t, status, "status must be cleared by ClearError")
 }
 
+func TestMirrorPromotionProgressMatchesCommittedMerge(t *testing.T) {
+	t.Parallel()
+	buf, machine, dataStore := newTestBuffer(t)
+	machine.State.MirrorPromotion["test"] = mirrorPromotionState{Head: 10, SyncError: true}
+	buf.QueueMirrorSync(MirrorSyncWrite{
+		LedgerName: "test", SourceLogCount: 20,
+		Error: &commonpb.MirrorSyncError{Message: "temporary failure"},
+	})
+	buf.QueueMirrorSync(MirrorSyncWrite{LedgerName: "test", ClearError: true})
+
+	head, syncError := buf.mirrorPromotionProgress("test")
+	require.Equal(t, uint64(20), head)
+	require.False(t, syncError)
+	require.Equal(t, mirrorPromotionState{Head: 10, SyncError: true}, machine.State.MirrorPromotion["test"],
+		"staged technical updates must not publish before Merge")
+
+	batch := dataStore.OpenWriteSession()
+	require.NoError(t, buf.Merge(batch, nil))
+	require.NoError(t, batch.Commit())
+	require.Equal(t, mirrorPromotionState{Head: head, SyncError: syncError}, machine.State.MirrorPromotion["test"])
+}
+
 // TestWriteSetPreparedQueryPersistsThroughMerge pins that a prepared query
 // committed through buffer.Merge is written to the attributes zone and is
 // readable afterwards. It guards that routing prepared queries through
