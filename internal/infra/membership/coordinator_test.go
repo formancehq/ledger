@@ -257,6 +257,23 @@ func TestLockPreemptingDoesNotPreemptAfterCancellation(t *testing.T) {
 	})
 }
 
+// firstErrObservedContext signals only after the force path has read the
+// request's initial cancellation state. The caller cancels after that read,
+// while holderMu is still held by the test.
+type firstErrObservedContext struct {
+	context.Context
+
+	firstErrChecked chan struct{}
+	once            sync.Once
+}
+
+func (c *firstErrObservedContext) Err() error {
+	err := c.Context.Err()
+	c.once.Do(func() { close(c.firstErrChecked) })
+
+	return err
+}
+
 func TestForceRemovalDoesNotPreemptAfterCancellation(t *testing.T) {
 	t.Parallel()
 
@@ -267,8 +284,9 @@ func TestForceRemovalDoesNotPreemptAfterCancellation(t *testing.T) {
 	defer lock.Close()
 
 	c.holderMu.Lock()
-	ctx, cancel := context.WithCancel(t.Context())
+	requestCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	ctx := &firstErrObservedContext{Context: requestCtx, firstErrChecked: make(chan struct{})}
 	result := make(chan error, 1)
 	go func() {
 		release, err := c.AcquireForceRemoval(ctx)
@@ -277,12 +295,11 @@ func TestForceRemovalDoesNotPreemptAfterCancellation(t *testing.T) {
 		}
 		result <- err
 	}()
-	require.Eventually(t, func() bool {
-		c.stateMu.Lock()
-		defer c.stateMu.Unlock()
-
-		return c.forcePending
-	}, time.Second, time.Millisecond)
+	select {
+	case <-ctx.firstErrChecked:
+	case <-time.After(time.Second):
+		t.Fatal("force removal never passed its initial cancellation check")
+	}
 	cancel()
 	c.holderMu.Unlock()
 
