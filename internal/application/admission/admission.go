@@ -1772,8 +1772,12 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 	var readBudget domain.PreparationReadBudget
 	var catalog catalogPreparation
 	var system systemPreparation
+	var ledgers ledgerPreparation
 
 	for orderIdx, order := range orders {
+		if err := ledgers.prepare(view, order, &readBudget); err != nil {
+			return err
+		}
 		if err := catalog.prepare(view, order, &readBudget); err != nil {
 			return err
 		}
@@ -1789,7 +1793,9 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 		// A reference resolves against the saves before it in the batch, as
 		// the FSM applies them. A later save must not hide an absence.
 		if save := ls.GetSaveNumscript(); save != nil {
-			overlay.recordNumscriptSave(ls.GetLedger(), save.GetName(), save.GetVersion(), save.GetContent())
+			if err := view.prepareNumscriptSave(order, overlay, &readBudget); err != nil {
+				return err
+			}
 
 			continue
 		}

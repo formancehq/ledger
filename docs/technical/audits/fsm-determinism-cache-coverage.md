@@ -449,6 +449,13 @@ as other preparation reads and remain separate from cache coverage. Apply
 uses current replicated state for capacity, existence, duplicate registration,
 and cascade verdicts after idempotency.
 
+`TestLedgerPrerequisiteAndSaveReadParity` checks the observation order for
+ledger creation, two Numscript saves and a later apply in one batch.
+`TestLedgerPrerequisiteKeepsDeletedVerdict` checks that a staged ledger
+deletion still wins over boundaries and handler preparation. The prerequisite
+journal and save journal use covered current values and preserve the
+business error precedence.
+
 An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
 before proposal submission. Verify that a failed read followed by a
 successful retry leaves the audit horizon and idempotency result unchanged

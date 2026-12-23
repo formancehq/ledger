@@ -8,9 +8,10 @@ import (
 // orderPreparation holds the verified shape of one order's preparation journal
 // and its read cursor. Its zero value carries no preparation evidence.
 type orderPreparation struct {
-	outcome   raftcmdpb.PreparationReadJournal_Outcome
-	reads     *domain.PreparationReadJournal
-	readLimit *raftcmdpb.ExecutionPlanLimit
+	outcome     raftcmdpb.PreparationReadJournal_Outcome
+	reads       *domain.PreparationReadJournal
+	readLimit   *raftcmdpb.ExecutionPlanLimit
+	ledgerReads *domain.PreparationReadJournal
 }
 
 // decodeOrderPreparation validates the journal envelope. Consumers choose
@@ -75,7 +76,17 @@ func prepareOrder(order *raftcmdpb.Order, auditReplay bool) (orderPreparation, d
 		return orderPreparation{}, nil
 	}
 
-	return decodeOrderPreparation(order.GetTechnical().GetPreparationReadJournal())
+	technical := order.GetTechnical()
+	preparation, failure := decodeOrderPreparation(technical.GetPreparationReadJournal())
+	if failure != nil {
+		return orderPreparation{}, failure
+	}
+	if len(technical.GetLedgerPrerequisiteReads()) != 0 {
+		preparation.ledgerReads = domain.VerifyPreparationReadsStrictly(technical.GetLedgerPrerequisiteReads())
+		preparation.ledgerReads.VerifyCoveredReads(nil)
+	}
+
+	return preparation, nil
 }
 
 // currentReadJournal verifies the lookup identity and lets the handler use

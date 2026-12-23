@@ -164,6 +164,21 @@ fixed-key index, prepared-query, and sink lookups share that base. Predicted eff
 view. Admission closes the snapshot before building or submitting the
 proposal. Apply uses its own covered state at the committed position.
 
+Ledger prerequisites share the preparation snapshot and include earlier ledger
+creates, deletes, and promotions. Orders submitted through admission record
+ledger presence, deletion and mode, and the apply wrapper also records
+boundary presence. The FSM first evaluates those gates against current covered
+state. It verifies the lookup identities independently of the handler's
+journal outcome so a ledger rejection can stop before selector or VM reads.
+Mirror ingestion still uses the mirror worker's coverage producer.
+
+A Numscript save observes the exact version slot. If absent, it also observes
+the greatest existing version, including earlier saves in the same batch.
+Apply uses the current covered slot to reject duplicates and reads the
+current greatest version before updating the pointer. The latest pointer
+key is covered even when admission observed a duplicate because apply can
+reach that key on a changed observation.
+
 For index creation and metadata schema changes, prepared query mutations, and
 sink mutations, the journal records the presence of the target attribute.
 Admission layers earlier creates and deletes over the snapshot. Apply checks

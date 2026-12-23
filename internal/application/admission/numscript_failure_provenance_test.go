@@ -170,7 +170,7 @@ send $amt (
 
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr, "without a key there is no frozen outcome to replay")
-		require.Nil(t, order.GetTechnical())
+		require.Nil(t, order.GetTechnical().GetPreparationReadJournal())
 	})
 
 	// An inline no-read failure is deterministic and terminates by surfacing

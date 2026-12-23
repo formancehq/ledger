@@ -23,5 +23,13 @@ func TestResolveScripts_TextOnlyOrderSize(t *testing.T) {
 	second := scriptOrder(testLedgerName, script)
 	require.NoError(t, runResolveProvenance(t, admission, []*raftcmdpb.Order{second}, false))
 	require.Equal(t, first.SizeVT(), second.SizeVT())
+	prerequisites := first.GetTechnical().GetLedgerPrerequisiteReads()
+	require.Len(t, prerequisites, 2)
+	for _, entry := range prerequisites {
+		require.Len(t, entry, 32)
+	}
+	withPrerequisites := first.SizeVT()
+	first.Technical.LedgerPrerequisiteReads = nil
+	require.Equal(t, 68, withPrerequisites-first.SizeVT(), "wire cost of ledger and boundary observations")
 	require.LessOrEqual(t, first.SizeVT(), 96, "technical VM fields must not inflate the Raft order")
 }

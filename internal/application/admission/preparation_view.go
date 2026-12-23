@@ -120,20 +120,7 @@ func (v *preparationView) transactionReverted(ledgerName string, txID uint64, ef
 func (v *preparationView) resolveNumscriptReference(overlay *bulkOverlay, ledgerName string, name, version string, journal *domain.PreparationReadJournal) (string, string, error) {
 	info, failure, readErr := numscript.ResolveReference(ledgerName, name, version, journal,
 		func(key domain.NumscriptVersionKey) (string, error) {
-			version, _ := overlay.numscriptLatest.Get(key)
-			snapshot, err := v.snapshot()
-			if err != nil {
-				return "", err
-			}
-			persisted, err := query.ReadNumscriptLatestVersion(v.admission.attrs.NumscriptVersion, snapshot, key.LedgerName, key.Name)
-			if err != nil {
-				return "", err
-			}
-			if numscript.GreaterVersion(persisted, version) {
-				return persisted, nil
-			}
-
-			return version, nil
+			return v.latestNumscriptVersion(overlay, key)
 		},
 		func(key domain.NumscriptEntryKey) (commonpb.NumscriptInfoReader, error) {
 			if content, ok := overlay.numscriptEntries.Get(key); ok {
@@ -185,4 +172,56 @@ func (v *preparationView) prepareRevertTarget(key domain.TransactionKey, order *
 	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
 
 	return state.GetPostings(), nil
+}
+
+func (v *preparationView) latestNumscriptVersion(overlay *bulkOverlay, key domain.NumscriptVersionKey) (string, error) {
+	version, _ := overlay.numscriptLatest.Get(key)
+	snapshot, err := v.snapshot()
+	if err != nil {
+		return "", err
+	}
+	persisted, err := query.ReadNumscriptLatestVersion(v.admission.attrs.NumscriptVersion, snapshot, key.LedgerName, key.Name)
+	if err != nil {
+		return "", err
+	}
+	if numscript.GreaterVersion(persisted, version) {
+		return persisted, nil
+	}
+
+	return version, nil
+}
+
+func (v *preparationView) prepareNumscriptSave(order *raftcmdpb.Order, overlay *bulkOverlay, budget *domain.PreparationReadBudget) error {
+	ledger := order.GetLedgerScoped()
+	save := ledger.GetSaveNumscript()
+	key := domain.NumscriptEntryKey{LedgerName: ledger.GetLedger(), Name: save.GetName(), Version: save.GetVersion()}
+	journal := budget.NewJournal()
+	exists, _, failure, err := numscript.ReadSaveInputs(&journal, key,
+		func(key domain.NumscriptEntryKey) (bool, error) {
+			if _, found := overlay.numscriptEntries.Get(key); found {
+				return true, nil
+			}
+			snapshot, err := v.snapshot()
+			if err != nil {
+				return false, err
+			}
+			content, err := v.admission.attrs.NumscriptContent.Get(snapshot, key.Bytes())
+
+			return content != nil, err
+		},
+		func(key domain.NumscriptVersionKey) (string, error) {
+			return v.latestNumscriptVersion(overlay, key)
+		})
+	if err != nil {
+		return preparationReadFailure(err)
+	}
+	if failure != nil {
+		return failure
+	}
+	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
+	if !exists {
+		overlay.recordNumscriptSave(key.LedgerName, key.Name, key.Version, save.GetContent())
+	}
+
+	return nil
 }

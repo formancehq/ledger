@@ -26,6 +26,10 @@ func processCreateLedger(ledger string, order *raftcmdpb.CreateLedgerOrder, ctx 
 		return nil, &domain.ErrLedgerAlreadyExists{Name: ledger}
 	}
 
+	if failure := (domain.LedgerPrerequisite{}).Observe(ctx.preparation.ledgerReads, ledger); failure != nil {
+		return nil, failure
+	}
+
 	if err := validateMetadataAtApply(order.GetMetadata(), ctx); err != nil {
 		return nil, err
 	}
@@ -155,6 +159,10 @@ func processDeleteLedger(ledger string, ctx *Context) (*commonpb.LogPayload, dom
 	l, loadErr := loadLedger(s, ledger)
 	if loadErr != nil {
 		return nil, loadErr
+	}
+
+	if failure := domain.LedgerPrerequisiteFrom(l.AsReader()).Observe(ctx.preparation.ledgerReads, ledger); failure != nil {
+		return nil, failure
 	}
 
 	l.DeletedAt = s.GetDate().Mutate()

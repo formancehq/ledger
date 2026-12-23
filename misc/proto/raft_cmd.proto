@@ -56,6 +56,9 @@ message OrderTechnical {
   // Exact logical reads in call order. Successful preparation can have zero
   // reads. A failed preparation binds the reads that completed before failure.
   PreparationReadJournal preparation_read_journal = 2;
+  // Covered ledger prerequisites are evaluated before the handler's journal
+  // outcome. Each entry uses the same keyed observation format as reads.
+  repeated bytes ledger_prerequisite_reads = 3;
 }
 
 // PreparationReadJournal reuses the order's coverage for access control.

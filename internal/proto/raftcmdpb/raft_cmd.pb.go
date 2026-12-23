@@ -265,8 +265,11 @@ type OrderTechnical struct {
 	// Exact logical reads in call order. Successful preparation can have zero
 	// reads. A failed preparation binds the reads that completed before failure.
 	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,2,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Covered ledger prerequisites are evaluated before the handler's journal
+	// outcome. Each entry uses the same keyed observation format as reads.
+	LedgerPrerequisiteReads [][]byte `protobuf:"bytes,3,rep,name=ledger_prerequisite_reads,json=ledgerPrerequisiteReads,proto3" json:"ledger_prerequisite_reads,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *OrderTechnical) Reset() {
@@ -309,6 +312,13 @@ func (x *OrderTechnical) GetCoverageBits() []byte {
 func (x *OrderTechnical) GetPreparationReadJournal() *PreparationReadJournal {
 	if x != nil {
 		return x.PreparationReadJournal
+	}
+	return nil
+}
+
+func (x *OrderTechnical) GetLedgerPrerequisiteReads() [][]byte {
+	if x != nil {
+		return x.LedgerPrerequisiteReads
 	}
 	return nil
 }
@@ -6444,10 +6454,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\x8d\x01\n" +
+	"\x04type\"\xc9\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12V\n" +
-	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xfe\x01\n" +
+	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\x12:\n" +
+	"\x19ledger_prerequisite_reads\x18\x03 \x03(\fR\x17ledgerPrerequisiteReads\"\xfe\x01\n" +
 	"\x16PreparationReadJournal\x12\x14\n" +
 	"\x05reads\x18\x01 \x03(\fR\x05reads\x12>\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2$.raft.PreparationReadJournal.OutcomeR\aoutcome\x12?\n" +

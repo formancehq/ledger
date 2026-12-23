@@ -123,6 +123,7 @@ func NewOrderListReader(s []*Order) OrderListReader { return orderListReadonly(s
 type OrderTechnicalReader interface {
 	GetCoverageBits() []byte
 	GetPreparationReadJournal() PreparationReadJournalReader
+	GetLedgerPrerequisiteReads() [][]byte
 	Mutate() *OrderTechnical
 }
 
@@ -138,6 +139,18 @@ func (r *orderTechnicalReadonly) GetPreparationReadJournal() PreparationReadJour
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *orderTechnicalReadonly) GetLedgerPrerequisiteReads() [][]byte {
+	src := (*OrderTechnical)(r).GetLedgerPrerequisiteReads()
+	if src == nil {
+		return nil
+	}
+	out := make([][]byte, len(src))
+	for i, b := range src {
+		out[i] = bytes.Clone(b)
+	}
+	return out
 }
 
 func (r *orderTechnicalReadonly) Mutate() *OrderTechnical {
