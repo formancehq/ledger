@@ -8,8 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3"
-	"go.etcd.io/raft/v3/raftpb"
-	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 )
@@ -67,12 +65,13 @@ func TestOrchestrateProcessingIntervalAfterReady(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				setup := newTestApplierSetup(t)
-				raw, err := raft.NewRawNode(&raft.Config{ID: 1, Storage: raft.NewMemoryStorage(), ElectionTick: 10, HeartbeatTick: 1, MaxInflightMsgs: 256, MaxSizePerMsg: 1024, AsyncStorageWrites: true, Logger: NewLoggerAdapter(logging.Testing())})
-				require.NoError(t, err)
-				heartbeat := &raftpb.Message{Type: new(raftpb.MsgHeartbeat), From: proto.Uint64(2), To: proto.Uint64(1)}
-				require.NoError(t, raw.Step(heartbeat))
+				h := newReadIndexRestartHarness(t)
+				raw := h.nodes[1]
+				require.NoError(t, raw.Campaign())
+				h.drain(nil)
+				raw.Tick() // The leader has a message-only heartbeat Ready.
 				require.True(t, raw.HasReady())
-				n := &Node{config: NodeConfig{TickInterval: tt.tick, ProcessingTickInterval: tt.processing}, rawNode: raw, transport: newForceRemoveTransport(t), applier: setup.applier, logger: logging.Testing(), readies: make(chan raft.Ready), clusterCommandCh: make(chan *clusterCommand)}
+				n := &Node{config: NodeConfig{TickInterval: tt.tick, ProcessingTickInterval: tt.processing}, rawNode: raw, transport: newForceRemoveTransport(t), applier: setup.applier, logger: logging.Testing(), readies: make(chan raft.Ready), proposeCh: make(chan *Proposal)}
 				stop := make(chan struct{})
 				result := make(chan error, 1)
 				go func() { result <- n.orchestrate(t.Context(), stop) }()
@@ -101,14 +100,16 @@ func TestOrchestrateProcessingIntervalAfterReady(t *testing.T) {
 				n.readyTerminated <- readyResult{rd: rd}
 				synctest.Wait()
 				require.Nil(t, n.readyTerminated, "Ready must drain before testing reset")
-				// A command runs on the owning goroutine without the transport fast path.
-				// The pending response must therefore be detected by the rearmed ticker.
-				cmd := &clusterCommand{fn: func() error { return raw.Step(heartbeat) }, errCh: make(chan error, 1)}
-				n.clusterCommandCh <- cmd
-				require.NoError(t, <-cmd.errCh)
+				// A local proposal still uses the rearmed polling ticker.
+				proposal := newProposal(1, []byte("pending write"), nil)
 				started = time.Now()
+				n.proposeCh <- proposal
+				_, err := proposal.Wait(t.Context())
+				require.NoError(t, err)
 				select {
-				case <-n.readies:
+				case rd := <-n.readies:
+					require.Len(t, rd.Entries, 1)
+					require.Equal(t, proposal.Data(), rd.Entries[0].GetData())
 				case <-time.After(time.Second):
 					t.Fatal("rearmed ticker did not produce Ready")
 				}

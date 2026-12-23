@@ -2178,6 +2178,8 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 				if err := node.executeClusterCommand(cmd); err != nil {
 					return err
 				}
+
+				maybeCreateReady()
 			default:
 				select {
 				case result := <-node.readyTerminated:
@@ -2260,6 +2262,8 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 					if err := node.executeClusterCommand(cmd); err != nil {
 						return err
 					}
+
+					maybeCreateReady()
 				case err := <-node.applier.TaskError():
 					return fmt.Errorf("task executor error: %w", err)
 				}
