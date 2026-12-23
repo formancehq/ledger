@@ -129,19 +129,13 @@ func (b *batchEffects) addAccountMetadata(ledger, account string, values map[str
 	}
 }
 
-// admissionValueSource reads balances and account metadata at admission time
-// for Numscript dependency resolution. Reads go through the shared Pebble
-// snapshot (a.store, a *dal.PebbleGetter) using the same attribute codecs the
-// FSM cache is built from — this is the admission/preload read path, NOT the
-// FSM hot path (invariant #3 concerns only the apply path) — with the current
-// batch's accumulated effects layered on top so an order sees its predecessors'
-// writes (EN-1406 P1-1).
-//
+// admissionValueSource layers preceding orders' effects over the pinned batch
+// view and feeds values through the projections shared with the FSM.
 // Absent volumes resolve to a zero balance (a fresh account); absent metadata
 // resolves to "not present". The preparation journal records these observations
 // for verification by the FSM.
 type admissionValueSource struct {
-	admission  *Admission
+	view       *preparationView
 	ledgerName string
 	effects    *batchEffects
 }
@@ -153,7 +147,12 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 	// batch-effects lookup below is keyed by the same colored VolumeKey.
 	key := domain.NewVolumeKey(s.ledgerName, account, asset, color)
 
-	vol, err := s.admission.attrs.Volume.Get(s.admission.store, key.Bytes())
+	snapshot, err := s.view.snapshot()
+	if err != nil {
+		return nil, err
+	}
+
+	vol, err := s.view.admission.attrs.Volume.Get(snapshot, key.Bytes())
 	if err != nil {
 		return nil, err
 	}
@@ -171,12 +170,6 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 	}
 
 	return balance, nil
-}
-
-// readAccountMetadata reads the persisted side of the admission view. The
-// attribute store represents an absent row as a nil value.
-func (a *Admission) readAccountMetadata(key domain.MetadataKey) (*commonpb.MetadataValue, error) {
-	return a.attrs.Metadata.Get(a.store, key.Bytes())
 }
 
 func (s *admissionValueSource) Metadata(account, key string) (string, bool, error) {
@@ -198,7 +191,12 @@ func (s *admissionValueSource) Metadata(account, key string) (string, bool, erro
 		}
 	}
 
-	value, err := s.admission.readAccountMetadata(metaKey)
+	snapshot, err := s.view.snapshot()
+	if err != nil {
+		return "", false, err
+	}
+
+	value, err := s.view.admission.attrs.Metadata.Get(snapshot, metaKey.Bytes())
 	if err != nil {
 		return "", false, err
 	}

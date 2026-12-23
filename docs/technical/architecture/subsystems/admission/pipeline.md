@@ -157,6 +157,13 @@ idempotency-eviction scheduler each declare their own.
 
 ### 6. Numscript resolution + coverage enrichment
 
+The ordered preparation pass pins a local Pebble snapshot on its first
+state-dependent read. Reference conflict checks, reversion status, revert
+targets, Numscript version and content, balances, and account metadata
+share that base. Predicted effects from earlier orders supply the in-batch
+view. Admission closes the snapshot before building or submitting the
+proposal. Apply uses its own covered state at the committed position.
+
 For every script-backed `CreateTransaction` or `ExecuteNumscript` order, `prepareOrderEffects()` resolves the `NumscriptReference` against earlier saves in the same batch and the persisted library using the same version precedence as apply. The program's observed and projected dependencies enrich the order's coverage from step 5 before admission computes the union. A script that emits account metadata but no postings can commit those updates through `ExecuteNumscript`, subject to the usual validation. The same script submitted through `CreateTransaction` returns `EMPTY_TRANSACTION`.
 
 Dependency discovery must run before consensus because FSM apply cannot read
@@ -176,16 +183,15 @@ checks. If it confirms the absence, the FSM returns
 and a retained outcome replays. See
 [the replay contract](idempotency.md#replay-after-a-referenced-script-is-removed).
 
-An order the FSM can skip before it reaches its script is planned whatever
-`predictOrderSkip` answers: a `CreateTransaction` or `ExecuteNumscript` with a `reference` and
-`TRANSACTION_REFERENCE_CONFLICT` in `skippable_reasons`. The prediction only
-decides whether the order's effects feed later orders of the batch. If its
-planning fails and the skip is predicted, or the order is keyed and the
-failure is one admission would refuse, admission forwards the order with its
-declared keys and a `VERIFY_PREPARATION_FAILURE` journal. The FSM skips the order or repeats
-planning. An unkeyed inline parse, compile, or argument-binding failure stays
-at admission, as does a canceled or timed-out request or a recovered Numscript
-panic.
+For an opted-in transaction reference conflict that admission predicts,
+preparation stops at the reference check. The order carries coverage for
+the ledger prerequisites and the reference. If a keyed order reaches
+planning and encounters a refusal that apply must decide, admission
+forwards its declared keys and a `VERIFY_PREPARATION_FAILURE` journal.
+The FSM decides the conflict or repeats planning. An unkeyed inline
+parse, compile, or argument-binding failure still follows the static
+admission checks. A canceled or timed-out request or a recovered Numscript
+panic also stops admission.
 
 Completed reads can produce a VM business failure, such as a missing or invalid
 `meta()` value. Admission forwards the covered order as `READY` with

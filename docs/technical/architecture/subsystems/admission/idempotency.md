@@ -202,15 +202,11 @@ FSM can skip. The FSM decides between the skip and the script's failure.
 An unkeyed inline script that fails to parse, compile, or bind its arguments
 is refused at admission even if admission predicts a skip.
 
-Admission plans the script of every such order, whether or not it predicts the
-skip. An order predicted to skip adds nothing to the batch effects that later
-orders resolve against, but it carries its script coverage and preparation journal when forwarded.
-
-When planning fails, admission forwards the order instead of refusing it:
-
-- for a predicted skip, except an unkeyed inline parse, compile, or argument-binding failure;
-- for a keyed order it does not predict to skip, on a failure it would
-  otherwise refuse.
+Admission stops execution preparation on a predicted reference conflict.
+It forwards the order with prerequisite and reference coverage and folds
+no effects into the batch view. For an order that reaches planning, a
+failure that admission would otherwise refuse is forwarded when the batch
+has an idempotency key and the FSM can skip the order.
 
 Host-context errors, recovered Numscript panics and unavailable preparation
 reads are returned before submission.

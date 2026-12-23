@@ -1765,6 +1765,9 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 	// single mutated WriteSet; without this, an order whose balance()/meta()
 	// depends on an earlier order in the same batch would hash stale at admission
 	// and be rejected as STALE_INPUTS_RESOLUTION on every retry.
+	view := &preparationView{admission: a}
+	defer view.close()
+
 	effects := newBatchEffects()
 	var readBudget domain.PreparationReadBudget
 
@@ -1798,7 +1801,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 		// FSM actually dropped and be rejected STALE_INPUTS_RESOLUTION forever
 		// (EN-1406). The prediction is a pure function of the order plus the
 		// resolved batch state layered over Pebble.
-		skip, err := a.predictOrderSkip(order, ledgerName, effects)
+		skip, err := view.predictOrderSkip(order, ledgerName, effects)
 		if err != nil {
 			return preparationReadFailure(err)
 		}
@@ -1831,7 +1834,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 
 			addTransactionTargetNeeds(perOrder[orderIdx], ledgerName, applyData.RevertTransaction.GetTransactionId())
 			key := domain.TransactionKey{LedgerName: ledgerName, ID: applyData.RevertTransaction.GetTransactionId()}
-			postings, err := a.prepareRevertTarget(key, order)
+			postings, err := view.prepareRevertTarget(key, order)
 			if err != nil {
 				return fmt.Errorf("observing revert target: %w", err)
 			}
@@ -1892,7 +1895,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 		case domain.ExecutionLibraryScript:
 			// The selector is already gated structurally (validateOrderContent),
 			// so it is either "latest" or a full semver here.
-			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), &journal)
+			content, rv, err := view.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), &journal)
 			if notFound, missing := errors.AsType[*domain.ErrNumscriptNotFound](err); missing {
 				// The library is mutable replicated state (a ledger delete purges
 				// it), so the definitive refusal belongs to the FSM after
@@ -1950,7 +1953,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 			continue
 		}
 
-		valueSource := &admissionValueSource{admission: a, ledgerName: ledgerName, effects: effects}
+		valueSource := &admissionValueSource{view: view, ledgerName: ledgerName, effects: effects}
 
 		var discovered *numscript.DiscoveryResult
 		if program := compiled[orderIdx]; program != nil {
@@ -2566,46 +2569,6 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 	return order, nil
 }
 
-// resolveNumscriptReference supplies the admission view to the shared resolver.
-func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName string, name, version string, journal *domain.PreparationReadJournal) (string, string, error) {
-	nsHandle, err := a.store.NewDirectReadHandle()
-	if err != nil {
-		return "", "", fmt.Errorf("creating read handle: %w", err)
-	}
-	defer func() { _ = nsHandle.Close() }()
-
-	info, failure, readErr := numscript.ResolveReference(ledgerName, name, version, journal,
-		func(key domain.NumscriptVersionKey) (string, error) {
-			version, _ := overlay.numscriptLatest.Get(key)
-			persisted, err := query.ReadNumscriptLatestVersion(a.attrs.NumscriptVersion, nsHandle, key.LedgerName, key.Name)
-			if err != nil {
-				return "", err
-			}
-			if numscript.GreaterVersion(persisted, version) {
-				return persisted, nil
-			}
-
-			return version, nil
-		},
-		func(key domain.NumscriptEntryKey) (commonpb.NumscriptInfoReader, error) {
-			if content, ok := overlay.numscriptEntries.Get(key); ok {
-				return (&commonpb.NumscriptInfo{Content: content, Version: key.Version}).AsReader(), nil
-			}
-
-			info, err := query.ReadNumscript(a.attrs.NumscriptVersion, a.attrs.NumscriptContent, nsHandle, key.LedgerName, key.Name, key.Version)
-
-			return info.AsReader(), err
-		})
-	if failure != nil {
-		return "", "", failure
-	}
-	if readErr != nil {
-		return "", "", readErr
-	}
-
-	return info.GetContent(), info.GetVersion(), nil
-}
-
 func (a *Admission) requestsToOrders(ctx context.Context, reqs []*servicepb.Request, batchSig *signaturepb.SignedApplyBatch) ([]*raftcmdpb.Order, *bulkOverlay, error) {
 	overlay := newBulkOverlay()
 	orders := make([]*raftcmdpb.Order, len(reqs))
@@ -2634,27 +2597,4 @@ func (a *Admission) resolveRevertTarget(_ context.Context, _ string, payload *se
 	}
 
 	return id, nil
-}
-
-// prepareRevertTarget records the presence read that supplies posting coverage.
-// A projected already-reverted skip stops before this read, as it does in apply.
-func (a *Admission) prepareRevertTarget(key domain.TransactionKey, order *raftcmdpb.Order) ([]*commonpb.Posting, error) {
-	var journal domain.PreparationReadJournal
-	state, journalErr, readErr := domain.ReadPreparationAttribute(&journal, dal.SubAttrTransaction, key,
-		func() (*commonpb.TransactionState, error) {
-			return a.attrs.Transaction.Get(a.store, key.Bytes())
-		},
-		func(state *commonpb.TransactionState) (string, bool) {
-			return "", state != nil
-		})
-	if readErr != nil {
-		return nil, fmt.Errorf("reading transaction state: %w", readErr)
-	}
-	if journalErr != nil {
-		return nil, journalErr
-	}
-
-	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
-
-	return state.GetPostings(), nil
 }

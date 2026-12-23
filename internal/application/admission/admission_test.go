@@ -410,7 +410,7 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 
 		wrapped := applyOrder(testLedgerName, order)
 		key := domain.TransactionKey{LedgerName: testLedgerName, ID: 1}
-		postings, err := admission.prepareRevertTarget(key, wrapped)
+		postings, err := newTestPreparationView(t, admission).prepareRevertTarget(key, wrapped)
 		require.NoError(t, err)
 		require.Len(t, postings, 1)
 		require.True(t, expectedPostings[0].EqualVT(postings[0]))
@@ -449,7 +449,7 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 
 		wrapped := applyOrder(testLedgerName, order)
 		key := domain.TransactionKey{LedgerName: testLedgerName, ID: 999}
-		postings, err := admission.prepareRevertTarget(key, wrapped)
+		postings, err := newTestPreparationView(t, admission).prepareRevertTarget(key, wrapped)
 		require.NoError(t, err)
 		require.Empty(t, postings)
 		require.Equal(t, domaintest.RevertPreparationReads(key, false), wrapped.GetTechnical().GetPreparationReadJournal().GetReads())

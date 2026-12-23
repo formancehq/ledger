@@ -275,9 +275,10 @@ The compile check is bytes-only, but admission evaluated it only when no skip
 was predicted, which is a state-dependent decision. The FSM bypasses it through
 skip matching. It does not qualify.
 
-Admission now plans the script of every order the FSM can skip on its
-reference, whatever it predicts. It forwards planning failures for keyed
-orders with a re-plan marker. An invalid unkeyed inline script is refused
+Admission stops execution preparation before the script if it predicts a
+conflict the caller permits the FSM to skip. When planning is reached,
+admission forwards planning failures for keyed orders with a verification
+marker. An invalid unkeyed inline script is refused
 before proposal even if admission predicts a skip. The retry in step 3 reaches the dedup
 gate and replays. A fresh request whose reference is absent passes the
 reference prologue, is re-planned by the FSM and is refused with the failure

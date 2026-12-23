@@ -84,9 +84,10 @@ reverts the target, skips because the target was already reverted, or aborts
 the batch. Apply owns the skip verdict in all cases.
 
 When the target read is reached, `prepareRevertTarget` fetches the transaction
-attribute from the local store and uses its postings to declare volume
-coverage. The leadership barrier in `waitLeaderReady` covers leadership
-transitions. Steady-state preparation uses the local view.
+attribute from the batch preparation snapshot and uses its postings to
+declare volume coverage. The leadership barrier in `waitLeaderReady`
+covers leadership transitions. Steady-state preparation uses the local
+snapshot.
 
 So a target that is committed but not yet applied on the admitting node reads as
 absent. Admission declares no volume keys for it, apply reads the real postings

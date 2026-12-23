@@ -431,6 +431,11 @@ checks that a metadata delete keeps coverage when the value is absent
 at admission. An intervening write makes the first delete succeed at
 apply and the next delete audit a missing-key skip.
 
+`TestPreparationViewSharesDurableBaseAcrossReads` checks that an intervening
+write stays outside the pinned preparation view across reference, balance
+and metadata reads. Predicted writes from the same batch still appear in
+that view.
+
 An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
 before proposal submission. Verify that a failed read followed by a
 successful retry leaves the audit horizon and idempotency result unchanged
