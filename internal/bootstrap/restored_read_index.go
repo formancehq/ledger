@@ -40,11 +40,13 @@ func prepareRestoredReadIndex(cfg Config, w *wal.DefaultWAL) (restoredReadIndexR
 	// A crash after NewNode durably seeded its voter set can leave the old
 	// RESTORED marker on disk. At that point this is a normal restart; the
 	// live index may have been written by a released binary with no seed ID.
-	snapshot, err := w.Snapshot()
+	// Match NewNode. A forced removal can fence the snapshot while the
+	// WAL still has a durable voter set.
+	_, initialConfState, err := w.InitialState()
 	if err != nil {
 		return ready, fmt.Errorf("reading WAL before restoring read index: %w", err)
 	}
-	if len(snapshot.GetMetadata().GetConfState().GetVoters()) != 0 {
+	if len(initialConfState.GetVoters()) != 0 {
 		if _, err := os.Stat(filepath.Join(cfg.DataDir, "live")); errors.Is(err, os.ErrNotExist) {
 			return ready, errors.New("cannot bootstrap restored data with an initialized Raft WAL and no live primary store; select the restore's fresh WAL directory")
 		} else if err != nil {

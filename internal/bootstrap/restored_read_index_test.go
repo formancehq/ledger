@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -171,4 +173,31 @@ func TestRestoredIndexOpenFailureAllowsOfflineRebuild(t *testing.T) {
 	applied, err := query.ReadLastAppliedIndex(primary)
 	require.NoError(t, err)
 	require.Equal(t, marker.LastAppliedIndex, applied)
+}
+
+func TestPrepareRestoredReadIndexUsesMembershipWithFencedSnapshot(t *testing.T) {
+	t.Parallel()
+	cfg := Config{DataDir: t.TempDir()}
+	cfg.RaftConfig.WalDir = t.TempDir()
+	w, err := wal.New(cfg.RaftConfig.WalDir, logging.NopZap(), noop.NewMeterProvider().Meter("test"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+	_, err = node.WriteRestoredMarker(cfg.DataDir, node.RestoredMarker{LastAppliedIndex: 43, StorageSchemaVersion: CurrentStorageSchemaVersion})
+	require.NoError(t, err)
+	peers := []*raftcmdpb.PeerAddress{
+		{NodeId: 1, RaftAddress: "one:7000", InstanceId: []byte("0000000000000001")},
+		{NodeId: 2, RaftAddress: "two:7000", InstanceId: []byte("0000000000000002")},
+	}
+	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, peers))
+	require.NoError(t, w.PersistForcedConfState(&raftpb.ConfState{Voters: []uint64{1}},
+		&raftcmdpb.RemovedMemberEntry{NodeId: 2, InstanceId: peers[1].GetInstanceId(), Reason: "force"}))
+	_, err = w.Snapshot()
+	require.ErrorIs(t, err, raft.ErrSnapshotTemporarilyUnavailable)
+
+	_, err = prepareRestoredReadIndex(cfg, w)
+	require.ErrorContains(t, err, "initialized Raft WAL and no live primary store")
+	require.NoError(t, os.Mkdir(filepath.Join(cfg.DataDir, "live"), 0o700))
+	ready, err := prepareRestoredReadIndex(cfg, w)
+	require.NoError(t, err)
+	require.False(t, ready.installed)
 }
