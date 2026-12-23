@@ -42,8 +42,8 @@ the audit fields are bare (no audit[...] prefix), combined with and/or:
   idempotency_key ^= "import-2026-"    # index-backed prefix match
 
 Supported fields: seq, proposal_id, log_seq (numeric); timestamp
-(RFC3339 or unix microseconds); outcome (success|failure), ledger,
-caller_subject, order_type, idempotency_key (string). Only idempotency_key
+(RFC3339 or unix microseconds); outcome (success|failure|cluster_policy),
+ledger, caller_subject, order_type, idempotency_key (string). Only idempotency_key
 supports the ^= prefix operator; a reused key returns every audit entry
 recorded under it. A bucket audit index is required for each filter field
 except seq. Without a filter, the command reads primary audit history.
