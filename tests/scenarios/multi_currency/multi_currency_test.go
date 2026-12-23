@@ -7,12 +7,12 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/scenario"
-	"github.com/stretchr/testify/require"
-
 	"github.com/formancehq/ledger/v3/tests/scenarios/scenariotest"
 )
 
@@ -251,32 +251,30 @@ send $amount (
 
 	// --- Phase 3c: Prepared Queries (created by shared scenario) ---
 	t.Run("PreparedQueries", func(t *testing.T) {
-		// 1. Parameterized address prefix — reusable query for different account types
+		// 1. Fixed address prefix — update the query to select a different account type
 		// Query for all treasury accounts
-		resp, err := actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("treasury:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(treasury:) failed")
+		resp, err := actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(treasury:) failed")
 		require.Equal(t, 3, len(resp.GetCursor().GetAccountData()),
 			"should find 3 treasury accounts (usd, eur, gbp)")
 
 		// Query for all vendor accounts
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("vendor:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(vendor:) failed")
+		require.NoError(t, actions.UpdatePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, actions.AddressPrefixFilter("vendor:")))
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(vendor:) failed")
 		// 5 EUR vendors + 4 GBP vendors = 9 unique vendors
 		require.Equal(t, len(eurVendors)+len(gbpVendors), len(resp.GetCursor().GetAccountData()),
 			"should find all unique vendor accounts")
 
 		// Query for fx accounts
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("fx:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(fx:) failed")
+		require.NoError(t, actions.UpdatePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, actions.AddressPrefixFilter("fx:")))
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(fx:) failed")
 		require.Equal(t, 1, len(resp.GetCursor().GetAccountData()),
 			"should find exactly 1 fx account (fx:clearing)")
 
@@ -299,22 +297,20 @@ send $amount (
 		require.Empty(t, resp.GetCursor().GetAccountData(),
 			"nonexistent vendor should return 0 results")
 
-		// 3. Aggregate volumes with parameterized prefix — verify per-account-type volumes
+		// 3. Aggregate volumes with a fixed prefix, updated between executions — verify per-account-type volumes
 		// Aggregate volumes for treasury accounts
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "volumes-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_AGGREGATE_VOLUMES, 0,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("treasury:")},
-		)
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "volumes-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_AGGREGATE_VOLUMES, 0)
 		require.NoError(t, err, "AGGREGATE_VOLUMES(treasury:) failed")
 		aggResult := resp.GetAggregate()
 		require.NotNil(t, aggResult, "expected aggregate result")
 		require.NotEmpty(t, aggResult.GetVolumes(), "treasury accounts should have volumes")
 
 		// Aggregate volumes for vendor accounts
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "volumes-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_AGGREGATE_VOLUMES, 0,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("vendor:")},
-		)
+		require.NoError(t, actions.UpdatePreparedQuery(ctx, client, ledger, "volumes-by-prefix",
+			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, actions.AddressPrefixFilter("vendor:")))
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "volumes-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_AGGREGATE_VOLUMES, 0)
 		require.NoError(t, err, "AGGREGATE_VOLUMES(vendor:) failed")
 		aggResult = resp.GetAggregate()
 		require.NotNil(t, aggResult, "expected aggregate result for vendors")

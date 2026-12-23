@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/scenario"
-	"github.com/stretchr/testify/require"
-
 	"github.com/formancehq/ledger/v3/tests/scenarios/scenariotest"
 )
 
@@ -366,32 +366,30 @@ func TestGamingWalletLifecycle(t *testing.T) {
 			return indexStatus.GetLag() == 0 && actions.CountIndexBackfillsInProgress(indexStatus) == 0
 		}, 15*time.Second, 200*time.Millisecond, "tier index backfill should complete")
 
-		// 1. Parameterized address prefix — filter by account type at runtime
+		// 1. Fixed address prefix — update the query to select a different account type
 		// Query for all player coin accounts
-		resp, err := actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("player:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(player:) failed")
+		resp, err := actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(player:) failed")
 		// 20 players × 2 accounts each (usd + coins) = 40
 		require.Equal(t, numPlayers*2, len(resp.GetCursor().GetAccountData()),
 			"should find all player accounts (usd + coins)")
 
 		// Query for shop accounts only
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("shop:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(shop:) failed")
+		require.NoError(t, actions.UpdatePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, actions.AddressPrefixFilter("shop:")))
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(shop:) failed")
 		require.GreaterOrEqual(t, len(resp.GetCursor().GetAccountData()), 1,
 			"should find at least 1 shop account")
 
 		// Query for escrow accounts
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("escrow:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(escrow:) failed")
+		require.NoError(t, actions.UpdatePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, actions.AddressPrefixFilter("escrow:")))
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(escrow:) failed")
 		// escrow:p2p exists even if not used, depending on the flow
 		require.GreaterOrEqual(t, len(resp.GetCursor().GetAccountData()), 0)
 

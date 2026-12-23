@@ -140,9 +140,12 @@ Metadata indexes created before querying: `subscriber_plan` and `retention_score
 
 | Query | Target | Filter | Parameter | Type | Executions |
 |-------|--------|--------|-----------|------|------------|
-| `accounts-by-prefix` | ACCOUNTS | ParamAddressPrefix(`$prefix`) | `prefix` | StringParam | `"subscriber:"` -> 50 results; `"revenue:"` -> >= 2 results |
+| `accounts-by-prefix` | ACCOUNTS | AddressPrefix(`"subscriber:"`), updated between executions | none | none | `"subscriber:"` -> 50 results; `"revenue:"` -> >= 2 results |
 | `by-plan` | ACCOUNTS | ParamStringMetadata(`subscriber_plan`, `$plan_value`) | `plan_value` | StringParam | `"pro"` -> >= 1; `"enterprise"` -> >= 1; `"nonexistent"` -> 0 |
 | `high-retention` | ACCOUNTS | ParamInt64RangeMetadata(`retention_score`, `$min_score`, `$max_score`) | `min_score`, `max_score` | Int64Param | `90-100` -> >= 1 (sub:7 has 92); `80-90` -> >= 1 (sub:6 has 85); `0-50` -> 0 |
+
+Prefix queries are updated between executions to follow the
+[prepared-query filter limits](../../../docs/technical/architecture/subsystems/read-path/prepared-queries.md#canonical-queryfilter-json-shape-rest--v2-aligned-query-dsl).
 
 All 3 queries deleted after verification.
 

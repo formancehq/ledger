@@ -124,9 +124,12 @@ Metadata index created: `tier` (backfill awaited).
 
 | Query | Target | Filter | Parameter | Type | Executions |
 |-------|--------|--------|-----------|------|------------|
-| `accounts-by-prefix` | ACCOUNTS | ParamAddressPrefix(`$prefix`) | `prefix` | StringParam | `"player:"` -> 40 (20 x 2); `"shop:"` -> >= 1; `"escrow:"` -> >= 0 |
+| `accounts-by-prefix` | ACCOUNTS | AddressPrefix(`"player:"`), updated between executions | none | none | `"player:"` -> 40 (20 x 2); `"shop:"` -> >= 1; `"escrow:"` -> >= 0 |
 | `account-exact` | ACCOUNTS | ParamAddressExact(`$addr`) | `addr` | StringParam | `"platform:revenue"` -> 1; `"nonexistent:account"` -> 0 |
 | `by-tier` | ACCOUNTS | ParamStringMetadata(`tier`, `$tier_value`) | `tier_value` | StringParam | `"platinum"` -> >= 1; `"gold"` -> 0 (overwritten) |
+
+Prefix queries are updated between executions to follow the
+[prepared-query filter limits](../../../docs/technical/architecture/subsystems/read-path/prepared-queries.md#canonical-queryfilter-json-shape-rest--v2-aligned-query-dsl).
 
 All 3 queries deleted after verification.
 

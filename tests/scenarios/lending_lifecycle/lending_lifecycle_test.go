@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/scenario"
-	"github.com/stretchr/testify/require"
-
 	"github.com/formancehq/ledger/v3/tests/scenarios/scenariotest"
 )
 
@@ -323,23 +323,21 @@ func TestLendingLifecycle(t *testing.T) {
 		require.Empty(t, resp.GetCursor().GetAccountData(),
 			"no loans should have status=active")
 
-		// 2. Parameterized address prefix — filter borrower accounts by prefix
+		// 2. Fixed address prefix — filter borrower accounts, then update for funding
 		// Query for all borrower loan accounts
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("borrower:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(borrower:) failed")
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(borrower:) failed")
 		// 10 borrowers × 2 accounts each (loan + wallet) = 20
 		require.Equal(t, numBorrowers*2, len(resp.GetCursor().GetAccountData()),
 			"should find all borrower accounts (loan + wallet)")
 
 		// Query for funding accounts only
-		resp, err = actions.ExecutePreparedQueryWithParams(ctx, client, ledger, "accounts-by-prefix",
-			commonpb.QueryMode_QUERY_MODE_LIST, 100,
-			map[string]*commonpb.ParameterValue{"prefix": actions.StringParam("funding:")},
-		)
-		require.NoError(t, err, "ExecutePreparedQueryWithParams(funding:) failed")
+		require.NoError(t, actions.UpdatePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, actions.AddressPrefixFilter("funding:")))
+		resp, err = actions.ExecutePreparedQuery(ctx, client, ledger, "accounts-by-prefix",
+			commonpb.QueryMode_QUERY_MODE_LIST, 100)
+		require.NoError(t, err, "ExecutePreparedQuery(funding:) failed")
 		require.Equal(t, 1, len(resp.GetCursor().GetAccountData()),
 			"should find exactly 1 funding account")
 

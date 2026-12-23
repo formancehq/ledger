@@ -90,9 +90,12 @@ treasury:gbp --[GBP/2 amount]--> vendor:{name}
 
 | Query | Target | Filter | Parameter | Type | Executions |
 |-------|--------|--------|-----------|------|------------|
-| `accounts-by-prefix` | ACCOUNTS | ParamAddressPrefix(`$prefix`) | `prefix` | StringParam | `"treasury:"` -> 3; `"vendor:"` -> 9; `"fx:"` -> 1 |
+| `accounts-by-prefix` | ACCOUNTS | AddressPrefix(`"treasury:"`), updated between executions | none | none | `"treasury:"` -> 3; `"vendor:"` -> 9; `"fx:"` -> 1 |
 | `account-exact` | ACCOUNTS | ParamAddressExact(`$addr`) | `addr` | StringParam | `"vendor:acme"` -> 1; `"vendor:nonexistent"` -> 0 |
-| `volumes-by-prefix` | ACCOUNTS | ParamAddressPrefix(`$prefix`) | `prefix` | StringParam | AGGREGATE_VOLUMES mode: `"treasury:"` -> volumes; `"vendor:"` -> volumes |
+| `volumes-by-prefix` | ACCOUNTS | AddressPrefix(`"treasury:"`), updated between executions | none | none | AGGREGATE_VOLUMES mode: `"treasury:"` -> volumes; `"vendor:"` -> volumes |
+
+Prefix queries are updated between executions to follow the
+[prepared-query filter limits](../../../docs/technical/architecture/subsystems/read-path/prepared-queries.md#canonical-queryfilter-json-shape-rest--v2-aligned-query-dsl).
 
 All 3 queries deleted after verification.
 
