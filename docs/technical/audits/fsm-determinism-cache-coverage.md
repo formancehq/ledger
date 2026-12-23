@@ -452,9 +452,9 @@ and cascade verdicts after idempotency.
 `TestLedgerPrerequisiteAndSaveReadParity` checks the observation order for
 ledger creation, two Numscript saves and a later apply in one batch.
 `TestLedgerPrerequisiteKeepsDeletedVerdict` checks that a staged ledger
-deletion still wins over boundaries and handler preparation. The prerequisite
-journal and save journal use covered current values and preserve the
-business error precedence.
+deletion still wins over boundaries and handler preparation. The prerequisite reads and save reads share one cursor. Covered current
+prerequisite values do not relax subsequent checks. A read-limit journal
+retains the prerequisite prefix and has no handler observations.
 
 An unavailable preparation read returns retryable `PRELOAD_UNAVAILABLE`
 before proposal submission. Verify that a failed read followed by a

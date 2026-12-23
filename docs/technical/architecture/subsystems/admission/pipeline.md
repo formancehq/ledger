@@ -168,8 +168,12 @@ Ledger prerequisites share the preparation snapshot and include earlier ledger
 creates, deletes, and promotions. Orders submitted through admission record
 ledger presence, deletion and mode, and the apply wrapper also records
 boundary presence. The FSM first evaluates those gates against current covered
-state. It verifies the lookup identities independently of the handler's
-journal outcome so a ledger rejection can stop before selector or VM reads.
+state. The prerequisite reads occupy the prefix of the order's journal, before
+any selector, transaction state, or VM reads. The FSM consumes the prefix with
+current-value verification and then continues at the same cursor. A ledger
+rejection can stop before consuming the prefix or the later reads. A
+`READ_LIMIT_EXCEEDED` outcome retains the prefix and applies only if execution
+reaches Numscript planning.
 Mirror ingestion still uses the mirror worker's coverage producer.
 
 A Numscript save observes the exact version slot. If absent, it also observes

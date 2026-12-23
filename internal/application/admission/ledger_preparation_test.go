@@ -6,8 +6,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -38,10 +40,10 @@ func TestLedgerPrerequisiteAndSaveReadParity(t *testing.T) {
 	require.Nil(t, state.Observe(&live, ledger))
 	require.Nil(t, state.Observe(&withBoundary, ledger))
 	require.Nil(t, domain.ObserveBoundaryPresence(&withBoundary, ledger, true))
-	require.Equal(t, missing.Reads(), orders[0].GetTechnical().GetLedgerPrerequisiteReads())
-	require.Equal(t, live.Reads(), orders[1].GetTechnical().GetLedgerPrerequisiteReads())
-	require.Equal(t, live.Reads(), orders[2].GetTechnical().GetLedgerPrerequisiteReads())
-	require.Equal(t, withBoundary.Reads(), orders[3].GetTechnical().GetLedgerPrerequisiteReads())
+	require.Equal(t, missing.Reads(), prerequisiteReads(orders[0]))
+	require.Equal(t, live.Reads(), prerequisiteReads(orders[1]))
+	require.Equal(t, live.Reads(), prerequisiteReads(orders[2]))
+	require.Equal(t, withBoundary.Reads(), prerequisiteReads(orders[3]))
 
 	var saved domain.PreparationReadJournal
 	_, _, failure, err := numscript.ReadSaveInputs(&saved, domain.NumscriptEntryKey{LedgerName: ledger, Name: library, Version: "1.0.0"},
@@ -49,12 +51,12 @@ func TestLedgerPrerequisiteAndSaveReadParity(t *testing.T) {
 		func(domain.NumscriptVersionKey) (string, error) { return "2.0.0", nil })
 	require.NoError(t, err)
 	require.Nil(t, failure)
-	require.Equal(t, saved.Reads(), orders[2].GetTechnical().GetPreparationReadJournal().GetReads())
+	require.Equal(t, saved.Reads(), handlerReads(orders[2]))
 
 	_, err = h.admission.Admit(ctx, numscriptReplayBatch("duplicate-save", save("2.0.0")))
 	var duplicate *domain.ErrNumscriptVersionAlreadyExists
 	require.ErrorAs(t, err, &duplicate)
-	require.Len(t, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+	require.Len(t, handlerReads(lastProposedOrder(t, h)), 1)
 }
 
 func TestLedgerPrerequisiteKeepsDeletedVerdict(t *testing.T) {
@@ -71,5 +73,28 @@ func TestLedgerPrerequisiteKeepsDeletedVerdict(t *testing.T) {
 	var prerequisites domain.PreparationReadJournal
 	require.Nil(t, (domain.LedgerPrerequisite{Present: true, Deleted: true}).Observe(&prerequisites, ledger))
 	require.Nil(t, domain.ObserveBoundaryPresence(&prerequisites, ledger, false))
-	require.Equal(t, prerequisites.Reads(), orders[1].GetTechnical().GetLedgerPrerequisiteReads())
+	require.Equal(t, prerequisites.Reads(), prerequisiteReads(orders[1]))
+}
+
+// prerequisiteReads isolates the prefix while tests assert its exact order.
+func prerequisiteReads(order *raftcmdpb.Order) [][]byte {
+	reads := order.GetTechnical().GetPreparationReadJournal().GetReads()
+	ledger := order.GetLedgerScoped()
+	if ledger == nil {
+		return nil
+	}
+	journal := domain.VerifyPreparationReadsStrictly(reads)
+	key := domain.LedgerKey{Name: ledger.GetLedger()}
+	if !journal.NextReadIs(attrcode.Ledger, key) {
+		return nil
+	}
+	if ledger.GetApply() != nil {
+		return reads[:2]
+	}
+
+	return reads[:1]
+}
+
+func handlerReads(order *raftcmdpb.Order) [][]byte {
+	return order.GetTechnical().GetPreparationReadJournal().GetReads()[len(prerequisiteReads(order)):]
 }

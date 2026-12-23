@@ -139,7 +139,7 @@ func TestAdmitSkippedScriptReplaysAfterLedgerDelete(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, original.Replayed)
 				require.Len(t, original.Logs, 1)
-				require.Nil(t, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal(), "a durable conflict stops before script planning")
+				require.Empty(t, handlerReads(lastProposedOrder(t, h)), "a durable conflict stops before script planning")
 
 				_, err = h.admission.Admit(ctx, numscriptReplayBatch("", &servicepb.Request{Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: numscriptReplayLedger}}}))
 				require.NoError(t, err)

@@ -133,11 +133,11 @@ send $amt (
 			"unsupported inline scaling must surface a terminal business error")
 		require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported,
 			"the surfaced cause identifies unsupported scaling")
-		require.Nil(t, order.GetTechnical().GetPreparationReadJournal())
+		require.Empty(t, handlerReads(order))
 
 		keyed := scriptOrder(testLedgerName, script)
 		require.ErrorIs(t, runResolveProvenance(t, admission, []*raftcmdpb.Order{keyed}, true), domain.ErrNumscriptScalingUnsupported)
-		require.Nil(t, keyed.GetTechnical().GetPreparationReadJournal())
+		require.Empty(t, handlerReads(keyed))
 	})
 
 	// Contrast with the regression: a library reference with the SAME no-read
@@ -170,7 +170,7 @@ send $amt (
 
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr, "without a key there is no frozen outcome to replay")
-		require.Nil(t, order.GetTechnical().GetPreparationReadJournal())
+		require.Empty(t, handlerReads(order))
 	})
 
 	// An inline no-read failure is deterministic and terminates by surfacing
@@ -217,7 +217,7 @@ send $amt (
 
 		require.NoError(t, err, "a state-dependent (read-attempted) failure with a key must be forwarded")
 		require.Equal(t, raftcmdpb.PreparationReadJournal_READY, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
-		require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+		require.Len(t, handlerReads(order), 1)
 	})
 
 	t.Run("read-then-fail without key forwards", func(t *testing.T) {
@@ -230,7 +230,7 @@ send $amt (
 
 		require.NoError(t, err)
 		require.Equal(t, raftcmdpb.PreparationReadJournal_READY, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
-		require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+		require.Len(t, handlerReads(order), 1)
 	})
 }
 

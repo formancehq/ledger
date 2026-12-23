@@ -76,7 +76,7 @@ func (p *ledgerPreparation) prepare(view *preparationView, order *raftcmdpb.Orde
 		p.ledgers[name] = state
 	}
 
-	orderTechnical(order).LedgerPrerequisiteReads = journal.Reads()
+	recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
 
 	return nil
 }

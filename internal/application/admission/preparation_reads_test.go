@@ -107,8 +107,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 			require.Equal(t, sequence, h.machine.State.NextAuditSequenceID)
 			proposal := h.proposals[before]
 			require.Empty(t, proposal.GetRequiredCapabilities())
-			technical := proposal.GetBatch().GetOrders()[0].GetTechnical()
-			reads := technical.GetPreparationReadJournal().GetReads()
+			reads := handlerReads(proposal.GetBatch().GetOrders()[0])
 			expectedReads := 4 // selector and VM reads
 			if changedInput == "posting destination" {
 				expectedReads = 3 // selector and metadata read
@@ -134,7 +133,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 				require.Equal(t, wantAmount, posting.GetAmount().ToBigInt().Uint64())
 			}
 			successful := h.proposals[before+1]
-			success := successful.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads()
+			success := handlerReads(successful.GetBatch().GetOrders()[0])
 			require.Len(t, success, len(reads))
 			if changedInput == "library pointer" {
 				require.NotEqual(t, reads[0], success[0])
@@ -147,12 +146,12 @@ send [USD/2 50] (source = @world destination = $dest)`
 			malformed := successful.CloneVT()
 			malformed.PredictedIndex = 0
 			order := malformed.GetBatch().GetOrders()[0]
-			order.GetTechnical().GetPreparationReadJournal().Reads[0] = nil
+			handlerReads(order)[0] = nil
 			replay := h.apply(malformed)
 			require.NoError(t, replay.Error)
 			require.True(t, replay.Replayed)
 			malformed.Idempotency = nil
-			require.ErrorContains(t, h.apply(malformed).Error, "preparation journal read 0: invalid entry length")
+			require.ErrorContains(t, h.apply(malformed).Error, "preparation journal read 2: invalid entry length")
 			missing := successful.CloneVT()
 			missing.PredictedIndex = 0
 			missing.GetBatch().GetOrders()[0].GetTechnical().PreparationReadJournal = nil
@@ -170,7 +169,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 			skipProposal := h.proposals[len(h.proposals)-1].CloneVT()
 			skipProposal.PredictedIndex = 0
 			skipOrder := skipProposal.GetBatch().GetOrders()[0]
-			skipOrder.GetTechnical().GetPreparationReadJournal().Reads[0] = nil
+			handlerReads(skipOrder)[0] = nil
 			skipOrder.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT}
 			skipped := h.apply(skipProposal)
 			require.NoError(t, skipped.Error)
@@ -189,8 +188,8 @@ send [USD/2 50] (source = @world destination = $dest)`
 			_, err = h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("", execute, laterSave, execute))
 			require.NoError(t, err)
 			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
-			require.NotEqual(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads()[0],
-				orders[2].GetTechnical().GetPreparationReadJournal().GetReads()[0])
+			require.NotEqual(t, handlerReads(orders[0])[0],
+				handlerReads(orders[2])[0])
 		})
 	}
 }
@@ -237,7 +236,7 @@ send $amount (source = @world destination = @merchant)`
 			planned.PredictedIndex = 0
 			journal := planned.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
 			require.Equal(t, raftcmdpb.PreparationReadJournal_READY, journal.GetOutcome())
-			require.NotEmpty(t, journal.GetReads())
+			require.NotEmpty(t, handlerReads(planned.GetBatch().GetOrders()[0]))
 
 			_, err = h.admission.Admit(ctx, deposit)
 			require.NoError(t, err)
@@ -279,7 +278,7 @@ func TestPreparationReadBudgetCountsReadsInsteadOfRepeatedPostings(t *testing.T)
 	proposal := h.proposals[len(h.proposals)-1]
 	journal := proposal.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
 	require.Equal(t, raftcmdpb.PreparationReadJournal_READY, journal.GetOutcome())
-	require.Len(t, journal.GetReads(), 1)
+	require.Len(t, handlerReads(proposal.GetBatch().GetOrders()[0]), 1)
 	var volumes int
 	for _, attribute := range proposal.GetExecutionPlan().GetAttributes() {
 		if attribute.GetAttrCode() == uint32(dal.SubAttrVolume) {
@@ -437,7 +436,7 @@ func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) 
 	require.ErrorAs(t, err, &missing)
 	absent := h.proposals[0]
 	require.Empty(t, absent.GetRequiredCapabilities())
-	require.Len(t, absent.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+	require.Len(t, handlerReads(absent.GetBatch().GetOrders()[0]), 1)
 
 	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("ns", "1.0.0",
 		"vars { account $dest }\nsend [USD/2 100] (source = @world destination = $dest)")))
@@ -456,9 +455,9 @@ func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) 
 	require.ErrorAs(t, err, &failure)
 	require.NotEqual(t, domain.ErrReasonNumscriptNotFound, failure.Reason())
 	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
-	technical := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()[0].GetTechnical()
-	require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, technical.GetPreparationReadJournal().GetOutcome())
-	require.Len(t, technical.GetPreparationReadJournal().GetReads(), 2)
+	order := lastProposedOrder(t, h)
+	require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+	require.Len(t, handlerReads(order), 2)
 }
 
 func TestPreparationReadJournalRejectsChangedDeferredSelector(t *testing.T) {
@@ -488,7 +487,7 @@ func TestPreparationReadJournalRejectsChangedDeferredSelector(t *testing.T) {
 
 	order := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()[0]
 	require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
-	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 2)
+	require.Len(t, handlerReads(order), 2)
 	applySave()
 	require.NoError(t, <-saveDone)
 	audit := h.machine.State.NextAuditSequenceID
@@ -559,8 +558,8 @@ func TestSkipPredictionChangeUsesActualCoverage(t *testing.T) {
 			done, apply := queue(request)
 			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
 			require.Len(t, orders, 2)
-			require.Nil(t, orders[0].GetTechnical().GetPreparationReadJournal())
-			require.NotEmpty(t, orders[1].GetTechnical().GetPreparationReadJournal().GetReads())
+			require.Empty(t, handlerReads(orders[0]))
+			require.NotEmpty(t, handlerReads(orders[1]))
 
 			applyClaim()
 			require.NoError(t, (<-claim).err)
@@ -617,7 +616,7 @@ send $available (source = @alice destination = @merchant)`)
 	require.Len(t, result.Logs, 2)
 	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
 	require.Len(t, orders, 2)
-	reads := orders[1].GetTechnical().GetPreparationReadJournal().GetReads()
+	reads := handlerReads(orders[1])
 	journal := domain.VerifyPreparationReadsStrictly(reads)
 	require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrVolume, domain.NewVolumeKey(ledger, "alice", "USD/2", ""), "100", true))
 
@@ -686,7 +685,7 @@ send $available (source = @bob destination = @merchant)`)
 
 	batch := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
 	require.Len(t, batch, 2)
-	targetReads := domain.VerifyPreparationReadsStrictly(batch[0].GetTechnical().GetPreparationReadJournal().GetReads())
+	targetReads := domain.VerifyPreparationReadsStrictly(handlerReads(batch[0]))
 	targetKey := domain.TransactionKey{LedgerName: ledger, ID: target.GetId()}
 	require.NoError(t, domaintest.ObservePreparationAttribute(targetReads, dal.SubAttrTransaction, targetKey, "", true))
 	require.NoError(t, targetReads.Complete())
@@ -703,7 +702,7 @@ send $available (source = @bob destination = @merchant)`)
 		require.True(t, expected.EqualVT(reverted.GetPostings()[i]), "revert posting %d", i)
 	}
 
-	scriptReads := domain.VerifyPreparationReadsStrictly(batch[1].GetTechnical().GetPreparationReadJournal().GetReads())
+	scriptReads := domain.VerifyPreparationReadsStrictly(handlerReads(batch[1]))
 	bobKey := domain.NewVolumeKey(ledger, "bob", "USD/2", "")
 	require.NoError(t, domaintest.ObservePreparationAttribute(scriptReads, dal.SubAttrVolume, bobKey, "30", true))
 	later := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
@@ -742,7 +741,7 @@ send $available (source = @alice destination = @merchant)`)
 	require.Len(t, orders, 4)
 	for i := 1; i <= 2; i++ {
 		technical := orders[i].GetTechnical()
-		require.Nil(t, technical.GetPreparationReadJournal())
+		require.Empty(t, handlerReads(orders[i]))
 
 		bits := technical.GetCoverageBits()
 		for j, attribute := range proposal.GetExecutionPlan().GetAttributes() {
@@ -860,8 +859,8 @@ send $available (source = @bob destination = @merchant)`)
 	orders := proposal.GetBatch().GetOrders()
 	require.Len(t, orders, 3)
 	key := domain.TransactionKey{LedgerName: ledger, ID: target}
-	require.Equal(t, domaintest.RevertPreparationReads(key, true), orders[0].GetTechnical().GetPreparationReadJournal().GetReads())
-	require.Nil(t, orders[1].GetTechnical().GetPreparationReadJournal(), "admission must stop before observing TransactionState")
+	require.Equal(t, domaintest.RevertPreparationReads(key, true), handlerReads(orders[0]))
+	require.Empty(t, handlerReads(orders[1]), "admission must stop before observing TransactionState")
 	bits := orders[1].GetTechnical().GetCoverageBits()
 	for i, attribute := range proposal.GetExecutionPlan().GetAttributes() {
 		switch attribute.GetAttrCode() {
@@ -875,7 +874,7 @@ send $available (source = @bob destination = @merchant)`)
 	skipped := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
 	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED, skipped.GetReason())
 	bob := domain.NewVolumeKey(ledger, "bob", "USD/2", "")
-	reads := domain.VerifyPreparationReadsStrictly(orders[2].GetTechnical().GetPreparationReadJournal().GetReads())
+	reads := domain.VerifyPreparationReadsStrictly(handlerReads(orders[2]))
 	require.NoError(t, domaintest.ObservePreparationAttribute(reads, dal.SubAttrVolume, bob, "30", true))
 	require.NoError(t, reads.Complete())
 	spending := result.Logs[2].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
@@ -904,7 +903,7 @@ send [USD/2 60] (source = @wallet \ "RED" destination = @merchant)`
 
 	batch := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
 	require.Len(t, batch, 2)
-	journal := domain.VerifyPreparationReadsStrictly(batch[1].GetTechnical().GetPreparationReadJournal().GetReads())
+	journal := domain.VerifyPreparationReadsStrictly(handlerReads(batch[1]))
 	redWallet := domain.NewVolumeKey("metadata-replay", "wallet", "USD/2", "RED")
 	require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrVolume, redWallet, "100", true))
 
@@ -996,7 +995,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 			orders := h.proposals[before].GetBatch().GetOrders()
 			require.Len(t, orders, 2)
 			account := domain.AccountKey{LedgerName: "metadata-replay", Account: "cfg"}
-			journal := domain.VerifyPreparationReadsStrictly(orders[1].GetTechnical().GetPreparationReadJournal().GetReads())
+			journal := domain.VerifyPreparationReadsStrictly(handlerReads(orders[1]))
 			destKey := domain.MetadataKey{AccountKey: account, Key: "dest"}
 			referenceKey := domain.TransactionReferenceKey{LedgerName: account.LedgerName, Reference: reference}
 			if tc.wantError != nil {

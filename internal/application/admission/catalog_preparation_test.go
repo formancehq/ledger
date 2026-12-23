@@ -49,10 +49,10 @@ func TestCatalogReadParityAcrossBatch(t *testing.T) {
 		_, failure, err := domain.ReadCatalogPresence(&journal, code, key, func() (bool, error) { return present, nil })
 		require.NoError(t, err)
 		require.Nil(t, failure)
-		require.Equal(t, journal.Reads(), orders[at].GetTechnical().GetPreparationReadJournal().GetReads())
+		require.Equal(t, journal.Reads(), handlerReads(orders[at]))
 	}
 	check(0, dal.SubAttrIndex, indexes.KeyFor(ledger, id), false)
-	require.Nil(t, orders[1].GetTechnical().GetPreparationReadJournal())
+	require.Empty(t, handlerReads(orders[1]))
 	check(2, dal.SubAttrIndex, indexes.KeyFor(ledger, id), false)
 	query := domain.PreparedQueryKey{LedgerName: ledger, Name: "q"}
 	check(3, dal.SubAttrPreparedQuery, query, false)

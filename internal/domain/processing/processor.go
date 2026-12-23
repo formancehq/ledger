@@ -555,9 +555,6 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	}
 	// A failed order can stop before reaching its remaining prepared reads.
 	// Require the journal to be complete before accepting a successful order.
-	if failure := ctx.preparation.ledgerReads.Complete(); failure != nil {
-		return nil, failure
-	}
 	if failure := ctx.preparation.complete(); failure != nil {
 		return nil, failure
 	}

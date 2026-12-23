@@ -58,7 +58,7 @@ func loadLiveLedgerReader(ctx *Context, name string) (commonpb.LedgerInfoReader,
 		return nil, &domain.ErrLedgerDeleted{Name: name}
 	}
 
-	if failure := domain.LedgerPrerequisiteFrom(info).Observe(ctx.preparation.ledgerReads, name); failure != nil {
+	if failure := domain.LedgerPrerequisiteFrom(info).Observe(ctx.ledgerPrerequisites(name), name); failure != nil {
 		return nil, failure
 	}
 

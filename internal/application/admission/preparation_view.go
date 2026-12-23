@@ -169,7 +169,7 @@ func (v *preparationView) prepareRevertTarget(key domain.TransactionKey, order *
 		return nil, journalErr
 	}
 
-	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
+	recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
 
 	return state.GetPostings(), nil
 }
@@ -218,7 +218,7 @@ func (v *preparationView) prepareNumscriptSave(order *raftcmdpb.Order, overlay *
 	if failure != nil {
 		return failure
 	}
-	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
+	recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
 	if !exists {
 		overlay.recordNumscriptSave(key.LedgerName, key.Name, key.Version, save.GetContent())
 	}

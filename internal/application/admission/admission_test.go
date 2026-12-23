@@ -414,7 +414,7 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, postings, 1)
 		require.True(t, expectedPostings[0].EqualVT(postings[0]))
-		require.Equal(t, domaintest.RevertPreparationReads(key, true), wrapped.GetTechnical().GetPreparationReadJournal().GetReads())
+		require.Equal(t, domaintest.RevertPreparationReads(key, true), handlerReads(wrapped))
 	})
 
 	t.Run("passes revert of non-existent transaction through to FSM (audited)", func(t *testing.T) {
@@ -452,7 +452,7 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 		postings, err := newTestPreparationView(t, admission).prepareRevertTarget(key, wrapped)
 		require.NoError(t, err)
 		require.Empty(t, postings)
-		require.Equal(t, domaintest.RevertPreparationReads(key, false), wrapped.GetTechnical().GetPreparationReadJournal().GetReads())
+		require.Equal(t, domaintest.RevertPreparationReads(key, false), handlerReads(wrapped))
 	})
 
 	t.Run("returns error when revert payload has no identifier", func(t *testing.T) {
@@ -917,9 +917,9 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 		needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), orders, overlay)
 		require.NoError(t, err)
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
-		require.Equal(t, domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, false), order.GetTechnical().GetPreparationReadJournal().GetReads(),
+		require.Equal(t, domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, false), handlerReads(order),
 			"an absent target must be bound as absent, not left empty")
-		require.NotEmpty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
+		require.NotEmpty(t, handlerReads(order),
 			"preparation must observe the absent target")
 	})
 
@@ -950,7 +950,7 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 
 		order, err := admission.requestToOrder(t.Context(), request, nil, newBulkOverlay())
 		require.NoError(t, err)
-		require.Empty(t, order.GetTechnical().GetPreparationReadJournal().GetReads())
+		require.Empty(t, handlerReads(order))
 	})
 }
 
@@ -1267,7 +1267,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true)
 		require.NoError(t, err)
 		require.Equal(t, raftcmdpb.PreparationReadJournal_READY, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
-		require.Len(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+		require.Len(t, handlerReads(orders[0]), 1)
 	})
 
 	t.Run("does NOT forward a definitive parse error even when an idempotency key is present", func(t *testing.T) {

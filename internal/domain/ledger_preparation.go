@@ -34,7 +34,7 @@ func (l LedgerPrerequisite) Observe(journal *PreparationReadJournal, name string
 		value = "deleted"
 	}
 
-	return read.Observe(value, l.Present)
+	return read.ObserveCurrentValue(value, l.Present)
 }
 
 func ObserveBoundaryPresence(journal *PreparationReadJournal, name string, present bool) Describable {
@@ -43,5 +43,5 @@ func ObserveBoundaryPresence(journal *PreparationReadJournal, name string, prese
 		return failure
 	}
 
-	return read.Observe("", present)
+	return read.ObserveCurrentValue("", present)
 }

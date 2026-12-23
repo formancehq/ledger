@@ -2,16 +2,16 @@ package processing
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // orderPreparation holds the verified shape of one order's preparation journal
 // and its read cursor. Its zero value carries no preparation evidence.
 type orderPreparation struct {
-	outcome     raftcmdpb.PreparationReadJournal_Outcome
-	reads       *domain.PreparationReadJournal
-	readLimit   *raftcmdpb.ExecutionPlanLimit
-	ledgerReads *domain.PreparationReadJournal
+	outcome   raftcmdpb.PreparationReadJournal_Outcome
+	reads     *domain.PreparationReadJournal
+	readLimit *raftcmdpb.ExecutionPlanLimit
 }
 
 // decodeOrderPreparation validates the journal envelope. Consumers choose
@@ -32,10 +32,11 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 	case raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE:
 		preparation.reads = domain.VerifyPreparationPrefix(journal.GetReads())
 	case raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED:
-		if len(journal.GetReads()) != 0 || journal.GetLimitExceeded() == nil {
+		if journal.GetLimitExceeded() == nil {
 			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "invalid preparation read limit journal"}
 		}
 		preparation.readLimit = journal.GetLimitExceeded()
+		preparation.reads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
 	default:
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "unknown preparation journal outcome"}
 	}
@@ -52,7 +53,7 @@ func (p orderPreparation) requireSingleReadyRead() domain.Describable {
 	if p.reads == nil {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "missing preparation journal"}
 	}
-	if len(p.reads.Reads()) > 1 {
+	if len(p.reads.RemainingReads()) > 1 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal must contain exactly one observation"}
 	}
 
@@ -76,17 +77,18 @@ func prepareOrder(order *raftcmdpb.Order, auditReplay bool) (orderPreparation, d
 		return orderPreparation{}, nil
 	}
 
-	technical := order.GetTechnical()
-	preparation, failure := decodeOrderPreparation(technical.GetPreparationReadJournal())
-	if failure != nil {
-		return orderPreparation{}, failure
-	}
-	if len(technical.GetLedgerPrerequisiteReads()) != 0 {
-		preparation.ledgerReads = domain.VerifyPreparationReadsStrictly(technical.GetLedgerPrerequisiteReads())
-		preparation.ledgerReads.VerifyCoveredReads(nil)
+	return decodeOrderPreparation(order.GetTechnical().GetPreparationReadJournal())
+}
+
+// ledgerPrerequisites returns the common cursor when it is positioned at
+// the optional ledger prefix.
+func (ctx *Context) ledgerPrerequisites(ledger string) *domain.PreparationReadJournal {
+	journal := ctx.preparation.reads
+	if journal.NextReadIs(attrcode.Ledger, domain.LedgerKey{Name: ledger}) {
+		return journal
 	}
 
-	return preparation, nil
+	return nil
 }
 
 // currentReadJournal verifies the lookup identity and lets the handler use

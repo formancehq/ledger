@@ -123,7 +123,7 @@ func observeCatalogOrder[K catalogKey, V comparable](
 		return failure
 	}
 
-	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
+	recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
 	if effect != catalogUnchanged {
 		recordCatalogPresence(overlay, key, effect == catalogPresent)
 	}

@@ -135,7 +135,7 @@ func resolveJournalFor(t *testing.T, admission *Admission, overlay *bulkOverlay,
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
 
-	return orders[idx].GetTechnical().GetPreparationReadJournal().GetReads()
+	return handlerReads(orders[idx])
 }
 
 func TestResolveScripts_MetadataRedirectSecondAdmission(t *testing.T) {
@@ -155,7 +155,7 @@ send [USD/2 100] (source = $src destination = @merchant)`
 		needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 		require.NoError(t, err)
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
-		require.NotEmpty(t, order.GetTechnical().GetPreparationReadJournal().GetReads())
+		require.NotEmpty(t, handlerReads(order))
 		require.True(t, needs.Has(dal.SubAttrVolume, domain.NewVolumeKey(testLedgerName, account, "USD/2", "").Bytes()))
 		config := domain.AccountKey{LedgerName: testLedgerName, Account: "config"}.Bytes()
 		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, config), "read-only meta() must cover its account incarnation")
@@ -167,7 +167,7 @@ send [USD/2 100] (source = $src destination = @merchant)`
 	first := prepare("treasury")
 	writeAccountMetadata(t, admission, testLedgerName, "config", "payout_account", commonpb.NewStringValue("reserve"))
 	second := prepare("reserve")
-	require.NotEqual(t, first.GetTechnical().GetPreparationReadJournal().GetReads(), second.GetTechnical().GetPreparationReadJournal().GetReads())
+	require.NotEqual(t, handlerReads(first), handlerReads(second))
 }
 
 // TestResolveScripts_IntraBatchBalanceDependency pins EN-1406 P1-1: within one
@@ -431,7 +431,7 @@ send [USD/2 1] (source = @world destination = $dst)
 	require.NoError(t, err)
 	wire := delBatch[1].GetTechnical().GetPreparationReadJournal()
 	require.Equal(t, raftcmdpb.PreparationReadJournal_READY, wire.GetOutcome())
-	journal := domain.VerifyPreparationReadsStrictly(wire.GetReads())
+	journal := domain.VerifyPreparationReadsStrictly(handlerReads(delBatch[1]))
 	read, err := journal.Begin(dal.SubAttrMetadata, domain.MetadataKey{
 		AccountKey: domain.AccountKey{LedgerName: testLedgerName, Account: "dm:cfg"},
 		Key:        "dest",
@@ -476,7 +476,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 		"the exact content key must be covered")
 
 	require.Equal(t, "1.0.0", createTxOf(batch[0]).GetNumscriptReference().GetVersion())
-	require.Len(t, batch[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+	require.Len(t, handlerReads(batch[0]), 1)
 
 	// Same reference, no same-bulk save: nothing to resolve from either source.
 	bare := []*raftcmdpb.Order{referenceOrder(testLedgerName, "pay", "1.0.0")}
@@ -490,7 +490,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 	require.True(t, needs.Has(dal.SubAttrNumscriptContent,
 		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes()))
 	require.False(t, needs.Has(dal.SubAttrVolume, destKey.Bytes()), "an unresolved script has no dependencies to plan")
-	require.Len(t, bare[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+	require.Len(t, handlerReads(bare[0]), 1)
 	require.Equal(t, "1.0.0", createTxOf(bare[0]).GetNumscriptReference().GetVersion())
 }
 
@@ -531,15 +531,14 @@ func TestResolveScripts_ReferenceSeesOnlyEarlierSaves(t *testing.T) {
 
 			require.Equal(t, tc.saveFirst || tc.selector != "latest", perOrder[refIdx].Has(dal.SubAttrNumscriptContent, contentKey))
 			require.Equal(t, tc.selector == "latest", perOrder[refIdx].Has(dal.SubAttrNumscriptVersion, pointerKey))
-			journal := batch[refIdx].GetTechnical().GetPreparationReadJournal()
 			if tc.saveFirst {
 				readCount := 1
 				if tc.selector == "latest" {
 					readCount++
 				}
-				require.Len(t, journal.GetReads(), readCount)
+				require.Len(t, handlerReads(batch[refIdx]), readCount)
 			} else {
-				require.Len(t, journal.GetReads(), 1)
+				require.Len(t, handlerReads(batch[refIdx]), 1)
 			}
 			require.Equal(t, tc.saveFirst, needs.Has(dal.SubAttrVolume, destKey.Bytes()),
 				"only a reference after the save plans its content")
@@ -577,7 +576,7 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 				createTx := createTxOf(batch[0])
 				require.Equal(t, version, createTx.GetNumscriptReference().GetVersion())
 				require.Nil(t, createTx.GetScript())
-				journal := domain.VerifyPreparationReadsStrictly(batch[0].GetTechnical().GetPreparationReadJournal().GetReads())
+				journal := domain.VerifyPreparationReadsStrictly(handlerReads(batch[0]))
 				var read domain.PreparationRead
 				if version == "latest" {
 					read, err = journal.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: testLedgerName, Name: "missing"})

@@ -40,10 +40,11 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 		return nil, &domain.ErrLedgerInMirrorMode{Name: ledger}
 	}
 
-	if failure := domain.LedgerPrerequisiteFrom(ledgerInfoReader).Observe(ctx.preparation.ledgerReads, ledger); failure != nil {
+	prerequisites := ctx.ledgerPrerequisites(ledger)
+	if failure := domain.LedgerPrerequisiteFrom(ledgerInfoReader).Observe(prerequisites, ledger); failure != nil {
 		return nil, failure
 	}
-	if failure := domain.ObserveBoundaryPresence(ctx.preparation.ledgerReads, ledger, true); failure != nil {
+	if failure := domain.ObserveBoundaryPresence(prerequisites, ledger, true); failure != nil {
 		return nil, failure
 	}
 

@@ -230,7 +230,7 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 			missing := h.proposals[1]
 			require.Empty(t, missing.GetRequiredCapabilities())
 			missingJournal := missing.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
-			require.Len(t, missingJournal.GetReads(), 1)
+			require.Len(t, handlerReads(missing.GetBatch().GetOrders()[0]), 1)
 			require.Equal(t, raftcmdpb.PreparationReadJournal_READY, missingJournal.GetOutcome())
 
 			applySave()
@@ -256,7 +256,7 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 			if version == "latest" {
 				selectorReads++
 			}
-			require.Len(t, readyJournal.GetReads(), selectorReads, "the prepared script needs no VM reads")
+			require.Len(t, handlerReads(h.proposals[2].GetBatch().GetOrders()[0]), selectorReads, "the prepared script needs no VM reads")
 		})
 	}
 }
@@ -284,10 +284,10 @@ func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
 			incomplete := failed.CloneVT()
 			incomplete.PredictedIndex = 0
 			journal := incomplete.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
-			require.Len(t, journal.GetReads(), 1)
-			journal.Reads = append(journal.Reads, journal.GetReads()[0])
+			require.Len(t, handlerReads(incomplete.GetBatch().GetOrders()[0]), 1)
+			journal.Reads = append(journal.Reads, handlerReads(incomplete.GetBatch().GetOrders()[0])[0])
 			audit := h.machine.State.NextAuditSequenceID
-			require.ErrorContains(t, h.apply(incomplete).Error, "preparation journal read 1: unconsumed reads")
+			require.ErrorContains(t, h.apply(incomplete).Error, "preparation journal read 3: unconsumed reads")
 			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 
 			// The failed batch left the save unapplied. The reverse order
@@ -308,7 +308,7 @@ func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
 			require.Len(t, result.Logs, 3)
 			require.NotNil(t, result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
 			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
-			require.Nil(t, orders[0].GetTechnical().GetPreparationReadJournal())
+			require.Empty(t, handlerReads(orders[0]))
 			require.NotNil(t, orders[2].GetTechnical().GetPreparationReadJournal())
 		})
 	}
@@ -340,6 +340,6 @@ func TestAdmitLatestNumscriptKeepsGreaterCommittedVersion(t *testing.T) {
 
 	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
 	require.Len(t, orders, 3)
-	require.Len(t, orders[1].GetTechnical().GetPreparationReadJournal().GetReads(), 2)
-	require.Len(t, orders[2].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+	require.Len(t, handlerReads(orders[1]), 2)
+	require.Len(t, handlerReads(orders[2]), 1)
 }

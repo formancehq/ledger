@@ -72,15 +72,6 @@ func (m *OrderTechnical) CloneVT() *OrderTechnical {
 		copy(tmpBytes, rhs)
 		r.CoverageBits = tmpBytes
 	}
-	if rhs := m.LedgerPrerequisiteReads; rhs != nil {
-		tmpContainer := make([][]byte, len(rhs))
-		for k, v := range rhs {
-			tmpBytes := make([]byte, len(v))
-			copy(tmpBytes, v)
-			tmpContainer[k] = tmpBytes
-		}
-		r.LedgerPrerequisiteReads = tmpContainer
-	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -2511,15 +2502,6 @@ func (this *OrderTechnical) EqualVT(that *OrderTechnical) bool {
 	}
 	if !this.PreparationReadJournal.EqualVT(that.PreparationReadJournal) {
 		return false
-	}
-	if len(this.LedgerPrerequisiteReads) != len(that.LedgerPrerequisiteReads) {
-		return false
-	}
-	for i, vx := range this.LedgerPrerequisiteReads {
-		vy := that.LedgerPrerequisiteReads[i]
-		if string(vx) != string(vy) {
-			return false
-		}
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -6645,15 +6627,6 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
-	}
-	if len(m.LedgerPrerequisiteReads) > 0 {
-		for iNdEx := len(m.LedgerPrerequisiteReads) - 1; iNdEx >= 0; iNdEx-- {
-			i -= len(m.LedgerPrerequisiteReads[iNdEx])
-			copy(dAtA[i:], m.LedgerPrerequisiteReads[iNdEx])
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.LedgerPrerequisiteReads[iNdEx])))
-			i--
-			dAtA[i] = 0x1a
-		}
 	}
 	if m.PreparationReadJournal != nil {
 		size, err := m.PreparationReadJournal.MarshalToSizedBufferVT(dAtA[:i])
@@ -12779,12 +12752,6 @@ func (m *OrderTechnical) SizeVT() (n int) {
 		l = m.PreparationReadJournal.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	if len(m.LedgerPrerequisiteReads) > 0 {
-		for _, b := range m.LedgerPrerequisiteReads {
-			l = len(b)
-			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-		}
-	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -15601,38 +15568,6 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 			if err := m.PreparationReadJournal.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
-			iNdEx = postIndex
-		case 3:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field LedgerPrerequisiteReads", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.LedgerPrerequisiteReads = append(m.LedgerPrerequisiteReads, make([]byte, postIndex-iNdEx))
-			copy(m.LedgerPrerequisiteReads[len(m.LedgerPrerequisiteReads)-1], dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

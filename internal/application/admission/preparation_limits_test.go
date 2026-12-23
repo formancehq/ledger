@@ -101,7 +101,8 @@ func TestPreparationReadLimitPreservesTransactionPrologue(t *testing.T) {
 		require.Equal(t, limit.Limit+1, limit.Size)
 		journal := lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal()
 		require.Equal(t, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, journal.GetOutcome())
-		require.Empty(t, journal.GetReads())
+		require.Len(t, journal.GetReads(), 2)
+		require.Empty(t, handlerReads(lastProposedOrder(t, h)))
 		require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 	}
 
@@ -297,5 +298,5 @@ func TestPreparationReadLimitStopsWithoutSkippableReference(t *testing.T) {
 	orders := h.proposals[before].GetBatch().GetOrders()
 	require.Len(t, orders, 2)
 	require.Equal(t, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
-	require.Nil(t, orders[1].GetTechnical().GetPreparationReadJournal(), "a reference conflict cannot skip the first order")
+	require.Empty(t, handlerReads(orders[1]), "a reference conflict cannot skip the first order")
 }

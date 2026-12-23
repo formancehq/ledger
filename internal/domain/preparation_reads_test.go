@@ -293,3 +293,22 @@ func TestCatalogReadUsesCurrentPresenceAndChecksIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.IsType(t, &ErrInvalidExecutionPlan{}, failure)
 }
+
+func TestCurrentPrerequisiteDoesNotRelaxNextRead(t *testing.T) {
+	t.Parallel()
+	const ledger = "ledger"
+	target := TransactionKey{LedgerName: ledger, ID: 42}
+	var record PreparationReadJournal
+	require.Nil(t, (LedgerPrerequisite{}).Observe(&record, ledger))
+	observation, failure := record.Begin(attrcode.Transaction, target)
+	require.Nil(t, failure)
+	require.Nil(t, observation.Observe("", false))
+
+	verify := VerifyPreparationReadsStrictly(record.Reads())
+	require.True(t, verify.NextReadIs(attrcode.Ledger, LedgerKey{Name: ledger}))
+	require.Nil(t, (LedgerPrerequisite{Present: true}).Observe(verify, ledger))
+	require.Len(t, verify.RemainingReads(), 1)
+	observation, failure = verify.Begin(attrcode.Transaction, target)
+	require.Nil(t, failure)
+	require.Equal(t, ErrStaleInputsResolution, observation.Observe("", true))
+}

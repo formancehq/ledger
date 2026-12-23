@@ -29,6 +29,10 @@ func resolveExecutionScript(ledger string, intent domain.ExecutionIntent, ctx *C
 
 	// A conflict can decide the order before a deferred preparation failure.
 	if limit := ctx.preparation.readLimit; limit != nil {
+		if failure := ctx.preparation.reads.Complete(); failure != nil {
+			return nil, failure
+		}
+
 		return nil, domain.ExecutionPlanLimitVerdict(limit)
 	}
 

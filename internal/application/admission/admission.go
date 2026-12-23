@@ -1670,13 +1670,22 @@ func orderTechnical(order *raftcmdpb.Order) *raftcmdpb.OrderTechnical {
 	return order.GetTechnical()
 }
 
+// recordPreparationReads extends the order's trace in execution order.
+func recordPreparationReads(order *raftcmdpb.Order, reads [][]byte, outcome raftcmdpb.PreparationReadJournal_Outcome) {
+	technical := orderTechnical(order)
+	if technical.GetPreparationReadJournal() == nil {
+		technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{}
+	}
+	journal := technical.GetPreparationReadJournal()
+	journal.Reads = append(journal.Reads, reads...)
+	journal.Outcome = outcome
+}
+
 // markPreparationReadLimit preserves the order's prologue and any earlier
 // orders. Later orders only need preparation if this one can be skipped.
 func markPreparationReadLimit(order *raftcmdpb.Order, failure *domain.ErrExecutionPlanTooLarge) bool {
-	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
-		Outcome:       raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED,
-		LimitExceeded: failure.ToProto(),
-	}
+	recordPreparationReads(order, nil, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED)
+	order.GetTechnical().GetPreparationReadJournal().LimitExceeded = failure.ToProto()
 
 	return domain.SkipsOnReferenceConflict(order)
 }
@@ -1918,7 +1927,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 				// Declare only its selector reads and bind their observations. A
 				// save before apply makes this journal stale before execution.
 				declareNumscriptReferenceCoverage(orderNeeds, ledgerName, ref.GetName(), notFound.Version, ref.GetVersion() == "latest")
-				orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
+				recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
 
 				continue
 			}
@@ -2019,7 +2028,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 
 		declareScriptCoverage(orderNeeds, ledgerName, discovered)
 
-		orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
+		recordPreparationReads(order, journal.Reads(), outcome)
 
 		// For references: preload the content for the version admission observed
 		// (the discovered greatest for "latest", or the exact semver). The FSM

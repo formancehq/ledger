@@ -74,6 +74,28 @@ func (j *PreparationReadJournal) Reads() [][]byte {
 	return j.reads
 }
 
+// RemainingReads returns the suffix after the reads already verified.
+func (j *PreparationReadJournal) RemainingReads() [][]byte {
+	if j == nil {
+		return nil
+	}
+
+	return j.reads[j.next:]
+}
+
+// NextReadIs recognizes an optional prerequisite prefix before a handler's
+// observations. A recognized prefix is consumed through the normal cursor.
+func (j *PreparationReadJournal) NextReadIs(code byte, key AttributeKey) bool {
+	remaining := j.RemainingReads()
+	if len(remaining) == 0 || len(remaining[0]) != 2*preparationFingerprintSize {
+		return false
+	}
+
+	fingerprint := preparationKeyFingerprint(preparationReadKeyTag, code, key)
+
+	return bytes.Equal(remaining[0][:preparationFingerprintSize], fingerprint[:preparationFingerprintSize])
+}
+
 // VerifyCoveredReads switches to checking current observations through covered
 // keys. Call it after consuming any strict prefix. A nil predicate allows
 // value changes while keeping the exact recorded sequence for fixed keys.
@@ -262,6 +284,16 @@ func (j *PreparationReadJournal) checkDivergentRead(code byte, key AttributeKey,
 }
 
 func (r PreparationRead) Observe(value string, present bool) Describable {
+	return r.observe(value, present, false)
+}
+
+// ObserveCurrentValue consumes a fixed, already covered read. Changes to
+// this value do not relax verification of subsequent reads.
+func (r PreparationRead) ObserveCurrentValue(value string, present bool) Describable {
+	return r.observe(value, present, true)
+}
+
+func (r PreparationRead) observe(value string, present, currentValue bool) Describable {
 	j := r.journal
 	if j == nil {
 		return nil
@@ -281,10 +313,10 @@ func (r PreparationRead) Observe(value string, present bool) Describable {
 			j.budget.recorded++
 		}
 	} else if !bytes.Equal(j.reads[j.next][preparationFingerprintSize:], observation[:preparationFingerprintSize]) {
-		if !j.allowChangedObservations {
+		if !currentValue && !j.allowChangedObservations {
 			return ErrStaleInputsResolution
 		}
-		if j.isCovered != nil {
+		if !currentValue && j.isCovered != nil {
 			j.inputChanged = true
 		}
 	}

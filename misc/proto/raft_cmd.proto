@@ -53,12 +53,9 @@ message OrderTechnical {
   // proposal validation) go through state.ScopeFactory.NewProposalScope
   // instead, not through an "empty bits means admit all" convention.
   bytes coverage_bits = 1;
-  // Exact logical reads in call order. Successful preparation can have zero
-  // reads. A failed preparation binds the reads that completed before failure.
+  // Logical reads in call order, beginning with covered ledger prerequisites
+  // when present. A failed preparation binds the completed reads.
   PreparationReadJournal preparation_read_journal = 2;
-  // Covered ledger prerequisites are evaluated before the handler's journal
-  // outcome. Each entry uses the same keyed observation format as reads.
-  repeated bytes ledger_prerequisite_reads = 3;
 }
 
 // PreparationReadJournal reuses the order's coverage for access control.
@@ -74,8 +71,8 @@ message PreparationReadJournal {
     // Admission could only plan up to a failure. Apply repeats planning
     // after the usual idempotency and transaction-reference checks.
     VERIFY_PREPARATION_FAILURE = 1;
-    // Admission hit a read budget. Apply returns the limit after the
-    // transaction prologue if neither replay nor a skip takes precedence.
+    // Admission hit a read budget. Only the ledger prerequisites remain in
+    // reads. Apply returns the limit after the transaction prologue.
     READ_LIMIT_EXCEEDED = 2;
   }
   Outcome outcome = 2;
