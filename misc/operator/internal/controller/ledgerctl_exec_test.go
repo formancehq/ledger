@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,25 +40,11 @@ func TestLedgerctlExecOutputWrappers(t *testing.T) {
 					pod := ownedPod(sts, 0)
 					requests := make(chan url.Values, 1)
 					serverErrors := make(chan error, 1)
-					server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-						if request.Method == http.MethodGet && request.URL.Path == "/api/v1/namespaces/ns/pods/"+pod.Name {
-							writer.Header().Set("Content-Type", "application/json")
-							if err := json.NewEncoder(writer).Encode(pod); err != nil {
-								t.Errorf("encoding pod: %v", err)
-							}
-
-							return
-						}
-						if request.Method != http.MethodPost || request.URL.Path != "/api/v1/namespaces/ns/pods/"+pod.Name+"/exec" {
-							http.Error(writer, "unexpected request", http.StatusNotFound)
-
-							return
-						}
+					clientDone := make(chan struct{})
+					config := ledgerctlExecServer(t, pod, func(writer http.ResponseWriter, request *http.Request) {
 						requests <- request.URL.Query()
-						serverErrors <- serveLedgerctlExecStreams(writer, request, execFails)
-					}))
-					t.Cleanup(server.Close)
-					config := &rest.Config{Host: server.URL}
+						serverErrors <- serveLedgerctlExecStreams(writer, request, "command stdout", execFails, nil, clientDone)
+					})
 					clientset, err := kubernetes.NewForConfig(config)
 					require.NoError(t, err)
 					current := fake.NewClientBuilder().WithScheme(ownershipTestScheme(t)).WithObjects(sts).Build()
@@ -77,6 +64,7 @@ func TestLedgerctlExecOutputWrappers(t *testing.T) {
 							Scopes: []string{"ledger:ReadLedger"},
 						})
 					}
+					close(clientDone)
 					if execFails {
 						require.ErrorContains(t, err, "ledgerctl ledgers: exec failed:")
 						require.ErrorContains(t, err, "exit code 7")
@@ -106,7 +94,79 @@ func TestLedgerctlExecOutputWrappers(t *testing.T) {
 	}
 }
 
-func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request, execFails bool) (retErr error) {
+func TestClusterLedgerctlExecSensitiveInput(t *testing.T) {
+	t.Parallel()
+	cluster, sts := scaleDownOwnershipFixture()
+	pod := ownedPod(sts, 0)
+	invocation := ledgerctlInvocation{
+		Args:   []string{"events", "add-sink", "--kafka-sasl-credentials-stdin"},
+		Scopes: []string{"ledger:WriteOps"},
+		Stdin:  []byte(`{"username":"fixture-user","password":"fixture-password"}`),
+	}
+	requests := make(chan url.Values, 2)
+	serverErrors := make(chan error, 2)
+	clientDone := make(chan struct{}, 2)
+	config := ledgerctlExecServer(t, pod, func(writer http.ResponseWriter, request *http.Request) {
+		requests <- request.URL.Query()
+		serverErrors <- serveLedgerctlExecStreams(writer, request, "", len(requests) == 1, invocation.Stdin, clientDone)
+	})
+	clientset, err := kubernetes.NewForConfig(config)
+	require.NoError(t, err)
+	current := fake.NewClientBuilder().WithScheme(ownershipTestScheme(t)).WithObjects(sts).Build()
+	reconciler := &ClusterReconciler{Client: current, Config: config, Clientset: clientset}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for attempt := range 2 {
+		output, err := reconciler.ledgerctlExecOutput(ctx, cluster, 9999, invocation)
+		clientDone <- struct{}{}
+		if attempt == 0 {
+			require.EqualError(t, err, "ledgerctl events: exec with sensitive input failed")
+		} else {
+			require.NoError(t, err)
+		}
+		require.Empty(t, output)
+		select {
+		case err := <-serverErrors:
+			require.NoError(t, err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	require.Len(t, requests, 2)
+	for range 2 {
+		query := <-requests
+		require.Equal(t, "true", query.Get("stdin"))
+		require.NotContains(t, query.Encode(), "fixture-user")
+		require.NotContains(t, query.Encode(), "fixture-password")
+		require.Len(t, query["command"], 3)
+		require.Contains(t, query["command"][2], "--scopes ledger:WriteOps ")
+	}
+}
+
+func ledgerctlExecServer(t *testing.T, pod *corev1.Pod, exec http.HandlerFunc) *rest.Config {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet && request.URL.Path == "/api/v1/namespaces/ns/pods/"+pod.Name {
+			writer.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(writer).Encode(pod); err != nil {
+				t.Errorf("encoding pod: %v", err)
+			}
+
+			return
+		}
+		if request.Method != http.MethodPost || request.URL.Path != "/api/v1/namespaces/ns/pods/"+pod.Name+"/exec" {
+			http.Error(writer, "unexpected request", http.StatusNotFound)
+
+			return
+		}
+		exec(writer, request)
+	}))
+	t.Cleanup(server.Close)
+
+	return &rest.Config{Host: server.URL}
+}
+
+func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request, stdout string, execFails bool, expectedStdin []byte, clientDone <-chan struct{}) error {
 	if _, err := httpstream.Handshake(request, writer, []string{remotecommand.StreamProtocolV4Name}); err != nil {
 		return err
 	}
@@ -114,7 +174,11 @@ func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request
 		stream    httpstream.Stream
 		replySent <-chan struct{}
 	}
-	streams := make(chan pendingStream, 3)
+	streamCount := 3
+	if request.URL.Query().Get("stdin") == "true" {
+		streamCount++
+	}
+	streams := make(chan pendingStream, streamCount)
 	connection := spdy.NewResponseUpgrader().UpgradeResponse(writer, request, func(stream httpstream.Stream, replySent <-chan struct{}) error {
 		streams <- pendingStream{stream: stream, replySent: replySent}
 
@@ -124,14 +188,12 @@ func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request
 		return errors.New("SPDY upgrade failed")
 	}
 	defer func() {
-		select {
-		case <-connection.CloseChan():
-		default:
-			retErr = errors.Join(retErr, connection.Close())
-		}
+		// The client may already have closed its socket after reading the
+		// final status. A teardown error cannot change the command result.
+		_ = connection.Close()
 	}()
-	byType := make(map[string]httpstream.Stream, 3)
-	for range 3 {
+	byType := make(map[string]httpstream.Stream, streamCount)
+	for range streamCount {
 		select {
 		case pending := <-streams:
 			select {
@@ -149,13 +211,29 @@ func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request
 			return fmt.Errorf("missing %s stream", kind)
 		}
 	}
-	if _, err := io.WriteString(byType[corev1.StreamTypeStdout], "command stdout"); err != nil {
+	stderr := "command stderr"
+	if expectedStdin != nil {
+		stream := byType[corev1.StreamTypeStdin]
+		if stream == nil {
+			return errors.New("missing stdin stream")
+		}
+		input, err := io.ReadAll(stream)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(input, expectedStdin) {
+			return errors.New("unexpected stdin payload")
+		}
+		// Simulate a command echoing sensitive input on both streams.
+		stdout, stderr = string(input), string(input)
+	}
+	if _, err := io.WriteString(byType[corev1.StreamTypeStdout], stdout); err != nil {
 		return err
 	}
 	if err := byType[corev1.StreamTypeStdout].Close(); err != nil {
 		return err
 	}
-	if _, err := io.WriteString(byType[corev1.StreamTypeStderr], "command stderr"); err != nil {
+	if _, err := io.WriteString(byType[corev1.StreamTypeStderr], stderr); err != nil {
 		return err
 	}
 	if err := byType[corev1.StreamTypeStderr].Close(); err != nil {
@@ -185,7 +263,9 @@ func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request
 	if err := statusStream.WriteData(payload, true); err != nil {
 		return err
 	}
-	<-connection.CloseChan()
+	// The client can finish reading the status before SPDY completes its
+	// shutdown handshake. Once exec returns, the server can safely close.
+	<-clientDone
 
 	return nil
 }

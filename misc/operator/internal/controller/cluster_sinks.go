@@ -10,9 +10,13 @@ import (
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
 )
 
-// managedNATSSink is the normalized form used to compare the declarative CRD
+// managedEventSink is the normalized form used to compare the declarative CRD
 // configuration with `ledgerctl events list --json` output.
-type managedNATSSink struct {
+type managedEventSink struct {
+	kind         string
+	brokers      []string
+	tls          bool
+	mechanism    string
 	name         string
 	url          string
 	topic        string
@@ -27,13 +31,13 @@ type ledgerctlSinkExec func(invocation ledgerctlInvocation) (string, error)
 type actualEventSink struct {
 	kind          string
 	controllerID  string
-	nats          managedNATSSink
+	config        managedEventSink
 	cursor        uint64
 	deliveryError string
 	hasStatus     bool
 }
 
-func desiredEventSink(resource *ledgerv1alpha1.EventSink) managedNATSSink {
+func desiredEventSink(resource *ledgerv1alpha1.EventSink) managedEventSink {
 	spec := resource.Spec
 	format := spec.Format
 	if format == "" {
@@ -53,15 +57,21 @@ func desiredEventSink(resource *ledgerv1alpha1.EventSink) managedNATSSink {
 	eventTypes := slices.Clone(spec.EventTypes)
 	slices.Sort(eventTypes)
 
-	return managedNATSSink{
+	desired := managedEventSink{
 		name:         resource.Name,
-		url:          spec.NATS.URL,
-		topic:        spec.NATS.Topic,
 		format:       format,
 		batchSize:    batchSize,
 		batchDelayMS: batchDelayMS,
 		eventTypes:   eventTypes,
 	}
+	if k := spec.Kafka; k != nil {
+		desired.kind, desired.topic = "kafka", k.Topic
+		desired.brokers, desired.tls, desired.mechanism = k.Brokers, k.TLS, k.SASLMechanism
+	} else if spec.NATS != nil {
+		desired.kind, desired.topic, desired.url = "nats", spec.NATS.Topic, spec.NATS.URL
+	}
+
+	return desired
 }
 
 // listedEventSinksResponse mirrors only the stable, non-secret fields emitted
@@ -94,17 +104,24 @@ func (v *protoJSONUint64) UnmarshalJSON(data []byte) error {
 }
 
 type listedEventSink struct {
-	Name         string          `json:"name"`
-	ControllerID string          `json:"controllerId"`
-	Format       string          `json:"format"`
-	BatchSize    int32           `json:"batchSize"`
-	BatchDelayMS protoJSONInt64  `json:"batchDelayMs"`
-	EventTypes   []string        `json:"eventTypes"`
-	NATS         *listedNATSSink `json:"nats"`
-	ClickHouse   json.RawMessage `json:"clickhouse"`
-	Kafka        json.RawMessage `json:"kafka"`
-	HTTP         json.RawMessage `json:"http"`
-	Databricks   json.RawMessage `json:"databricks"`
+	Name         string           `json:"name"`
+	ControllerID string           `json:"controllerId"`
+	Format       string           `json:"format"`
+	BatchSize    int32            `json:"batchSize"`
+	BatchDelayMS protoJSONInt64   `json:"batchDelayMs"`
+	EventTypes   []string         `json:"eventTypes"`
+	NATS         *listedNATSSink  `json:"nats"`
+	ClickHouse   json.RawMessage  `json:"clickhouse"`
+	Kafka        *listedKafkaSink `json:"kafka"`
+	HTTP         json.RawMessage  `json:"http"`
+	Databricks   json.RawMessage  `json:"databricks"`
+}
+
+type listedKafkaSink struct {
+	Brokers       []string `json:"brokers"`
+	Topic         string   `json:"topic"`
+	TLS           bool     `json:"tls"`
+	SASLMechanism string   `json:"saslMechanism"`
 }
 
 type listedNATSSink struct {
@@ -162,16 +179,19 @@ func parseActualEventSinks(stdout string) (map[string]actualEventSink, error) {
 				entry.deliveryError = status.Error.Message
 			}
 		}
-		if sink.NATS != nil {
-			entry.nats = managedNATSSink{
-				name:         sink.Name,
-				url:          sink.NATS.URL,
-				topic:        sink.NATS.Topic,
-				format:       format,
-				batchSize:    sink.BatchSize,
-				batchDelayMS: int64(sink.BatchDelayMS),
-				eventTypes:   eventTypes,
-			}
+		entry.config = managedEventSink{
+			kind:         entry.kind,
+			name:         sink.Name,
+			format:       format,
+			batchSize:    sink.BatchSize,
+			batchDelayMS: int64(sink.BatchDelayMS),
+			eventTypes:   eventTypes,
+		}
+		if k := sink.Kafka; k != nil {
+			entry.config.topic, entry.config.brokers = k.Topic, k.Brokers
+			entry.config.tls, entry.config.mechanism = k.TLS, k.SASLMechanism
+		} else if sink.NATS != nil {
+			entry.config.url, entry.config.topic = sink.NATS.URL, sink.NATS.Topic
 		}
 
 		actual[sink.Name] = entry
@@ -186,7 +206,7 @@ func listedSinkKind(sink listedEventSink) string {
 		return "nats"
 	case len(sink.ClickHouse) > 0 && string(sink.ClickHouse) != "null":
 		return "clickhouse"
-	case len(sink.Kafka) > 0 && string(sink.Kafka) != "null":
+	case sink.Kafka != nil:
 		return "kafka"
 	case len(sink.HTTP) > 0 && string(sink.HTTP) != "null":
 		return "http"
@@ -197,27 +217,40 @@ func listedSinkKind(sink listedEventSink) string {
 	}
 }
 
-func eventSinksEqual(desired managedNATSSink, actual actualEventSink) bool {
-	return actual.kind == "nats" &&
-		desired.name == actual.nats.name &&
-		desired.url == actual.nats.url &&
-		desired.topic == actual.nats.topic &&
-		desired.format == actual.nats.format &&
-		desired.batchSize == actual.nats.batchSize &&
-		desired.batchDelayMS == actual.nats.batchDelayMS &&
-		slices.Equal(desired.eventTypes, actual.nats.eventTypes)
+func eventSinksEqual(desired managedEventSink, actual actualEventSink) bool {
+	return actual.kind == desired.kind &&
+		slices.Equal(desired.brokers, actual.config.brokers) &&
+		desired.tls == actual.config.tls &&
+		desired.mechanism == actual.config.mechanism &&
+		desired.name == actual.config.name &&
+		desired.url == actual.config.url &&
+		desired.topic == actual.config.topic &&
+		desired.format == actual.config.format &&
+		desired.batchSize == actual.config.batchSize &&
+		desired.batchDelayMS == actual.config.batchDelayMS &&
+		slices.Equal(desired.eventTypes, actual.config.eventTypes)
 }
 
-func addNATSSinkArgs(sink managedNATSSink) []string {
+func addEventSinkArgs(sink managedEventSink) []string {
 	args := []string{
 		"events", "add-sink",
 		"--name", sink.name,
-		"--nats-url", sink.url,
-		"--nats-topic", sink.topic,
-		"--format", sink.format,
+	}
+	if sink.kind == "kafka" {
+		args = append(args, "--kafka-brokers", strings.Join(sink.brokers, ","), "--kafka-topic="+sink.topic)
+		if sink.tls {
+			args = append(args, "--kafka-tls")
+		}
+		if sink.mechanism != "" {
+			args = append(args, "--kafka-sasl-mechanism", sink.mechanism, "--kafka-sasl-credentials-stdin")
+		}
+	} else {
+		args = append(args, "--nats-url", sink.url, "--nats-topic", sink.topic)
+	}
+	args = append(args, "--format", sink.format,
 		"--batch-size", strconv.FormatInt(int64(sink.batchSize), 10),
 		"--batch-delay-ms", strconv.FormatInt(sink.batchDelayMS, 10),
-	}
+	)
 	if len(sink.eventTypes) > 0 {
 		args = append(args, "--event-types", strings.Join(sink.eventTypes, ","))
 	}

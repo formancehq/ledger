@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,6 +44,21 @@ const scaleDownLeaderNodeID int32 = 1
 func podExec(ctx context.Context, cfg *rest.Config, clientset kubernetes.Interface,
 	namespace, podName, container string, command []string,
 ) (*execResult, error) {
+	return streamPodExec(ctx, cfg, clientset, namespace, podName, container, command, nil)
+}
+
+// podExecWithStdin binds input before the executor is wrapped by ownedPodExec.
+func podExecWithStdin(stdin []byte) ledgerctlExec {
+	return func(ctx context.Context, cfg *rest.Config, clientset kubernetes.Interface,
+		namespace, podName, container string, command []string,
+	) (*execResult, error) {
+		return streamPodExec(ctx, cfg, clientset, namespace, podName, container, command, stdin)
+	}
+}
+
+func streamPodExec(ctx context.Context, cfg *rest.Config, clientset kubernetes.Interface,
+	namespace, podName, container string, command []string, stdin []byte,
+) (*execResult, error) {
 	req := clientset.CoreV1().RESTClient().Post().
 		Resource("pods").
 		Name(podName).
@@ -51,6 +67,7 @@ func podExec(ctx context.Context, cfg *rest.Config, clientset kubernetes.Interfa
 		VersionedParams(&corev1.PodExecOptions{
 			Container: container,
 			Command:   command,
+			Stdin:     stdin != nil,
 			Stdout:    true,
 			Stderr:    true,
 		}, scheme.ParameterCodec)
@@ -61,10 +78,18 @@ func podExec(ctx context.Context, cfg *rest.Config, clientset kubernetes.Interfa
 	}
 
 	var stdout, stderr bytes.Buffer
-	if err := exec.StreamWithContext(ctx, remotecommand.StreamOptions{
-		Stdout: &stdout,
-		Stderr: &stderr,
-	}); err != nil {
+	streams := remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr}
+	if stdin != nil {
+		// Treat all remote output, including status messages, as potentially
+		// echoing the credentials. A retry needs a fresh reader.
+		streams.Stdin = bytes.NewReader(stdin)
+		streams.Stdout, streams.Stderr = io.Discard, io.Discard
+	}
+	if err := exec.StreamWithContext(ctx, streams); err != nil {
+		if stdin != nil {
+			return nil, errors.New("exec with sensitive input failed")
+		}
+
 		return &execResult{
 			Stdout: stdout.String(),
 			Stderr: stderr.String(),

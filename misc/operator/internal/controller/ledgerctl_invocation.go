@@ -17,6 +17,9 @@ var indexScopesVersion = semver.MustParse("3.0.0-rc.6")
 type ledgerctlInvocation struct {
 	Args   []string
 	Scopes []string
+	// Stdin carries sensitive input separately from the command and exec URL.
+	// Commands using it must not rely on stdout or stderr.
+	Stdin []byte
 	// PreIndexScopes replaces Scopes on servers older than indexScopesVersion,
 	// which check index operations with the ledger and ops scopes. Set it on
 	// every invocation that claims an index scope. The two sets are never

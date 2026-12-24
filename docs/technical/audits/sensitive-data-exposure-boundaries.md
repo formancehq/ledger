@@ -135,6 +135,12 @@ uppercase and mixed-case HTTP(S) schemes. Human add-sink output omits the
 Secret row when no HMAC secret is configured; structured output reports
 `(none)`. Configured HMAC secrets display as `(set)`.
 
+Trace Kafka EventSink credentials through the operator and ledgerctl events
+add-sink. Require the exact username and password on stdin and in Apply, and
+exclude the password from the exec URL, command, status, errors and rendered
+output. Include malformed stdin and a failed exec followed by success.
+Replicated config and audit history retain the original input.
+
 ### PostgreSQL mirror constructor diagnostic oracle
 
 Exercise non-IAM create-ledger admission with an invalid `connect_timeout` and

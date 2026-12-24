@@ -22,7 +22,7 @@
     },
     "spec": {
       "additionalProperties": false,
-      "description": "EventSinkSpec declares one NATS sink in the referenced Ledger cluster.",
+      "description": "EventSinkSpec declares one sink in the referenced Ledger cluster.",
       "properties": {
         "batchDelayMs": {
           "description": "BatchDelayMs is the maximum delay before a partial batch is published.",
@@ -85,6 +85,73 @@
           ],
           "type": "string"
         },
+        "kafka": {
+          "additionalProperties": false,
+          "description": "Kafka configures the Kafka destination.",
+          "properties": {
+            "brokers": {
+              "description": "Brokers lists bootstrap addresses in host:port form.",
+              "items": {
+                "pattern": "^([a-zA-Z0-9._-]+|\\[[0-9a-fA-F:]+\\]):[0-9]{1,5}$",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "credentialsSecretRef": {
+              "additionalProperties": false,
+              "description": "CredentialsSecretRef supplies the SASL username and password.",
+              "properties": {
+                "name": {
+                  "description": "Name identifies a Secret in the EventSink namespace with username and password\nkeys and the ledger.formance.com/event-sink annotation set to the EventSink name.",
+                  "maxLength": 253,
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "saslMechanism": {
+              "description": "SASLMechanism authenticates the producer using CredentialsSecretRef.",
+              "enum": [
+                "PLAIN",
+                "SCRAM-SHA-256",
+                "SCRAM-SHA-512"
+              ],
+              "type": "string"
+            },
+            "tls": {
+              "description": "TLS enables transport encryption for the broker connection.",
+              "type": "boolean"
+            },
+            "topic": {
+              "description": "Topic receives the Ledger events.",
+              "maxLength": 249,
+              "minLength": 1,
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "brokers",
+            "topic"
+          ],
+          "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "saslMechanism and credentialsSecretRef must be set together",
+              "rule": "has(self.saslMechanism) == has(self.credentialsSecretRef)"
+            },
+            {
+              "message": "SASL requires TLS",
+              "rule": "!has(self.saslMechanism) || (has(self.tls) \u0026\u0026 self.tls)"
+            }
+          ]
+        },
         "nats": {
           "additionalProperties": false,
           "description": "NATS configures the JetStream destination.",
@@ -109,10 +176,15 @@
         }
       },
       "required": [
-        "clusterRef",
-        "nats"
+        "clusterRef"
       ],
-      "type": "object"
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "exactly one of nats or kafka must be set",
+          "rule": "has(self.nats) != has(self.kafka)"
+        }
+      ]
     },
     "status": {
       "additionalProperties": false,
@@ -172,6 +244,14 @@
           },
           "type": "array"
         },
+        "credentialsSecretResourceVersion": {
+          "description": "CredentialsSecretResourceVersion is the version of that Secret.",
+          "type": "string"
+        },
+        "credentialsSecretUID": {
+          "description": "CredentialsSecretUID identifies the Secret used for the last applied credentials.",
+          "type": "string"
+        },
         "cursor": {
           "description": "Cursor is the last published event sequence.",
           "format": "int64",
@@ -186,6 +266,7 @@
     }
   },
   "required": [
+    "spec",
     "apiVersion",
     "kind"
   ],

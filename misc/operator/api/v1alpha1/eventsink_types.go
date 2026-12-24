@@ -2,7 +2,8 @@ package v1alpha1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// EventSinkSpec declares one NATS sink in the referenced Ledger cluster.
+// EventSinkSpec declares one sink in the referenced Ledger cluster.
+// +kubebuilder:validation:XValidation:rule="has(self.nats) != has(self.kafka)",message="exactly one of nats or kafka must be set"
 type EventSinkSpec struct {
 	// ClusterRef names a Cluster in the same namespace.
 	// +kubebuilder:validation:Required
@@ -10,8 +11,12 @@ type EventSinkSpec struct {
 	ClusterRef EventSinkClusterRef `json:"clusterRef"`
 
 	// NATS configures the JetStream destination.
-	// +kubebuilder:validation:Required
-	NATS EventSinkNATSSpec `json:"nats"`
+	// +optional
+	NATS *EventSinkNATSSpec `json:"nats,omitempty"`
+
+	// Kafka configures the Kafka destination.
+	// +optional
+	Kafka *EventSinkKafkaSpec `json:"kafka,omitempty"`
 
 	// Format is the event serialization format.
 	// +kubebuilder:default=json
@@ -53,7 +58,51 @@ type EventSinkNATSSpec struct {
 	Topic string `json:"topic"`
 }
 
+// EventSinkKafkaSpec configures a Kafka producer with optional SASL authentication.
+// +kubebuilder:validation:XValidation:rule="has(self.saslMechanism) == has(self.credentialsSecretRef)",message="saslMechanism and credentialsSecretRef must be set together"
+// +kubebuilder:validation:XValidation:rule="!has(self.saslMechanism) || (has(self.tls) && self.tls)",message="SASL requires TLS"
+type EventSinkKafkaSpec struct {
+	// Brokers lists bootstrap addresses in host:port form.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:items:Pattern=`^([a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\]):[0-9]{1,5}$`
+	Brokers []string `json:"brokers"`
+
+	// Topic receives the Ledger events.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=249
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9._-]+$`
+	Topic string `json:"topic"`
+
+	// TLS enables transport encryption for the broker connection.
+	// +optional
+	TLS bool `json:"tls,omitempty"`
+
+	// SASLMechanism authenticates the producer using CredentialsSecretRef.
+	// +kubebuilder:validation:Enum=PLAIN;SCRAM-SHA-256;SCRAM-SHA-512
+	// +optional
+	SASLMechanism string `json:"saslMechanism,omitempty"`
+
+	// CredentialsSecretRef supplies the SASL username and password.
+	// +optional
+	CredentialsSecretRef *EventSinkCredentialsSecretRef `json:"credentialsSecretRef,omitempty"`
+}
+
+type EventSinkCredentialsSecretRef struct {
+	// Name identifies a Secret in the EventSink namespace with username and password
+	// keys and the ledger.formance.com/event-sink annotation set to the EventSink name.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Name string `json:"name"`
+}
+
 type EventSinkStatus struct {
+	// CredentialsSecretUID identifies the Secret used for the last applied credentials.
+	// +optional
+	CredentialsSecretUID string `json:"credentialsSecretUID,omitempty"`
+	// CredentialsSecretResourceVersion is the version of that Secret.
+	// +optional
+	CredentialsSecretResourceVersion string `json:"credentialsSecretResourceVersion,omitempty"`
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// Cursor is the last published event sequence.
@@ -75,7 +124,7 @@ type EventSink struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   EventSinkSpec   `json:"spec,omitempty"`
+	Spec   EventSinkSpec   `json:"spec"`
 	Status EventSinkStatus `json:"status,omitempty"`
 }
 
