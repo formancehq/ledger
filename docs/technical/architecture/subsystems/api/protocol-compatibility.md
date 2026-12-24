@@ -87,8 +87,9 @@ after idempotency replay. A failed check has the dedicated
 `ERROR_REASON_MIRROR_NOT_CAUGHT_UP` reason and `FailedPrecondition` status.
 Audit replay retains recorded results. The RC.7 fresh-storage cutover does not
 migrate or replay RC.1–RC.6 promotion orders. Earlier clients can still send
-the request and decode the gRPC status, but clients that classify errors by
-reason must recognize the new value.
+the request and read the gRPC status code. The RC.7 wire exception for
+`FailureDetails` field 154 requires regenerated bindings to decode the error
+details. See the [client impact](../../../../releases/v3.0.0-rc.7.md#mirror-promotion).
 
 ## Wire contract and failure behavior
 

@@ -397,6 +397,12 @@
       "stop": "v3.0.0-rc.7"
     },
     {
+      "declaration": "common.FailureDetails",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"154\" with name \"mirror_not_caught_up\" on message \"FailureDetails\" changed type from \"common.SigningKeyAlreadyExistsDetails\" to \"common.MirrorNotCaughtUpDetails\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
       "declaration": "common.ErrorReason",
       "rule": "ENUM_VALUE_NO_DELETE_UNLESS_NUMBER_RESERVED",
       "message": "Previously present enum value \"73\" on enum \"ErrorReason\" was deleted without reserving the number \"73\".",
