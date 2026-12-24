@@ -81,7 +81,7 @@ func TestFSMApplyRejectsUnconsumedPreparationEvidence(t *testing.T) {
 	}{
 		{
 			name:    "unconsumed read",
-			journal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{make([]byte, 32)}},
+			journal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{make([]byte, 16)}},
 			reason:  "preparation journal read 0: unconsumed reads",
 		},
 		{
@@ -172,7 +172,7 @@ func TestFSMApplyAuditsFailureOrSkipWithUnconsumedPreparationReads(t *testing.T)
 
 			order := tc.order()
 			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-				Reads: [][]byte{make([]byte, 32)},
+				Reads: [][]byte{make([]byte, 16)},
 			}}
 			key := &commonpb.Idempotency{Key: "journal-retry"}
 			proposal := makeProposal(2, order)
@@ -238,7 +238,7 @@ func TestFSMApplyLedgerPrerequisiteTakesPrecedenceOverPreparationReads(t *testin
 			} else {
 				order = createTransactionOrder(ledger, true, newPosting("world", "alice", "USD/2", 5))
 				order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-					Reads: [][]byte{make([]byte, 32)},
+					Reads: [][]byte{make([]byte, 16)},
 				}}
 			}
 

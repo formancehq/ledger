@@ -184,8 +184,8 @@ evaluated on the current state at apply. Numscript validates an `account` or
 `asset` origin at the read, even when the script leaves that variable unused. A definitive VM failure is audited and
 retained under the idempotency key when present. An I/O error during the lookup
 leaves preparation incomplete. An empty trace is valid for a static inline script.
-Each entry contains separate 16-byte BLAKE3 fingerprints of the typed key and
-its observed value. The journal and coverage use the same attribute code and
+Each entry contains separate XXH3-64 fingerprints of the typed key and its
+observed value, each encoded in 8 little-endian bytes. The journal and coverage use the same attribute code and
 canonical key. One-byte domain tags distinguish read keys (`0x01`) from read values
 (`0x02`). A key fingerprint hashes its tag and attribute code followed by
 the length-prefixed canonical key. An absent value

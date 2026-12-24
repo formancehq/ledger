@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/zeebo/blake3"
+	"github.com/zeebo/xxh3"
 
 	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 )
@@ -16,9 +16,9 @@ func TestPreparationFingerprintEncoding(t *testing.T) {
 
 	key := NewVolumeKey("ledger", "wallet", "USD/2", "")
 	canonical := key.Bytes()
-	readKey := blake3.Sum256(append(binary.AppendUvarint([]byte{0x01, 0x01}, uint64(len(canonical))), canonical...))
-	absent := blake3.Sum256([]byte{0x02})
-	presentEmpty := blake3.Sum256([]byte{0x02, 0x00})
+	readKey := xxh3.Hash(append(binary.AppendUvarint([]byte{0x01, 0x01}, uint64(len(canonical))), canonical...))
+	absent := xxh3.Hash([]byte{0x02})
+	presentEmpty := xxh3.Hash([]byte{0x02, 0x00})
 
 	var journal PreparationReadJournal
 	read, err := journal.Begin(attrcode.Volume, key)
@@ -29,8 +29,8 @@ func TestPreparationFingerprintEncoding(t *testing.T) {
 	require.NoError(t, read.Observe("", true))
 
 	require.Len(t, journal.Reads(), 2)
-	require.Equal(t, append(readKey[:16:16], absent[:16]...), journal.Reads()[0])
-	require.Equal(t, append(readKey[:16:16], presentEmpty[:16]...), journal.Reads()[1])
+	require.Equal(t, binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, readKey), absent), journal.Reads()[0])
+	require.Equal(t, binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, readKey), presentEmpty), journal.Reads()[1])
 }
 
 func TestReadPreparationAttribute(t *testing.T) {

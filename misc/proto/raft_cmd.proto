@@ -62,7 +62,7 @@ message OrderTechnical {
 // Each read binds the typed key and its observed value separately so apply
 // can distinguish a different call from a stale value before following it.
 message PreparationReadJournal {
-  // Each entry contains two 16-byte fingerprints: typed key, then value.
+  // Each entry contains two 8-byte little-endian XXH3 fingerprints: typed key, then value.
   repeated bytes reads = 1;
   enum Outcome {
     // Verify selector or revert observations. If the order has an executable

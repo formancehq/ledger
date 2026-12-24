@@ -1,10 +1,12 @@
 package domain
 
 import (
-	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/zeebo/xxh3"
 )
 
 // AttributeKey appends a canonical key for coverage and preparation fingerprints.
@@ -13,7 +15,7 @@ type AttributeKey interface {
 }
 
 const (
-	preparationFingerprintSize  = 16
+	preparationFingerprintSize  = 8
 	maxPreparationReadsPerOrder = 16 << 10
 	maxPreparationReadsPerBatch = 512 << 10
 )
@@ -24,16 +26,30 @@ const (
 	preparationReadValueTag byte = 0x02
 )
 
-func preparationKeyFingerprint(tag, code byte, key AttributeKey) []byte {
-	hash := NewObservationHasher()
-	hash.WriteRaw([]byte{tag, code})
-	hash.WriteField(key.AppendBytes(nil))
+func preparationKeyFingerprint(code byte, key AttributeKey) uint64 {
+	var keyScratch [64]byte
+	canonical := key.AppendBytes(keyScratch[:0])
 
-	return hash.Sum()
+	var hashScratch [64]byte
+	input := append(hashScratch[:0], preparationReadKeyTag, code)
+	input = binary.AppendUvarint(input, uint64(len(canonical)))
+
+	return xxh3.Hash(append(input, canonical...))
+}
+
+func preparationValueFingerprint(value string, present bool) uint64 {
+	var scratch [64]byte
+	input := append(scratch[:0], preparationReadValueTag)
+	if present {
+		input = binary.AppendUvarint(input, uint64(len(value)))
+		input = append(input, value...)
+	}
+
+	return xxh3.Hash(input)
 }
 
 // PreparationReadBudget bounds recording across all participating orders in an
-// admission batch. One entry costs 34 bytes on the wire, including framing.
+// admission batch. One entry costs 18 bytes on the wire, including framing.
 type PreparationReadBudget struct {
 	recorded int
 }
@@ -106,9 +122,9 @@ func (j *PreparationReadJournal) NextReadIs(code byte, key AttributeKey) bool {
 		return false
 	}
 
-	fingerprint := preparationKeyFingerprint(preparationReadKeyTag, code, key)
+	fingerprint := preparationKeyFingerprint(code, key)
 
-	return bytes.Equal(remaining[0][:preparationFingerprintSize], fingerprint[:preparationFingerprintSize])
+	return binary.LittleEndian.Uint64(remaining[0]) == fingerprint
 }
 
 // VerifyCoveredReads switches to checking current observations through covered
@@ -134,7 +150,7 @@ func (j *PreparationReadJournal) HasCoveredReads() bool {
 
 type PreparationRead struct {
 	journal     *PreparationReadJournal
-	fingerprint []byte
+	fingerprint uint64
 }
 
 // ReadOptionalAttribute separates a loader-reported miss from a successful
@@ -263,7 +279,7 @@ func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (Preparation
 		}
 	}
 
-	fingerprint := preparationKeyFingerprint(preparationReadKeyTag, code, key)
+	fingerprint := preparationKeyFingerprint(code, key)
 
 	if j.verifying {
 		if j.next >= len(j.reads) {
@@ -273,7 +289,7 @@ func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (Preparation
 		if len(entry) != 2*preparationFingerprintSize {
 			return PreparationRead{}, j.invalid("invalid entry length")
 		}
-		if !bytes.Equal(entry[:preparationFingerprintSize], fingerprint[:preparationFingerprintSize]) {
+		if binary.LittleEndian.Uint64(entry) != fingerprint {
 			return PreparationRead{}, j.checkDivergentRead(code, key, fingerprint, "read differs from the declared call")
 		}
 	}
@@ -284,7 +300,7 @@ func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (Preparation
 // A changed input can introduce a new call. A covered call can run
 // immediately. A call recorded elsewhere in the journal still reaches the
 // coverage gate so an under-declared key is reported there.
-func (j *PreparationReadJournal) checkDivergentRead(code byte, key AttributeKey, fingerprint []byte, detail string) Describable {
+func (j *PreparationReadJournal) checkDivergentRead(code byte, key AttributeKey, fingerprint uint64, detail string) Describable {
 	if !j.inputChanged {
 		return j.diverged(detail)
 	}
@@ -295,7 +311,7 @@ func (j *PreparationReadJournal) checkDivergentRead(code byte, key AttributeKey,
 		if len(entry) != 2*preparationFingerprintSize {
 			continue
 		}
-		if bytes.Equal(entry[:preparationFingerprintSize], fingerprint[:preparationFingerprintSize]) {
+		if binary.LittleEndian.Uint64(entry) == fingerprint {
 			return nil
 		}
 	}
@@ -324,20 +340,17 @@ func (r PreparationRead) observe(value string, present, currentValue bool) Descr
 		return nil
 	}
 
-	hash := NewObservationHasher()
-	hash.WriteRaw([]byte{preparationReadValueTag})
-	if present {
-		hash.WriteStringField(value)
-	}
-	observation := hash.Sum()
+	observation := preparationValueFingerprint(value, present)
 
 	if !j.verifying {
-		copy(r.fingerprint[preparationFingerprintSize:], observation[:preparationFingerprintSize])
-		j.reads = append(j.reads, r.fingerprint)
+		entry := make([]byte, 2*preparationFingerprintSize)
+		binary.LittleEndian.PutUint64(entry, r.fingerprint)
+		binary.LittleEndian.PutUint64(entry[preparationFingerprintSize:], observation)
+		j.reads = append(j.reads, entry)
 		if j.budget != nil {
 			j.budget.recorded++
 		}
-	} else if !bytes.Equal(j.reads[j.next][preparationFingerprintSize:], observation[:preparationFingerprintSize]) {
+	} else if binary.LittleEndian.Uint64(j.reads[j.next][preparationFingerprintSize:]) != observation {
 		if !currentValue && !j.allowChangedObservations {
 			return ErrStaleInputsResolution
 		}

@@ -318,7 +318,7 @@ func (x *OrderTechnical) GetPreparationReadJournal() *PreparationReadJournal {
 // can distinguish a different call from a stale value before following it.
 type PreparationReadJournal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Each entry contains two 16-byte fingerprints: typed key, then value.
+	// Each entry contains two 8-byte little-endian XXH3 fingerprints: typed key, then value.
 	Reads         [][]byte                       `protobuf:"bytes,1,rep,name=reads,proto3" json:"reads,omitempty"`
 	Outcome       PreparationReadJournal_Outcome `protobuf:"varint,2,opt,name=outcome,proto3,enum=raft.PreparationReadJournal_Outcome" json:"outcome,omitempty"`
 	LimitExceeded *ExecutionPlanLimit            `protobuf:"bytes,3,opt,name=limit_exceeded,json=limitExceeded,proto3" json:"limit_exceeded,omitempty"`

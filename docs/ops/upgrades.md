@@ -1079,7 +1079,9 @@ transactions that rely on the skip are slower than on RC.6.
 The forwarded order carries a `VERIFY_PREPARATION_FAILURE` preparation journal with the values
 planning read. RC.6 voters ignore the marker and would execute the
 script. The RC.7 journal removes the development-only gap marker and moves
-the read-limit outcome from 3 to 2. Coverage carries projected output keys.
+the read-limit outcome from 3 to 2. Its read entries use two 8-byte
+little-endian XXH3 fingerprints for the typed key and observed value.
+Coverage carries projected output keys.
 An uncovered output may request re-admission after an observed VM input
 changes. Start with fresh volumes when upgrading
 from a development build with the earlier encoding. The [RC.7 fresh-storage cutover](#rc7-operator-cutover-procedure) keeps RC.6
