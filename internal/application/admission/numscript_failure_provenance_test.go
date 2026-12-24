@@ -159,7 +159,7 @@ send $amt (
 		})
 	}
 
-	t.Run("exact reference no-read without key terminates", func(t *testing.T) {
+	t.Run("exact reference without key reaches ledger prerequisites", func(t *testing.T) {
 		t.Parallel()
 
 		admission, _ := createTestAdmission(t, createTestStore(t))
@@ -168,9 +168,9 @@ send $amt (
 
 		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, false)
 
-		var businessErr *domain.BusinessError
-		require.ErrorAs(t, err, &businessErr, "without a key there is no frozen outcome to replay")
-		require.Empty(t, handlerReads(order))
+		require.NoError(t, err, "ledger prerequisites precede stored script compilation")
+		require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Len(t, handlerReads(order), 1)
 	})
 
 	// An inline no-read failure is deterministic and terminates by surfacing
@@ -194,7 +194,7 @@ send $amt (
 		require.NotErrorAs(t, err, &discoveryErr, "an inline no-read failure is never the retryable ErrDependencyDiscoveryFailed")
 	})
 
-	t.Run("latest reference no-read without key fails fast", func(t *testing.T) {
+	t.Run("latest reference without key reaches ledger prerequisites", func(t *testing.T) {
 		t.Parallel()
 
 		admission, _ := createTestAdmission(t, createTestStore(t))
@@ -203,8 +203,9 @@ send $amt (
 
 		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, false)
 
-		var execErr *domain.ErrNumscriptExecution
-		require.ErrorAs(t, err, &execErr, "without a key there is no frozen outcome to replay, so the cause surfaces")
+		require.NoError(t, err, "ledger prerequisites precede stored script compilation")
+		require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Len(t, handlerReads(order), 2)
 	})
 
 	t.Run("read-then-fail with key forwards", func(t *testing.T) {
