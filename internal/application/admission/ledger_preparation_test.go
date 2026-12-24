@@ -134,6 +134,7 @@ func (r testJournalIndex) MatchPreparationIndex(index uint32, code byte, key dom
 	}
 	plan := r.plans[index]
 	id, tag := attributes.MakeKey(key.AppendBytes(nil))
+
 	return plan.GetAttrCode() == uint32(code) &&
 		attributes.U128FromBytes(plan.GetId().GetId()) == id && plan.GetId().GetTag() == tag, true
 }
@@ -141,5 +142,6 @@ func (r testJournalIndex) MatchPreparationIndex(index uint32, code byte, key dom
 func verifyHandlerReads(proposal *raftcmdpb.Proposal, order *raftcmdpb.Order) *domain.PreparationReadJournal {
 	journal := domain.VerifyPreparationReadsStrictly(handlerReads(order))
 	journal.SetCoverageIndex(testJournalIndex{plans: proposal.GetExecutionPlan().GetAttributes()})
+
 	return journal
 }
