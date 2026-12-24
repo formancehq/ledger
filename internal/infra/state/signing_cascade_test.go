@@ -118,7 +118,7 @@ func (r *signingBatchRunner) commit(orders ...*raftcmdpb.Order) []*commonpb.LogP
 	payloads := make([]*commonpb.LogPayload, 0, len(orders))
 
 	for _, order := range orders {
-		scope, err := factory.NewScope(order.GetTechnical().GetCoverageBits())
+		scope, err := factory.NewScope(order.GetTechnical().GetJournal())
 		require.NoError(r.t, err)
 
 		payload, describable := r.processor.ProcessOrder(order, scope)
@@ -493,7 +493,7 @@ func TestSigningCascadeRollbackLeavesCommittedStateIntact(t *testing.T) {
 		registerOrder("C", replacementPub, "P"),
 		revokeOrder("P", true),
 	} {
-		scope, err := factory.NewScope(order.GetTechnical().GetCoverageBits())
+		scope, err := factory.NewScope(order.GetTechnical().GetJournal())
 		require.NoError(t, err)
 
 		_, describable := runner.processor.ProcessOrder(order, scope)

@@ -292,11 +292,11 @@ func sealProposal(p *raftcmdpb.Proposal) *raftcmdpb.Proposal {
 			order.Technical = &raftcmdpb.OrderTechnical{}
 		}
 
-		order.Technical.CoverageBits = bits
+		order.Technical.EnsureJournal().AdditionalAccesses = bits
 	}
 
 	for _, tu := range p.GetBatch().GetTechnicalUpdates() {
-		tu.CoverageBits = bits
+		tu.EnsureJournal().AdditionalAccesses = bits
 	}
 
 	return p
@@ -582,7 +582,7 @@ func revertObservedTransactionOrder(ledger string, txID uint64) *raftcmdpb.Order
 
 func revertOrderWithObservation(ledger string, txID uint64, found bool) *raftcmdpb.Order {
 	return &raftcmdpb.Order{
-		Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, found)}},
+		Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, found)}}},
 		Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger: ledger,

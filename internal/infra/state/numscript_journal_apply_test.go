@@ -31,7 +31,7 @@ send $amount (source = @world destination = @bank:journal-proof)`
 
 	order := createTransactionOrder(ledger, false)
 	order.GetLedgerScoped().GetApply().GetCreateTransaction().Script = &commonpb.Script{Plain: script}
-	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_READY}}
+	order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_READY}}}
 	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	proposal := makeProposal(2, order)
 	for _, account := range []string{"world", "bank", "bank:journal-proof"} {
@@ -64,7 +64,7 @@ func TestFSMApplyAllowsDirectOrdersWithOrWithoutEmptyJournal(t *testing.T) {
 	require.Nil(t, direct.GetTechnical().GetPreparationReadJournal())
 
 	order := createTransactionOrder(ledger, false, newPosting("world", "alice", "USD/2", 1))
-	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{}}
+	order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{}}}
 	result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, makeProposal(2, order)))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
@@ -104,7 +104,7 @@ func TestFSMApplyRejectsUnconsumedPreparationEvidence(t *testing.T) {
 			machine, store, _ := newTestMachine(t)
 			const ledger = "unconsumed"
 			order := createLedgerOrder(ledger)
-			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: tc.journal}
+			order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: tc.journal}}
 			proposal := makeProposal(1, order)
 			proposal.Idempotency = &commonpb.Idempotency{Key: "create"}
 			before := machine.State.NextAuditSequenceID
@@ -171,9 +171,10 @@ func TestFSMApplyAuditsFailureOrSkipWithUnconsumedPreparationReads(t *testing.T)
 			before := machine.State.NextAuditSequenceID
 
 			order := tc.order()
-			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+			order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{
 				Reads: [][]byte{make([]byte, 16)},
-			}}
+			}},
+			}
 			key := &commonpb.Idempotency{Key: "journal-retry"}
 			proposal := makeProposal(2, order)
 			proposal.Idempotency = key
@@ -237,9 +238,10 @@ func TestFSMApplyLedgerPrerequisiteTakesPrecedenceOverPreparationReads(t *testin
 				index++
 			} else {
 				order = createTransactionOrder(ledger, true, newPosting("world", "alice", "USD/2", 5))
-				order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+				order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{
 					Reads: [][]byte{make([]byte, 16)},
-				}}
+				}},
+				}
 			}
 
 			const key = "prerequisite-journal-key"
@@ -281,7 +283,7 @@ func TestFSMApplyRevertChecksPreparationWhenItNeedsTheTarget(t *testing.T) {
 	revert := revertObservedTransactionOrder(ledger, tx.GetId())
 	marked := revert.CloneVT()
 	marked.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED}
-	marked.Technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
+	marked.Technical.EnsureJournal().Preparation = &raftcmdpb.PreparationReadJournal{
 		Outcome:       raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED,
 		LimitExceeded: &raftcmdpb.ExecutionPlanLimit{Size: 2, Limit: 1},
 	}
@@ -321,10 +323,11 @@ func TestFSMApplyExplicitPostingsCheckPreparationAfterReference(t *testing.T) {
 	postings.GetLedgerScoped().GetApply().GetCreateTransaction().Reference = reference
 	marked := postings.CloneVT()
 	marked.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT}
-	marked.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+	marked.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{
 		Outcome:       raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED,
 		LimitExceeded: &raftcmdpb.ExecutionPlanLimit{Size: 2, Limit: 1},
-	}}
+	}},
+	}
 
 	refKey := domain.TransactionReferenceKey{LedgerName: ledger, Reference: reference}
 	refID, _ := attributes.MakeKey(refKey.Bytes())

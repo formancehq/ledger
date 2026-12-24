@@ -75,7 +75,7 @@ func (r *protoAttrResolver[T]) Loader() preload.LoaderOps { return r.loader }
 // buildAttrResolvers returns the full registration set keyed by
 // dal.SubAttrX for every attribute cache. Adding a new attribute
 // cache means adding one entry here — no changes needed in Coverage,
-// admission call sites, coverage_bits, or the builder loop.
+// admission call sites, operation journal binding, or the builder loop.
 func buildAttrResolvers(
 	c *cache.Cache,
 	attrs *attributes.Attributes,

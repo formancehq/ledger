@@ -91,7 +91,7 @@ func TestBloomRestartAfterAccountWritePreservesColdCreditAndMetadata(t *testing.
 		build, err := builder.Build(needs, []WriteOperation{{Coverage: needs}})
 		require.NoError(t, err)
 		defer build.ReleaseLoaders()
-		order.Technical = &raftcmdpb.OrderTechnical{CoverageBits: bitsForNeeds(needs, build.ExecutionPlan.GetAttributes())}
+		order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: bitsForNeeds(needs, build.ExecutionPlan.GetAttributes())}}
 		proposal := &raftcmdpb.Proposal{Id: index, Date: &commonpb.Timestamp{Data: 1700000000 + index},
 			CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
 			Payload:        &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}}, ExecutionPlan: build.ExecutionPlan}

@@ -420,7 +420,7 @@ func (e *Emitter) proposeSinkUpdate(ctx context.Context, update *raftcmdpb.Event
 	// One WriteOperation per TU. applyEventsSinkUpdate reads no cache
 	// state, so Coverage stays nil and the runner takes the fast path.
 	operations := []plan.WriteOperation{{
-		Target: &e.proposal.GetBatch().GetTechnicalUpdates()[0].CoverageBits,
+		Target: e.proposal.GetBatch().GetTechnicalUpdates()[0].EnsureJournal(),
 	}}
 
 	return plan.SubmitTechnical(ctx, e.builder, e.proposer, &e.proposal, operations, "proposeSinkUpdate")

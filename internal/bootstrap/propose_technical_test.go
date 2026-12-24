@@ -61,7 +61,7 @@ func TestProposeTechnical_RetriesStaleProposal(t *testing.T) {
 		Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: make([]byte, 32)},
 	})
 	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-	ops := []plan.WriteOperation{{Target: &cmd.GetBatch().GetTechnicalUpdates()[0].CoverageBits}}
+	ops := []plan.WriteOperation{{Target: cmd.GetBatch().GetTechnicalUpdates()[0].EnsureJournal()}}
 
 	err = proposeTechnical(context.Background(), builder, proposer, cmd, ops)
 	require.NoError(t, err, "ErrStaleProposal on the first attempt must be retried by the shared submitter")

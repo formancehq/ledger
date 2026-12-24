@@ -1660,7 +1660,7 @@ func (e *ErrAccountValidation) Kind() ErrorKind { return e.Cause.Kind() }
 func (e *ErrAccountValidation) Reason() string  { return e.Cause.Reason() }
 
 // ErrInvalidExecutionPlan signals that the ExecutionPlan shipped by
-// admission is structurally inconsistent with itself — a coverage_bits
+// admission is structurally inconsistent with itself — an additional-access
 // or production_bits bit flags a position past the slice it indexes,
 // or an AttributeCoverage/Production declares an attr_code the FSM does
 // not handle.

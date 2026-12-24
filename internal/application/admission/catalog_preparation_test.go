@@ -40,7 +40,8 @@ func TestCatalogReadParityAcrossBatch(t *testing.T) {
 		addIndex, dropIndex, addIndex.CloneVT(), createQuery, updateQuery, deleteQuery, addSink, removeSink))
 	require.NoError(t, err)
 	require.Len(t, result.Logs, 8)
-	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	proposal := h.proposals[len(h.proposals)-1]
+	orders := proposal.GetBatch().GetOrders()
 	require.Len(t, orders, 8)
 
 	check := func(at int, code byte, key domain.AttributeKey, present bool) {
@@ -49,7 +50,9 @@ func TestCatalogReadParityAcrossBatch(t *testing.T) {
 		_, failure, err := domain.ReadCatalogPresence(&journal, code, key, func() (bool, error) { return present, nil })
 		require.NoError(t, err)
 		require.Nil(t, failure)
-		require.Equal(t, journal.Reads(), handlerReads(orders[at]))
+		reads := handlerReads(orders[at])
+		require.Len(t, reads, 1)
+		requireIndexedRead(t, proposal, code, key, journal.Reads()[0], reads[0])
 	}
 	check(0, dal.SubAttrIndex, indexes.KeyFor(ledger, id), false)
 	require.Empty(t, handlerReads(orders[1]))

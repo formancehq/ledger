@@ -207,7 +207,7 @@ func makeDeleteSentinelEntry(t *testing.T, index uint64, ledger string, deleting
 		},
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{Attributes: plans},
 		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: ls},
-			Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{byte(1<<len(plans)) - 1}}}}}},
+			Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{byte(1<<len(plans)) - 1}}}}}}},
 	}
 	data, err := proposal.MarshalVT()
 	require.NoError(t, err)

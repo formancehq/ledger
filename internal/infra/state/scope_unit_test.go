@@ -147,7 +147,7 @@ func TestApplyPlans_Errors(t *testing.T) {
 
 		err := applyPlans(&coverage, []*raftcmdpb.AttributeCoverage{}, []byte{0b1})
 		require.NotNil(t, err)
-		require.Contains(t, err.Reason_, "coverage_bits flags position 0 past plans length 0")
+		require.Contains(t, err.Reason_, "additional_accesses flags position 0 past plans length 0")
 	})
 
 	t.Run("plan declares unknown attr_code (proposal-wide)", func(t *testing.T) {

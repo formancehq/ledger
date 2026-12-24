@@ -25,7 +25,7 @@ type AccessorKey interface {
 //     Used by the bare *WriteSet (recovery, technical updates, tests).
 //   - gated: prepends CheckCoverage(sub, key.Bytes()) so the FSM hot
 //     path never reads OR deletes a key the proposer did not declare in
-//     coverage_bits.
+//     the operation journal.
 //
 // Get returns:
 //   - (reader, nil)              when the key is present in the overlay or parent.

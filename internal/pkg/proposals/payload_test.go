@@ -11,8 +11,8 @@ import (
 
 func TestReadersPreserveIntentAndCoverage(t *testing.T) {
 	t.Parallel()
-	order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{7}}}
-	update := &raftcmdpb.TechnicalUpdate{CoverageBits: []byte{2}}
+	order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{7}}}}
+	update := &raftcmdpb.TechnicalUpdate{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{2}}}
 	p := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{update}}}}
 	before := p.CloneVT()
 	require.Same(t, order, BatchOrders(p)[0])

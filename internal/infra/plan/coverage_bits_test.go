@@ -242,33 +242,33 @@ func TestApplyBits_SharesPlanIndexAcrossOperations(t *testing.T) {
 	needsAB.Add(dal.SubAttrLedger, domain.LedgerKey{Name: ledgerB}.Bytes())
 
 	var (
-		gotA  []byte
-		gotB  []byte
-		gotAB []byte
-		gotZ  []byte
+		gotA  = &raftcmdpb.OperationJournal{}
+		gotB  = &raftcmdpb.OperationJournal{}
+		gotAB = &raftcmdpb.OperationJournal{}
+		gotZ  = &raftcmdpb.OperationJournal{}
 		// Pre-seed gotN so the "target was written" assertion below can
 		// distinguish "applyBits touched it" from "still initial value".
-		gotN = []byte("sentinel")
+		gotN = &raftcmdpb.OperationJournal{AdditionalAccesses: []byte("sentinel")}
 	)
 
 	build := &BuildResult{
 		operations: []WriteOperation{
-			{Coverage: needsA, Target: &gotA},
-			{Coverage: needsB, Target: &gotB},
-			{Coverage: needsAB, Target: &gotAB},
-			{Coverage: NewCoverage(), Target: &gotZ},
-			{Coverage: nil, Target: &gotN},
+			{Coverage: needsA, Target: gotA},
+			{Coverage: needsB, Target: gotB},
+			{Coverage: needsAB, Target: gotAB},
+			{Coverage: NewCoverage(), Target: gotZ},
+			{Coverage: nil, Target: gotN},
 			{Coverage: needsA, Target: nil}, // skip — nil target, must not panic
 		},
 	}
 
 	require.NoError(t, build.applyBits(nil, plans))
 
-	require.Equal(t, []byte{0b01}, gotA, "op A flags only bit 0 (ledgerA at index 0)")
-	require.Equal(t, []byte{0b10}, gotB, "op B flags only bit 1 (ledgerB at index 1)")
-	require.Equal(t, []byte{0b11}, gotAB, "op AB flags both bits")
-	require.Equal(t, []byte{0b00}, gotZ, "op with empty Coverage gets a zero bitset, not nil")
-	require.Nil(t, gotN, "nil Coverage op still gets its target overwritten (nil bitset from bitsForNeedsWithIndex)")
+	require.Equal(t, []byte{0b01}, gotA.GetAdditionalAccesses(), "op A flags only bit 0 (ledgerA at index 0)")
+	require.Equal(t, []byte{0b10}, gotB.GetAdditionalAccesses(), "op B flags only bit 1 (ledgerB at index 1)")
+	require.Equal(t, []byte{0b11}, gotAB.GetAdditionalAccesses(), "op AB flags both bits")
+	require.Equal(t, []byte{0b00}, gotZ.GetAdditionalAccesses(), "op with empty Coverage gets a zero bitset, not nil")
+	require.Nil(t, gotN.GetAdditionalAccesses(), "nil Coverage op still gets its target overwritten (nil bitset from bitsForNeedsWithIndex)")
 }
 
 // TestApplyBits_EmptyPlansPreservesNilContract pins the no-plan branch
@@ -283,21 +283,21 @@ func TestApplyBits_EmptyPlansPreservesNilContract(t *testing.T) {
 
 	// Pre-seed targets so we can distinguish "applyBits wrote nil"
 	// from "target left at initial value".
-	got0 := []byte("initial-0")
-	got1 := []byte("initial-1")
+	got0 := &raftcmdpb.OperationJournal{AdditionalAccesses: []byte("initial-0")}
+	got1 := &raftcmdpb.OperationJournal{AdditionalAccesses: []byte("initial-1")}
 	got2 := []byte("initial-2")
 
 	build := &BuildResult{
 		operations: []WriteOperation{
-			{Coverage: NewCoverage(), Target: &got0},
-			{Coverage: nil, Target: &got1},
+			{Coverage: NewCoverage(), Target: got0},
+			{Coverage: nil, Target: got1},
 			{Coverage: NewCoverage(), Target: nil}, // must be skipped silently
 		},
 	}
 
 	require.NoError(t, build.applyBits(nil, nil))
 
-	require.Nil(t, got0, "non-nil-target op must be overwritten with nil bitset")
-	require.Nil(t, got1, "nil-Coverage op still has its target written")
+	require.Nil(t, got0.GetAdditionalAccesses(), "non-nil-target op must be overwritten with nil bitset")
+	require.Nil(t, got1.GetAdditionalAccesses(), "nil-Coverage op still has its target written")
 	require.Equal(t, []byte("initial-2"), got2, "nil-Target op must be untouched")
 }

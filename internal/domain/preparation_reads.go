@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/zeebo/xxh3"
+
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // AttributeKey appends a canonical key for coverage and preparation fingerprints.
@@ -27,11 +29,14 @@ const (
 )
 
 func preparationKeyFingerprint(code byte, key AttributeKey) uint64 {
-	var keyScratch [64]byte
-	canonical := key.AppendBytes(keyScratch[:0])
+	var scratch [64]byte
 
-	var hashScratch [64]byte
-	input := append(hashScratch[:0], preparationReadKeyTag, code)
+	return PreparationKeyFingerprint(code, key.AppendBytes(scratch[:0]))
+}
+
+func PreparationKeyFingerprint(code byte, canonical []byte) uint64 {
+	var scratch [64]byte
+	input := append(scratch[:0], preparationReadKeyTag, code)
 	input = binary.AppendUvarint(input, uint64(len(canonical)))
 
 	return xxh3.Hash(append(input, canonical...))
@@ -51,7 +56,8 @@ func preparationValueFingerprint(value string, present bool) uint64 {
 // PreparationReadBudget bounds recording across all participating orders in an
 // admission batch. One entry costs 18 bytes on the wire, including framing.
 type PreparationReadBudget struct {
-	recorded int
+	recorded        int
+	IndexAttributes bool
 }
 
 func (b *PreparationReadBudget) NewJournal() PreparationReadJournal {
@@ -77,11 +83,52 @@ type PreparationReadJournal struct {
 	budget            *PreparationReadBudget
 	previousReads     int
 	verifyDuration    *time.Duration
+	coverageIndex     PreparationCoverageIndex
 
 	allowChangedObservations bool
 	coveredStart             int
 	inputChanged             bool
 	isCovered                func(byte, AttributeKey) bool
+}
+
+// PreparationCoverageIndex resolves the typed keys in the committed plan.
+type PreparationCoverageIndex interface {
+	MatchPreparationIndex(index uint32, code byte, key AttributeKey) (matches, valid bool)
+}
+
+func (j *PreparationReadJournal) SetCoverageIndex(index PreparationCoverageIndex) {
+	if j != nil {
+		j.coverageIndex = index
+	}
+}
+
+// PreparationReadIndexCandidate identifies a cache-backed read before the
+// proposal finalizer has replaced its key fingerprint with a plan index.
+func PreparationReadIndexCandidate(entry []byte) (uint64, bool) {
+	if len(entry) != 2*preparationFingerprintSize+1 {
+		return 0, false
+	}
+
+	return binary.LittleEndian.Uint64(entry), true
+}
+
+func IndexPreparationRead(entry []byte, index uint32) []byte {
+	encoded := make([]byte, 0, preparationFingerprintSize+5)
+	encoded = binary.AppendUvarint(encoded, uint64(index))
+
+	return append(encoded, entry[preparationFingerprintSize:2*preparationFingerprintSize]...)
+}
+
+func (j *PreparationReadJournal) matchesEntry(entry []byte, code byte, key AttributeKey) (bool, bool) {
+	if len(entry) == 2*preparationFingerprintSize {
+		return binary.LittleEndian.Uint64(entry) == preparationKeyFingerprint(code, key), true
+	}
+	index, ok := raftcmdpb.PreparationReadIndex(entry)
+	if !ok || j.coverageIndex == nil {
+		return false, false
+	}
+
+	return j.coverageIndex.MatchPreparationIndex(index, code, key)
 }
 
 // VerifyPreparationReadsStrictly checks the recorded sequence and observations.
@@ -125,13 +172,12 @@ func (j *PreparationReadJournal) NextReadIs(code byte, key AttributeKey) bool {
 	}
 
 	remaining := j.RemainingReads()
-	if len(remaining) == 0 || len(remaining[0]) != 2*preparationFingerprintSize {
+	if len(remaining) == 0 {
 		return false
 	}
+	matches, _ := j.matchesEntry(remaining[0], code, key)
 
-	fingerprint := preparationKeyFingerprint(code, key)
-
-	return binary.LittleEndian.Uint64(remaining[0]) == fingerprint
+	return matches
 }
 
 // VerifyCoveredReads switches to checking current observations through covered
@@ -156,8 +202,9 @@ func (j *PreparationReadJournal) HasCoveredReads() bool {
 }
 
 type PreparationRead struct {
-	journal     *PreparationReadJournal
-	fingerprint uint64
+	journal        *PreparationReadJournal
+	fingerprint    uint64
+	indexAttribute bool
 }
 
 // ReadOptionalAttribute separates a loader-reported miss from a successful
@@ -287,39 +334,53 @@ func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (Preparation
 		}
 	}
 
-	fingerprint := preparationKeyFingerprint(code, key)
-
-	if j.verifying {
-		if j.next >= len(j.reads) {
-			return PreparationRead{}, j.checkDivergentRead(code, key, fingerprint, "unexpected additional read")
-		}
-		entry := j.reads[j.next]
-		if len(entry) != 2*preparationFingerprintSize {
-			return PreparationRead{}, j.invalid("invalid entry length")
-		}
-		if binary.LittleEndian.Uint64(entry) != fingerprint {
-			return PreparationRead{}, j.checkDivergentRead(code, key, fingerprint, "read differs from the declared call")
-		}
+	if !j.verifying {
+		return PreparationRead{
+			journal:        j,
+			fingerprint:    preparationKeyFingerprint(code, key),
+			indexAttribute: j.budget != nil && j.budget.IndexAttributes && code != systemPreparationCode,
+		}, nil
 	}
 
-	return PreparationRead{journal: j, fingerprint: fingerprint}, nil
+	if j.next >= len(j.reads) {
+		return PreparationRead{}, j.checkDivergentRead(code, key, "unexpected additional read")
+	}
+	matches, valid := j.matchesEntry(j.reads[j.next], code, key)
+	if !valid {
+		return PreparationRead{}, j.invalid("invalid entry length or coverage index")
+	}
+	if !matches {
+		return PreparationRead{}, j.checkDivergentRead(code, key, "read differs from the declared call")
+	}
+
+	return PreparationRead{journal: j}, nil
 }
 
 // A changed input can introduce a new call. A covered call can run
 // immediately. A call recorded elsewhere in the journal still reaches the
 // coverage gate so an under-declared key is reported there.
-func (j *PreparationReadJournal) checkDivergentRead(code byte, key AttributeKey, fingerprint uint64, detail string) Describable {
+func (j *PreparationReadJournal) checkDivergentRead(code byte, key AttributeKey, detail string) Describable {
 	if !j.inputChanged {
 		return j.diverged(detail)
 	}
 	if j.isCovered(code, key) {
 		return nil
 	}
+	var fingerprint uint64
+	fingerprinted := false
 	for _, entry := range j.reads[j.coveredStart:] {
-		if len(entry) != 2*preparationFingerprintSize {
+		if len(entry) == 2*preparationFingerprintSize {
+			if !fingerprinted {
+				fingerprint = preparationKeyFingerprint(code, key)
+				fingerprinted = true
+			}
+			if binary.LittleEndian.Uint64(entry) == fingerprint {
+				return nil
+			}
+
 			continue
 		}
-		if binary.LittleEndian.Uint64(entry) == fingerprint {
+		if matches, _ := j.matchesEntry(entry, code, key); matches {
 			return nil
 		}
 	}
@@ -354,11 +415,14 @@ func (r PreparationRead) observe(value string, present, currentValue bool) Descr
 		entry := make([]byte, 2*preparationFingerprintSize)
 		binary.LittleEndian.PutUint64(entry, r.fingerprint)
 		binary.LittleEndian.PutUint64(entry[preparationFingerprintSize:], observation)
+		if r.indexAttribute {
+			entry = append(entry, 0)
+		}
 		j.reads = append(j.reads, entry)
 		if j.budget != nil {
 			j.budget.recorded++
 		}
-	} else if binary.LittleEndian.Uint64(j.reads[j.next][preparationFingerprintSize:]) != observation {
+	} else if binary.LittleEndian.Uint64(j.reads[j.next][len(j.reads[j.next])-preparationFingerprintSize:]) != observation {
 		if !currentValue && !j.allowChangedObservations {
 			return ErrStaleInputsResolution
 		}

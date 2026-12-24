@@ -49,7 +49,7 @@ The helper boundaries preserve the existing order of cache mutations and Pebble 
 ## TechnicalUpdate envelope (per-update coverage on tech-side writes)
 
 Execution batches carry `TechnicalUpdate` messages, each with its own
-`coverage_bits`. Current variants cover mirror sync, event-sink progress,
+an operation journal. Current variants cover mirror sync, event-sink progress,
 idempotency eviction, cluster configuration, backup lifecycle, audit-key
 initialization, and drain marker/release. Metadata conversion and index-ready
 updates are not current variants. Use
@@ -60,7 +60,7 @@ Two consequences fall out of the envelope:
 
 1. **Per-update isolation, like orders.** A `MirrorSyncUpdate` on ledger `A` whose bits flag only `A` cannot read `Ledgers[B]` even if `B` is declared elsewhere in the same proposal's `ExecutionPlan`. The proposal-wide loophole the old asymmetry left open is structurally gone — proposers must declare what each update reads.
 
-2. **Uniform shape for non-reading payloads.** `EventsSinkUpdate`, `IdempotencyEviction`, `ClusterConfig` ship with empty `coverage_bits` because their handlers consult no cache state; the scope they get back has every slot empty, so any cache read would miss — and these handlers consult no cache state, so the gate is never invoked. No special-case branch in the loop.
+2. **Uniform shape for non-reading payloads.** `EventsSinkUpdate`, `IdempotencyEviction`, `ClusterConfig` ship with empty access declarations because their handlers consult no cache state; the scope they get back has every slot empty, so any cache read would miss — and these handlers consult no cache state, so the gate is never invoked. No special-case branch in the loop.
 
 Coverage bits for technical updates are computed by the runner's per-`WriteOperation` `bitsForNeeds` (same lifecycle hook as for orders) — the `ExecutionPlan` is finalized only after `Build`, and may be swapped on rebuild, so bit positions are re-resolved at marshal time.
 

@@ -56,27 +56,12 @@ field and is never routed by `attr_code`. See [idempotency keys are a separate c
 
 **`Coverage.AddIdempotencyKey(key string)`** allocates the `IdempotencyKeys` map lazily. Most proposals — system-scoped orders, index management — carry none, so paying an empty-map header per order would be waste.
 
-**`Coverage.Merge(src *Coverage)`** unions every key set from `src` into the receiver. Admission uses it to fold per-operation coverage into a single proposal-wide aggregate while keeping the per-operation `Coverage` values available for `coverage_bits` computation. `Merge` performs the same collision check as `Add`, and propagates a collision already recorded on the source.
+**`Coverage.Merge(src *Coverage)`** unions every key set from `src` into the receiver. Admission uses it to fold per-operation coverage into a single proposal-wide aggregate while keeping the per-operation `Coverage` values available for operation-journal construction. `Merge` performs the same collision check as `Add`, and propagates a collision already recorded on the source.
 
-**`WriteOperation`** (`internal/infra/plan/write_operation.go`) pairs a declaration with where its bitset must land:
-
-```go
-type WriteOperation struct {
-    Coverage *Coverage // nil or empty == "no reads"
-    Target   *[]byte   // address of the []byte field the bitset is written into; nil == discard
-}
-```
-
-The two fields are independent, and the common no-read case is **not** "both nil". Every technical-update producer whose handler reads no cache state — the events emitter, the backup proposer, cluster config, idempotency eviction — still sets `Target` to the technical update's `CoverageBits` and leaves only `Coverage` nil, so the empty bitset is always stamped:
-
-```go
-operations := []plan.WriteOperation{{
-    Coverage: nil, // apply reads no FSM cache state
-    Target:   &proposal.GetTechnicalUpdates()[0].CoverageBits,
-}}
-```
-
-`Target` is nil only when the bitset is genuinely to be discarded. A nil `Coverage` contributes nothing to the fast-path decision on its own: `Builder.Run` gates on the **aggregate** across the whole proposal (`build.aggregate.AttributeKeysCount() == 0`), so one operation's nil `Coverage` does not select the fast path if another operation contributes cache-attribute keys. Either way it says nothing about where the bits land.
+**`WriteOperation`** (`internal/infra/plan/write_operation.go`) pairs an
+operation's declared `Coverage` with its wire `OperationJournal`. A technical
+update that reads no cache state has empty declarations. The fast path is
+selected from the **aggregate** across the whole proposal.
 
 ## The producer owns its declaration
 
@@ -127,7 +112,7 @@ admission and the live scope. It handles the read limit and deferred verificatio
 transaction reference check and classifies uncovered destinations reached
 after a changed observation.
 
-An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, the revert target read in `OrderTechnical.preparation_read_journal` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
+An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, the revert target read in `OrderTechnical.journal.preparation` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.
 
@@ -165,7 +150,7 @@ in `internal/infra/plan/submit_technical.go`. It never inspects the command body
 ### Ordered preparation reads
 
 From the RC.7 fresh-storage cutover, live scripted orders and reverts carry
-`OrderTechnical.preparation_read_journal` for their preparation observations.
+`OrderTechnical.journal.preparation` for their preparation observations.
 Direct orders can omit the journal or carry an empty `READY`. The FSM rejects missing evidence when
 the handler reaches preparation, after retained idempotency outcomes and
 applicable order checks. An intent-only proposal that reports a
@@ -186,15 +171,13 @@ retained under the idempotency key when present. An I/O error during the lookup
 leaves preparation incomplete and returns `PRELOAD_UNAVAILABLE` before
 submission, including loader failures for a library selector or revert target.
 An empty trace is valid for a static inline script.
-Each entry contains separate XXH3-64 fingerprints of the typed key and its
-observed value, each encoded in 8 little-endian bytes. The journal and coverage use the same attribute code and
-canonical key. One-byte domain tags distinguish read keys (`0x01`) from read values
-(`0x02`). A key fingerprint hashes its tag and attribute code followed by
-the length-prefixed canonical key. An absent value
-hashes only its tag. A present value also hashes its length-prefixed
-observation, including the zero length for a present empty value. Each reader
-supplies the value its operation consumes, such as the net balance for
-`balance()` or the ordered postings for a revert.
+An observed cache read stores a varint index into `ExecutionPlan.attributes`
+and an eight-byte little-endian XXH3-64 observation. A logical system read uses
+an eight-byte fingerprint of its identity instead of a cache-plan index.
+An absent value hashes only its domain tag. A present value also hashes its
+length-prefixed observation, so a present empty value is distinct from absence.
+Each reader supplies its own projection, such as a net balance or a revert
+target's presence.
 
 Admission and apply read the same execution intent from
 `CreateTransaction` and `ExecuteNumscript`. The intent identifies explicit
@@ -433,13 +416,21 @@ The discriminator between them: **only the `CacheSnapshotter` method takes `attr
 
 `AttributeValue` holds `bytes raw_value = 1`. The value is type-erased on the wire, and the FSM dispatches typed unmarshal through the parent entry’s `attr_code`. Coverage-only entries carry no value.
 
-### `coverage_bits`, computed per operation at marshal time
+### Operation journals at marshal time
 
-`bitsForNeeds(needs *Coverage, plans []*raftcmdpb.AttributeCoverage) []byte` and `bitsForNeedsWithIndex(...)` (`internal/infra/plan/coverage_bits.go`) turn one operation's `Coverage` into a packed bitset over `ExecutionPlan.attributes`.
+The operation journal declares its access set through two sources. Each
+indexed observation authorizes its typed key. `additional_accesses` is a
+packed bitset over the same plan for declared keys without an observation,
+including posting destinations, bounded alternatives and tombstones.
+The producer verifies that every indexed observation was declared for that
+operation and stores it only once. A system observation grants no cache access.
 
-`Builder.Run` assigns the result onto each operation's `Target` **immediately before every marshal** — the happy path and the rare rebuild under the proposal guard alike. Bit positions must be re-resolved at marshal time because the `ExecutionPlan` is only finalised after `Build` and may be swapped out on a rebuild; a bitset computed once and reused would index into the wrong plan.
-
-The bitset lives on `OrderTechnical` (`misc/proto/raft_cmd.proto:64`) and `TechnicalUpdate` (`misc/proto/raft_cmd.proto:486`) — **not** on the order body. That move was EN-1558: technical execution data is kept out of the audit hashes, so stamping `coverage_bits` does not disturb the business-intent bytes the audit chain binds.
+`Builder.Run` resolves both forms against the final plan before every marshal,
+including a rebuild under the proposal guard. At apply the FSM takes the
+union of the two sources for the operation's gate. An empty operation
+journal admits no cache keys. The cursor consumes only observations, in
+their recorded order. An unread malformed observation grants no access.
+Both forms remain technical execution data outside the business-intent hash.
 
 ### `PredictedIndex` and the proposal guard
 
@@ -490,7 +481,7 @@ sequenceDiagram
         B->>Peb: dedicated slot, own read handle (no bloom, no cache)
     end
     B-->>P: BuildResult (ExecutionPlan + loader cleanup token)
-    P->>P: Run: bitsForNeeds → coverage_bits per operation
+    P->>P: Run: bind access declarations and observations per operation
     P->>P: marshal — outside the critical section
     P->>B: AcquireProposalGuard: lock IndexTracker, re-check Gen(nextIndex)
     B-->>P: ProposalGuard
@@ -513,7 +504,7 @@ sequenceDiagram
         else coverage-only
             FSM->>FSM: authorize the read, write nothing
         end
-        FSM->>C: Scope.GetX(...) gated by coverage_bits
+        FSM->>C: Scope.GetX(...) gated by operation journal
         Note over FSM,C: see coverage-gate.md
     end
 ```

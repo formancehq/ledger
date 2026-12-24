@@ -363,7 +363,7 @@ send $b (
 
 	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
 	require.NotEqual(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
-	require.NotEmpty(t, orders[0].GetTechnical().GetCoverageBits())
+	require.NotEmpty(t, orders[0].GetTechnical().GetJournal().GetAdditionalAccesses())
 }
 
 // unclassifiedCompileScript overflows the compiler's register bank, a compile

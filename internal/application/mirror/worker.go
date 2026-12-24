@@ -526,20 +526,20 @@ func (w *Worker) processBatch(ctx context.Context) (bool, error) {
 	operations := make([]plan.WriteOperation, 0, len(orders)+1)
 	cmdOrders := cmd.GetBatch().GetOrders()
 	for i := range orders {
-		// coverage_bits moved to OrderTechnical; init nil-safely before Build
+		// The operation journal lives under OrderTechnical; initialize it before Build
 		// fills it through the pointer.
 		if cmdOrders[i].GetTechnical() == nil {
 			cmdOrders[i].Technical = &raftcmdpb.OrderTechnical{}
 		}
 		operations = append(operations, plan.WriteOperation{
 			Coverage: perOrder[i],
-			Target:   &cmdOrders[i].Technical.CoverageBits,
+			Target:   cmdOrders[i].Technical.EnsureJournal(),
 		})
 	}
 
 	operations = append(operations, plan.WriteOperation{
 		Coverage: tuNeeds,
-		Target:   &cmd.GetBatch().GetTechnicalUpdates()[0].CoverageBits,
+		Target:   cmd.GetBatch().GetTechnicalUpdates()[0].EnsureJournal(),
 	})
 
 	build, err := w.builder.Build(aggregate, operations)
@@ -753,7 +753,7 @@ func (w *Worker) proposeMirrorSync(ctx context.Context, update *raftcmdpb.Mirror
 
 	operations := []plan.WriteOperation{{
 		Coverage: needs,
-		Target:   &cmd.GetBatch().GetTechnicalUpdates()[0].CoverageBits,
+		Target:   cmd.GetBatch().GetTechnicalUpdates()[0].EnsureJournal(),
 	}}
 
 	logFailure := func(reason string, err error) {
@@ -810,7 +810,7 @@ func (w *Worker) proposeMirrorSync(ctx context.Context, update *raftcmdpb.Mirror
 
 // extractMirrorNeeds builds plan.Coverage from a mirror proposal's orders.
 // Returns the proposal-wide aggregate Coverage alongside a parallel slice with
-// one Coverage per order, used to compute Order.coverage_bits after
+// one Coverage per order, used to bind the order journal after
 // Build. Mirror only touches ledger info, boundaries, volumes and
 // account metadata.
 func (w *Worker) extractMirrorNeeds(cmd *raftcmdpb.Proposal) (*plan.Coverage, []*plan.Coverage) {

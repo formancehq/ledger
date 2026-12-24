@@ -17,7 +17,7 @@ type planLookupKey struct {
 	attrCode byte
 }
 
-// bitsForNeeds returns the packed coverage_bits bitset over plans for
+// bitsForNeeds returns the packed access bitset over plans for
 // one set of Coverage. Used by Run internally to flow per-WriteOperation
 // needs onto each operation's coverage field at marshal time.
 //

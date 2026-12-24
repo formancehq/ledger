@@ -66,12 +66,7 @@ func (m *OrderTechnical) CloneVT() *OrderTechnical {
 		return (*OrderTechnical)(nil)
 	}
 	r := new(OrderTechnical)
-	r.PreparationReadJournal = m.PreparationReadJournal.CloneVT()
-	if rhs := m.CoverageBits; rhs != nil {
-		tmpBytes := make([]byte, len(rhs))
-		copy(tmpBytes, rhs)
-		r.CoverageBits = tmpBytes
-	}
+	r.Journal = m.Journal.CloneVT()
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -80,6 +75,28 @@ func (m *OrderTechnical) CloneVT() *OrderTechnical {
 }
 
 func (m *OrderTechnical) CloneMessageVT() proto.Message {
+	return m.CloneVT()
+}
+
+func (m *OperationJournal) CloneVT() *OperationJournal {
+	if m == nil {
+		return (*OperationJournal)(nil)
+	}
+	r := new(OperationJournal)
+	r.Preparation = m.Preparation.CloneVT()
+	if rhs := m.AdditionalAccesses; rhs != nil {
+		tmpBytes := make([]byte, len(rhs))
+		copy(tmpBytes, rhs)
+		r.AdditionalAccesses = tmpBytes
+	}
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = make([]byte, len(m.unknownFields))
+		copy(r.unknownFields, m.unknownFields)
+	}
+	return r
+}
+
+func (m *OperationJournal) CloneMessageVT() proto.Message {
 	return m.CloneVT()
 }
 
@@ -1518,11 +1535,7 @@ func (m *TechnicalUpdate) CloneVT() *TechnicalUpdate {
 		return (*TechnicalUpdate)(nil)
 	}
 	r := TechnicalUpdateFromVTPool()
-	if rhs := m.CoverageBits; rhs != nil {
-		tmpBytes := make([]byte, len(rhs))
-		copy(tmpBytes, rhs)
-		r.CoverageBits = tmpBytes
-	}
+	r.Journal = m.Journal.CloneVT()
 	if m.Kind != nil {
 		r.Kind = m.Kind.(interface{ CloneVT() isTechnicalUpdate_Kind }).CloneVT()
 	}
@@ -2497,10 +2510,7 @@ func (this *OrderTechnical) EqualVT(that *OrderTechnical) bool {
 	} else if this == nil || that == nil {
 		return false
 	}
-	if string(this.CoverageBits) != string(that.CoverageBits) {
-		return false
-	}
-	if !this.PreparationReadJournal.EqualVT(that.PreparationReadJournal) {
+	if !this.Journal.EqualVT(that.Journal) {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -2508,6 +2518,28 @@ func (this *OrderTechnical) EqualVT(that *OrderTechnical) bool {
 
 func (this *OrderTechnical) EqualMessageVT(thatMsg proto.Message) bool {
 	that, ok := thatMsg.(*OrderTechnical)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+func (this *OperationJournal) EqualVT(that *OperationJournal) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if string(this.AdditionalAccesses) != string(that.AdditionalAccesses) {
+		return false
+	}
+	if !this.Preparation.EqualVT(that.Preparation) {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *OperationJournal) EqualMessageVT(thatMsg proto.Message) bool {
+	that, ok := thatMsg.(*OperationJournal)
 	if !ok {
 		return false
 	}
@@ -5100,7 +5132,7 @@ func (this *TechnicalUpdate) EqualVT(that *TechnicalUpdate) bool {
 			return false
 		}
 	}
-	if string(this.CoverageBits) != string(that.CoverageBits) {
+	if !this.Journal.EqualVT(that.Journal) {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -6628,8 +6660,8 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if m.PreparationReadJournal != nil {
-		size, err := m.PreparationReadJournal.MarshalToSizedBufferVT(dAtA[:i])
+	if m.Journal != nil {
+		size, err := m.Journal.MarshalToSizedBufferVT(dAtA[:i])
 		if err != nil {
 			return 0, err
 		}
@@ -6638,10 +6670,53 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x12
 	}
-	if len(m.CoverageBits) > 0 {
-		i -= len(m.CoverageBits)
-		copy(dAtA[i:], m.CoverageBits)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.CoverageBits)))
+	return len(dAtA) - i, nil
+}
+
+func (m *OperationJournal) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *OperationJournal) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *OperationJournal) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Preparation != nil {
+		size, err := m.Preparation.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.AdditionalAccesses) > 0 {
+		i -= len(m.AdditionalAccesses)
+		copy(dAtA[i:], m.AdditionalAccesses)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.AdditionalAccesses)))
 		i--
 		dAtA[i] = 0xa
 	}
@@ -10238,12 +10313,15 @@ func (m *TechnicalUpdate) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 		i -= size
 	}
-	if len(m.CoverageBits) > 0 {
-		i -= len(m.CoverageBits)
-		copy(dAtA[i:], m.CoverageBits)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.CoverageBits)))
+	if m.Journal != nil {
+		size, err := m.Journal.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0xa
+		dAtA[i] = 0x4a
 	}
 	return len(dAtA) - i, nil
 }
@@ -12581,7 +12659,6 @@ var vtprotoPool_TechnicalUpdate = sync.Pool{
 
 func (m *TechnicalUpdate) ResetVT() {
 	if m != nil {
-		f0 := m.CoverageBits[:0]
 		if oneof, ok := m.Kind.(*TechnicalUpdate_MirrorSync); ok {
 			oneof.MirrorSync.ReturnToVTPool()
 		}
@@ -12589,7 +12666,6 @@ func (m *TechnicalUpdate) ResetVT() {
 			oneof.EventsSink.ReturnToVTPool()
 		}
 		m.Reset()
-		m.CoverageBits = f0
 	}
 }
 func (m *TechnicalUpdate) ReturnToVTPool() {
@@ -12744,12 +12820,26 @@ func (m *OrderTechnical) SizeVT() (n int) {
 	}
 	var l int
 	_ = l
-	l = len(m.CoverageBits)
+	if m.Journal != nil {
+		l = m.Journal.SizeVT()
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *OperationJournal) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.AdditionalAccesses)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	if m.PreparationReadJournal != nil {
-		l = m.PreparationReadJournal.SizeVT()
+	if m.Preparation != nil {
+		l = m.Preparation.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
@@ -14320,12 +14410,12 @@ func (m *TechnicalUpdate) SizeVT() (n int) {
 	}
 	var l int
 	_ = l
-	l = len(m.CoverageBits)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
 	if vtmsg, ok := m.Kind.(interface{ SizeVT() int }); ok {
 		n += vtmsg.SizeVT()
+	}
+	if m.Journal != nil {
+		l = m.Journal.SizeVT()
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -15499,43 +15589,9 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 			return fmt.Errorf("proto: OrderTechnical: illegal tag %d (wire type %d)", fieldNum, wire)
 		}
 		switch fieldNum {
-		case 1:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field CoverageBits", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.CoverageBits = append(m.CoverageBits[:0], dAtA[iNdEx:postIndex]...)
-			if m.CoverageBits == nil {
-				m.CoverageBits = []byte{}
-			}
-			iNdEx = postIndex
 		case 2:
 			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field PreparationReadJournal", wireType)
+				return fmt.Errorf("proto: wrong wireType = %d for field Journal", wireType)
 			}
 			var msglen int
 			for shift := uint(0); ; shift += 7 {
@@ -15562,10 +15618,131 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 			if postIndex > l {
 				return io.ErrUnexpectedEOF
 			}
-			if m.PreparationReadJournal == nil {
-				m.PreparationReadJournal = &PreparationReadJournal{}
+			if m.Journal == nil {
+				m.Journal = &OperationJournal{}
 			}
-			if err := m.PreparationReadJournal.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+			if err := m.Journal.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *OperationJournal) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return protohelpers.ErrIntOverflow
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: OperationJournal: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: OperationJournal: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field AdditionalAccesses", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.AdditionalAccesses = append(m.AdditionalAccesses[:0], dAtA[iNdEx:postIndex]...)
+			if m.AdditionalAccesses == nil {
+				m.AdditionalAccesses = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Preparation", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Preparation == nil {
+				m.Preparation = &PreparationReadJournal{}
+			}
+			if err := m.Preparation.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
 			iNdEx = postIndex
@@ -24463,40 +24640,6 @@ func (m *TechnicalUpdate) UnmarshalVT(dAtA []byte) error {
 			return fmt.Errorf("proto: TechnicalUpdate: illegal tag %d (wire type %d)", fieldNum, wire)
 		}
 		switch fieldNum {
-		case 1:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field CoverageBits", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.CoverageBits = append(m.CoverageBits[:0], dAtA[iNdEx:postIndex]...)
-			if m.CoverageBits == nil {
-				m.CoverageBits = []byte{}
-			}
-			iNdEx = postIndex
 		case 2:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field MirrorSync", wireType)
@@ -24774,6 +24917,42 @@ func (m *TechnicalUpdate) UnmarshalVT(dAtA []byte) error {
 					return err
 				}
 				m.Kind = &TechnicalUpdate_DrainRelease{DrainRelease: v}
+			}
+			iNdEx = postIndex
+		case 9:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Journal", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Journal == nil {
+				m.Journal = &OperationJournal{}
+			}
+			if err := m.Journal.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
 			}
 			iNdEx = postIndex
 		default:

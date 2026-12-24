@@ -21,7 +21,7 @@ import (
 )
 
 // ErrCoverageMiss is returned by gatedScope when the FSM reads a key the
-// proposer did not declare in this scope's coverage_bits / production_bits.
+// proposer did not declare in this scope's operation journal.
 // It indicates a malformed execution plan — admission failed to flag a key
 // the FSM then reads — so the proposal is rejected without a committed
 // business outcome. It is NOT an FSM invariant
@@ -64,23 +64,23 @@ func (*ErrCoverageMiss) PublicDetails() (string, map[string]string, bool) {
 // One gatedScope is allocated per proposal and reused across the
 // sequential applyTechnicalUpdates → ProcessOrders →
 // account-date maintenance phases. NewScope truncates the slots in
-// place and re-applies the plans selected by coverage_bits; the slots'
+// place and re-applies the plans selected by the operation journal; the slots'
 // backing arrays survive across calls, so steady-state runs allocate
 // nothing in the gate path. The FSM apply loop is strictly sequential
 // so no two scopes are alive at once — the previous configuration is
 // always done with by the time the next NewScope fires.
 //
-// Per-order isolation is enforced by the coverage_bits the proposer
+// Per-order isolation is enforced by the journal the proposer
 // stamps on each order: order N's bits only flag the plans it
 // declared, so order N's reconfigured scope cannot read keys declared
-// by order M. Empty bits admit no plan; the only way to obtain a
+// by order M. An empty journal admits no plan; the only way to obtain a
 // proposal-wide scope (admit every declared plan) is the separate
 // NewProposalScope entry point, used only by account-date maintenance.
 type gatedScope struct {
 	*WriteSet // embedded: implicit forward for every engine method we don't override
 
 	// plans is the proposal's ExecutionPlan. NewScope re-applies a
-	// subset (selected by coverage_bits) into coverage every call.
+	// subset (selected by the operation journal) into coverage every call.
 	plans []*raftcmdpb.AttributeCoverage
 
 	// coverage is a dense slot table — one entry per supported
@@ -100,7 +100,8 @@ type gatedScope struct {
 	// under fsm.mu, and every consumer of the produced bytes (xxh3 hash
 	// in attributes.MakeKey, hex encoding on miss) copies or consumes
 	// them synchronously — safe to reuse across every gated read/write.
-	scratch []byte
+	scratch       []byte
+	accessScratch []byte
 
 	// Per-kind gated accessors — built once at NewScopeFactory time,
 	// wrap the embedded WriteSet's bare accessors with CheckCoverage on
@@ -190,7 +191,7 @@ func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, c
 
 			if bit >= len(plans) {
 				return &domain.ErrInvalidExecutionPlan{
-					Reason_: fmt.Sprintf("coverage_bits flags position %d past plans length %d", bit, len(plans)),
+					Reason_: fmt.Sprintf("additional_accesses flags position %d past plans length %d", bit, len(plans)),
 				}
 			}
 
@@ -305,21 +306,22 @@ func NewScopeFactory(
 // GetRaftIndex exposes the fixed committed entry index bound to this proposal.
 func (g *gatedScope) GetRaftIndex() uint64 { return g.raftIndex }
 
-// NewScope reconfigures the scope's coverage for the given bits and
+// NewScope reconfigures the scope's coverage for the given journal and
 // returns itself. The previous configuration is overwritten in place;
 // callers must finish using the scope before requesting another one
 // (the sequential FSM apply path guarantees this).
 //
-// Empty bits admit no plan — every CheckCoverage call will miss.
+// An empty journal admits no plan — every CheckCoverage call will miss.
 // Callers that need a proposal-wide scope must use NewProposalScope:
 // distinct entry point so an order with no declared needs does not
 // silently inherit coverage from other orders in the same proposal.
 //
-// Returns *domain.ErrInvalidExecutionPlan when the bits/plan combination
+// Returns *domain.ErrInvalidExecutionPlan when the access mask and plan combination
 // is structurally inconsistent — the FSM rejects the proposal before any
 // cache mutation lands so state stays coherent for the next attempt.
-func (g *gatedScope) NewScope(coverageBits []byte) (processing.Scope, error) {
-	if err := applyPlans(&g.coverage, g.plans, coverageBits); err != nil {
+func (g *gatedScope) NewScope(journal *raftcmdpb.OperationJournal) (processing.Scope, error) {
+	bits := journal.AccessBits(&g.accessScratch, len(g.plans))
+	if err := applyPlans(&g.coverage, g.plans, bits); err != nil {
 		return nil, err
 	}
 
@@ -336,6 +338,26 @@ func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
 	}
 
 	return g, nil
+}
+
+// MatchPreparationIndex checks the indexed key's identity. Access is still
+// authorized by the covered loader, so an unset order bit reaches its gate.
+func (g *gatedScope) MatchPreparationIndex(index uint32, code byte, key domain.AttributeKey) (bool, bool) {
+	if uint64(index) >= uint64(len(g.plans)) {
+		return false, false
+	}
+	entry := g.plans[index]
+	id := entry.GetId()
+	if id == nil {
+		return false, false
+	}
+	if entry.GetAttrCode() != uint32(code) {
+		return false, true
+	}
+	g.scratch = key.AppendBytes(g.scratch[:0])
+	expected, tag := attributes.MakeKey(g.scratch)
+
+	return attributes.U128FromBytes(id.GetId()) == expected && id.GetTag() == tag, true
 }
 
 // CheckCoverage exposes the gate for paths that bypass the engine's

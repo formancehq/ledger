@@ -26,9 +26,7 @@ func metadataPolicyChangeOrder(kind string) *raftcmdpb.Order {
 		// Every revert order admission emits binds what it observed of the
 		// target; apply rejects one that does not. Match the state the fixture
 		// serves below so the order reaches the metadata check under test.
-		technical = &raftcmdpb.OrderTechnical{
-			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: scoped.GetLedger(), ID: 3}, true)},
-		}
+		technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: scoped.GetLedger(), ID: 3}, true)}}}
 	default:
 		target := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "users:alice"}}}
 		if kind == "transaction" {

@@ -880,11 +880,11 @@ func (o *Orchestrator) proposeAndWait(ctx context.Context, populate func(*raftcm
 //
 // Every backup lifecycle order rides the TechnicalUpdate envelope —
 // same as cluster_config, idempotency_eviction, etc. — with empty
-// coverage_bits because the backup apply path does not read from the
+// cache access declarations because the backup apply path does not read from the
 // FSM cache (BackupJobsState owns its own in-memory map).
 
 // wrapBackupOrder embeds an already-built BackupOrder in a single
-// TechnicalUpdate on the proposal. The TU's coverage_bits stay empty:
+// TechnicalUpdate on the proposal. The TU's cache access declarations stay empty:
 // backup handlers never read from the FSM cache, so no key needs to be
 // declared in the execution plan.
 func wrapBackupOrder(order *raftcmdpb.BackupOrder) func(*raftcmdpb.Proposal) {

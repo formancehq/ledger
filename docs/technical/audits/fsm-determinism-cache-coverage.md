@@ -826,3 +826,10 @@ Bounded design models under `tests/formal/` (such as `FsmCacheRecovery.tla` and
 `FsmAtomicity.tla`) provide supplementary design-level verification; a passing
 formal model is not independent runtime proof of Go production code, call-site
 preconditions, protobuf aliasing, persistence, or Raft convergence.
+
+`TestPreparationCoverageIndexUsesFinalPlanPositions` checks that the journal
+is rebound on a plan reorder and rejects a missing per-order declaration.
+`TestPreparationCoverageIndexInteroperatesWithSystemReads` checks a batch with
+indexed ledger observations, declared posting destinations and a logical
+checkpoint read. Only indexed attribute observations and additional accesses
+grant cache authorization. System observations do not grant it.

@@ -267,7 +267,7 @@ func applyFSMProposalResult(
 		if order.GetTechnical() == nil {
 			order.Technical = &raftcmdpb.OrderTechnical{}
 		}
-		order.Technical.CoverageBits = bits
+		order.Technical.EnsureJournal().AdditionalAccesses = bits
 	}
 
 	proposal := &raftcmdpb.Proposal{

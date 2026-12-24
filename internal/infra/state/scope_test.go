@@ -26,7 +26,7 @@ func TestScope_DeclaredAccessAndRejectedAccess(t *testing.T) {
 	factory := NewScopeFactory(fsm.writeSet, &raftcmdpb.ExecutionPlan{
 		Attributes: []*raftcmdpb.AttributeCoverage{declareTestPlan(id, dal.SubAttrLedger)},
 	}, fsm.logger, fsm.preloadMissCounter, 42)
-	scope, err := factory.NewScope([]byte{1})
+	scope, err := factory.NewScope(&raftcmdpb.OperationJournal{AdditionalAccesses: []byte{1}})
 	require.NoError(t, err)
 	info := &commonpb.LedgerInfo{Id: 7, Name: key.Name}
 	scope.Ledgers().Put(key, info)
@@ -48,7 +48,7 @@ func TestScope_DeclaredAccessAndRejectedAccess(t *testing.T) {
 	require.False(t, domain.IsFreezableFailure(miss.Kind()))
 
 	// The refused access did not delete or alter the staged value.
-	scope, err = factory.NewScope([]byte{1})
+	scope, err = factory.NewScope(&raftcmdpb.OperationJournal{AdditionalAccesses: []byte{1}})
 	require.NoError(t, err)
 	got, err = scope.Ledgers().Get(key)
 	require.NoError(t, err)
@@ -247,7 +247,7 @@ func TestScope_TechnicalUpdate_PerUpdateCoverageIsolation(t *testing.T) {
 	// declared elsewhere in the plan.
 	proposal := &raftcmdpb.Proposal{
 		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
-			CoverageBits: []byte{0b00000001}, // only "A"
+			Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{0b00000001}}, // only "A"
 			Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{
 				MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "B"},
 			},
@@ -351,7 +351,7 @@ func TestScope_IsCoveredRecordsNoMiss(t *testing.T) {
 	}, fsm.logger, misses, 1)
 	// NewScope reconfigures one scope in place, so check each configuration
 	// before requesting the next.
-	declared, err := factory.NewScope([]byte{1})
+	declared, err := factory.NewScope(&raftcmdpb.OperationJournal{AdditionalAccesses: []byte{1}})
 	require.NoError(t, err)
 	require.True(t, declared.IsCovered(dal.SubAttrNumscriptContent, key))
 	undeclared, err := factory.NewScope(nil)

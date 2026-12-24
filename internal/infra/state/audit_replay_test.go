@@ -47,7 +47,7 @@ send $amount (source = @world destination = @bank:audit-proof)`
 			}},
 		}},
 	})
-	scripted.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{{1, 2, 3}}}}
+	scripted.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{{1, 2, 3}}}}}
 	encoded := processing.MarshalOrderBusinessIntent(scripted, nil)
 	decoded := new(raftcmdpb.Order)
 	require.NoError(t, decoded.UnmarshalVT(encoded))

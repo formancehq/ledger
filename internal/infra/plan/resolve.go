@@ -27,7 +27,7 @@ const resolveParallelism = 16
 //
 // The FSM's Preload path routes seed entries through MirrorPreload
 // (gen0+gen1 write with gen1-wins semantics). Coverage-only entries are
-// pure declarations: they contribute to coverage_bits (invariant #9) so
+// pure declarations: they contribute to the operation journal (invariant #9) so
 // the scope admits their key in the FSM apply path, but they do NOT
 // mutate the cache — AttributeCache.Get's gen0→gen1 fallback and
 // KeyStore.Tombstone's gen1→gen0 tombstone write cover the
@@ -128,7 +128,7 @@ func (s *entrySlab) appendSeed(id attributes.U128, tag uint64, attrCode byte, va
 //     MirrorPreload writes gen0+gen1).
 //
 // FSM-side race protection is handled at Preload for seeds only (via
-// MirrorPreload's gen1-wins), and by the coverage_bits gate (invariant
+// MirrorPreload's gen1-wins), and by the coverage gate (invariant
 // #9) for reads. Keys a concurrent-write race populated are visible to
 // the handler via the gen0→gen1 fallback; keys nothing populated see
 // ErrNotFound and produce the expected NotFound business outcome.

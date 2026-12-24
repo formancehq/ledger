@@ -16,7 +16,7 @@ import (
 
 // applyTechnicalUpdates applies Proposal-level technical updates that
 // bypass the Order/Log system. Each TechnicalUpdate carries its own
-// coverage_bits so the scope passed to its handler admits only the keys
+// journal so the scope passed to its handler admits only the keys
 // the proposer declared for that single update — symmetric to Order.
 // Payloads that read no cache state (EventsSinkUpdate,
 // IdempotencyEviction, ClusterConfig, BackupOrder)
@@ -36,7 +36,7 @@ import (
 // about the rejection without an FSM-level abort.
 func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, batch *dal.WriteSession, raftIndex uint64, proposal *raftcmdpb.Proposal) error {
 	for i, tu := range proposals.TechnicalUpdates(proposal) {
-		scope, scopeErr := scopeFactory.NewScope(tu.GetCoverageBits())
+		scope, scopeErr := scopeFactory.NewScope(tu.GetJournal())
 		if scopeErr != nil {
 			return fmt.Errorf("building scope for technical_updates[%d]: %w", i, scopeErr)
 		}

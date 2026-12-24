@@ -66,7 +66,7 @@ A proposal may carry several orders, each with its own coverage. The FSM applies
 
 | Constructor | Coverage |
 |-------------|----------|
-| `NewScope(bits)` (`scope.go:318-336`) | Narrowed to `bits` — used for per-order apply. |
+| `NewScope(journal)` | Admits indexed observations and additional accesses for one operation. |
 | `NewProposalScope()` | Admits all declared plans for proposal-wide account-date updates. |
 | `NewScope(nil)` | Admits **nothing** — useful for tests of the gate itself. |
 
@@ -95,7 +95,7 @@ coverage reaches the gate and raises `COVERAGE_MISS`, including during
 `VERIFY_PREPARATION_FAILURE`. Library selectors and deferred failures use strict verification. See
 [ordered preparation reads](preload.md#ordered-preparation-reads).
 
-Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation in the revert target entry in `OrderTechnical.preparation_read_journal` and the handler verifies target presence from state it is already authorized to read, *before* building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
+Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation in the revert target entry in `OrderTechnical.journal.preparation` and the handler verifies target presence from state it is already authorized to read, *before* building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
 
 A mismatch that reaches that comparison is classified by whether re-admission can converge — `STALE_INPUTS_RESOLUTION` when the target predates the batch, `REVERT_TARGET_CREATED_IN_BATCH` when the batch creates it. The comparison sits behind the handler's existing checks on the target, so an unknown, already-reverted or inconsistent target keeps its own reason; see [the revert-target observation](../admission/README.md#revert-target-observation). Neither classification is a softened coverage miss: an order whose target observation *matches* and still reads an undeclared key reaches the gate and stays fatal.
 

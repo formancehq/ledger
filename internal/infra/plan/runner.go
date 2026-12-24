@@ -106,17 +106,15 @@ func (p *Builder) prepareProposal(cmd *raftcmdpb.Proposal) (*node.Proposal, erro
 //   - Releasing the loaders via guard.ReleaseLoaders() at the
 //     appropriate time.
 //
-// Run assigns coverage_bits (and production_bits when a productions
-// assigner was attached via WithProductions) on each operation right
+// Run binds each operation journal right
 // before every finalizeFn invocation — both on the happy path and on the
 // rare rebuild path under the proposal guard. The caller's finalizeFn
 // must not touch those fields.
 //
 // On the happy path Run:
 //  1. attaches build.ExecutionPlan to cmd,
-//  2. iterates build.operations to assign coverage bits over plans,
-//  3. invokes the productions assigner if any,
-//  4. finalizes cmd before proposal construction,
+//  2. binds operation journals to the plan,
+//  3. finalizes cmd before proposal construction,
 //  5. marshals the proposal before acquiring the proposal guard,
 //  6. acquires the proposal guard (IndexTracker mutex),
 //  7. patches PredictedIndex from the tracker's next index,
@@ -296,6 +294,7 @@ func (b *BuildResult) applyBits(_ *raftcmdpb.Proposal, plans []*raftcmdpb.Attrib
 		index = buildPlanIndex(plans)
 	}
 
+	var positions map[uint64]uint32
 	for _, op := range b.operations {
 		if op.Target == nil {
 			continue
@@ -305,7 +304,23 @@ func (b *BuildResult) applyBits(_ *raftcmdpb.Proposal, plans []*raftcmdpb.Attrib
 		if err != nil {
 			return err
 		}
-		*op.Target = bits
+
+		if len(op.originalReads) != 0 {
+			if positions == nil {
+				positions, err = preparationPositions(b.aggregate, index)
+				if err != nil {
+					return err
+				}
+			}
+			if err := bindPreparationIndexes(op.Target.GetPreparation(), op.originalReads, bits, positions); err != nil {
+				return err
+			}
+			for len(bits) > 0 && bits[len(bits)-1] == 0 {
+				bits = bits[:len(bits)-1]
+			}
+		}
+
+		op.Target.AdditionalAccesses = bits
 	}
 
 	return nil

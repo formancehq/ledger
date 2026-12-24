@@ -116,7 +116,7 @@ const (
 	// CacheHit means the key is in cache somewhere within the reachable
 	// horizon (Gen0 hit now, or Gen1 hit that AttributeCache.Get's gen0→gen1
 	// fallback will surface at apply). No Pebble read is required. The
-	// coverage_bits gate (invariant #9) bounds the FSM's read horizon to
+	// coverage gate (invariant #9) bounds the FSM's read horizon to
 	// admission's declared preload set, so the fallback can only reach
 	// keys the proposer explicitly authorized. Admission therefore does
 	// not need to distinguish "already in Gen0" from "Gen1-only".

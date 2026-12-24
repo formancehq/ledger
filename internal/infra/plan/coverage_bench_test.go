@@ -94,7 +94,7 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 	}
 
 	ops := make([]WriteOperation, orders)
-	targets := make([][]byte, orders)
+	targets := make([]raftcmdpb.OperationJournal, orders)
 
 	// Warm the cache with the exact key set every iteration exercises.
 	for orderIdx, spec := range specs {

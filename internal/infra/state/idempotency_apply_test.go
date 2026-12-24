@@ -722,7 +722,7 @@ func TestApplyProposal_ReadLimitFailsInSequence(t *testing.T) {
 	forwarded := func() *raftcmdpb.Order {
 		order := createTransactionOrder(ledgerName, true)
 		order.GetLedgerScoped().GetApply().GetCreateTransaction().Script = &commonpb.Script{Plain: "send [USD 1] (source = @alice destination = @bob)"}
-		order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, LimitExceeded: &raftcmdpb.ExecutionPlanLimit{Size: 2, Limit: 1}}}
+		order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, LimitExceeded: &raftcmdpb.ExecutionPlanLimit{Size: 2, Limit: 1}}}}
 
 		return order
 	}
@@ -782,7 +782,7 @@ func TestApplyProposal_ReadLimitFailsInSequence(t *testing.T) {
 
 	// A re-admitted retry under the same key executes the prepared batch.
 	prepared := forwarded()
-	prepared.Technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY}
+	prepared.Technical.EnsureJournal().Preparation = &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY}
 	retry := keyed(5, "k-funded", spend(), prepared)
 	plannedPosting := createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 1))
 	retry.ExecutionPlan.Attributes = uniqueTestPlans(append(retry.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{plannedPosting})...))

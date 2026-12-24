@@ -18,7 +18,7 @@ func (a *Admission) extractPreloadNeeds(_ context.Context, orders []*raftcmdpb.O
 // resolveScriptsAndEnrichNeeds lets tests that inspect coverage before and
 // after preparation reuse the same aggregate variable.
 func (a *Admission) resolveScriptsAndEnrichNeeds(_ context.Context, orders []*raftcmdpb.Order, overlay *numscriptLibraryOverlay, aggregate *plan.Coverage, perOrder []*plan.Coverage, hasIdempotencyKey bool) error {
-	err := a.prepareOrderEffects(orders, overlay, perOrder, hasIdempotencyKey, nil)
+	err := a.prepareOrderEffects(orders, overlay, perOrder, hasIdempotencyKey, nil, false)
 	*aggregate = *aggregateOrderCoverage(perOrder)
 
 	return err

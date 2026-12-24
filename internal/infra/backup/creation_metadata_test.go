@@ -38,7 +38,7 @@ func applyMetadataCreation(t *testing.T, machine *state.Machine, store *dal.Stor
 		plan.Attributes = append(plan.Attributes, &raftcmdpb.AttributeCoverage{Id: &raftcmdpb.AttributeID{Id: id[:], Tag: tag}, AttrCode: uint32(dal.SubAttrLedger)})
 		bits := make([]byte, (len(orders)+7)/8)
 		bits[i/8] |= 1 << (i % 8)
-		order.Technical = &raftcmdpb.OrderTechnical{CoverageBits: bits}
+		order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: bits}}
 	}
 	proposal := &raftcmdpb.Proposal{Id: index, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}, Date: &commonpb.Timestamp{Data: 1700000000 + index},
 		ExecutionPlan: plan, CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterConfig)}

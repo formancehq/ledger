@@ -619,7 +619,7 @@ func TestBuildPerItemPayload_CoverageBitsDoNotChangeHash(t *testing.T) {
 			Type: &raftcmdpb.Order_LedgerScoped{
 				LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger-a"},
 			},
-			Technical: &raftcmdpb.OrderTechnical{CoverageBits: bits},
+			Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: bits}},
 		}
 	}
 
@@ -645,7 +645,7 @@ func TestRecomputeProposalHash_AlignsWithFrozenHash(t *testing.T) {
 		Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger-a"},
 		},
-		Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{0b1010}},
+		Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{0b1010}}},
 	}
 
 	// Frozen hash: byte-identical to what HashProposal froze under the idempotency
@@ -671,7 +671,7 @@ func TestBuildPerItemPayload_LegacyBytesVerifyVerbatim(t *testing.T) {
 		Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger-a"},
 		},
-		Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{0b0011}},
+		Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{0b0011}}},
 	}
 	legacyBytes := legacyOrder.MarshalDeterministicVT(nil)
 

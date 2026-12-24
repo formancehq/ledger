@@ -143,7 +143,7 @@ audit. See [the replay contract](idempotency.md#replay-after-metadata-limits-tig
 order's coverage with the keys the request declares independently of a
 preparation read. The ordered preparation pass adds the keys it reads and
 the writes it predicts. The union supplies the proposal-wide preload and
-the per-order sets determine `coverage_bits`.
+the per-order sets determine the access declarations in each operation journal.
 
 For `CreateTransaction` and `ExecuteNumscript`, admission declares coverage
 for caller-supplied account metadata and each target account's incarnation.

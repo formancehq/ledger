@@ -7,6 +7,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -31,7 +32,8 @@ func TestLedgerPrerequisiteAndSaveReadParity(t *testing.T) {
 	result, err := h.admission.Admit(ctx, numscriptReplayBatch("ledger-and-library", create, save("2.0.0"), save("1.0.0"), execute))
 	require.NoError(t, err)
 	require.Len(t, result.Logs, 4)
-	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	proposal := h.proposals[len(h.proposals)-1]
+	orders := proposal.GetBatch().GetOrders()
 
 	var missing, live, withBoundary domain.PreparationReadJournal
 	state := domain.LedgerPrerequisite{Present: true, Mode: commonpb.LedgerMode_LEDGER_MODE_NORMAL}
@@ -39,10 +41,12 @@ func TestLedgerPrerequisiteAndSaveReadParity(t *testing.T) {
 	require.Nil(t, state.Observe(&live, ledger))
 	require.Nil(t, state.Observe(&withBoundary, ledger))
 	require.Nil(t, domain.ObserveBoundaryPresence(&withBoundary, ledger, true))
-	require.Equal(t, missing.Reads(), prerequisiteReads(orders[0]))
-	require.Equal(t, live.Reads(), prerequisiteReads(orders[1]))
-	require.Equal(t, live.Reads(), prerequisiteReads(orders[2]))
-	require.Equal(t, withBoundary.Reads(), prerequisiteReads(orders[3]))
+	key := domain.LedgerKey{Name: ledger}
+	requireIndexedRead(t, proposal, attrcode.Ledger, key, missing.Reads()[0], prerequisiteReads(orders[0])[0])
+	requireIndexedRead(t, proposal, attrcode.Ledger, key, live.Reads()[0], prerequisiteReads(orders[1])[0])
+	requireIndexedRead(t, proposal, attrcode.Ledger, key, live.Reads()[0], prerequisiteReads(orders[2])[0])
+	requireIndexedRead(t, proposal, attrcode.Ledger, key, withBoundary.Reads()[0], prerequisiteReads(orders[3])[0])
+	requireIndexedRead(t, proposal, attrcode.Boundary, key, withBoundary.Reads()[1], prerequisiteReads(orders[3])[1])
 
 	var saved domain.PreparationReadJournal
 	slot, failure := saved.Begin(attrcode.NumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: library, Version: "1.0.0"})
@@ -51,7 +55,10 @@ func TestLedgerPrerequisiteAndSaveReadParity(t *testing.T) {
 	pointer, failure := saved.Begin(attrcode.NumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: library})
 	require.Nil(t, failure)
 	require.Nil(t, pointer.Observe("2.0.0", true))
-	require.Equal(t, saved.Reads(), handlerReads(orders[2]))
+	reads := handlerReads(orders[2])
+	require.Len(t, reads, 2)
+	requireIndexedRead(t, proposal, attrcode.NumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: library, Version: "1.0.0"}, saved.Reads()[0], reads[0])
+	requireIndexedRead(t, proposal, attrcode.NumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: library}, saved.Reads()[1], reads[1])
 
 	_, err = h.admission.Admit(ctx, numscriptReplayBatch("duplicate-save", save("2.0.0")))
 	var duplicate *domain.ErrNumscriptVersionAlreadyExists
@@ -69,23 +76,27 @@ func TestLedgerPrerequisiteKeepsDeletedVerdict(t *testing.T) {
 		remove, stateReadInline("send [USD/2 10] (source = @world destination = @alice)")))
 	var deleted *domain.ErrLedgerDeleted
 	require.ErrorAs(t, err, &deleted)
-	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	proposal := h.proposals[len(h.proposals)-1]
+	orders := proposal.GetBatch().GetOrders()
 	var prerequisites domain.PreparationReadJournal
 	require.Nil(t, (domain.LedgerPrerequisite{Present: true, Deleted: true}).Observe(&prerequisites, ledger))
 	require.Nil(t, domain.ObserveBoundaryPresence(&prerequisites, ledger, false))
-	require.Equal(t, prerequisites.Reads(), prerequisiteReads(orders[1]))
+	key := domain.LedgerKey{Name: ledger}
+	requireIndexedRead(t, proposal, attrcode.Ledger, key, prerequisites.Reads()[0], prerequisiteReads(orders[1])[0])
+	requireIndexedRead(t, proposal, attrcode.Boundary, key, prerequisites.Reads()[1], prerequisiteReads(orders[1])[1])
 }
 
 // prerequisiteReads isolates the prefix while tests assert its exact order.
 func prerequisiteReads(order *raftcmdpb.Order) [][]byte {
 	reads := order.GetTechnical().GetPreparationReadJournal().GetReads()
 	ledger := order.GetLedgerScoped()
-	if ledger == nil {
+	if ledger == nil || len(reads) == 0 {
 		return nil
 	}
 	journal := domain.VerifyPreparationReadsStrictly(reads)
 	key := domain.LedgerKey{Name: ledger.GetLedger()}
-	if !journal.NextReadIs(attrcode.Ledger, key) {
+	_, indexed := raftcmdpb.PreparationReadIndex(reads[0])
+	if !indexed && !journal.NextReadIs(attrcode.Ledger, key) {
 		return nil
 	}
 	if ledger.GetApply() != nil {
@@ -97,4 +108,18 @@ func prerequisiteReads(order *raftcmdpb.Order) [][]byte {
 
 func handlerReads(order *raftcmdpb.Order) [][]byte {
 	return order.GetTechnical().GetPreparationReadJournal().GetReads()[len(prerequisiteReads(order)):]
+}
+
+func requireIndexedRead(t *testing.T, proposal *raftcmdpb.Proposal, kind byte, key domain.AttributeKey, want, got []byte) {
+	t.Helper()
+	position, indexed := raftcmdpb.PreparationReadIndex(got)
+	require.True(t, indexed, "cache observation must reference the execution plan")
+	entries := proposal.GetExecutionPlan().GetAttributes()
+	require.Less(t, int(position), len(entries))
+	entry := entries[position]
+	id, tag := attributes.MakeKey(key.AppendBytes(nil))
+	require.Equal(t, uint32(kind), entry.GetAttrCode())
+	require.Equal(t, id[:], entry.GetId().GetId())
+	require.Equal(t, tag, entry.GetId().GetTag())
+	require.Equal(t, want[8:], got[len(got)-8:])
 }

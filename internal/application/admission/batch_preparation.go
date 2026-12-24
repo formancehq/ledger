@@ -33,10 +33,11 @@ func orderTechnical(order *raftcmdpb.Order) *raftcmdpb.OrderTechnical {
 // recordPreparationReads extends the order's trace in execution order.
 func recordPreparationReads(order *raftcmdpb.Order, reads [][]byte, outcome raftcmdpb.PreparationReadJournal_Outcome) {
 	technical := orderTechnical(order)
-	if technical.GetPreparationReadJournal() == nil {
-		technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{}
+	operation := technical.EnsureJournal()
+	if operation.Preparation == nil {
+		operation.Preparation = &raftcmdpb.PreparationReadJournal{}
 	}
-	journal := technical.GetPreparationReadJournal()
+	journal := operation.Preparation
 	journal.Reads = append(journal.Reads, reads...)
 	journal.Outcome = outcome
 }
@@ -125,7 +126,7 @@ func (a *Admission) validateBatchNumscriptCompilation(orders []*raftcmdpb.Order,
 
 // prepareOrderEffects discovers script dependencies and projects earlier
 // order effects for the preparation of later orders in the batch.
-func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *numscriptLibraryOverlay, perOrder []*plan.Coverage, hasIdempotencyKey bool, measurements *preparationMeasurements) error {
+func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *numscriptLibraryOverlay, perOrder []*plan.Coverage, hasIdempotencyKey bool, measurements *preparationMeasurements, indexReads bool) error {
 	if measurements != nil {
 		started := time.Now()
 		defer func() {
@@ -151,7 +152,10 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 	view := &preparationView{admission: a, measurements: measurements}
 	defer view.close()
 
-	batch := batchPreparation{effects: newBatchEffects(), library: overlay}
+	batch := batchPreparation{
+		effects: newBatchEffects(), library: overlay,
+		readBudget: domain.PreparationReadBudget{IndexAttributes: indexReads},
+	}
 
 	for orderIdx, order := range orders {
 		if err := batch.prepareFixed(view, order, perOrder[orderIdx]); err != nil {

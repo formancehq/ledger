@@ -123,12 +123,12 @@ func TestWorker_RotationPreloadsReadOnlyLedger(t *testing.T) {
 					}
 				}
 				require.True(t, found)
-				require.NotEmpty(t, cmd.GetBatch().GetTechnicalUpdates()[0].GetCoverageBits())
+				require.NotEmpty(t, cmd.GetBatch().GetTechnicalUpdates()[0].GetJournal().GetAdditionalAccesses())
 				if idle {
 					require.Empty(t, cmd.GetBatch().GetOrders())
 				} else {
 					require.Len(t, cmd.GetBatch().GetOrders(), 1)
-					require.NotEmpty(t, cmd.GetBatch().GetOrders()[0].GetTechnical().GetCoverageBits())
+					require.NotEmpty(t, cmd.GetBatch().GetOrders()[0].GetTechnical().GetJournal().GetAdditionalAccesses())
 				}
 			}}
 			source := v2.NewMockSource(gomock.NewController(t))

@@ -36,7 +36,7 @@ func (s *auditReplayScope) CheckCoverage(byte, processing.CoverageKey) error { r
 func (s *auditReplayScope) IsCovered(byte, processing.CoverageKey) bool      { return true }
 func (s *auditReplayScope) ForOrder(_, _ []byte) processing.Scope            { return s }
 
-func (f auditReplayScopeFactory) NewScope(_ []byte) (processing.Scope, error) {
+func (f auditReplayScopeFactory) NewScope(_ *raftcmdpb.OperationJournal) (processing.Scope, error) {
 	return f.scope, nil
 }
 

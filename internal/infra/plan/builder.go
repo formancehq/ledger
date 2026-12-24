@@ -190,7 +190,7 @@ func (p *Builder) UnlockTracker() { p.tracker.Unlock() }
 // IdempotencyKeys to schedule work.
 //
 // The operations slice is retained on the BuildResult so Run can
-// assign each operation's coverage_bits at marshal time.
+// bind each operation's journal at marshal time.
 //
 // On error, the caller must call build.ReleaseLoaders().
 func (p *Builder) Build(aggregate *Coverage, operations []WriteOperation) (*BuildResult, error) {
@@ -218,6 +218,10 @@ func (p *Builder) Build(aggregate *Coverage, operations []WriteOperation) (*Buil
 			return &BuildResult{token: token, nextIndex: nextIndex, nextIndexGen: nextIndexGen, operations: operations, aggregate: aggregate},
 				&domain.ErrExecutionPlanTooLarge{Size: size, Limit: p.maxPlanSize}
 		}
+	}
+
+	for i := range operations {
+		operations[i].originalReads = operations[i].Target.GetPreparation().GetReads()
 	}
 
 	return &BuildResult{

@@ -121,19 +121,14 @@ func NewOrderListReader(s []*Order) OrderListReader { return orderListReadonly(s
 // OrderTechnicalReader provides read-only access to OrderTechnical.
 // Call Mutate() to obtain a mutable clone.
 type OrderTechnicalReader interface {
-	GetCoverageBits() []byte
-	GetPreparationReadJournal() PreparationReadJournalReader
+	GetJournal() OperationJournalReader
 	Mutate() *OrderTechnical
 }
 
 type orderTechnicalReadonly OrderTechnical
 
-func (r *orderTechnicalReadonly) GetCoverageBits() []byte {
-	return bytes.Clone((*OrderTechnical)(r).GetCoverageBits())
-}
-
-func (r *orderTechnicalReadonly) GetPreparationReadJournal() PreparationReadJournalReader {
-	v := (*OrderTechnical)(r).GetPreparationReadJournal()
+func (r *orderTechnicalReadonly) GetJournal() OperationJournalReader {
+	v := (*OrderTechnical)(r).GetJournal()
 	if v == nil {
 		return nil
 	}
@@ -192,6 +187,82 @@ func (l orderTechnicalListReadonly) Range(yield func(int, OrderTechnicalReader) 
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewOrderTechnicalListReader(s []*OrderTechnical) OrderTechnicalListReader {
 	return orderTechnicalListReadonly(s)
+}
+
+// OperationJournalReader provides read-only access to OperationJournal.
+// Call Mutate() to obtain a mutable clone.
+type OperationJournalReader interface {
+	GetAdditionalAccesses() []byte
+	GetPreparation() PreparationReadJournalReader
+	Mutate() *OperationJournal
+}
+
+type operationJournalReadonly OperationJournal
+
+func (r *operationJournalReadonly) GetAdditionalAccesses() []byte {
+	return bytes.Clone((*OperationJournal)(r).GetAdditionalAccesses())
+}
+
+func (r *operationJournalReadonly) GetPreparation() PreparationReadJournalReader {
+	v := (*OperationJournal)(r).GetPreparation()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *operationJournalReadonly) Mutate() *OperationJournal {
+	return (*OperationJournal)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this OperationJournal.
+func (m *OperationJournal) AsReader() OperationJournalReader {
+	if m == nil {
+		return nil
+	}
+	return (*operationJournalReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this OperationJournal.
+func (m *OperationJournal) Mutate() *OperationJournal {
+	return m.CloneVT()
+}
+
+// OperationJournalListReader provides read-only iteration over []*OperationJournal.
+type OperationJournalListReader interface {
+	Len() int
+	Get(i int) OperationJournalReader
+	Range(yield func(int, OperationJournalReader) bool)
+}
+
+type operationJournalListReadonly []*OperationJournal
+
+func (l operationJournalListReadonly) Len() int { return len(l) }
+
+func (l operationJournalListReadonly) Get(i int) OperationJournalReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l operationJournalListReadonly) Range(yield func(int, OperationJournalReader) bool) {
+	for i, v := range l {
+		var r OperationJournalReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewOperationJournalListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewOperationJournalListReader(s []*OperationJournal) OperationJournalListReader {
+	return operationJournalListReadonly(s)
 }
 
 // PreparationReadJournalReader provides read-only access to PreparationReadJournal.
@@ -4867,7 +4938,7 @@ func NewProposalListReader(s []*Proposal) ProposalListReader { return proposalLi
 // TechnicalUpdateReader provides read-only access to TechnicalUpdate.
 // Call Mutate() to obtain a mutable clone.
 type TechnicalUpdateReader interface {
-	GetCoverageBits() []byte
+	GetJournal() OperationJournalReader
 	GetMirrorSync() MirrorSyncUpdateReader
 	GetEventsSink() EventsSinkUpdateReader
 	GetIdempotencyEviction() IdempotencyEvictionReader
@@ -4881,8 +4952,12 @@ type TechnicalUpdateReader interface {
 
 type technicalUpdateReadonly TechnicalUpdate
 
-func (r *technicalUpdateReadonly) GetCoverageBits() []byte {
-	return bytes.Clone((*TechnicalUpdate)(r).GetCoverageBits())
+func (r *technicalUpdateReadonly) GetJournal() OperationJournalReader {
+	v := (*TechnicalUpdate)(r).GetJournal()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *technicalUpdateReadonly) GetMirrorSync() MirrorSyncUpdateReader {

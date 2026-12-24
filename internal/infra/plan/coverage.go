@@ -23,7 +23,7 @@ type CoverageEntry struct {
 // Attributes[attrCode][id] = (canonical bytes, tag). `id` is the U128
 // hash of the canonical bytes (attributes.MakeKey) — pre-computed at
 // Add time so the downstream pipeline (parallel resolver,
-// coverage_bits) never has to rehash or shuttle the bytes through a
+// an operation journal) never has to rehash or shuttle the bytes through a
 // string round-trip. `Tag` is the XXH3-64 collision detector; the FSM
 // uses it to reject preload seeds that don't match the cache entry's
 // tag on U128 collisions.
@@ -146,7 +146,7 @@ func (c *Coverage) AttributeKeysCount() int {
 
 // Merge unions every key set from src into dst. Used by admission to
 // roll per-order Coverage into a single proposal-wide Coverage while
-// keeping the per-order slice available for coverage_bits computation.
+// keeping the per-order slice available for journal finalization.
 // Merging from a nil Coverage is a no-op.
 func (c *Coverage) Merge(src *Coverage) {
 	if src == nil {

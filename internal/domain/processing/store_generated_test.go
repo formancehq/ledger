@@ -1723,18 +1723,18 @@ func (c *MockScopeFactoryNewProposalScopeCall) DoAndReturn(f func() (Scope, erro
 }
 
 // NewScope mocks base method.
-func (m *MockScopeFactory) NewScope(coverageBits []byte) (Scope, error) {
+func (m *MockScopeFactory) NewScope(journal *raftcmdpb.OperationJournal) (Scope, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "NewScope", coverageBits)
+	ret := m.ctrl.Call(m, "NewScope", journal)
 	ret0, _ := ret[0].(Scope)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // NewScope indicates an expected call of NewScope.
-func (mr *MockScopeFactoryMockRecorder) NewScope(coverageBits any) *MockScopeFactoryNewScopeCall {
+func (mr *MockScopeFactoryMockRecorder) NewScope(journal any) *MockScopeFactoryNewScopeCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NewScope", reflect.TypeOf((*MockScopeFactory)(nil).NewScope), coverageBits)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NewScope", reflect.TypeOf((*MockScopeFactory)(nil).NewScope), journal)
 	return &MockScopeFactoryNewScopeCall{Call: call}
 }
 
@@ -1750,13 +1750,13 @@ func (c *MockScopeFactoryNewScopeCall) Return(arg0 Scope, arg1 error) *MockScope
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockScopeFactoryNewScopeCall) Do(f func([]byte) (Scope, error)) *MockScopeFactoryNewScopeCall {
+func (c *MockScopeFactoryNewScopeCall) Do(f func(*raftcmdpb.OperationJournal) (Scope, error)) *MockScopeFactoryNewScopeCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockScopeFactoryNewScopeCall) DoAndReturn(f func([]byte) (Scope, error)) *MockScopeFactoryNewScopeCall {
+func (c *MockScopeFactoryNewScopeCall) DoAndReturn(f func(*raftcmdpb.OperationJournal) (Scope, error)) *MockScopeFactoryNewScopeCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

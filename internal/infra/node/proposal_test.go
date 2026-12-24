@@ -20,11 +20,9 @@ func TestNewProposalRejectsOversizeJournalAtConstantCoverage(t *testing.T) {
 	// Reuse the same entry and order to test the encoded size without allocating
 	// a transport-sized buffer. All occurrences have the same coverage.
 	entry := make([]byte, 32)
-	order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{
-		CoverageBits: []byte{1},
-		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-			Reads: slices.Repeat([][]byte{entry}, 16<<10),
-		},
+	order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{1}, Preparation: &raftcmdpb.PreparationReadJournal{
+		Reads: slices.Repeat([][]byte{entry}, 16<<10),
+	}},
 	}}
 	command := &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_Batch{
 		Batch: &raftcmdpb.ExecutionBatch{Orders: slices.Repeat([]*raftcmdpb.Order{order}, 128)},

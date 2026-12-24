@@ -402,9 +402,11 @@ retryable `STALE_INPUTS_RESOLUTION`.
 Schema 5 requires the [fresh-storage cutover](#rc7-operator-cutover-procedure). Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
 RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
-hash, input checkpoints, and standalone revert digest. The compact
-`OrderTechnical` carries only `coverage_bits` (tag 1) and
-`preparation_read_journal` (tag 2).
+hash, input checkpoints, and standalone revert digest. Orders and technical
+updates use an operation journal, which holds indexed observations and
+additional accesses against the proposal plan. The former `coverage_bits`
+tag is reserved on both envelopes. Development builds using the earlier
+layout require fresh volumes and must not coexist with this layout.
 
 The RC.6 WAL stays with the
 RC.6 volumes. A rollback resumes the untouched
@@ -998,7 +1000,7 @@ If a save commits between admission and apply, the request is rejected with a
 retryable `STALE_INPUTS_RESOLUTION`, without an audit entry.
 
 RC.7 orders carry the selector reads through the missing key in
-`OrderTechnical.preparation_read_journal`, alongside coverage for those reads.
+`OrderTechnical.journal.preparation`, alongside coverage for those reads.
 Earlier development builds used `AttributeCoverage.expected_absent_for_orders`
 at tag 4. RC.7 removes that tag, leaving tags 1 through 3. Start on fresh
 volumes when moving from either RC.6 or a development build that used the
@@ -1079,9 +1081,9 @@ transactions that rely on the skip are slower than on RC.6.
 The forwarded order carries a `VERIFY_PREPARATION_FAILURE` preparation journal with the values
 planning read. RC.6 voters ignore the marker and would execute the
 script. The RC.7 journal removes the development-only gap marker and moves
-the read-limit outcome from 3 to 2. Its read entries use two 8-byte
-little-endian XXH3 fingerprints for the typed key and observed value.
-Coverage carries projected output keys.
+the read-limit outcome from 3 to 2. Each cache read carries a plan index and an eight-byte little-endian XXH3
+observation. System reads keep a separate identity fingerprint. The operation
+journal declares projected output keys as additional accesses.
 An uncovered output may request re-admission after an observed VM input
 changes. Start with fresh volumes when upgrading
 from a development build with the earlier encoding. The [RC.7 fresh-storage cutover](#rc7-operator-cutover-procedure) keeps RC.6

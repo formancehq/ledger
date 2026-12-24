@@ -512,7 +512,7 @@ type scopeImpl struct {
 // here we just need a stub that returns the test's scopeImpl.
 type constantCheckScopeFactory struct{ scope processing.Scope }
 
-func (f constantCheckScopeFactory) NewScope(_ []byte) (processing.Scope, error) {
+func (f constantCheckScopeFactory) NewScope(_ *raftcmdpb.OperationJournal) (processing.Scope, error) {
 	return f.scope, nil
 }
 
@@ -963,9 +963,7 @@ func (e *testEngine) revertTransactionOrder(ledger string, txID uint64) *raftcmd
 	order := revertTransactionOrder(ledger, txID)
 
 	stored := e.transactionStates[string(domain.TransactionKey{LedgerName: ledger, ID: txID}.Bytes())]
-	order.Technical = &raftcmdpb.OrderTechnical{
-		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, stored != nil)},
-	}
+	order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, stored != nil)}}}
 
 	return order
 }

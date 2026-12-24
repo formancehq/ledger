@@ -323,7 +323,7 @@ func TestProjectAuditEntryForReadOmitsVerifiableEvidenceWithoutCredentials(t *te
 
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
 		Payload: &raftcmdpb.SystemScopedOrder_RemoveEventsSink{RemoveEventsSink: &raftcmdpb.RemoveEventsSinkOrder{Name: "sink"}},
-	}}, Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{0x01}}}
+	}}, Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{0x01}}}}
 	// Model a legacy audit item that still contains OrderTechnical. A no-op
 	// secret projection must preserve these exact historical bytes rather than
 	// normalizing them through the current business-intent marshaller.

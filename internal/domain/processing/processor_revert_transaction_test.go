@@ -584,7 +584,5 @@ func revertTestTargetPostings() []*commonpb.Posting {
 }
 
 func revertOrderTechnical() *raftcmdpb.OrderTechnical {
-	return &raftcmdpb.OrderTechnical{
-		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: "test-ledger", ID: 3}, true)},
-	}
+	return &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: "test-ledger", ID: 3}, true)}}}
 }

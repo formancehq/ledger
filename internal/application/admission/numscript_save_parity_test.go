@@ -70,7 +70,8 @@ func TestNumscriptSaveIntraBatchDuplicateRollsBack(t *testing.T) {
 	orders := proposal.GetBatch().GetOrders()
 	require.Len(t, handlerReads(orders[0]), 2)
 	require.Len(t, handlerReads(orders[1]), 1, "the duplicate must stop at the slot")
-	bits := orders[1].GetTechnical().GetCoverageBits()
+	var scratch []byte
+	bits := orders[1].GetTechnical().GetJournal().AccessBits(&scratch, len(proposal.GetExecutionPlan().GetAttributes()))
 	var coversPointer bool
 	for i, attribute := range proposal.GetExecutionPlan().GetAttributes() {
 		if attribute.GetAttrCode() == uint32(dal.SubAttrNumscriptVersion) {

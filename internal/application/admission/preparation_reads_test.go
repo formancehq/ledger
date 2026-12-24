@@ -139,8 +139,18 @@ send [USD/2 50] (source = @world destination = $dest)`
 			if changedInput == "library pointer" {
 				require.NotEqual(t, reads[0], success[0])
 			} else {
-				require.Equal(t, reads[:2], success[:2])
-				require.NotEqual(t, reads[2], success[2])
+				for i := range 2 {
+					oldPosition, ok := raftcmdpb.PreparationReadIndex(reads[i])
+					require.True(t, ok)
+					newPosition, ok := raftcmdpb.PreparationReadIndex(success[i])
+					require.True(t, ok)
+					oldEntry := proposal.GetExecutionPlan().GetAttributes()[oldPosition]
+					newEntry := successful.GetExecutionPlan().GetAttributes()[newPosition]
+					require.Equal(t, oldEntry.GetAttrCode(), newEntry.GetAttrCode())
+					require.True(t, oldEntry.GetId().EqualVT(newEntry.GetId()))
+					require.Equal(t, reads[i][len(reads[i])-8:], success[i][len(success[i])-8:])
+				}
+				require.NotEqual(t, reads[2][len(reads[2])-8:], success[2][len(success[2])-8:])
 			}
 
 			// A mismatched journal is rejected only if processing reaches the read.
@@ -155,7 +165,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 			require.ErrorContains(t, h.apply(malformed).Error, "preparation journal read 2: invalid entry length")
 			missing := successful.CloneVT()
 			missing.PredictedIndex = 0
-			missing.GetBatch().GetOrders()[0].GetTechnical().PreparationReadJournal = nil
+			removePreparationTrace(missing)
 			replay = h.apply(missing)
 			require.NoError(t, replay.Error)
 			require.True(t, replay.Replayed)
@@ -177,7 +187,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 			require.Len(t, skipped.Logs, 1)
 			require.NotNil(t, skipped.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
 			missingOnSkip := skipProposal.CloneVT()
-			missingOnSkip.GetBatch().GetOrders()[0].GetTechnical().PreparationReadJournal = nil
+			removePreparationTrace(missingOnSkip)
 			skipped = h.apply(missingOnSkip)
 			require.NoError(t, skipped.Error)
 			require.Len(t, skipped.Logs, 1)
@@ -744,7 +754,8 @@ send $available (source = @alice destination = @merchant)`)
 		technical := orders[i].GetTechnical()
 		require.Empty(t, handlerReads(orders[i]))
 
-		bits := technical.GetCoverageBits()
+		var scratch []byte
+		bits := technical.GetJournal().AccessBits(&scratch, len(proposal.GetExecutionPlan().GetAttributes()))
 		for j, attribute := range proposal.GetExecutionPlan().GetAttributes() {
 			covered := j/8 < len(bits) && bits[j/8]&(1<<uint(j%8)) != 0
 			switch attribute.GetAttrCode() {
@@ -860,9 +871,10 @@ send $available (source = @bob destination = @merchant)`)
 	orders := proposal.GetBatch().GetOrders()
 	require.Len(t, orders, 3)
 	key := domain.TransactionKey{LedgerName: ledger, ID: target}
-	require.Equal(t, domaintest.RevertPreparationReads(key, true), handlerReads(orders[0]))
+	requireIndexedRead(t, proposal, dal.SubAttrTransaction, key, domaintest.RevertPreparationReads(key, true)[0], handlerReads(orders[0])[0])
 	require.Empty(t, handlerReads(orders[1]), "admission must stop before observing TransactionState")
-	bits := orders[1].GetTechnical().GetCoverageBits()
+	var scratch []byte
+	bits := orders[1].GetTechnical().GetJournal().AccessBits(&scratch, len(proposal.GetExecutionPlan().GetAttributes()))
 	for i, attribute := range proposal.GetExecutionPlan().GetAttributes() {
 		switch attribute.GetAttrCode() {
 		case uint32(dal.SubAttrTransaction), uint32(dal.SubAttrVolume):
@@ -1127,4 +1139,13 @@ func TestPreparationReadFaultReturnsUnavailableBeforeReplay(t *testing.T) {
 			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 		})
 	}
+}
+
+// Preserve the intended access set while removing the preparation evidence.
+// This isolates the handler's missing-journal behavior from the coverage gate.
+func removePreparationTrace(proposal *raftcmdpb.Proposal) {
+	journal := proposal.GetBatch().GetOrders()[0].GetTechnical().GetJournal()
+	var scratch []byte
+	journal.AdditionalAccesses = journal.AccessBits(&scratch, len(proposal.GetExecutionPlan().GetAttributes()))
+	journal.Preparation = nil
 }

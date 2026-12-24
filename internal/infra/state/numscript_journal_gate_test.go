@@ -133,7 +133,7 @@ func executeJournalGateScript(t *testing.T, script, currentMeta string, reads []
 	}
 	bits := []byte{0xff, 0x01}
 	factory := NewScopeFactory(machine.writeSet, executionPlan, machine.logger, machine.preloadMissCounter, 42)
-	scope, err := factory.NewScope(bits)
+	scope, err := factory.NewScope(&raftcmdpb.OperationJournal{AdditionalAccesses: bits})
 	require.NoError(t, err)
 	scope.Ledgers().Put(ledgerKey, &commonpb.LedgerInfo{Id: 1, Name: "test"})
 	scope.Boundaries().Put(boundaryKey, &raftcmdpb.LedgerBoundaries{})
@@ -149,11 +149,9 @@ func executeJournalGateScript(t *testing.T, script, currentMeta string, reads []
 				}},
 			}},
 		}},
-		Technical: &raftcmdpb.OrderTechnical{
-			CoverageBits: bits,
-			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-				Reads: reads, Outcome: raftcmdpb.PreparationReadJournal_READY,
-			},
+		Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: bits, Preparation: &raftcmdpb.PreparationReadJournal{
+			Reads: reads, Outcome: raftcmdpb.PreparationReadJournal_READY,
+		}},
 		},
 	}
 	_, failure := processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, machine.writeSet)

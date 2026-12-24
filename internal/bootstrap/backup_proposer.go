@@ -36,7 +36,7 @@ func newBackupProposer(builder *plan.Builder, proposer plan.Proposer) *backupPro
 // per TU. The backup apply handler (state.applyBackupOrder) does not read
 // from the FSM cache — it
 // only mutate BackupJobsState's in-memory map and write to Pebble — so
-// the coverage_bits stay empty and the scope passed to the handler
+// the journal declares no cache access and the scope passed to the handler
 // admits nothing.
 func (b *backupProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) error {
 	tus := cmd.GetBatch().GetTechnicalUpdates()
@@ -45,7 +45,7 @@ func (b *backupProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) e
 	for i := range tus {
 		operations = append(operations, plan.WriteOperation{
 			Coverage: nil, // backup apply does not read FSM cache
-			Target:   &tus[i].CoverageBits,
+			Target:   tus[i].EnsureJournal(),
 		})
 	}
 

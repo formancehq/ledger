@@ -39,7 +39,7 @@ func TestHashOrders_ExcludesCoverageBits(t *testing.T) {
 
 	withCoverage := &raftcmdpb.Order{
 		Type:      base.GetType(),
-		Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{0b0101}},
+		Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{0b0101}}},
 	}
 	require.Equal(t, baseHash, HashOrders([]*raftcmdpb.Order{withCoverage}),
 		"CoverageBits must not change the idempotency hash")
@@ -51,7 +51,7 @@ func TestHashOrders_ExcludesPreparationReadJournal(t *testing.T) {
 		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "L"}},
 	}
 	baseline := HashOrders([]*raftcmdpb.Order{order})
-	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{{1, 2, 3}}}}
+	order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{{1, 2, 3}}}}}
 	require.Equal(t, baseline, HashOrders([]*raftcmdpb.Order{order}))
 }
 
@@ -70,10 +70,7 @@ func TestMarshalOrderBusinessIntent_ExcludesTechnical(t *testing.T) {
 		Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger-a"},
 		},
-		Technical: &raftcmdpb.OrderTechnical{
-			CoverageBits:           []byte{0b1010_1010},
-			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY},
-		},
+		Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{0b1010_1010}, Preparation: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY}}},
 	}
 
 	baseBytes := MarshalOrderBusinessIntent(base, nil)
@@ -85,7 +82,7 @@ func TestMarshalOrderBusinessIntent_ExcludesTechnical(t *testing.T) {
 
 	// The nil-and-restore must leave the live order intact.
 	require.NotNil(t, withTechnical.GetTechnical(), "Technical must be restored")
-	require.Equal(t, []byte{0b1010_1010}, withTechnical.GetTechnical().GetCoverageBits())
+	require.Equal(t, []byte{0b1010_1010}, withTechnical.GetTechnical().GetJournal().GetAdditionalAccesses())
 	require.Equal(t, raftcmdpb.PreparationReadJournal_READY, withTechnical.GetTechnical().GetPreparationReadJournal().GetOutcome())
 }
 
@@ -106,7 +103,7 @@ func TestHashOrders_MatchesHashProposal(t *testing.T) {
 					Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
 				},
 			},
-			Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{0b1}},
+			Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{0b1}}},
 		},
 		{
 			Type: &raftcmdpb.Order_LedgerScoped{
@@ -590,7 +587,7 @@ func TestProcessOrder_RejectsInvalidPreparationJournalOutcome(t *testing.T) {
 			t.Parallel()
 			processor, err := NewRequestProcessor(nil, 16)
 			require.NoError(t, err)
-			order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: tc.journal}}
+			order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: tc.journal}}}
 			scope := NewMockScope(gomock.NewController(t))
 			_, failure := processor.ProcessOrder(order, scope)
 			var invalid *domain.ErrInvalidExecutionPlan

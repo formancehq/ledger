@@ -92,7 +92,7 @@ func TestNodeHookStopCancellationRetainsRealCommitDrain(t *testing.T) {
 	const ledger = "hook-shutdown-drain"
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 		Ledger: ledger, Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
-	}}, Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{1}}}
+	}}, Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{1}}}}
 	command := commands.NewCommand(order)
 	command.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
 	ledgerKey, _ := attributes.MakeKey(domain.LedgerKey{Name: ledger}.Bytes())

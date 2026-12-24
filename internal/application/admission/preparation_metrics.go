@@ -32,7 +32,7 @@ func newPreparationMetrics(m metric.Meter) (preparationMetrics, error) {
 		return metrics, fmt.Errorf("creating preparation journal reads histogram: %w", err)
 	}
 	metrics.journalSize, err = m.Int64Histogram("admission.preparation.journal.size",
-		metric.WithDescription("Encoded preparation journal payload bytes per sampled batch"), metric.WithUnit("By"),
+		metric.WithDescription("Encoded operation journal bytes per sampled serialization"), metric.WithUnit("By"),
 		metric.WithExplicitBucketBoundaries(0, 256, 512, 1024, 2048, 4096, 8192, 16384, 65536, 262144))
 	if err != nil {
 		return metrics, fmt.Errorf("creating preparation journal size histogram: %w", err)
@@ -77,12 +77,17 @@ func (m preparationMetrics) record(ctx context.Context, p *preparationMeasuremen
 		m.stageDuration.Record(ctx, stage.elapsed.Seconds(), metric.WithAttributes(attribute.String("stage", stage.name)))
 	}
 
-	var reads, size int
+	var reads int
 	for _, order := range orders {
-		journal := order.GetTechnical().GetPreparationReadJournal()
-		reads += len(journal.GetReads())
-		size += journal.SizeVT()
+		reads += len(order.GetTechnical().GetPreparationReadJournal().GetReads())
 	}
 	m.journalReads.Record(ctx, int64(reads))
+}
+
+func (m preparationMetrics) recordJournalSize(ctx context.Context, orders []*raftcmdpb.Order) {
+	var size int
+	for _, order := range orders {
+		size += order.GetTechnical().GetJournal().SizeVT()
+	}
 	m.journalSize.Record(ctx, int64(size))
 }

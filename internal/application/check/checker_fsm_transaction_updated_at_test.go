@@ -86,7 +86,7 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 		if order.GetTechnical() == nil {
 			order.Technical = &raftcmdpb.OrderTechnical{}
 		}
-		order.Technical.CoverageBits = bits
+		order.Technical.EnsureJournal().AdditionalAccesses = bits
 	}
 
 	proposal := &raftcmdpb.Proposal{
@@ -190,7 +190,7 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 					order := fsmApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
 						RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: txID},
 					}})
-					order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: order.GetLedgerScoped().GetLedger(), ID: txID}, true)}}
+					order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: order.GetLedgerScoped().GetLedger(), ID: txID}, true)}}}
 
 					return order
 				}()},

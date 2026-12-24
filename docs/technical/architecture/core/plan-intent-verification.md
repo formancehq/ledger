@@ -9,7 +9,7 @@
 `AttributeCoverage.value` is optional:
 
 - **`value` set** — seeding action. Admission's Pebble scan found a value; the FSM's `MirrorPreload` writes it into Gen0+Gen1 with gen1-wins semantics.
-- **`value` nil** — coverage-only entry. Admission declares "this key is in scope for the emitting order" so the per-order `coverage_bits` (invariant #9) admit reads and deletes against it. **Preload skips coverage-only entries**: no promote pass runs at all. Reads rely on `AttributeCache.Get`'s gen0→gen1 fallback; deletes rely on `KeyStore.Tombstone`'s lazy Gen0-tombstone fabrication from Gen1's tag.
+- **`value` nil** — coverage-only entry. Admission declares "this key is in scope for the emitting order" so the per-order journal declarations (invariant #9) admit reads and deletes against it. **Preload skips coverage-only entries**: no promote pass runs at all. Reads rely on `AttributeCache.Get`'s gen0→gen1 fallback; deletes rely on `KeyStore.Tombstone`'s lazy Gen0-tombstone fabrication from Gen1's tag.
 
 Correctness is anchored by two out-of-band guardrails: the **admission-side `CacheUnreachable` verdict** bounds the propose→apply window to at most one cache rotation, and the **coverage gate (invariant #9)** ensures the FSM apply path only reads keys admission actually declared.
 
@@ -76,11 +76,11 @@ See `internal/infra/cache/cache.go` `CheckCache` / `internal/infra/plan/planerr/
 
 ### Coverage gate (invariant #9)
 
-Every cache-attribute read on the FSM hot path goes through `Scope.GetX(...)` so the per-order `coverage_bits` admit it. The gate enforces that admission's declared preload set is the FSM's only legitimate read horizon. This is what keeps the coverage-only + lazy-Get/Tombstone model honest: an order that reads a key admission didn't declare is rejected at the gate, not silently surfaced by the Gen1 fallback. Combined with the boundedness of the race window, coverage guarantees that "declared but not seeded" is a safe state — either the cache had the value all along and `Get`/`Tombstone` surface it, or the key is genuinely absent and the handler gets a clean `ErrNotFound`.
+Every cache-attribute read on the FSM hot path goes through `Scope.GetX(...)` so the per-order journal declarations admit it. The gate enforces that admission's declared preload set is the FSM's only legitimate read horizon. This is what keeps the coverage-only + lazy-Get/Tombstone model honest: an order that reads a key admission didn't declare is rejected at the gate, not silently surfaced by the Gen1 fallback. Combined with the boundedness of the race window, coverage guarantees that "declared but not seeded" is a safe state — either the cache had the value all along and `Get`/`Tombstone` surface it, or the key is genuinely absent and the handler gets a clean `ErrNotFound`.
 
 ## Read semantics — gen0→gen1 fallback
 
-`AttributeCache.Get` returns Gen0 if present, otherwise falls back to Gen1. The fallback is safe under the coverage gate (invariant #9): the FSM apply path only reaches Get through `Scope.GetX`, and the gate rejects reads on keys the admission-declared coverage_bits didn't authorize. The fallback can only surface keys the proposer explicitly declared.
+`AttributeCache.Get` returns Gen0 if present, otherwise falls back to Gen1. The fallback is safe under the coverage gate (invariant #9): the FSM apply path only reaches Get through `Scope.GetX`, and the gate rejects reads on keys the admission-declared operation journal did not authorize. The fallback can only surface keys the proposer explicitly declared.
 
 Callers that need to distinguish Gen0 from Gen1 explicitly (`MirrorPreload`'s gen1-wins seed decision, snapshot persistence, cache-restore diagnostics) use the `Gen0()` / `Gen1()` accessors.
 

@@ -614,7 +614,7 @@ func TestMarshalOrdersForAudit_ExcludesTechnical(t *testing.T) {
 			Type: &raftcmdpb.Order_LedgerScoped{
 				LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger-a"},
 			},
-			Technical: &raftcmdpb.OrderTechnical{CoverageBits: bits},
+			Technical: &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: bits}},
 		}
 	}
 

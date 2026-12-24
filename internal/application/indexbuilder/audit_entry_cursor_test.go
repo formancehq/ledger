@@ -79,9 +79,7 @@ func TestAuditEntryCursorCommitsWholeProjection(t *testing.T) {
 				continue
 			}
 			id, _ := attributes.MakeKey(domain.LedgerKey{Name: ledger.GetLedger()}.Bytes())
-			order.Technical = &raftcmdpb.OrderTechnical{
-				CoverageBits: []byte{0b11 << len(proposal.GetExecutionPlan().GetAttributes())},
-			}
+			order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{AdditionalAccesses: []byte{0b11 << len(proposal.GetExecutionPlan().GetAttributes())}}}
 			for _, code := range []byte{dal.SubAttrLedger, dal.SubAttrBoundary} {
 				proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, &raftcmdpb.AttributeCoverage{
 					Id: &raftcmdpb.AttributeID{Id: id[:]}, AttrCode: uint32(code),

@@ -100,6 +100,7 @@ type Admission struct {
 	scriptsDurationHistogram            metric.Float64Histogram
 	preparationMetrics                  preparationMetrics
 	preparationSample                   atomic.Uint64
+	preparationWireSample               atomic.Uint64
 	responseResolutionDurationHistogram metric.Float64Histogram
 }
 
@@ -785,7 +786,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopScripts := a.recordPhaseOnExit(ctx, a.scriptsDurationHistogram)
 	defer stopScripts()
 
-	if err := a.prepareOrderEffects(orders, newNumscriptLibraryOverlay(), prepared.perOrder, batch.key != "", measurements); err != nil {
+	if err := a.prepareOrderEffects(orders, newNumscriptLibraryOverlay(), prepared.perOrder, batch.key != "", measurements, true); err != nil {
 		return prepared, err
 	}
 	stopScripts()
@@ -816,12 +817,12 @@ func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *comm
 	operations := make([]plan.WriteOperation, len(prepared.orders))
 	cmdOrders := cmd.GetBatch().GetOrders()
 	for i := range prepared.orders {
-		// coverage_bits lives on OrderTechnical, which may already exist from the
+		// AdditionalAccesses live on the journal, which may already exist from the
 		// script input checkpoint pass above; orderTechnical is nil-safe either
 		// way, so Build can be pointed straight at the field it fills.
 		operations[i] = plan.WriteOperation{
 			Coverage: prepared.perOrder[i],
-			Target:   &orderTechnical(cmdOrders[i]).CoverageBits,
+			Target:   orderTechnical(cmdOrders[i]).EnsureJournal(),
 		}
 	}
 	build, err := a.buildPreload(ctx, cmd, prepared.needs, operations)
@@ -876,7 +877,7 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 	// patches PredictedIndex onto the pre-marshaled buffer (or
 	// re-marshals on the rare boundary-shift rebuild).
 	//
-	// Per-order coverage bits depend on the final AttributeCoverage slice
+	// Per-order access declarations depend on the final AttributeCoverage slice
 	// (positions in cmd.ExecutionPlan.Attributes), and AcquireProposalGuard may
 	// swap cmd.ExecutionPlan for a rebuilt ExecutionPlan on a generation shift.
 	// Compute the bits before final proposal construction so every rebuild sees the
@@ -889,9 +890,11 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 		func(c *raftcmdpb.Proposal) error {
 			// Coverage and productions are already assigned by the
 			// runner before this callback runs. The node proposal factory
-			// performs the canonical serialization; this callback only
-			// records the final command size.
+			// performs canonical serialization after these size measurements.
 			a.commandSizeHistogram.Record(ctx, int64(c.SizeVT()))
+			if a.metricsEnabled && c.GetBatch() != nil && (a.preparationWireSample.Add(1)-1)%32 == 0 {
+				a.preparationMetrics.recordJournalSize(ctx, c.GetBatch().GetOrders())
+			}
 
 			return nil
 		},

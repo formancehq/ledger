@@ -542,7 +542,7 @@ func requestToOrderUnchecked(req *servicepb.Request) *raftcmdpb.Order {
 		switch data := reqType.Apply.GetAction().GetData().(type) {
 		case *servicepb.LedgerAction_CreateTransaction:
 			if data.CreateTransaction.GetScript().GetPlain() != "" {
-				order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY}}
+				order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY}}}
 			}
 			applyOrder.Data = &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 				CreateTransaction: &raftcmdpb.CreateTransactionOrder{
@@ -557,7 +557,7 @@ func requestToOrderUnchecked(req *servicepb.Request) *raftcmdpb.Order {
 			}
 		case *servicepb.LedgerAction_ExecuteNumscript:
 			if data.ExecuteNumscript.GetScript().GetPlain() != "" {
-				order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY}}
+				order.Technical = &raftcmdpb.OrderTechnical{Journal: &raftcmdpb.OperationJournal{Preparation: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_READY}}}
 			}
 			applyOrder.Data = &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &raftcmdpb.ExecuteNumscriptOrder{
 				Script: data.ExecuteNumscript.GetScript(), Timestamp: data.ExecuteNumscript.GetTimestamp(),
@@ -605,7 +605,9 @@ func requestToOrderUnchecked(req *servicepb.Request) *raftcmdpb.Order {
 // tests where the scope is a gomock — the bits are not exercised.
 type constantScopeFactory struct{ scope Scope }
 
-func (f constantScopeFactory) NewScope(_ []byte) (Scope, error) { return f.scope, nil }
+func (f constantScopeFactory) NewScope(_ *raftcmdpb.OperationJournal) (Scope, error) {
+	return f.scope, nil
+}
 func (f constantScopeFactory) NewProposalScope() (Scope, error) { return f.scope, nil }
 
 // mockFactory returns a ScopeFactory that always yields the given scope.

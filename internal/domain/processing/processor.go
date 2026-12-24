@@ -226,7 +226,7 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // plus the derived accumulators applyProposal needs (created-log filter,
 // min/max sequence range). scopeFactory is invoked once per order to
 // build an independent gatedScope whose coverage map is the union of:
-//   - the AttributePlans flagged by order.coverage_bits, and
+//   - the attribute plans authorized by its operation journal, and
 //   - the resolved Productions flagged by order.production_bits.
 //
 // Successive calls return independent scopes — the previous scope's
@@ -275,7 +275,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	stagedTransactions := 0
 
 	for i, order := range orders {
-		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
+		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetJournal())
 		if scopeErr != nil {
 			// Invariant violation surfaced by the FSM: the execution plan
 			// shipped by admission is structurally inconsistent. Detected
@@ -293,6 +293,10 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		preparation, preparationErr := prepareOrder(order, auditReplay)
 		if preparationErr != nil {
 			return nil, preparationErr
+		}
+
+		if index, ok := orderScope.(domain.PreparationCoverageIndex); ok {
+			preparation.reads.SetCoverageIndex(index)
 		}
 
 		if journalDuration != nil {
@@ -482,7 +486,7 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 // must match across retries).
 // OrderTechnical carries:
 //
-//   - coverage_bits: admission rebuilds it from the proposal-wide ExecutionPlan,
+//   - operation journal: admission binds its accesses against the proposal-wide ExecutionPlan,
 //     so the same order in a different batch would otherwise serialize differently.
 //   - preparation_read_journal: ordered admission-time read evidence used
 //     by new orders to detect a change before the next dependent query.
@@ -528,6 +532,9 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 	preparation, failure := prepareOrder(order, false)
 	if failure != nil {
 		return nil, failure
+	}
+	if index, ok := s.(domain.PreparationCoverageIndex); ok {
+		preparation.reads.SetCoverageIndex(index)
 	}
 	ctx := &Context{
 		metadataBudget:       &commandMetadataBudget{bytes: domain.OrderMetadataSize(order)},

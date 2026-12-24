@@ -42,27 +42,27 @@ message Order {
 // idempotency hash is computed over the pure request and cannot silently drift
 // when a new technical field is added.
 message OrderTechnical {
-  // coverage_bits is a packed bitset over ExecutionPlan.attributes restricting
-  // which entries this single order may read. Bit i (byteIdx = i/8,
-  // bit-within-byte = i%8, LSB-first) is set iff attributes[i] covers a key this
-  // order may read. The FSM constructs the per-order scope from this bitset so a
-  // key declared by another order in the same batch is not transparently
-  // readable (closes the batch-level vs order-level coverage gap). Length =
-  // ceil(len(attributes)/8). Empty/absent admits NO plan — every read surfaces
-  // as *ErrCoverageMiss. Proposal-wide scopes (used by the FSM's
-  // proposal validation) go through state.ScopeFactory.NewProposalScope
-  // instead, not through an "empty bits means admit all" convention.
-  bytes coverage_bits = 1;
-  // Logical reads in call order, beginning with covered ledger prerequisites
-  // when present. A failed preparation binds the completed reads.
-  PreparationReadJournal preparation_read_journal = 2;
+  reserved 1;
+  reserved "coverage_bits";
+  OperationJournal journal = 2;
+}
+
+// OperationJournal declares an operation's cache accesses. Observed
+// attribute reads in preparation also authorize their referenced entries.
+message OperationJournal {
+  // Packed bitset of ExecutionPlan.attributes for accesses without an
+  // observed read. Positions use least-significant bit first.
+  bytes additional_accesses = 1;
+  PreparationReadJournal preparation = 2;
 }
 
 // PreparationReadJournal reuses the order's coverage for access control.
 // Each read binds the typed key and its observed value separately so apply
 // can distinguish a different call from a stale value before following it.
 message PreparationReadJournal {
-  // Each entry contains two 8-byte little-endian XXH3 fingerprints: typed key, then value.
+  // Attribute reads encode a varint ExecutionPlan.attributes index followed
+  // by an 8-byte little-endian XXH3 observation. A system read contains
+  // two 8-byte little-endian XXH3 fingerprints: identity then observation.
   repeated bytes reads = 1;
   enum Outcome {
     // Verify selector or revert observations. If the order has an executable
@@ -463,15 +463,11 @@ message Proposal {
   }
 }
 
-// TechnicalUpdate is the per-update envelope that carries the coverage
-// gate alongside one of the supported tech-update payloads. Mirrors the
-// Order shape: a bytes coverage_bits bitset over ExecutionPlan.attributes
-// + the actual payload. Empty bits mean "no read coverage admitted" —
-// payloads that don't read cache state (EventsSinkUpdate,
-// IdempotencyEviction, BackupOrder)
-// ship with empty bits.
+// TechnicalUpdate carries an operation journal and one technical payload.
 message TechnicalUpdate {
-  bytes coverage_bits = 1;
+  reserved 1;
+  reserved "coverage_bits";
+  OperationJournal journal = 9;
   oneof kind {
     MirrorSyncUpdate mirror_sync = 2;
     EventsSinkUpdate events_sink = 3;
