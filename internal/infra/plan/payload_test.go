@@ -55,7 +55,7 @@ func TestRunnerSerializesPayloadOnEveryRetry(t *testing.T) {
 			proposer := &recordingProposer{tracker: tracker, staleRemain: 1}
 			cmd := commands.NewTechnicalCommand(&raftcmdpb.TechnicalUpdate{Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: make([]byte, 32)}})
 			cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-			ops := []WriteOperation{{Target: cmd.GetBatch().TechnicalUpdates[0].EnsureJournal()}}
+			ops := []WriteOperation{{Target: cmd.GetBatch().GetTechnicalUpdates()[0].EnsureJournal()}}
 			if policy {
 				cmd.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: &commonpb.ClusterPolicy{Revision: 2}}}
 				cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)

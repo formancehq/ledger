@@ -34,10 +34,10 @@ func orderTechnical(order *raftcmdpb.Order) *raftcmdpb.OrderTechnical {
 func recordPreparationReads(order *raftcmdpb.Order, reads [][]byte, outcome raftcmdpb.PreparationReadJournal_Outcome) {
 	technical := orderTechnical(order)
 	operation := technical.EnsureJournal()
-	if operation.Preparation == nil {
+	if operation.GetPreparation() == nil {
 		operation.Preparation = &raftcmdpb.PreparationReadJournal{}
 	}
-	journal := operation.Preparation
+	journal := operation.GetPreparation()
 	journal.Reads = append(journal.Reads, reads...)
 	journal.Outcome = outcome
 }

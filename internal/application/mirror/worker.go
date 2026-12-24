@@ -533,7 +533,7 @@ func (w *Worker) processBatch(ctx context.Context) (bool, error) {
 		}
 		operations = append(operations, plan.WriteOperation{
 			Coverage: perOrder[i],
-			Target:   cmdOrders[i].Technical.EnsureJournal(),
+			Target:   cmdOrders[i].GetTechnical().EnsureJournal(),
 		})
 	}
 

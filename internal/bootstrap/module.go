@@ -1820,7 +1820,7 @@ func proposeAuditKeyIfNeeded(ctx context.Context, n *node.Node, builder *plan.Bu
 	proposal.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
 		Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: key},
 	}}
-	if err := proposeTechnical(ctx, builder, n, proposal, []plan.WriteOperation{{Target: proposal.GetBatch().TechnicalUpdates[0].EnsureJournal()}}); err != nil {
+	if err := proposeTechnical(ctx, builder, n, proposal, []plan.WriteOperation{{Target: proposal.GetBatch().GetTechnicalUpdates()[0].EnsureJournal()}}); err != nil {
 		return fmt.Errorf("proposing audit key: %w", err)
 	}
 	committed, err := query.ReadAuditKey(store)
