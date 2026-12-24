@@ -1,8 +1,6 @@
 package admission
 
 import (
-	"math/big"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
@@ -16,8 +14,8 @@ import (
 // AccountMetadata), RevertTransaction (reversed-posting balance deltas), and
 // account-targeted AddMetadata / DeleteMetadata.
 //
-// balanceDeltas holds (input−output) deltas per (ledger, account, asset) — the
-// quantity balance() returns. metadataWrites holds the latest write per
+// volumeDeltas holds cumulative input and output increments per volume key.
+// metadataWrites holds the latest write per
 // account-metadata key (a later order sees an earlier order's write), where a
 // write is either a set (value, present) or a delete tombstone (deleted) so a
 // following meta() resolves absent exactly as the FSM would after the delete.
@@ -31,7 +29,7 @@ import (
 // prepareOrderEffects), exactly as the FSM's dropped overlay leaves no
 // reference/reverted marker behind.
 type batchEffects struct {
-	balanceDeltas     map[domain.VolumeKey]*big.Int
+	volumeDeltas      map[domain.VolumeKey]*domain.VolumeDelta
 	metadataWrites    map[domain.MetadataKey]metadataWrite
 	createdReferences map[domain.TransactionReferenceKey]struct{}
 	revertedTxs       map[domain.TransactionKey]struct{}
@@ -46,7 +44,7 @@ type metadataWrite struct {
 
 func newBatchEffects() *batchEffects {
 	return &batchEffects{
-		balanceDeltas:     make(map[domain.VolumeKey]*big.Int),
+		volumeDeltas:      make(map[domain.VolumeKey]*domain.VolumeDelta),
 		metadataWrites:    make(map[domain.MetadataKey]metadataWrite),
 		createdReferences: make(map[domain.TransactionReferenceKey]struct{}),
 		revertedTxs:       make(map[domain.TransactionKey]struct{}),
@@ -93,31 +91,16 @@ func (b *batchEffects) deleteMetadata(key domain.MetadataKey) {
 	b.metadataWrites[key] = metadataWrite{deleted: true}
 }
 
-// addBalanceDelta accumulates a (input−output) delta for a volume key.
-func (b *batchEffects) addBalanceDelta(key domain.VolumeKey, delta *big.Int) {
-	if delta == nil || delta.Sign() == 0 {
-		return
-	}
+func (b *batchEffects) addVolumeDeltas(deltas map[domain.VolumeKey]*domain.VolumeDelta) {
+	for key, delta := range deltas {
+		existing := b.volumeDeltas[key]
+		if existing == nil {
+			b.volumeDeltas[key] = delta
 
-	if existing, ok := b.balanceDeltas[key]; ok {
-		existing.Add(existing, delta)
-
-		return
-	}
-
-	b.balanceDeltas[key] = new(big.Int).Set(delta)
-}
-
-// addPostings accumulates the net balance effects visible to later orders.
-func (b *batchEffects) addPostings(ledger string, postings []*commonpb.Posting, revert bool) {
-	for _, posting := range postings {
-		effect := domain.ProjectPosting(ledger, posting, nil)
-		if revert {
-			effect.Debit, effect.Credit = effect.Credit, effect.Debit
+			continue
 		}
-		amount := effect.Amount.ToBig()
-		b.addBalanceDelta(effect.Debit, new(big.Int).Neg(amount))
-		b.addBalanceDelta(effect.Credit, amount)
+		existing.Input.Add(&existing.Input, &delta.Input)
+		existing.Output.Add(&existing.Output, &delta.Output)
 	}
 }
 

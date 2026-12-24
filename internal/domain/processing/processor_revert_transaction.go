@@ -63,12 +63,12 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 		return nil, exhausted
 	}
 
-	for _, posting := range revertPostings {
-		// Apply the reversed posting (skip balance check if force is set)
-		err := applyPosting(s, ledger, posting, order.GetForce(), ctx.AssetCache)
-		if err != nil {
-			return nil, err
-		}
+	var journal *domain.PreparationReadJournal
+	if ctx.preparation.reads.NextIsAttributeCall() {
+		journal = ctx.preparation.reads
+	}
+	if failure := ApplyPostings(s, ledger, revertPostings, order.GetForce(), ctx.AssetCache, journal); failure != nil {
+		return nil, failure
 	}
 
 	// Mark the original transaction as reverted
@@ -121,7 +121,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// postings applied (before proposal-level persistence handling). The
 	// compensating transaction carries its own post-revert snapshot; the
 	// original keeps its creation-time snapshot untouched.
-	postCommitVolumes, pcvErr := buildPostCommitVolumes(s, ledger, revertPostings)
+	postCommitVolumes, pcvErr := collectPostCommitVolumes(s, ledger, revertPostings, journal)
 	if pcvErr != nil {
 		return nil, pcvErr
 	}
@@ -164,7 +164,7 @@ func loadRevertTarget(txKey domain.TransactionKey, metadata map[string]*commonpb
 				return nil
 			}
 
-			return ctx.preparation.requireSingleReadyRead()
+			return ctx.preparation.requireRevertTargetRead()
 		},
 	}
 	if !ctx.auditReplay {

@@ -118,7 +118,8 @@ func TestPreparationViewSharesDurableBaseAcrossReads(t *testing.T) {
 	require.False(t, occupied)
 
 	// Effects of earlier orders in the same batch still layer over that base.
-	effects.addPostings(testLedgerName, []*commonpb.Posting{posting("world", account, asset, 3)}, false)
+	effect := domain.ProjectPosting(testLedgerName, posting("world", account, asset, 3), nil)
+	domain.AccumulatePosting(effects.volumeDeltas, effect.Debit, effect.Credit, effect.Amount.ToBig())
 	effects.addAccountMetadata(testLedgerName, account, map[string]*commonpb.MetadataValue{
 		"marker": commonpb.NewStringValue("in the batch"),
 	})

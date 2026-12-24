@@ -2,7 +2,6 @@ package numscript
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/holiman/uint256"
 
@@ -32,18 +31,16 @@ import (
 // orders sequentially against a mutated WriteSet, so admission must resolve each
 // order against pre-batch storage PLUS the accumulated effects of the orders
 // ahead of it — otherwise a balance()/meta() that depends on an earlier order
-// hashes stale and is rejected forever. NetBalanceDeltas is keyed by
-// (ledger, account, asset, color) and holds (input−output) deltas — the same
-// quantity balance() returns for that color bucket.
+// hashes stale and is rejected forever. VolumeDeltas holds the two cumulative counter increments per volume key.
 type DiscoveryResult struct {
 	ReadVolumes     map[domain.VolumeKey]struct{}
 	WriteVolumes    map[domain.VolumeKey]struct{}
 	ReadMetadata    map[domain.MetadataKey]struct{}
 	AccountMetadata map[string]*commonpb.MetadataMap
 
-	NetBalanceDeltas map[domain.VolumeKey]*big.Int
-	Output           domain.ExecutionOutput
-	ExecutionFailed  bool
+	VolumeDeltas    map[domain.VolumeKey]*domain.VolumeDelta
+	Output          domain.ExecutionOutput
+	ExecutionFailed bool
 }
 
 // PrepareNumscriptDependencies discovers what the VM reads and the keys
@@ -99,14 +96,14 @@ func (compiled *CompiledScript) PrepareDependencies(
 	// Only the valid posting prefix can reach the volume gate. Metadata is
 	// staged after all script metadata rows have been validated by the FSM.
 	if !collectPostingEffects(result, ledgerName, executed.Postings) {
-		result.NetBalanceDeltas = nil
+		result.VolumeDeltas = nil
 		result.ExecutionFailed = true
 
 		return result, nil
 	}
 	metadata, failure := ProjectAccountMetadata(executed.AccountsMetadata)
 	if failure != nil {
-		result.NetBalanceDeltas = nil
+		result.VolumeDeltas = nil
 		result.ExecutionFailed = true
 
 		return result, nil
@@ -122,10 +119,9 @@ func (compiled *CompiledScript) PrepareDependencies(
 }
 
 func collectPostingEffects(result *DiscoveryResult, ledgerName string, postings []numscriptlib.Posting) bool {
-	result.NetBalanceDeltas = make(map[domain.VolumeKey]*big.Int)
+	result.VolumeDeltas = make(map[domain.VolumeKey]*domain.VolumeDelta)
 	failure := WalkPostings(ledgerName, postings, func(effect PostingProjection, _ uint256.Int) domain.Describable {
-		addBalanceDelta(result.NetBalanceDeltas, effect.Debit, new(big.Int).Neg(effect.Amount))
-		addBalanceDelta(result.NetBalanceDeltas, effect.Credit, effect.Amount)
+		domain.AccumulatePosting(result.VolumeDeltas, effect.Debit, effect.Credit, effect.Amount)
 		result.WriteVolumes[effect.Debit] = struct{}{}
 		result.WriteVolumes[effect.Credit] = struct{}{}
 
@@ -133,16 +129,4 @@ func collectPostingEffects(result *DiscoveryResult, ledgerName string, postings 
 	})
 
 	return failure == nil
-}
-
-// addBalanceDelta accumulates delta into m[key], allocating a fresh big.Int the
-// first time so callers' amounts are never aliased.
-func addBalanceDelta(m map[domain.VolumeKey]*big.Int, key domain.VolumeKey, delta *big.Int) {
-	if existing, ok := m[key]; ok {
-		existing.Add(existing, delta)
-
-		return
-	}
-
-	m[key] = new(big.Int).Set(delta)
 }

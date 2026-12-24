@@ -403,8 +403,8 @@ Schema 5 requires the [fresh-storage cutover](#rc7-operator-cutover-procedure). 
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
 RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
 hash, input checkpoints, and standalone revert digest. Orders and technical
-updates use an operation journal, which holds indexed observations and
-additional accesses against the proposal plan. The former `coverage_bits`
+updates use an operation journal, which holds indexed observations, indexed attribute calls
+and additional accesses against the proposal plan. The former `coverage_bits`
 tag is reserved on both envelopes. Development builds using the earlier
 layout require fresh volumes and must not coexist with this layout.
 

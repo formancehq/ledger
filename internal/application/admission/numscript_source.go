@@ -47,8 +47,9 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 
 	// Layer earlier same-batch orders' net effect on this volume.
 	if s.effects != nil {
-		if delta, ok := s.effects.balanceDeltas[key]; ok {
-			balance.Add(balance, delta)
+		if delta, ok := s.effects.volumeDeltas[key]; ok {
+			balance.Add(balance, &delta.Input)
+			balance.Sub(balance, &delta.Output)
 		}
 	}
 

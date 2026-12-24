@@ -830,6 +830,9 @@ preconditions, protobuf aliasing, persistence, or Raft convergence.
 `TestPreparationCoverageIndexUsesFinalPlanPositions` checks that the journal
 is rebound on a plan reorder and rejects a missing per-order declaration.
 `TestPreparationCoverageIndexInteroperatesWithSystemReads` checks a batch with
-indexed ledger observations, declared posting destinations and a logical
-checkpoint read. Only indexed attribute observations and additional accesses
+indexed ledger observations, ordered posting volume calls and a logical
+checkpoint read. Indexed attribute observations, calls and residual accesses
 grant cache authorization. System observations do not grant it.
+`TestPostingCallJournalRejectsMissingPostCommitRead` exercises a missing
+volume read after staging posting writes and checks that no mutation or
+audit sequence escapes the rejected proposal.

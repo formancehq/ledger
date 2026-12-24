@@ -190,6 +190,14 @@ Only predicted successes update the admission projection. Apply repeats the
 checks with current state after its gates and remains responsible for the
 authoritative verdict and audit.
 
+Explicit postings and compensating postings execute the shared volume
+transition against the admission snapshot plus speculative counter changes.
+An order stages its changes separately and only contributes them to later
+preparation if the transition succeeds. Its journal also records the reads
+of the resulting volumes. Apply verifies call identities against its
+covered store and uses the committed counters when executing the same
+transition.
+
 ### Admission and apply by order family
 
 The order position matters for each row below. Admission reads its pinned

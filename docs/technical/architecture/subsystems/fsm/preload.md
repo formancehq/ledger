@@ -418,19 +418,28 @@ The discriminator between them: **only the `CacheSnapshotter` method takes `attr
 
 ### Operation journals at marshal time
 
-The operation journal declares its access set through two sources. Each
-indexed observation authorizes its typed key. `additional_accesses` is a
-packed bitset over the same plan for declared keys without an observation,
-including posting destinations, bounded alternatives and tombstones.
-The producer verifies that every indexed observation was declared for that
-operation and stores it only once. A system observation grants no cache access.
+The operation journal declares its access set through indexed observations,
+indexed attribute calls, and `additional_accesses`. An indexed observation
+carries a value fingerprint. An indexed call carries its operation byte and
+plan index, with no value fingerprint. Explicit postings and compensating
+postings record their volume reads, writes and post-commit volume reads in
+execution order. Admission and apply run the same volume transitions. They
+use the balance and counters available to their store; the apply verdict is
+authoritative. A different call requests re-admission before that access.
+The proposal-size limit also bounds the encoded call trace.
 
-`Builder.Run` resolves both forms against the final plan before every marshal,
-including a rebuild under the proposal guard. At apply the FSM takes the
-union of the two sources for the operation's gate. An empty operation
-journal admits no cache keys. The cursor consumes only observations, in
-their recorded order. An unread malformed observation grants no access.
-Both forms remain technical execution data outside the business-intent hash.
+`additional_accesses` is a packed bitset over the same plan for declared
+keys without a journal entry, including bounded alternatives and tombstones
+in paths that still use declaration-based planning. The producer verifies
+that each indexed entry was declared for that operation and omits that bit
+from the residual set. A system observation grants no cache access.
+
+`Builder.Run` resolves each indexed entry against the final plan before every
+marshal, including a rebuild under the proposal guard. At apply the FSM takes
+the union of the access sources for the operation's gate. An empty operation
+journal admits no cache keys. The cursor consumes observations and calls in
+their recorded order. An unread malformed entry grants no access. The journal
+remains technical execution data outside the business-intent hash.
 
 ### `PredictedIndex` and the proposal guard
 

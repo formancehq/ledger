@@ -66,7 +66,7 @@ A proposal may carry several orders, each with its own coverage. The FSM applies
 
 | Constructor | Coverage |
 |-------------|----------|
-| `NewScope(journal)` | Admits indexed observations and additional accesses for one operation. |
+| `NewScope(journal)` | Admits indexed observations, indexed calls and residual accesses for one operation. |
 | `NewProposalScope()` | Admits all declared plans for proposal-wide account-date updates. |
 | `NewScope(nil)` | Admits **nothing** — useful for tests of the gate itself. |
 

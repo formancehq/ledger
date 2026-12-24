@@ -60,6 +60,22 @@ func (p orderPreparation) requireSingleReadyRead() domain.Describable {
 	return nil
 }
 
+// requireRevertTargetRead allows a typed access trace after the target read.
+func (p orderPreparation) requireRevertTargetRead() domain.Describable {
+	remaining := p.reads.RemainingReads()
+	if p.outcome == raftcmdpb.PreparationReadJournal_READY && len(remaining) > 1 {
+		for _, entry := range remaining[1:] {
+			if _, _, valid := raftcmdpb.DecodeAttributeCall(entry); !valid {
+				return p.requireSingleReadyRead()
+			}
+		}
+
+		return nil
+	}
+
+	return p.requireSingleReadyRead()
+}
+
 func (p orderPreparation) complete() domain.Describable {
 	switch p.outcome {
 	case raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE:

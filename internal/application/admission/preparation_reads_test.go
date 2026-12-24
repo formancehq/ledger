@@ -569,7 +569,7 @@ func TestSkipPredictionChangeUsesActualCoverage(t *testing.T) {
 			done, apply := queue(request)
 			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
 			require.Len(t, orders, 2)
-			require.Empty(t, handlerReads(orders[0]))
+			require.Len(t, handlerReads(orders[0]), 6)
 			require.NotEmpty(t, handlerReads(orders[1]))
 
 			applyClaim()
@@ -700,7 +700,6 @@ send $available (source = @bob destination = @merchant)`)
 	targetReads := verifyHandlerReads(proposal, batch[0])
 	targetKey := domain.TransactionKey{LedgerName: ledger, ID: target.GetId()}
 	require.NoError(t, domaintest.ObservePreparationAttribute(targetReads, dal.SubAttrTransaction, targetKey, "", true))
-	require.NoError(t, targetReads.Complete())
 
 	reverted := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction()
 	want := []*commonpb.Posting{
@@ -713,6 +712,25 @@ send $available (source = @bob destination = @merchant)`)
 	for i, expected := range want {
 		require.True(t, expected.EqualVT(reverted.GetPostings()[i]), "revert posting %d", i)
 	}
+
+	var postCommit []domain.VolumeKey
+	seen := map[domain.VolumeKey]bool{}
+	for _, posting := range want {
+		effect := domain.ProjectPosting(ledger, posting, nil)
+		for _, action := range []raftcmdpb.AttributeCall{raftcmdpb.AttributeGet, raftcmdpb.AttributePut} {
+			for _, key := range []domain.VolumeKey{effect.Debit, effect.Credit} {
+				require.NoError(t, targetReads.AttributeCall(action, dal.SubAttrVolume, key))
+				if !seen[key] {
+					seen[key] = true
+					postCommit = append(postCommit, key)
+				}
+			}
+		}
+	}
+	for _, key := range postCommit {
+		require.NoError(t, targetReads.AttributeCall(raftcmdpb.AttributeGet, dal.SubAttrVolume, key))
+	}
+	require.NoError(t, targetReads.Complete())
 
 	scriptReads := verifyHandlerReads(proposal, batch[1])
 	bobKey := domain.NewVolumeKey(ledger, "bob", "USD/2", "")

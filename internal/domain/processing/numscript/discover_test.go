@@ -151,7 +151,7 @@ send $amount (source = @world destination = @merchant)
 	source.EXPECT().Balance("wallet", "USD/2", "").Return(nil, boom)
 	discovered, prepareErr := PrepareNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", source, false, &journal)
 	require.ErrorIs(t, prepareErr, boom)
-	require.Empty(t, discovered.NetBalanceDeltas)
+	require.Empty(t, discovered.VolumeDeltas)
 	require.Empty(t, discovered.WriteVolumes)
 	require.Len(t, journal.Reads(), 1)
 }
@@ -606,7 +606,7 @@ send $amt (
 	require.Equal(t, map[domain.VolumeKey]struct{}{domain.NewVolumeKey("ledger", "wallet", "USD/2", ""): {}}, result.ReadVolumes)
 	require.Empty(t, result.ReadMetadata)
 	require.Len(t, result.reads, 1)
-	require.Nil(t, result.NetBalanceDeltas)
+	require.Nil(t, result.VolumeDeltas)
 
 	require.Equal(t, result.reads, discover(100).reads)
 	require.NotEqual(t, result.reads, discover(101).reads, "the journal binds the values read before the failure")
@@ -779,7 +779,7 @@ send $too_large (source = @world destination = @second)`
 	result, err := PrepareNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", newFakeSource().build(t), true, &journal)
 	require.NoError(t, err)
 	require.True(t, result.ExecutionFailed)
-	require.Empty(t, result.NetBalanceDeltas)
+	require.Empty(t, result.VolumeDeltas)
 	require.Equal(t, map[domain.VolumeKey]struct{}{
 		domain.NewVolumeKey("ledger", "world", "USD/2", ""): {},
 		domain.NewVolumeKey("ledger", "first", "USD/2", ""): {},

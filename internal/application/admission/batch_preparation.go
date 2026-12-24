@@ -234,8 +234,15 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 			// The FSM owns the resulting business or invariant verdict.
 			if len(postings) != 0 {
 				coverage.AddPostingNeeds(perOrder[orderIdx], ledgerName, postings)
-				batch.effects.addPostings(ledgerName, postings, true)
-				batch.effects.recordReverted(key)
+				journal := continueOrderJournal(&batch.readBudget, order)
+				success, err := view.preparePostingVolumes(order, &journal, batch.effects, ledgerName,
+					domain.ReversePostings(postings), applyData.RevertTransaction.GetForce(), indexReads)
+				if err != nil {
+					return err
+				}
+				if success {
+					batch.effects.recordReverted(key)
+				}
 			}
 
 			continue
@@ -315,11 +322,13 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 			scriptText = intent.Script.GetPlain()
 			scriptVars = intent.Script.GetVars()
 		case domain.ExecutionPostings:
-			// Postings-only — its preload keys are handled by extractPreloadNeeds,
-			// but its balance effects still feed later orders' resolution in this
-			// batch (EN-1406 P1-1), so fold them into the accumulator before moving
-			// on. balance = input − output: source −amount, destination +amount.
-			batch.effects.addPostings(ledgerName, intent.Postings, false)
+			success, err := view.preparePostingVolumes(order, &journal, batch.effects, ledgerName, intent.Postings, intent.Force, indexReads)
+			if err != nil {
+				return err
+			}
+			if !success {
+				continue
+			}
 
 			// Caller-supplied account metadata on a postings-only order is also a
 			// write a later meta() could read.
@@ -405,9 +414,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 
 		// Fold this script's effects into the batch accumulator so a later
 		// order in the same atomic batch resolves against them (EN-1406 P1-1).
-		for key, delta := range discovered.NetBalanceDeltas {
-			batch.effects.addBalanceDelta(key, delta)
-		}
+		batch.effects.addVolumeDeltas(discovered.VolumeDeltas)
 		for account, metadata := range domain.MergeAccountMetadata(discovered.AccountMetadata, intent.AccountMetadata) {
 			batch.effects.addAccountMetadata(ledgerName, account, metadata.GetValues())
 		}

@@ -4,7 +4,9 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // buildPostCommitVolumes computes the post-commit volumes for all
@@ -27,62 +29,67 @@ import (
 // is always surfaced. This mirrors applyPosting, which reads the same
 // source+destination keys.
 func buildPostCommitVolumes(s Scope, ledgerName string, postings []*commonpb.Posting) (*commonpb.PostCommitVolumes, domain.Describable) {
-	type tuple struct {
-		account string
-		asset   string
-		color   string
-	}
+	return collectPostCommitVolumes(s, ledgerName, postings, nil)
+}
 
-	seen := make(map[tuple]struct{})
-
-	var tuples []tuple
-
-	add := func(t tuple) {
-		if _, ok := seen[t]; ok {
-			return
-		}
-		seen[t] = struct{}{}
-		tuples = append(tuples, t)
-	}
-
-	for _, p := range postings {
-		color := p.GetColor()
-		add(tuple{account: p.GetSource(), asset: p.GetAsset(), color: color})
-		add(tuple{account: p.GetDestination(), asset: p.GetAsset(), color: color})
-	}
-
-	volumesByAccount := make(map[string]*commonpb.VolumesByAssets, len(tuples))
+func collectPostCommitVolumes(s postingScope, ledgerName string, postings []*commonpb.Posting, journal *domain.PreparationReadJournal) (*commonpb.PostCommitVolumes, domain.Describable) {
+	volumesByAccount := make(map[string]*commonpb.VolumesByAssets, len(postings))
 
 	var scratch uint256.Int
 
-	for _, t := range tuples {
-		vol, err := readVolumeOrZero(s, domain.NewVolumeKey(ledgerName, t.account, t.asset, t.color))
-		if err != nil {
-			return nil, domain.StoreFailure("loading post-commit volume", err)
-		}
-
+	if failure := VisitPostingVolumes(s, ledgerName, postings, journal, func(key domain.VolumeKey, vol raftcmdpb.VolumePairReader) {
 		vol.GetInput().IntoUint256(&scratch)
 		input := commonpb.NewBigUintFromUint256(&scratch)
 		vol.GetOutput().IntoUint256(&scratch)
 		output := commonpb.NewBigUintFromUint256(&scratch)
 
-		byAssets, ok := volumesByAccount[t.account]
+		byAssets, ok := volumesByAccount[key.Account]
 		if !ok {
 			byAssets = &commonpb.VolumesByAssets{}
-			volumesByAccount[t.account] = byAssets
+			volumesByAccount[key.Account] = byAssets
 		}
 		byAssets.Volumes = append(byAssets.Volumes, &commonpb.VolumeEntry{
-			Asset: t.asset,
-			Color: t.color,
+			Asset: key.Asset,
+			Color: key.Color,
 			Volumes: &commonpb.Volumes{
 				Input:  input,
 				Output: output,
 			},
 		})
+	}); failure != nil {
+		return nil, failure
 	}
 
 	out := &commonpb.PostCommitVolumes{VolumesByAccount: volumesByAccount}
 	out.SortVolumes()
 
 	return out, nil
+}
+
+// VisitPostingVolumes reads each resulting volume once in posting order.
+// Both execution adapters use the same traversal; the FSM also emits the
+// resulting counters in its transaction log.
+func VisitPostingVolumes(s postingScope, ledger string, postings []*commonpb.Posting, journal *domain.PreparationReadJournal, visit func(domain.VolumeKey, raftcmdpb.VolumePairReader)) domain.Describable {
+	seen := make(map[domain.VolumeKey]struct{})
+	for _, posting := range postings {
+		for _, account := range [2]string{posting.GetSource(), posting.GetDestination()} {
+			key := domain.NewVolumeKey(ledger, account, posting.GetAsset(), posting.GetColor())
+			if _, visited := seen[key]; visited {
+				continue
+			}
+			seen[key] = struct{}{}
+			if failure := journal.AttributeCall(raftcmdpb.AttributeGet, attrcode.Volume, key); failure != nil {
+				return failure
+			}
+			value, err := readVolumeOrZero(s, key)
+			if err != nil {
+				return domain.StoreFailure("loading post-commit volume", err)
+			}
+			if visit != nil {
+				visit(key, value)
+			}
+		}
+	}
+
+	return nil
 }

@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"math/big"
+
 	"github.com/holiman/uint256"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -72,4 +74,28 @@ func ReversePostings(postings []*commonpb.Posting) []*commonpb.Posting {
 	}
 
 	return reversed
+}
+
+// VolumeDelta records changes to the cumulative counters of one volume.
+// Keeping the counters separately preserves self-transfers and overflow checks.
+type VolumeDelta struct {
+	Input  big.Int
+	Output big.Int
+}
+
+// AccumulatePosting adds both legs to a speculative set of volume changes.
+func AccumulatePosting(deltas map[VolumeKey]*VolumeDelta, debit, credit VolumeKey, amount *big.Int) {
+	source := deltas[debit]
+	if source == nil {
+		source = new(VolumeDelta)
+		deltas[debit] = source
+	}
+	source.Output.Add(&source.Output, amount)
+
+	destination := deltas[credit]
+	if destination == nil {
+		destination = new(VolumeDelta)
+		deltas[credit] = destination
+	}
+	destination.Input.Add(&destination.Input, amount)
 }

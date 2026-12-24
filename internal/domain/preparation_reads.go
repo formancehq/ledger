@@ -119,6 +119,60 @@ func IndexPreparationRead(entry []byte, index uint32) []byte {
 	return append(encoded, entry[preparationFingerprintSize:2*preparationFingerprintSize]...)
 }
 
+// PreparationCallCandidate identifies an unbound access in a recording.
+func PreparationCallCandidate(entry []byte) (raftcmdpb.AttributeCall, uint64, bool) {
+	if len(entry) != 2*preparationFingerprintSize+2 {
+		return 0, 0, false
+	}
+	call := raftcmdpb.AttributeCall(entry[2*preparationFingerprintSize+1])
+
+	return call, binary.LittleEndian.Uint64(entry), true
+}
+
+func (j *PreparationReadJournal) NextIsAttributeCall() bool {
+	if j == nil || j.next >= len(j.reads) {
+		return false
+	}
+	_, _, ok := raftcmdpb.DecodeAttributeCall(j.reads[j.next])
+
+	return ok
+}
+
+// AttributeCall records or verifies an exact typed access before it reaches
+// the store. A balance can change the operation's subsequent call sequence
+// between admission and apply, so a different call requests readmission.
+func (j *PreparationReadJournal) AttributeCall(call raftcmdpb.AttributeCall, code byte, key AttributeKey) Describable {
+	if j == nil {
+		return nil
+	}
+	if !j.verifying {
+		entry := make([]byte, 2*preparationFingerprintSize+2)
+		binary.LittleEndian.PutUint64(entry, preparationKeyFingerprint(code, key))
+		entry[2*preparationFingerprintSize+1] = byte(call)
+		j.reads = append(j.reads, entry)
+
+		return nil
+	}
+
+	if j.next >= len(j.reads) {
+		return ErrStaleInputsResolution
+	}
+	expected, index, ok := raftcmdpb.DecodeAttributeCall(j.reads[j.next])
+	if !ok || j.coverageIndex == nil {
+		return j.invalid("invalid attribute call or coverage index")
+	}
+	matches, valid := j.coverageIndex.MatchPreparationIndex(index, code, key)
+	if !valid {
+		return j.invalid("invalid attribute call coverage index")
+	}
+	if call != expected || !matches {
+		return ErrStaleInputsResolution
+	}
+	j.next++
+
+	return nil
+}
+
 func (j *PreparationReadJournal) matchesEntry(entry []byte, code byte, key AttributeKey) (bool, bool) {
 	if len(entry) == 2*preparationFingerprintSize {
 		return binary.LittleEndian.Uint64(entry) == preparationKeyFingerprint(code, key), true

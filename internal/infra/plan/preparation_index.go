@@ -35,19 +35,31 @@ func preparationPositions(needs *Coverage, index map[planLookupKey]uint32) (map[
 func bindPreparationIndexes(journal *raftcmdpb.PreparationReadJournal, original [][]byte, bits []byte, positions map[uint64]uint32) error {
 	reads := slices.Clone(original)
 	for i, entry := range reads {
-		key, candidate := domain.PreparationReadIndexCandidate(entry)
-		if !candidate {
+		key, observation := domain.PreparationReadIndexCandidate(entry)
+		call, callKey, access := domain.PreparationCallCandidate(entry)
+		if access {
+			key = callKey
+		}
+		if !observation && !access {
 			continue
 		}
 		position, exists := positions[key]
 		if !exists || int(position/8) >= len(bits) || bits[position/8]&(1<<(position%8)) == 0 {
 			return fmt.Errorf("preparation read %d is missing coverage", i)
 		}
-		reads[i] = domain.IndexPreparationRead(entry, position)
+		if access {
+			reads[i] = raftcmdpb.IndexAttributeCall(call, position)
+		} else {
+			reads[i] = domain.IndexPreparationRead(entry, position)
+		}
 	}
 	for i, entry := range reads {
 		if _, candidate := domain.PreparationReadIndexCandidate(original[i]); candidate {
 			position, _ := raftcmdpb.PreparationReadIndex(entry)
+			bits[position/8] &^= 1 << (position % 8)
+		}
+		if _, _, candidate := domain.PreparationCallCandidate(original[i]); candidate {
+			_, position, _ := raftcmdpb.DecodeAttributeCall(entry)
 			bits[position/8] &^= 1 << (position % 8)
 		}
 	}

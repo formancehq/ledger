@@ -24,6 +24,10 @@ func resolveExecutionScript(ledger string, intent domain.ExecutionIntent, ctx *C
 
 	// Only check unused preparation evidence when explicit postings will proceed.
 	if source == domain.ExecutionPostings {
+		if ctx.preparation.reads.NextIsAttributeCall() {
+			return intent.Script, nil
+		}
+
 		return intent.Script, ctx.preparation.complete()
 	}
 
@@ -76,6 +80,9 @@ func produceLedgerExecution(ledger string, intent domain.ExecutionIntent, script
 	}
 
 	producer := stdPostingProducer{assetCache: ctx.AssetCache}
+	if ctx.preparation.reads.NextIsAttributeCall() {
+		producer.journal = ctx.preparation.reads
+	}
 
 	return producer.producePostings(s, ledger, intent.Postings, intent.Force)
 }

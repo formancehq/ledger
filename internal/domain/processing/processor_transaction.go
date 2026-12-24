@@ -235,7 +235,7 @@ func processProducedTransaction(ledger string, intent domain.ExecutionIntent, ct
 	// Post-commit volumes are part of every persisted transaction: compute
 	// them unconditionally from the volume state after this transaction's
 	// postings applied (before proposal-level persistence handling).
-	postCommitVolumes, pcvErr := buildPostCommitVolumes(s, ledger, result.Postings)
+	postCommitVolumes, pcvErr := collectPostCommitVolumes(s, ledger, result.Postings, result.volumeJournal)
 	if pcvErr != nil {
 		return nil, pcvErr
 	}
@@ -415,24 +415,22 @@ type produceResult struct {
 	Postings            []*commonpb.Posting
 	TransactionMetadata map[string]*commonpb.MetadataValue // Metadata from set_tx_meta in Numscript
 	AccountsMetadata    map[string]*commonpb.MetadataMap   // Metadata from set_account_meta in Numscript
+	volumeJournal       *domain.PreparationReadJournal
 }
 
 type stdPostingProducer struct {
+	journal    *domain.PreparationReadJournal
 	assetCache domain.AssetPrecisionCache
 }
 
 func (p *stdPostingProducer) producePostings(s Scope, ledger string, postings []*commonpb.Posting, force bool) (*produceResult, domain.Describable) {
-	for _, posting := range postings {
-		// Skip balance check when Force is true
-		err := applyPosting(s, ledger, posting, force, p.assetCache)
-		if err != nil {
-			return nil, err
-		}
+	if failure := ApplyPostings(s, ledger, postings, force, p.assetCache, p.journal); failure != nil {
+		return nil, failure
 	}
 
 	return &produceResult{
-		Postings:            postings,
-		TransactionMetadata: nil, // No script metadata for standard postings
+		Postings:      postings,
+		volumeJournal: p.journal,
 	}, nil
 }
 
