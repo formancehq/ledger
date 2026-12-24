@@ -292,7 +292,11 @@ func TestAdmitMetadataReplayUsesOrdinaryProposal(t *testing.T) {
 			retry := h.proposals[1]
 			require.Len(t, retry.GetBatch().GetOrders(), 1)
 			require.Equal(t, "bounded", retry.GetIdempotency().GetKey())
-			require.True(t, proto.Equal(h.proposals[0].GetBatch().GetOrders()[0], retry.GetBatch().GetOrders()[0]))
+			// Each journal indexes its own proposal's plan.
+			originalOrder := h.proposals[0].GetBatch().GetOrders()[0].CloneVT()
+			retryOrder := retry.GetBatch().GetOrders()[0].CloneVT()
+			originalOrder.Technical, retryOrder.Technical = nil, nil
+			require.True(t, proto.Equal(originalOrder, retryOrder))
 			// Policy tightening adds no special envelope or historical scan.
 			require.LessOrEqual(t, proto.Size(retry), originalBytes+256)
 			t.Logf("original=%d bytes, retry=%d bytes, historical logs=%d", originalBytes, proto.Size(retry), len(replay.Logs))

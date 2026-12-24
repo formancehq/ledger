@@ -625,10 +625,10 @@ send $available (source = @alice destination = @merchant)`)
 	result, err := h.admission.Admit(ctx, numscriptReplayBatch("", create, script))
 	require.NoError(t, err)
 	require.Len(t, result.Logs, 2)
-	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	proposal := h.proposals[len(h.proposals)-1]
+	orders := proposal.GetBatch().GetOrders()
 	require.Len(t, orders, 2)
-	reads := handlerReads(orders[1])
-	journal := domain.VerifyPreparationReadsStrictly(reads)
+	journal := verifyHandlerReads(proposal, orders[1])
 	require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrVolume, domain.NewVolumeKey(ledger, "alice", "USD/2", ""), "100", true))
 
 	created := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
@@ -694,9 +694,10 @@ send $available (source = @bob destination = @merchant)`)
 	require.NoError(t, err)
 	require.Len(t, result.Logs, 2)
 
-	batch := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	proposal := h.proposals[len(h.proposals)-1]
+	batch := proposal.GetBatch().GetOrders()
 	require.Len(t, batch, 2)
-	targetReads := domain.VerifyPreparationReadsStrictly(handlerReads(batch[0]))
+	targetReads := verifyHandlerReads(proposal, batch[0])
 	targetKey := domain.TransactionKey{LedgerName: ledger, ID: target.GetId()}
 	require.NoError(t, domaintest.ObservePreparationAttribute(targetReads, dal.SubAttrTransaction, targetKey, "", true))
 	require.NoError(t, targetReads.Complete())
@@ -713,7 +714,7 @@ send $available (source = @bob destination = @merchant)`)
 		require.True(t, expected.EqualVT(reverted.GetPostings()[i]), "revert posting %d", i)
 	}
 
-	scriptReads := domain.VerifyPreparationReadsStrictly(handlerReads(batch[1]))
+	scriptReads := verifyHandlerReads(proposal, batch[1])
 	bobKey := domain.NewVolumeKey(ledger, "bob", "USD/2", "")
 	require.NoError(t, domaintest.ObservePreparationAttribute(scriptReads, dal.SubAttrVolume, bobKey, "30", true))
 	later := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
@@ -887,7 +888,7 @@ send $available (source = @bob destination = @merchant)`)
 	skipped := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
 	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED, skipped.GetReason())
 	bob := domain.NewVolumeKey(ledger, "bob", "USD/2", "")
-	reads := domain.VerifyPreparationReadsStrictly(handlerReads(orders[2]))
+	reads := verifyHandlerReads(proposal, orders[2])
 	require.NoError(t, domaintest.ObservePreparationAttribute(reads, dal.SubAttrVolume, bob, "30", true))
 	require.NoError(t, reads.Complete())
 	spending := result.Logs[2].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
@@ -914,9 +915,10 @@ send [USD/2 60] (source = @wallet \ "RED" destination = @merchant)`
 	require.NoError(t, err)
 	require.Len(t, result.Logs, 2)
 
-	batch := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	proposal := h.proposals[len(h.proposals)-1]
+	batch := proposal.GetBatch().GetOrders()
 	require.Len(t, batch, 2)
-	journal := domain.VerifyPreparationReadsStrictly(handlerReads(batch[1]))
+	journal := verifyHandlerReads(proposal, batch[1])
 	redWallet := domain.NewVolumeKey("metadata-replay", "wallet", "USD/2", "RED")
 	require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrVolume, redWallet, "100", true))
 
@@ -1005,10 +1007,11 @@ send [USD/2 50] (source = @world destination = $dest)`
 			require.Len(t, h.proposals, before+1)
 			require.True(t, original.EqualVT(caller))
 
-			orders := h.proposals[before].GetBatch().GetOrders()
+			proposal := h.proposals[before]
+			orders := proposal.GetBatch().GetOrders()
 			require.Len(t, orders, 2)
 			account := domain.AccountKey{LedgerName: "metadata-replay", Account: "cfg"}
-			journal := domain.VerifyPreparationReadsStrictly(handlerReads(orders[1]))
+			journal := verifyHandlerReads(proposal, orders[1])
 			destKey := domain.MetadataKey{AccountKey: account, Key: "dest"}
 			referenceKey := domain.TransactionReferenceKey{LedgerName: account.LedgerName, Reference: reference}
 			if tc.wantError != nil {

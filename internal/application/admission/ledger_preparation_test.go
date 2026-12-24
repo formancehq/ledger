@@ -123,3 +123,23 @@ func requireIndexedRead(t *testing.T, proposal *raftcmdpb.Proposal, kind byte, k
 	require.Equal(t, tag, entry.GetId().GetTag())
 	require.Equal(t, want[8:], got[len(got)-8:])
 }
+
+type testJournalIndex struct {
+	plans []*raftcmdpb.AttributeCoverage
+}
+
+func (r testJournalIndex) MatchPreparationIndex(index uint32, code byte, key domain.AttributeKey) (bool, bool) {
+	if uint64(index) >= uint64(len(r.plans)) {
+		return false, false
+	}
+	plan := r.plans[index]
+	id, tag := attributes.MakeKey(key.AppendBytes(nil))
+	return plan.GetAttrCode() == uint32(code) &&
+		attributes.U128FromBytes(plan.GetId().GetId()) == id && plan.GetId().GetTag() == tag, true
+}
+
+func verifyHandlerReads(proposal *raftcmdpb.Proposal, order *raftcmdpb.Order) *domain.PreparationReadJournal {
+	journal := domain.VerifyPreparationReadsStrictly(handlerReads(order))
+	journal.SetCoverageIndex(testJournalIndex{plans: proposal.GetExecutionPlan().GetAttributes()})
+	return journal
+}

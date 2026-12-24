@@ -240,7 +240,7 @@ func TestAdmitRecordsEnteredPhasesOnFailure(t *testing.T) {
 		require.Equal(t, uint64(1), counts[mScripts], "scripts was entered (and failed) and must record")
 		require.Equal(t, uint64(8), counts["admission.preparation.stage.duration"])
 		require.Equal(t, uint64(1), counts["admission.preparation.journal.reads"])
-		require.Equal(t, uint64(1), counts["admission.preparation.journal.size"])
+		require.Zero(t, counts["admission.preparation.journal.size"], "the journal never reached final serialization")
 
 		// Phases never reached must record nothing.
 		require.Zero(t, counts[mFSMFutureWait], "fsm_future.wait was never entered")
