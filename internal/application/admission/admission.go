@@ -540,6 +540,11 @@ func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.
 		prepared.orders = batchOrders.orders
 	}
 	if err != nil {
+		if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized && batch.key != "" && batchOrders != nil {
+			prepared.command = newExecutionBatchCommand(caller, batch, batchOrders.orders)
+			prepared.build, err = a.buildPlanLimitPreload(ctx, prepared.command, failure)
+		}
+
 		return prepared, err
 	}
 
@@ -789,14 +794,19 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	return prepared, nil
 }
 
-func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, prepared *preparedBatchOrders) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
-	// Step 3-5: Build preloads via shared Builder (no lock)
-	cmd := commands.NewCommand(prepared.orders...)
+func newExecutionBatchCommand(caller *commonpb.CallerSnapshot, batch verifiedBatch, orders []*raftcmdpb.Order) *raftcmdpb.Proposal {
+	cmd := commands.NewCommand(orders...)
 	cmd.CallerSnapshot = caller
 	if batch.key != "" {
 		cmd.Idempotency = &commonpb.Idempotency{Key: batch.key}
 	}
 	cmd.Signature = batch.sig
+
+	return cmd
+}
+
+func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, prepared *preparedBatchOrders) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
+	cmd := newExecutionBatchCommand(caller, batch, prepared.orders)
 
 	// Build the per-order WriteOperation slice. Each operation carries
 	// its Coverage (for preload aggregation) and a Target pointer that

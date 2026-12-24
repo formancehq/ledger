@@ -455,7 +455,8 @@ ledger creation, two Numscript saves and a later apply in one batch.
 `TestLedgerPrerequisiteKeepsDeletedVerdict` checks that a staged ledger
 deletion still wins over boundaries and handler preparation. The prerequisite reads and save reads share one cursor. Covered current
 prerequisite values do not relax subsequent checks. A read-limit journal
-retains the prerequisite prefix and has no handler observations.
+retains the prerequisite prefix and has no handler observations. Both
+fragments count toward the same per-order budget.
 
 Use the [admission and apply matrix](../architecture/subsystems/admission/pipeline.md#admission-and-apply-by-order-family)
 to trace each typed read from admission coverage through the ordered journal

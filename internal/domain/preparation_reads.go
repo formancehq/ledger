@@ -55,7 +55,13 @@ type PreparationReadBudget struct {
 }
 
 func (b *PreparationReadBudget) NewJournal() PreparationReadJournal {
-	return PreparationReadJournal{budget: b}
+	return b.ContinueJournal(0)
+}
+
+// ContinueJournal accounts for observations already recorded for this order.
+// The batch budget already includes those observations.
+func (b *PreparationReadBudget) ContinueJournal(previousReads int) PreparationReadJournal {
+	return PreparationReadJournal{budget: b, previousReads: previousReads}
 }
 
 // PreparationReadJournal records or verifies an order's logical preparation
@@ -69,6 +75,7 @@ type PreparationReadJournal struct {
 	verifying         bool
 	retryOnDivergence bool
 	budget            *PreparationReadBudget
+	previousReads     int
 	verifyDuration    *time.Duration
 
 	allowChangedObservations bool
@@ -271,8 +278,9 @@ func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (Preparation
 	}
 
 	if !j.verifying {
-		if len(j.reads) >= maxPreparationReadsPerOrder {
-			return PreparationRead{}, &ErrExecutionPlanTooLarge{Size: len(j.reads) + 1, Limit: maxPreparationReadsPerOrder, Unit: "reads per order"}
+		size := j.previousReads + len(j.reads) + 1
+		if size > maxPreparationReadsPerOrder {
+			return PreparationRead{}, &ErrExecutionPlanTooLarge{Size: size, Limit: maxPreparationReadsPerOrder, Unit: "reads per order"}
 		}
 		if j.budget != nil && j.budget.recorded >= maxPreparationReadsPerBatch {
 			return PreparationRead{}, &ErrExecutionPlanTooLarge{Size: j.budget.recorded + 1, Limit: maxPreparationReadsPerBatch, Unit: "reads per batch"}

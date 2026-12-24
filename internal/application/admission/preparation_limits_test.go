@@ -300,3 +300,48 @@ func TestPreparationReadLimitStopsWithoutSkippableReference(t *testing.T) {
 	require.Equal(t, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
 	require.Empty(t, handlerReads(orders[1]), "a reference conflict cannot skip the first order")
 }
+
+func TestBatchReadBudgetPreservesFrozenFailure(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("claimed", false, skipReplayPosting("world", "alice"))))
+	require.NoError(t, err)
+
+	var script strings.Builder
+	script.WriteString("vars {\n")
+	for i := range (16 << 10) - 3 {
+		fmt.Fprintf(&script, "account $observed%d = meta(@cfg, \"dest\")\n", i)
+	}
+	script.WriteString("}\nsend [USD/2 1] (source = @world destination = @merchant)")
+	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("budget", "1.0.0", script.String())))
+	require.NoError(t, err)
+
+	// Each resolved script has two prerequisites, one library read and
+	// exactly 16,381 VM reads once the metadata exists.
+	orders := make([]*servicepb.Request, 0, 33)
+	for i := range 32 {
+		order := numscriptReplayReference("budget", "1.0.0")
+		if i == 0 {
+			order.GetApply().GetAction().GetCreateTransaction().Reference = "claimed"
+		}
+		orders = append(orders, order)
+	}
+	orders = append(orders, skipReplayCreate("", false, skipReplayPosting("world", "alice")))
+	request := numscriptReplayBatch("frozen-budget", orders...)
+	_, err = h.admission.Admit(ctx, request)
+	var conflict *domain.ErrTransactionReferenceConflict
+	require.ErrorAs(t, err, &conflict)
+
+	_, err = h.admission.Admit(ctx, stateReadSetDestination())
+	require.NoError(t, err)
+	audit := h.machine.State.NextAuditSequenceID
+	_, err = h.admission.Admit(ctx, request)
+	var replay *domain.ReplayedFailure
+	require.ErrorAs(t, err, &replay)
+	require.Equal(t, conflict.Reason(), replay.Reason())
+	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+	last := h.proposals[len(h.proposals)-1]
+	require.Equal(t, "reads per batch", last.GetBatch().GetPlanLimitExceeded().GetUnit())
+	require.Empty(t, last.GetExecutionPlan().GetAttributes())
+}

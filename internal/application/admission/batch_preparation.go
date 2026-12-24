@@ -3,7 +3,6 @@ package admission
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/formancehq/ledger/v3/internal/application/coverage"
@@ -40,6 +39,10 @@ func recordPreparationReads(order *raftcmdpb.Order, reads [][]byte, outcome raft
 	journal := technical.GetPreparationReadJournal()
 	journal.Reads = append(journal.Reads, reads...)
 	journal.Outcome = outcome
+}
+
+func continueOrderJournal(budget *domain.PreparationReadBudget, order *raftcmdpb.Order) domain.PreparationReadJournal {
+	return budget.ContinueJournal(len(order.GetTechnical().GetPreparationReadJournal().GetReads()))
 }
 
 // markPreparationReadLimit preserves the order's prologue and any earlier
@@ -218,9 +221,9 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 			}
 
 			key := domain.TransactionKey{LedgerName: ledgerName, ID: applyData.RevertTransaction.GetTransactionId()}
-			postings, err := view.prepareRevertTarget(key, order, perOrder[orderIdx])
+			postings, err := view.prepareRevertTarget(key, order, perOrder[orderIdx], &batch.readBudget)
 			if err != nil {
-				return fmt.Errorf("observing revert target: %w", err)
+				return err
 			}
 
 			// An absent target or inconsistent empty state contributes no effect.
@@ -267,7 +270,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 		var scriptText string
 		var scriptVars map[string]string
 		ref := intent.NumscriptReference
-		journal := batch.readBudget.NewJournal()
+		journal := continueOrderJournal(&batch.readBudget, order)
 		outcome := raftcmdpb.PreparationReadJournal_READY
 
 		// Resolve ScriptReference for planning only (parse, dependency discovery,
@@ -337,18 +340,13 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 		valueSource := &admissionValueSource{view: view, ledgerName: ledgerName, effects: batch.effects, needs: orderNeeds}
 
 		var discovered *numscript.DiscoveryResult
-		if program := compiled[orderIdx]; program != nil {
+		program := compiled[orderIdx]
+		if program == nil {
+			program, err = numscript.CompileFromText(a.numscriptCache, scriptText, scriptVars)
+		}
+		libraryCompileFailed := ref != nil && err != nil
+		if err == nil {
 			discovered, err = program.PrepareDependencies(ledgerName, valueSource, intent.Force, &journal)
-		} else {
-			discovered, err = numscript.PrepareNumscriptDependencies(
-				a.numscriptCache,
-				scriptText,
-				scriptVars,
-				ledgerName,
-				valueSource,
-				intent.Force,
-				&journal,
-			)
 		}
 		if err != nil {
 			if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized {
@@ -375,7 +373,8 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 			//   - a library reference, whose content is stored state. A version
 			//     missing on one attempt (a frozen NUMSCRIPT_NOT_FOUND) can exist
 			//     on the next;
-			canVerifyFailure := hasIdempotencyKey && (ref != nil || intent.ReferenceConflictIsSkippable(applyPayload.Apply.GetSkippableReasons()))
+			canVerifyFailure := libraryCompileFailed ||
+				hasIdempotencyKey && (ref != nil || intent.ReferenceConflictIsSkippable(applyPayload.Apply.GetSkippableReasons()))
 			if planningFailureIsTerminal(err) || !canVerifyFailure {
 				return preparationFailure(err)
 			}
@@ -383,7 +382,9 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 			outcome = raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE
 		}
 
-		declareScriptWrites(orderNeeds, ledgerName, discovered)
+		if discovered != nil {
+			declareScriptWrites(orderNeeds, ledgerName, discovered)
+		}
 
 		recordPreparationReads(order, journal.Reads(), outcome)
 

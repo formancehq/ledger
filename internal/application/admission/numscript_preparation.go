@@ -38,7 +38,7 @@ func (v *preparationView) resolveNumscriptReference(overlay *numscriptLibraryOve
 		return "", failure
 	}
 	if readErr != nil {
-		return "", readErr
+		return "", preparationReadFailure(readErr)
 	}
 
 	return info.GetContent(), nil
@@ -68,7 +68,7 @@ func (v *preparationView) latestNumscriptVersion(overlay *numscriptLibraryOverla
 func (v *preparationView) prepareNumscriptSave(order *raftcmdpb.Order, overlay *numscriptLibraryOverlay, budget *domain.PreparationReadBudget, needs *plan.Coverage) error {
 	ledger := order.GetLedgerScoped()
 	save := ledger.GetSaveNumscript()
-	journal := budget.NewJournal()
+	journal := continueOrderJournal(budget, order)
 	effect, failure, err := numscript.DecideSave(ledger.GetLedger(), save.AsReader(), &journal,
 		func(key domain.NumscriptEntryKey) (bool, error) {
 			needs.Add(dal.SubAttrNumscriptContent, key.Bytes())

@@ -47,15 +47,15 @@ func (c *catalogPreparation) prepare(view *preparationView, order *raftcmdpb.Ord
 	case *raftcmdpb.LedgerScopedOrder_CreatePreparedQuery:
 		key := domain.PreparedQueryKey{LedgerName: name, Name: op.CreatePreparedQuery.GetQuery().GetName()}
 
-		return c.prepareQuery(view, order, budget, needs, key, op.CreatePreparedQuery.GetQuery(), nil, true)
+		return c.prepareQuery(view, order, budget, needs, key, op.CreatePreparedQuery.GetQuery(), nil)
 	case *raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery:
 		key := domain.PreparedQueryKey{LedgerName: name, Name: op.UpdatePreparedQuery.GetName()}
 
-		return c.prepareQuery(view, order, budget, needs, key, nil, op.UpdatePreparedQuery, false)
+		return c.prepareQuery(view, order, budget, needs, key, nil, op.UpdatePreparedQuery)
 	case *raftcmdpb.LedgerScopedOrder_DeletePreparedQuery:
 		key := domain.PreparedQueryKey{LedgerName: name, Name: op.DeletePreparedQuery.GetName()}
 
-		return c.prepareQuery(view, order, budget, needs, key, nil, nil, false)
+		return c.prepareQuery(view, order, budget, needs, key, nil, nil)
 	case *raftcmdpb.LedgerScopedOrder_Apply:
 		switch apply := op.Apply.GetData().(type) {
 		case *raftcmdpb.LedgerApplyOrder_CreateIndex:
@@ -94,7 +94,7 @@ func recordCatalogPresence[K comparable](overlay *map[K]bool, key K, present boo
 }
 
 func (c *catalogPreparation) prepareIndex(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage, key domain.IndexKey, effect catalogEffect) error {
-	journal := budget.NewJournal()
+	journal := continueOrderJournal(budget, order)
 	_, failure, err := processing.ReadIndexTarget(&journal, key, func(key domain.IndexKey) (bool, error) {
 		needs.Add(dal.SubAttrIndex, key.Bytes())
 		if present, ok := c.indexes[key]; ok {
@@ -125,7 +125,7 @@ func (c *catalogPreparation) prepareIndex(view *preparationView, order *raftcmdp
 }
 
 func (c *catalogPreparation) prepareSink(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage, key domain.SinkConfigKey, next *commonpb.SinkConfig, adding bool, controllerID string) error {
-	journal := budget.NewJournal()
+	journal := continueOrderJournal(budget, order)
 	failure, err := processing.ReadEventsSinkTarget(&journal, key, adding, controllerID, func() (commonpb.SinkConfigReader, error) {
 		needs.Add(dal.SubAttrSinkConfig, key.Bytes())
 		if sink, ok := c.sinks[key]; ok {
@@ -153,9 +153,9 @@ func (c *catalogPreparation) prepareSink(view *preparationView, order *raftcmdpb
 	return nil
 }
 
-func (c *catalogPreparation) prepareQuery(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage, key domain.PreparedQueryKey, next *commonpb.PreparedQuery, update *raftcmdpb.UpdatePreparedQueryOrder, creating bool) error {
-	journal := budget.NewJournal()
-	current, failure, err := processing.ReadPreparedQueryTarget(&journal, key, creating, func() (commonpb.PreparedQueryReader, error) {
+func (c *catalogPreparation) prepareQuery(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage, key domain.PreparedQueryKey, create *commonpb.PreparedQuery, update *raftcmdpb.UpdatePreparedQueryOrder) error {
+	journal := continueOrderJournal(budget, order)
+	change, failure, err := processing.DecidePreparedQuery(&journal, key, create, update, func() (commonpb.PreparedQueryReader, error) {
 		needs.Add(dal.SubAttrPreparedQuery, key.Bytes())
 		if query, ok := c.queries[key]; ok {
 			return query.AsReader(), nil
@@ -174,17 +174,10 @@ func (c *catalogPreparation) prepareQuery(view *preparationView, order *raftcmdp
 	if err := recordCatalogDecision(order, &journal, failure); err != nil || failure != nil {
 		return err
 	}
-	if update != nil {
-		next, _, failure = processing.UpdatedPreparedQuery(current, update)
-		if failure != nil {
-			// Apply decides whether this update is valid after its prerequisites.
-			return nil
-		}
-	}
 	if c.queries == nil {
 		c.queries = make(map[domain.PreparedQueryKey]*commonpb.PreparedQuery)
 	}
-	c.queries[key] = next
+	c.queries[key] = change.Next
 
 	return nil
 }

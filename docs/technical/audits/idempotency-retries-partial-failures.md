@@ -328,3 +328,11 @@ on `internal/infra/state/idempotency_rules.go` and the bounded TLA+ model in
 `tests/formal/idempotency/Idempotency.tla`) provide supplementary rule and
 interleaving checks; a passing model is not independent runtime proof of Go
 production callers, wall-clock skew across leaders, persistence, or Raft.
+
+`TestBatchReadBudgetPreservesFrozenFailure` fills the preparation budget after
+an earlier attempt froze a reference conflict. The reduced proposal replays
+the frozen outcome without writing audit. `TestPreparationReadFaultReturnsUnavailableBeforeReplay`
+injects a failed loader for the latest pointer, script content and revert
+target, then restores the row and verifies same-key replay. A stored script
+compile failure also reaches ledger prerequisites without a key, as covered
+by `TestUnkeyedLibraryCompileFailureFollowsLedgerPrerequisites`.

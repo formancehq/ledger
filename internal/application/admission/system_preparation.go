@@ -12,8 +12,9 @@ import (
 // systemPreparation projects changes over the durable snapshot only for
 // replicated state that these orders read. The FSM owns all verdicts.
 type systemPreparation struct {
-	checkpoints map[uint64]struct{}
-	signingKeys map[string]query.SigningKeyEntry
+	checkpoints        map[uint64]struct{}
+	signingKeys        map[string]query.SigningKeyEntry
+	pendingRevocations []string
 }
 
 func (s *systemPreparation) prepare(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget) error {
@@ -94,24 +95,30 @@ func (s *systemPreparation) observe(view *preparationView, order *raftcmdpb.Syst
 		return failure, nil
 
 	case *raftcmdpb.SystemScopedOrder_RevokeSigningKey:
+		id := op.RevokeSigningKey.GetKeyId()
+		if !op.RevokeSigningKey.GetCascade() {
+			if s.signingKeys == nil {
+				s.pendingRevocations = append(s.pendingRevocations, id)
+			} else {
+				delete(s.signingKeys, id)
+			}
+
+			return nil, nil
+		}
+
 		if err := s.loadSigningKeys(view); err != nil {
 			return nil, err
 		}
-		id := op.RevokeSigningKey.GetKeyId()
-		var failure domain.Describable
-		if op.RevokeSigningKey.GetCascade() {
-			descendants := processing.SigningKeyDescendants(id, s.signingKeyChildren)
-			failure = domain.ObserveSigningKeyCascade(journal, id, descendants)
-			if failure != nil {
-				return failure, nil
-			}
-			for _, child := range descendants {
-				delete(s.signingKeys, child)
-			}
+		descendants := processing.SigningKeyDescendants(id, s.signingKeyChildren)
+		if failure := domain.ObserveSigningKeyCascade(journal, id, descendants); failure != nil {
+			return failure, nil
+		}
+		for _, child := range descendants {
+			delete(s.signingKeys, child)
 		}
 		delete(s.signingKeys, id)
 
-		return failure, nil
+		return nil, nil
 	}
 
 	return nil, nil
@@ -142,8 +149,15 @@ func (s *systemPreparation) loadSigningKeys(view *preparationView) error {
 
 	// Recovery uses this same decoder and excludes undecodable rows.
 	s.signingKeys, _, err = query.ReadSigningKeys(handle)
+	if err != nil {
+		return err
+	}
+	for _, id := range s.pendingRevocations {
+		delete(s.signingKeys, id)
+	}
+	s.pendingRevocations = nil
 
-	return err
+	return nil
 }
 
 func (s *systemPreparation) signingKeyChildren(parent string) []string {

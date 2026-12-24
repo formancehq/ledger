@@ -79,10 +79,14 @@ order. The form depends on where preparation stopped:
   branch the FSM repeats compilation and runs the VM if compilation succeeds, without staging any effects. The same
   failure over the same values is the verdict, audited and frozen. Anything
   else is the retryable `STALE_INPUTS_RESOLUTION`, so a fresh request does not
-  loop.
+  loop. Compilation and argument binding of a stored script are forwarded even
+  without an idempotency key so the FSM can evaluate the ledger prerequisites
+  first. Static inline validation still runs before submission.
 - Limit forwarding: `READ_LIMIT_EXCEEDED` lets the FSM reach the scripted
   order's preparation only after earlier orders, ledger checks and reference
-  checks. An oversized keyed batch that cannot carry its plan instead carries
+  checks. The per-order budget includes its prerequisite and handler reads,
+  and the batch budget includes every order. An oversized keyed batch that
+  cannot carry its plan or finish preparation instead carries
   `ExecutionBatch.plan_limit_exceeded` and only the key preload. The FSM checks
   for replay or key conflict before returning the batch limit. Both limits
   return uncommitted `EXECUTION_PLAN_TOO_LARGE` when reached.

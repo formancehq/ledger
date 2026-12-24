@@ -12,6 +12,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 )
 
 func TestPreparationReadJournalApply(t *testing.T) {
@@ -1036,6 +1037,94 @@ send [USD/2 50] (source = @world destination = $dest)`
 				require.NoError(t, err)
 				require.True(t, expected.EqualVT(stored), "metadata %s", key)
 			}
+		})
+	}
+}
+
+func TestUnkeyedLibraryCompileFailureFollowsLedgerPrerequisites(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("needs-dest", "1.0.0",
+		"vars { account $dest }\nsend [USD/2 100] (source = @world destination = $dest)")))
+	require.NoError(t, err)
+
+	deleteLedger := &servicepb.Request{Type: &servicepb.Request_DeleteLedger{
+		DeleteLedger: &servicepb.DeleteLedgerRequest{Name: numscriptReplayLedger},
+	}}
+	reference := numscriptReplayReference("needs-dest", "latest")
+	audit := h.machine.State.NextAuditSequenceID
+	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", deleteLedger, reference))
+	var deleted *domain.ErrLedgerDeleted
+	require.ErrorAs(t, err, &deleted)
+	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+	require.Equal(t, raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE,
+		lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
+
+	// Rollback leaves the ledger live, so a new attempt reaches compilation.
+	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", reference))
+	var compile *domain.ErrNumscriptExecution
+	require.ErrorAs(t, err, &compile)
+	require.ErrorContains(t, err, "missing variable: $dest")
+	require.Equal(t, audit+2, h.machine.State.NextAuditSequenceID)
+}
+
+func TestPreparationReadFaultReturnsUnavailableBeforeReplay(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"latest pointer", "script content", "revert target"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			const ledger = numscriptReplayLedger
+			var request *servicepb.Request
+			var key []byte
+			if name == "revert target" {
+				res, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("", false, skipReplayPosting("world", "alice"))))
+				require.NoError(t, err)
+				id := res.Logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
+				request = actions.RevertTransactionAction(ledger, id, true, false, nil)
+				key = append(dal.DefaultBucketKey(dal.BucketZoneAttributes, dal.SubAttrTransaction), domain.TransactionKey{LedgerName: ledger, ID: id}.Bytes()...)
+			} else {
+				_, err := h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySave("payment", "1.0.0")))
+				require.NoError(t, err)
+				request = numscriptReplayReference("payment", "latest")
+				if name == "latest pointer" {
+					key = append(dal.DefaultBucketKey(dal.BucketZoneAttributes, dal.SubAttrNumscriptVersion),
+						domain.NumscriptVersionKey{LedgerName: ledger, Name: "payment"}.Bytes()...)
+				} else {
+					key = append(dal.DefaultBucketKey(dal.BucketZoneAttributes, dal.SubAttrNumscriptContent),
+						domain.NumscriptEntryKey{LedgerName: ledger, Name: "payment", Version: "1.0.0"}.Bytes()...)
+				}
+			}
+			batch := numscriptReplayBatch("frozen", request)
+			_, err := h.admission.Admit(ctx, batch)
+			require.NoError(t, err)
+
+			handle, err := h.admission.store.NewReadHandle()
+			require.NoError(t, err)
+			value, closer, err := handle.Get(key)
+			require.NoError(t, err)
+			saved := append([]byte(nil), value...)
+			require.NoError(t, closer.Close())
+			require.NoError(t, handle.Close())
+			write := func(data []byte) {
+				session := h.admission.store.OpenWriteSession()
+				require.NoError(t, session.SetBytes(key, data))
+				require.NoError(t, session.Commit())
+			}
+			write([]byte{0xff})
+			proposals, audit := len(h.proposals), h.machine.State.NextAuditSequenceID
+			_, err = h.admission.Admit(ctx, batch)
+			require.ErrorIs(t, err, errPreloadUnavailable)
+			require.Len(t, h.proposals, proposals)
+			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+
+			write(saved)
+			replay, err := h.admission.Admit(ctx, batch)
+			require.NoError(t, err)
+			require.True(t, replay.Replayed)
+			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 		})
 	}
 }

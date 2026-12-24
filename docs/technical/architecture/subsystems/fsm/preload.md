@@ -183,7 +183,9 @@ failure. A completed `meta()` lookup with an absent or invalid value is
 evaluated on the current state at apply. Numscript validates an `account` or
 `asset` origin at the read, even when the script leaves that variable unused. A definitive VM failure is audited and
 retained under the idempotency key when present. An I/O error during the lookup
-leaves preparation incomplete. An empty trace is valid for a static inline script.
+leaves preparation incomplete and returns `PRELOAD_UNAVAILABLE` before
+submission, including loader failures for a library selector or revert target.
+An empty trace is valid for a static inline script.
 Each entry contains separate XXH3-64 fingerprints of the typed key and its
 observed value, each encoded in 8 little-endian bytes. The journal and coverage use the same attribute code and
 canonical key. One-byte domain tags distinguish read keys (`0x01`) from read values
