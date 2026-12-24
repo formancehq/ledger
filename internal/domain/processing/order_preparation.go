@@ -9,9 +9,10 @@ import (
 // orderPreparation holds the verified shape of one order's preparation journal
 // and its read cursor. Its zero value carries no preparation evidence.
 type orderPreparation struct {
-	outcome   raftcmdpb.PreparationReadJournal_Outcome
-	reads     *domain.PreparationReadJournal
-	readLimit *raftcmdpb.ExecutionPlanLimit
+	outcome            raftcmdpb.PreparationReadJournal_Outcome
+	reads              *domain.PreparationReadJournal
+	readLimit          *raftcmdpb.ExecutionPlanLimit
+	attributeCallLimit bool
 }
 
 // decodeOrderPreparation validates the journal envelope. Consumers choose
@@ -37,6 +38,11 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 		}
 		preparation.readLimit = journal.GetLimitExceeded()
 		preparation.reads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
+		switch preparation.readLimit.GetUnit() {
+		case domain.PreparationCallsPerOrder, domain.PreparationCallsPerBatch:
+			preparation.attributeCallLimit = true
+			preparation.reads.SetAttributeCallLimit(domain.ExecutionPlanLimitVerdict(preparation.readLimit))
+		}
 	default:
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "unknown preparation journal outcome"}
 	}
@@ -60,16 +66,18 @@ func (p orderPreparation) requireSingleReadyRead() domain.Describable {
 	return nil
 }
 
-// requireRevertTargetRead allows a typed access trace after the target read.
+// requireRevertTargetRead distinguishes the original single observation
+// from an observation followed by an access trace. The cursor verifies the
+// trace when execution reaches it.
 func (p orderPreparation) requireRevertTargetRead() domain.Describable {
 	remaining := p.reads.RemainingReads()
-	if p.outcome == raftcmdpb.PreparationReadJournal_READY && len(remaining) > 1 {
-		for _, entry := range remaining[1:] {
-			if _, _, valid := raftcmdpb.DecodeAttributeCall(entry); !valid {
-				return p.requireSingleReadyRead()
-			}
+	if len(remaining) > 1 {
+		if _, _, call := raftcmdpb.DecodeAttributeCall(remaining[1]); !call {
+			return &domain.ErrInvalidExecutionPlan{Reason_: "revert target observation followed by an invalid access trace"}
 		}
-
+	}
+	if len(remaining) > 0 && (p.outcome == raftcmdpb.PreparationReadJournal_READY ||
+		p.outcome == raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE || p.attributeCallLimit) {
 		return nil
 	}
 

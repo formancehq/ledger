@@ -8,6 +8,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
@@ -77,11 +78,42 @@ func TestPostingCallJournalRejectsMissingPostCommitRead(t *testing.T) {
 	journal.Reads = journal.GetReads()[:len(journal.GetReads())-1]
 	audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
 	result := h.apply(proposal)
-	require.ErrorIs(t, result.Error, domain.ErrStaleInputsResolution)
+	var invalid *domain.ErrInvalidExecutionPlan
+	require.ErrorAs(t, result.Error, &invalid)
 	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 	require.Equal(t, sequence, h.machine.State.NextSequenceID)
 
 	volume, err := h.admission.attrs.Volume.Get(h.admission.store, domain.NewVolumeKey("metadata-replay", "alice", "USD/2", "").Bytes())
 	require.NoError(t, err)
 	require.EqualValues(t, 100, volume.GetInput().GetV0(), "the writes staged before the missing read must roll back")
+}
+
+func TestPostingCallBudgetPreservesReferenceConflict(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	const reference = "already-in-use"
+	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate(reference, false, skipReplayPosting("world", "alice"))))
+	require.NoError(t, err)
+
+	p := skipReplayPosting("world", "alice").GetPostings()[0]
+	postings := make([]*commonpb.Posting, 4097)
+	for i := range postings {
+		postings[i] = p
+	}
+	payload := &servicepb.CreateTransactionPayload{Postings: postings}
+	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate(reference, false, payload)))
+	var conflict *domain.ErrTransactionReferenceConflict
+	require.ErrorAs(t, err, &conflict)
+	journal := lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal()
+	require.Equal(t, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, journal.GetOutcome())
+	require.Equal(t, domain.PreparationCallsPerOrder, journal.GetLimitExceeded().GetUnit())
+	require.Len(t, journal.GetReads(), int(journal.GetLimitExceeded().GetLimit()))
+
+	audit := h.machine.State.NextAuditSequenceID
+	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("fresh", false, payload)))
+	var limit *domain.ErrExecutionPlanTooLarge
+	require.ErrorAs(t, err, &limit)
+	require.Equal(t, domain.PreparationCallsPerOrder, limit.Unit)
+	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 }

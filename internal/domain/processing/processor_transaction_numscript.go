@@ -69,7 +69,8 @@ func resolveExecutionScript(ledger string, intent domain.ExecutionIntent, ctx *C
 
 func produceLedgerExecution(ledger string, intent domain.ExecutionIntent, script *commonpb.Script, ctx *Context) (*produceResult, domain.Describable) {
 	s := ctx.Scope
-	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE {
+	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE &&
+		intent.Source() != domain.ExecutionPostings {
 		return nil, verifyPreparationFailure(s, ctx.NumscriptCache, ledger, intent.Force, script, ctx.preparation.reads)
 	}
 

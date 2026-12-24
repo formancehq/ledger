@@ -102,17 +102,29 @@ func (v *preparationView) preparePostingVolumes(order *raftcmdpb.Order, journal 
 		failure = processing.VisitPostingVolumes(&volumes, ledger, postings, calls, nil)
 	}
 	if failure != nil {
+		if limit, exceeded := failure.(*domain.ErrExecutionPlanTooLarge); exceeded {
+			recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED)
+			order.GetTechnical().GetPreparationReadJournal().LimitExceeded = limit.ToProto()
+
+			return false, nil
+		}
 		// The shared kernel wraps store I/O so the FSM can distinguish it
 		// from an auditable business error.
 		if readFailure, storage := failure.(*domain.ErrStorageOperation); storage { //nolint:forbidigo // Consume a storage fault without constructing one.
 			return false, preparationReadFailure(readFailure)
 		}
 
-		// Business errors are decided against the FSM's committed view.
-	} else {
-		effects.addVolumeDeltas(volumes.deltas())
+		// Only the observed prefix is known if the snapshot hit a business error.
+		outcome := raftcmdpb.PreparationReadJournal_READY
+		if calls != nil {
+			outcome = raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE
+		}
+		recordPreparationReads(order, journal.Reads(), outcome)
+
+		return false, nil
 	}
+	effects.addVolumeDeltas(volumes.deltas())
 	recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
 
-	return failure == nil, nil
+	return true, nil
 }

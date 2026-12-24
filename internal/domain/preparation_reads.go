@@ -22,6 +22,11 @@ const (
 	maxPreparationReadsPerBatch = 512 << 10
 )
 
+const (
+	PreparationCallsPerOrder = "attribute calls per order"
+	PreparationCallsPerBatch = "attribute calls per batch"
+)
+
 // These domain tags are part of the persisted fingerprint format.
 const (
 	preparationReadKeyTag   byte = 0x01
@@ -57,6 +62,7 @@ func preparationValueFingerprint(value string, present bool) uint64 {
 // admission batch. One entry costs 18 bytes on the wire, including framing.
 type PreparationReadBudget struct {
 	recorded        int
+	recordedCalls   int
 	IndexAttributes bool
 }
 
@@ -76,14 +82,15 @@ func (b *PreparationReadBudget) ContinueJournal(previousReads int) PreparationRe
 // changed observations. Lookups always use the caller's covered scope.
 // The zero value records reads and a nil journal disables verification.
 type PreparationReadJournal struct {
-	reads             [][]byte
-	next              int
-	verifying         bool
-	retryOnDivergence bool
-	budget            *PreparationReadBudget
-	previousReads     int
-	verifyDuration    *time.Duration
-	coverageIndex     PreparationCoverageIndex
+	reads              [][]byte
+	next               int
+	verifying          bool
+	retryOnDivergence  bool
+	budget             *PreparationReadBudget
+	previousReads      int
+	verifyDuration     *time.Duration
+	coverageIndex      PreparationCoverageIndex
+	attributeCallLimit Describable
 
 	allowChangedObservations bool
 	coveredStart             int
@@ -129,9 +136,16 @@ func PreparationCallCandidate(entry []byte) (raftcmdpb.AttributeCall, uint64, bo
 	return call, binary.LittleEndian.Uint64(entry), true
 }
 
+func (j *PreparationReadJournal) SetAttributeCallLimit(limit Describable) {
+	j.attributeCallLimit = limit
+}
+
 func (j *PreparationReadJournal) NextIsAttributeCall() bool {
-	if j == nil || j.next >= len(j.reads) {
+	if j == nil {
 		return false
+	}
+	if j.next >= len(j.reads) {
+		return j.attributeCallLimit != nil
 	}
 	_, _, ok := raftcmdpb.DecodeAttributeCall(j.reads[j.next])
 
@@ -145,7 +159,21 @@ func (j *PreparationReadJournal) AttributeCall(call raftcmdpb.AttributeCall, cod
 	if j == nil {
 		return nil
 	}
+	if j.verifyDuration != nil {
+		started := time.Now()
+		defer func() { *j.verifyDuration += time.Since(started) }()
+	}
 	if !j.verifying {
+		size := j.previousReads + len(j.reads) + 1
+		if size > maxPreparationReadsPerOrder {
+			return &ErrExecutionPlanTooLarge{Size: size, Limit: maxPreparationReadsPerOrder, Unit: PreparationCallsPerOrder}
+		}
+		if j.budget != nil {
+			if j.budget.recordedCalls >= maxPreparationReadsPerBatch {
+				return &ErrExecutionPlanTooLarge{Size: j.budget.recordedCalls + 1, Limit: maxPreparationReadsPerBatch, Unit: PreparationCallsPerBatch}
+			}
+			j.budget.recordedCalls++
+		}
 		entry := make([]byte, 2*preparationFingerprintSize+2)
 		binary.LittleEndian.PutUint64(entry, preparationKeyFingerprint(code, key))
 		entry[2*preparationFingerprintSize+1] = byte(call)
@@ -155,7 +183,11 @@ func (j *PreparationReadJournal) AttributeCall(call raftcmdpb.AttributeCall, cod
 	}
 
 	if j.next >= len(j.reads) {
-		return ErrStaleInputsResolution
+		if j.attributeCallLimit != nil {
+			return j.attributeCallLimit
+		}
+
+		return j.diverged("unexpected additional attribute call")
 	}
 	expected, index, ok := raftcmdpb.DecodeAttributeCall(j.reads[j.next])
 	if !ok || j.coverageIndex == nil {
@@ -166,7 +198,7 @@ func (j *PreparationReadJournal) AttributeCall(call raftcmdpb.AttributeCall, cod
 		return j.invalid("invalid attribute call coverage index")
 	}
 	if call != expected || !matches {
-		return ErrStaleInputsResolution
+		return j.diverged("attribute call differs from the declared call")
 	}
 	j.next++
 

@@ -104,7 +104,7 @@
     "Unavailable preparation reads refuse the request before submission. At apply, a deferred read limit is evaluated after idempotency lookup and prior orders. Uncommitted failures never become skip logs or retained outcomes. Apply requires SerializableError on the audited branch and fails loudly if a failure is neither."
   ],
   "adversarial_questions": [
-    "Can a posting volume access reach the scoped store without matching its recorded operation and plan index? Exercise explicit and compensating postings, then remove a post-commit read with TestPostingCallJournalRejectsMissingPostCommitRead and verify that the staged volume mutations and audit sequence are discarded.",
+    "Can a posting volume access reach the scoped store without matching its recorded operation and plan index? Exercise explicit and compensating postings, then remove a post-commit read with TestPostingCallJournalRejectsMissingPostCommitRead and verify that the staged volume mutations and audit sequence are discarded. TestPostingCallBudgetPreservesReferenceConflict checks that a bounded call trace preserves an earlier business verdict.",
     "Can two replicas choose different typed failures from the same transaction account-metadata map, or can checker replay disagree on an RC.7 STRICT transaction? Does Numscript-produced metadata follow the same rule?",
     "Can an RC.7 chained revert produce different posting order, account state, or audit result across replicas or checker replay?",
     "Can an RC.7 transaction metadata save, delete, or revert fail to update TransactionState.updated_at, or use a node-local date instead of the committed scope or mirror source date?",

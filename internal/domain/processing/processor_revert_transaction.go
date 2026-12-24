@@ -64,7 +64,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	}
 
 	var journal *domain.PreparationReadJournal
-	if ctx.preparation.reads.NextIsAttributeCall() {
+	if len(ctx.preparation.reads.RemainingReads()) != 0 || ctx.preparation.attributeCallLimit {
 		journal = ctx.preparation.reads
 	}
 	if failure := ApplyPostings(s, ledger, revertPostings, order.GetForce(), ctx.AssetCache, journal); failure != nil {
