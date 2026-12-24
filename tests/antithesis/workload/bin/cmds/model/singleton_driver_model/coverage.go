@@ -72,7 +72,7 @@ const coverageRetypeMessage = coveragePrefix + "a query was served while a retyp
 
 const (
 	coverageDeletionMessage  = coveragePrefix + "ledger deletion and reserved-name rejection verified"
-	coveragePromotionMessage = coveragePrefix + "mirror promotion and write recovery verified"
+	coveragePromotionMessage = coveragePrefix + "mirror promotion eligibility verified"
 )
 
 // Account-date coverage requires observations at two different write counts.

@@ -1006,6 +1006,15 @@ Converts the mirror ledger to normal mode. After promotion:
 - The `mirrorSource` configuration is cleared
 
 Promoting a non-mirror ledger returns HTTP 400 (`LEDGER_NOT_IN_MIRROR_MODE`) or gRPC `FailedPrecondition`.
+The committed FSM promotion proposal first replays a matching,
+unexpired keyed outcome when one exists. Otherwise it rejects a mirror with no
+observed source head, a cursor behind that head, or an active sync error with
+the audited `MIRROR_NOT_CAUGHT_UP` reason and structured progress facts. A keyed
+retry of that rejection replays its frozen result inside the FSM, without a new
+audit entry or another catch-up check. Audit replay bypasses the live progress
+check. RC.7 uses the documented fresh-storage cutover rather than migrating
+older promotion proposals. The service request remains unchanged; the protobuf
+reason enum adds `MIRROR_NOT_CAUGHT_UP`.
 
 **gRPC:** Both create-mirror and promote operations go through the `Apply` method using `CreateLedgerRequest` (with `mode` and `mirror_source` fields) and `PromoteLedgerRequest`.
 
@@ -1878,11 +1887,7 @@ gRPC. Status remains the primary signal: middleware may return plain text,
 structural errors may carry a coarse code, and bulk processing has its own
 response envelope. Match the response's status and content type before decoding.
 
-Clients migrating from older v3 builds that used coarse HTTP codes must accept
-specific reasons such as `LEDGER_ALREADY_EXISTS` and `NUMSCRIPT_PARSE_ERROR`.
-Do not assume every conflict has the same HTTP status as its gRPC status name.
-HTTP unavailable errors carry `Retry-After: 1`; a retryable transport failure
-does not prove that the write failed to commit.
+**Classified failures with no reason (EN-2081).** A `domain.Classifiable` declares a `Kind` and nothing else, so it has no `Reason()` to publish. The status code comes from the same table, but the response carries a coarse kind-level `errorCode` such as `INVALID_REQUEST`, `UNAVAILABLE`, or `CONFLICT`. The gRPC surface sends no `ErrorInfo` for this tier. Mirror promotion now produces a typed `MIRROR_NOT_CAUGHT_UP` reason in the FSM and belongs to the `Describable` tier. A bulk element answers the same status and message with the generic element `errorCode` `ERROR`.
 
 The [HTTP error contract](../architecture/subsystems/api/http-api.md#the-error-boundary-contract)
 owns the complete mapping and exceptions. Internal details are sanitized; a

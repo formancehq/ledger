@@ -158,7 +158,7 @@ func assertNumscriptReadHitsCoverageGate(
 		Technical: technical,
 	}
 	order.Technical.CoverageBits = bits
-	_, err = processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, machine.writeSet)
+	_, err = processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, machine.writeSet, nil)
 	var miss *ErrCoverageMiss
 	require.ErrorAs(t, err, &miss)
 	require.Equal(t, missedAttribute, miss.Attribute)

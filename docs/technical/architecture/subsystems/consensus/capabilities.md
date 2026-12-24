@@ -376,6 +376,14 @@ RC.6 FSM fails the batch with `PRELOAD_UNAVAILABLE` before that check. RC.7
 replays no RC.6 entry, so audit replay meets only RC.7 outcomes, and it reaches
 the same skip from the audited order alone.
 
+The mirror-promotion catch-up check also starts in the RC.7 storage epoch.
+The FSM rejects a promotion with `MIRROR_NOT_CAUGHT_UP` unless its replicated
+source head is known, the ingestion cursor has reached that head, and no sync
+error is recorded. RC.7 cannot replay RC.1–RC.6 storage or run mixed voters
+with them, so no capability ID or historical apply rule is needed for this
+check. The new failure reason and details describe the audited rejection;
+they do not authorize a different outcome for an old committed order.
+
 ## Adding a protocol-breaking capability
 
 ### Signing-key strict creation

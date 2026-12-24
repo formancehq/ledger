@@ -5,6 +5,6 @@ metadata:
 spec:
   replicas: 3
   image:
-    repository: ledger
+    repository: ghcr.io/formancehq/ledger
     tag: v3.0.0-rc.5
-    pullPolicy: Never
+    pullPolicy: IfNotPresent

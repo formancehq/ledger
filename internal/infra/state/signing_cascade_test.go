@@ -146,7 +146,7 @@ func TestStrictSigningRegistrationPreservesCommittedKeyAcrossProposals(t *testin
 		writeSet.Reset(&commonpb.Timestamp{Data: 1700000001})
 		factory := NewScopeFactory(writeSet, nil, logging.Testing(), nil, 0)
 		duplicate := registerOrder("same", []byte("replacement"), "other")
-		result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{duplicate}, factory, writeSet)
+		result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{duplicate}, factory, writeSet, nil)
 		require.Nil(t, result)
 		var alreadyExists *domain.ErrSigningKeyAlreadyExists
 		require.True(t, errors.As(processErr, &alreadyExists))
@@ -162,7 +162,7 @@ func TestStrictSigningRegistrationPreservesCommittedKeyAcrossProposals(t *testin
 	factory := NewScopeFactory(writeSet, nil, logging.Testing(), nil, 0)
 	key := registerOrder("batch", []byte("first"), "parent")
 	second := registerOrder("batch", []byte("second"), "other")
-	result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{key, second}, factory, writeSet)
+	result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{key, second}, factory, writeSet, nil)
 	require.Nil(t, result)
 	var alreadyExists *domain.ErrSigningKeyAlreadyExists
 	require.True(t, errors.As(processErr, &alreadyExists))

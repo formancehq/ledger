@@ -725,17 +725,16 @@ lock used by proposal attempts. Maintenance and automatic promotion use
 non-blocking acquisition of both fences.
 
 Capability activation and drain hold the lock while they wait on
-preconditions, then submit their own entry. They acquire it with
-`Coordinator.LockPreemptibleUntilSubmit`, and stay preemptible until they
+preconditions, then submit their own entry. They stay preemptible until they
 submit:
 
 - A capability activation is preemptible while `AcquireClusterPolicy` waits
   for the membership barrier, an empty entry that needs a quorum to commit. It
   becomes non-preemptible when `AcquireClusterPolicy` returns, just before the
-  activation is proposed. The lock then stays held until the submitted
-  activation applies (see [capabilities](capabilities.md)), so the force path
-  still waits for that apply. Without a quorum, that wait can block until the
-  leader stops or loses leadership.
+  activation is proposed. The coordinator retains the policy fence for
+  ordinary membership changes until the activation applies, but force removal
+  may pass the pending activation to restore quorum (see
+  [capabilities](capabilities.md)).
 - `BeginDrain` and `EndDrain` are preemptible during the membership barrier,
   the preflight that queries every member, and their leader-readiness and
   applied-index waits. They call `submit` right before proposing the drain
@@ -753,7 +752,7 @@ A preempted activation or drain returns `ErrConfChangePreempted` wrapping
 `context.Canceled` without proposing anything; a barrier entry it already
 proposed is empty and harmless if it commits later. `submit` and the
 preemption take the same mutex, so an operation is either preempted before it
-proposes or keeps the lock. The short `TryLock` holders (maintenance snapshots
+proposes or keeps its fence. The short `TryLock` holders (maintenance snapshots
 and learner auto-promotion) are not preempted.
 
 The force path checks its own context under the holder mutex before every

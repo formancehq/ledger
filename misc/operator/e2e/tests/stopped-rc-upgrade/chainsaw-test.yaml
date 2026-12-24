@@ -57,7 +57,7 @@ spec:
                   spec:
                     containers:
                       - name: ledger
-                        image: ledger:v3.0.0-rc.5
+                        image: ghcr.io/formancehq/ledger:v3.0.0-rc.5
         - script:
             content: |
               set -eu
