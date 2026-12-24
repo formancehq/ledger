@@ -26,10 +26,10 @@ func TestResolveScripts_TextOnlyOrderSize(t *testing.T) {
 	prerequisites := first.GetTechnical().GetPreparationReadJournal().GetReads()
 	require.Len(t, prerequisites, 2)
 	for _, entry := range prerequisites {
-		require.Len(t, entry, 32)
+		require.Len(t, entry, 16)
 	}
 	withPrerequisites := first.SizeVT()
 	first.Technical.PreparationReadJournal.Reads = nil
-	require.Equal(t, 68, withPrerequisites-first.SizeVT(), "wire cost of ledger and boundary observations")
+	require.Equal(t, 36, withPrerequisites-first.SizeVT(), "wire cost of ledger and boundary observations")
 	require.LessOrEqual(t, first.SizeVT(), 96, "technical VM fields must not inflate the Raft order")
 }
