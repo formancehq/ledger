@@ -107,7 +107,14 @@ func prerequisiteReads(order *raftcmdpb.Order) [][]byte {
 }
 
 func handlerReads(order *raftcmdpb.Order) [][]byte {
-	return order.GetTechnical().GetPreparationReadJournal().GetReads()[len(prerequisiteReads(order)):]
+	reads := order.GetTechnical().GetPreparationReadJournal().GetReads()[len(prerequisiteReads(order)):]
+	if intent, ok := domain.ExecutionIntentFor(order.GetLedgerScoped().GetApply()); ok && intent.Reference != "" && len(reads) != 0 {
+		if call, _, valid := raftcmdpb.DecodeAttributeCall(reads[0]); valid && call == raftcmdpb.AttributeGet {
+			return reads[1:]
+		}
+	}
+
+	return reads
 }
 
 func requireIndexedRead(t *testing.T, proposal *raftcmdpb.Proposal, kind byte, key domain.AttributeKey, want, got []byte) {

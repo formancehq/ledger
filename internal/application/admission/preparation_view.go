@@ -1,8 +1,8 @@
 package admission
 
 import (
+	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -48,64 +48,56 @@ func (v *preparationView) close() {
 	}
 }
 
-// predictOrderSkip finds conflicts that persist on every path reaching a
-// later order. Apply decides whether to audit the skip using its current state.
-func (v *preparationView) predictOrderSkip(order *raftcmdpb.Order, ledgerName string, effects *batchEffects) (bool, error) {
-	allowed := order.GetLedgerScoped().GetApply().GetSkippableReasons()
-	if len(allowed) == 0 {
-		return false, nil
-	}
-
-	switch data := order.GetLedgerScoped().GetApply().GetData().(type) {
+// prepareOrderSkip evaluates the same conflict and reversion rules as apply,
+// using the speculative view before deciding whether later preparation is needed.
+func (v *preparationView) prepareOrderSkip(order *raftcmdpb.Order, ledgerName string, effects *batchEffects, journal *domain.PreparationReadJournal) (bool, error) {
+	apply := order.GetLedgerScoped().GetApply()
+	var failure domain.Describable
+	switch data := apply.GetData().(type) {
 	case *raftcmdpb.LedgerApplyOrder_CreateTransaction, *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		intent, _ := domain.ExecutionIntentFor(order.GetLedgerScoped().GetApply())
-		if !intent.ReferenceConflictIsSkippable(allowed) {
+		intent, _ := domain.ExecutionIntentFor(apply)
+		if intent.Reference == "" || journal == nil && !intent.ReferenceConflictIsSkippable(apply.GetSkippableReasons()) {
 			return false, nil
 		}
-
-		return v.referenceExists(ledgerName, intent.Reference, effects)
-
+		key := domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: intent.Reference}
+		failure = processing.CheckTransactionReference(key, journal, func(key domain.TransactionReferenceKey) (commonpb.TransactionReferenceValueReader, error) {
+			return v.transactionReference(key, effects)
+		})
 	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
-		if !slices.Contains(allowed, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED) {
-			return false, nil
-		}
+		key := domain.TransactionKey{LedgerName: ledgerName, ID: data.RevertTransaction.GetTransactionId()}
+		failure = processing.CheckTransactionReversion(key, func(key domain.TransactionKey) (bool, error) {
+			return v.transactionReverted(key, effects)
+		})
+	}
 
-		return v.transactionReverted(ledgerName, data.RevertTransaction.GetTransactionId(), effects)
-	default:
+	if failure == nil {
 		return false, nil
 	}
+	if _, ok := errors.AsType[domain.UncommittedFailure](failure); ok {
+		return false, failure
+	}
+
+	return processing.OrderFailureIsSkippable(order, failure), nil
 }
 
-// referenceExists reads the same reference attribute that apply checks before
-// execution. A predecessor carrying a reference must either create a
-// transaction, skip because the reference already exists, or abort the batch.
-func (v *preparationView) referenceExists(ledgerName, reference string, effects *batchEffects) (bool, error) {
-	key := domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: reference}
-
+func (v *preparationView) transactionReference(key domain.TransactionReferenceKey, effects *batchEffects) (commonpb.TransactionReferenceValueReader, error) {
 	if effects != nil && effects.hasReference(key) {
-		return true, nil
+		return (&commonpb.TransactionReferenceValue{}).AsReader(), nil
 	}
-
 	snapshot, err := v.snapshot()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-
 	existing, err := v.admission.attrs.References.Get(snapshot, key.Bytes())
-	if err != nil {
-		return false, err
-	}
 
-	return existing != nil, nil
+	return existing.AsReader(), err
 }
 
 // transactionReverted reports whether a transaction is already reverted,
 // checking the intra-batch revertedTxs set first (a preceding successful revert
 // in this batch) then the Pebble reversion bitset — mirroring
 // processRevertTransaction's GetReverted probe against the FSM's mutated bitset.
-func (v *preparationView) transactionReverted(ledgerName string, txID uint64, effects *batchEffects) (bool, error) {
-	key := domain.TransactionKey{LedgerName: ledgerName, ID: txID}
-
+func (v *preparationView) transactionReverted(key domain.TransactionKey, effects *batchEffects) (bool, error) {
 	if effects != nil && effects.hasReverted(key) {
 		return true, nil
 	}
@@ -115,7 +107,7 @@ func (v *preparationView) transactionReverted(ledgerName string, txID uint64, ef
 		return false, err
 	}
 
-	bs, err := query.ReadReversionBitset(snapshot, ledgerName)
+	bs, err := query.ReadReversionBitset(snapshot, key.LedgerName)
 	if err != nil {
 		return false, err
 	}

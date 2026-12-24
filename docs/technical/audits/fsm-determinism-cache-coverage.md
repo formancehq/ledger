@@ -836,5 +836,11 @@ grant cache authorization. System observations do not grant it.
 `TestPostingCallJournalRejectsMissingPostCommitRead` exercises a missing
 volume read after staging posting writes and checks that no mutation or
 audit sequence escapes the rejected proposal.
-`TestPostingCallBudgetPreservesReferenceConflict` exercises the call budget
-with constant key cardinality and preserves the prior conflict verdict.
+
+
+`TestPostingJournalPreservesLargeRevert` exercises creation and reversal of
+4,095 explicit postings. `TestSkippedReferenceJournalRecordsOnlyTheConflictLookup`
+asserts that a predicted reference skip records its indexed lookup and no
+posting operations. `TestCatalogReadParityAcrossBatch` verifies that the
+index drop uses its typed delete and that the prepared-query transitions
+record their typed writes after the presence read.

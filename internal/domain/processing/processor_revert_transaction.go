@@ -26,19 +26,15 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 		return nil, &domain.ErrTransactionNotFound{TransactionID: order.GetTransactionId()}
 	}
 
-	// Check if the transaction is already reverted (bitset lookup, never errors)
-	reverted, err := s.GetReverted(txKey)
-	if err != nil {
-		return nil, domain.StoreFailure("checking reverted status", err)
-	}
-
+	reversionFailure := CheckTransactionReversion(txKey, s.GetReverted)
 	if assert.Enabled {
+		_, reverted := errors.AsType[*domain.ErrTransactionAlreadyReverted](reversionFailure)
 		assert.Sometimes(reverted, "repeat revert rejected", map[string]any{
 			"ledger": ledger, "transactionId": order.GetTransactionId(),
 		})
 	}
-	if reverted {
-		return nil, &domain.ErrTransactionAlreadyReverted{TransactionID: order.GetTransactionId()}
+	if reversionFailure != nil {
+		return nil, reversionFailure
 	}
 
 	origState, failure := loadRevertTarget(txKey, order.GetMetadata(), ctx)
@@ -64,7 +60,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	}
 
 	var journal *domain.PreparationReadJournal
-	if len(ctx.preparation.reads.RemainingReads()) != 0 || ctx.preparation.attributeCallLimit {
+	if len(ctx.preparation.reads.RemainingReads()) != 0 {
 		journal = ctx.preparation.reads
 	}
 	if failure := ApplyPostings(s, ledger, revertPostings, order.GetForce(), ctx.AssetCache, journal); failure != nil {
@@ -143,6 +139,20 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 			},
 		},
 	}, nil
+}
+
+// CheckTransactionReversion uses the supplied store's current reversion state.
+func CheckTransactionReversion(key domain.TransactionKey, load func(domain.TransactionKey) (bool, error)) domain.Describable {
+	reverted, err := load(key)
+	if err != nil {
+		return domain.StoreFailure("checking reverted status", err)
+	}
+
+	if reverted {
+		return &domain.ErrTransactionAlreadyReverted{TransactionID: key.ID}
+	}
+
+	return nil
 }
 
 // loadRevertTarget validates the covered current state before verifying the

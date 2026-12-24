@@ -113,9 +113,9 @@ func TestPreparationViewSharesDurableBaseAcrossReads(t *testing.T) {
 	_, present, err := source.Metadata(account, "marker")
 	require.NoError(t, err)
 	require.False(t, present)
-	occupied, err := view.referenceExists(testLedgerName, "later", effects)
+	occupied, err := view.transactionReference(domain.TransactionReferenceKey{LedgerName: testLedgerName, Reference: "later"}, effects)
 	require.NoError(t, err)
-	require.False(t, occupied)
+	require.Nil(t, occupied)
 
 	// Effects of earlier orders in the same batch still layer over that base.
 	effect := domain.ProjectPosting(testLedgerName, posting("world", account, asset, 3), nil)
@@ -132,7 +132,7 @@ func TestPreparationViewSharesDurableBaseAcrossReads(t *testing.T) {
 	require.Equal(t, "in the batch", value)
 
 	fresh := newTestPreparationView(t, admission)
-	occupied, err = fresh.referenceExists(testLedgerName, "later", nil)
+	occupied, err = fresh.transactionReference(domain.TransactionReferenceKey{LedgerName: testLedgerName, Reference: "later"}, nil)
 	require.NoError(t, err)
-	require.True(t, occupied)
+	require.EqualValues(t, 42, occupied.GetTransactionId())
 }

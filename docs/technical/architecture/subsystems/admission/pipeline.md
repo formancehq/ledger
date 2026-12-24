@@ -198,6 +198,13 @@ of the resulting volumes. Apply verifies call identities against its
 covered store and uses the committed counters when executing the same
 transition.
 
+Reference conflict and repeat-revert checks use the same domain verdict
+and skip matching in admission and apply. The reference lookup is an indexed
+`Get` even when it decides a skip before script execution. A blind index drop
+records a `Delete` without fabricating a read. Prepared query preparation
+applies the same slot change as live execution and records its `Put` or
+`Delete` after the presence observation.
+
 ### Admission and apply by order family
 
 The order position matters for each row below. Admission reads its pinned
@@ -217,11 +224,11 @@ IDs, timestamps, mutation, and audit remain on the apply path.
 | Apply: postings / inline script / library script | Ledger and boundary prefix, reference skip prediction when enabled, and typed selector or VM reads when reached. Shared posting, metadata and result projections feed later orders. | Reference and caller-metadata keys come from the request. Posting destinations, including color and account incarnation, come from the intent or VM output. Apply owns validation, allocation, and final posting effects. |
 | Apply: RevertTransaction | Reversion-bit lookup for predicted skips, then shared typed transaction presence. A successful prediction contributes reversing posting effects. | A repeat skip needs no target or volume keys. Apply checks the original state and metadata before observing the target and classifies an intra-batch target against the initial ID horizon. |
 | Apply: AddMetadata / DeleteMetadata | Account assignments and tombstones feed later script reads. A successful or allowed missing-key delete leaves the same absent value. | Request target declares the account attributes or transaction row. Apply alone needs the live target, metadata policy, and transaction timestamp. |
-| Apply: CreateIndex / DropIndex | Creation observes registry presence and leaves a projected entry. Drop projects a tombstone without observing the registry. | Creation uses the covered row and current ledger schema. Drop declares the write key independently. |
+| Apply: CreateIndex / DropIndex | Creation observes registry presence and leaves a projected entry. Drop calls the shared tombstone operation without observing the registry. | Creation uses the covered row and current ledger schema. Drop declares the write key independently. |
 | Apply: SetMetadataFieldType / RemoveMetadataFieldType | Registry presence is observed. Removal projects the index tombstone for later orders. | Ledger configuration is validated and updated in apply. The registry read covers the index-version bump or conditional cascade. |
 | Apply: AddAccountType / RemoveAccountType / UpdateDefaultEnforcementMode | Common ledger and boundary prefix. Admission does not simulate the apply validator against earlier configuration writes. | Apply uses and updates the covered ledger configuration. The boundary write is covered by the prefix. |
 | MirrorIngest: FillGap / CreatedTransaction / RevertedTransaction / SavedMetadata / DeletedMetadata | The mirror worker supplies coverage from source actions. No admission-path prediction or journal prefix. | The FSM checks the mirror ledger and boundary, then applies the source log. Source posting, metadata and target dependencies are declared by the mirror producer. |
-| CreateBucketIndex / DropBucketIndex | Shared typed registry slot for create, projected entry or tombstone. | Drop declares its tombstone independently and reads no row. Both handlers check the audit-field target. |
+| CreateBucketIndex / DropBucketIndex | Shared typed registry slot for create, projected entry or tombstone. | Drop authorizes its tombstone through the indexed delete call and reads no row. Both handlers check the audit-field target. |
 | AddEventsSink / RemoveEventsSink | Shared slot and controller decision. The projected row or tombstone supplies subsequent reads. | Apply preserves batch-size validation and uses the current covered sink. The slot also covers the logged mutation. |
 | CreateQueryCheckpoint / DeleteQueryCheckpoint | Shared capacity and presence decisions over the replicated checkpoint set. A preceding delete reduces the projected count. | No cache keys. Apply assigns identity at the terminal create trigger and performs the durable checkpoint operation. |
 | RegisterSigningKey / RevokeSigningKey | Shared duplicate decision and cascade traversal. The ordered registry view includes earlier registrations and revocations. | No cache keys. A noncascade revoke writes only its target and records no observation. Apply validates identifiers before changing the registry. |

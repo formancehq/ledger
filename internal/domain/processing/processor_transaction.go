@@ -5,7 +5,9 @@ import (
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -47,26 +49,14 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 	boundaries := ctx.Boundaries
 	s := ctx.Scope
 
-	// Check transaction reference uniqueness if reference is provided.
-	// This block is the strict prologue of the processor — no Scope.Put*
-	// runs before it. That dry prologue is what makes it safe for
-	// ProcessOrders to convert ErrTransactionReferenceConflict into an
-	// OrderSkippedLog when the caller opted in via Order.skippable_reasons
-	// (see processor_skippable.go for the per-reason audit log).
 	if intent.Reference != "" {
-		refKey := domain.TransactionReferenceKey{LedgerName: ledger, Reference: intent.Reference}
-
-		existingRef, _, err := domain.ReadOptionalAttribute(refKey, s.TransactionReferences().Get)
-		if err != nil {
-			return nil, domain.StoreFailure("checking transaction reference", err)
+		key := domain.TransactionReferenceKey{LedgerName: ledger, Reference: intent.Reference}
+		journal := ctx.preparation.reads
+		if !journal.NextAttributeCallMatches(raftcmdpb.AttributeGet, attrcode.Reference, key) {
+			journal = nil
 		}
-
-		if existingRef != nil {
-			return nil, &domain.ErrTransactionReferenceConflict{
-				Ledger:                ledger,
-				Reference:             intent.Reference,
-				ExistingTransactionID: existingRef.GetTransactionId(),
-			}
+		if failure := CheckTransactionReference(key, journal, s.TransactionReferences().Get); failure != nil {
+			return nil, failure
 		}
 	}
 
@@ -102,6 +92,26 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 	}
 
 	return &stagedLedgerExecution{result: result, nextTransactionID: nextTransactionID, advancedTransactionID: advancedTransactionID, metadataOnlyCandidate: metadataOnlyCandidate}, nil
+}
+
+// CheckTransactionReference is the shared reference lookup and business decision.
+func CheckTransactionReference(key domain.TransactionReferenceKey, journal *domain.PreparationReadJournal, load func(domain.TransactionReferenceKey) (commonpb.TransactionReferenceValueReader, error)) domain.Describable {
+	if failure := journal.AttributeCall(raftcmdpb.AttributeGet, attrcode.Reference, key); failure != nil {
+		return failure
+	}
+	existing, _, err := domain.ReadOptionalAttribute(key, load)
+	if err != nil {
+		return domain.StoreFailure("checking transaction reference", err)
+	}
+	if existing != nil {
+		return &domain.ErrTransactionReferenceConflict{
+			Ledger:                key.LedgerName,
+			Reference:             key.Reference,
+			ExistingTransactionID: existing.GetTransactionId(),
+		}
+	}
+
+	return nil
 }
 
 func processProducedTransaction(ledger string, intent domain.ExecutionIntent, ctx *Context, staged *stagedLedgerExecution) (*commonpb.LedgerLogPayload, domain.Describable) {

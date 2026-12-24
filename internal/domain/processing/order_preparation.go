@@ -9,10 +9,9 @@ import (
 // orderPreparation holds the verified shape of one order's preparation journal
 // and its read cursor. Its zero value carries no preparation evidence.
 type orderPreparation struct {
-	outcome            raftcmdpb.PreparationReadJournal_Outcome
-	reads              *domain.PreparationReadJournal
-	readLimit          *raftcmdpb.ExecutionPlanLimit
-	attributeCallLimit bool
+	outcome   raftcmdpb.PreparationReadJournal_Outcome
+	reads     *domain.PreparationReadJournal
+	readLimit *raftcmdpb.ExecutionPlanLimit
 }
 
 // decodeOrderPreparation validates the journal envelope. Consumers choose
@@ -38,11 +37,6 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 		}
 		preparation.readLimit = journal.GetLimitExceeded()
 		preparation.reads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
-		switch preparation.readLimit.GetUnit() {
-		case domain.PreparationCallsPerOrder, domain.PreparationCallsPerBatch:
-			preparation.attributeCallLimit = true
-			preparation.reads.SetAttributeCallLimit(domain.ExecutionPlanLimitVerdict(preparation.readLimit))
-		}
 	default:
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "unknown preparation journal outcome"}
 	}
@@ -77,7 +71,7 @@ func (p orderPreparation) requireRevertTargetRead() domain.Describable {
 		}
 	}
 	if len(remaining) > 0 && (p.outcome == raftcmdpb.PreparationReadJournal_READY ||
-		p.outcome == raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE || p.attributeCallLimit) {
+		p.outcome == raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE) {
 		return nil
 	}
 

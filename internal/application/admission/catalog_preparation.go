@@ -27,7 +27,7 @@ func (c *catalogPreparation) prepare(view *preparationView, order *raftcmdpb.Ord
 
 			return c.prepareIndex(view, order, budget, needs, key, catalogPresent)
 		case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
-			recordCatalogPresence(&c.indexes, indexes.KeyFor("", op.DropBucketIndex.GetId()), false)
+			return c.prepareDropIndex(order, budget, needs, indexes.KeyFor("", op.DropBucketIndex.GetId()))
 		case *raftcmdpb.SystemScopedOrder_AddEventsSink:
 			key := domain.SinkConfigKey{Name: op.AddEventsSink.GetConfig().GetName()}
 
@@ -63,7 +63,7 @@ func (c *catalogPreparation) prepare(view *preparationView, order *raftcmdpb.Ord
 
 			return c.prepareIndex(view, order, budget, needs, key, catalogPresent)
 		case *raftcmdpb.LedgerApplyOrder_DropIndex:
-			recordCatalogPresence(&c.indexes, indexes.KeyFor(name, apply.DropIndex.GetId()), false)
+			return c.prepareDropIndex(order, budget, needs, indexes.KeyFor(name, apply.DropIndex.GetId()))
 		case *raftcmdpb.LedgerApplyOrder_SetMetadataFieldType:
 			key := indexes.KeyFor(name, indexes.MetadataID(apply.SetMetadataFieldType.GetTargetType(), apply.SetMetadataFieldType.GetKey()))
 
@@ -91,6 +91,27 @@ func recordCatalogPresence[K comparable](overlay *map[K]bool, key K, present boo
 		*overlay = make(map[K]bool)
 	}
 	(*overlay)[key] = present
+}
+
+func (c *catalogPreparation) prepareDropIndex(order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage, key domain.IndexKey) error {
+	journal := continueOrderJournal(budget, order)
+	var calls *domain.PreparationReadJournal
+	if budget.IndexAttributes {
+		calls = &journal
+	}
+	if failure := processing.DropIndex(key, calls, func(key domain.IndexKey) error {
+		needs.Add(dal.SubAttrIndex, key.Bytes())
+		recordCatalogPresence(&c.indexes, key, false)
+
+		return nil
+	}); failure != nil {
+		return failure
+	}
+	if calls != nil {
+		recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
+	}
+
+	return nil
 }
 
 func (c *catalogPreparation) prepareIndex(view *preparationView, order *raftcmdpb.Order, budget *domain.PreparationReadBudget, needs *plan.Coverage, key domain.IndexKey, effect catalogEffect) error {
@@ -171,13 +192,31 @@ func (c *catalogPreparation) prepareQuery(view *preparationView, order *raftcmdp
 	if err != nil {
 		return preparationReadFailure(err)
 	}
-	if err := recordCatalogDecision(order, &journal, failure); err != nil || failure != nil {
-		return err
+	if failure != nil {
+		if _, exceeded := failure.(*domain.ErrExecutionPlanTooLarge); exceeded {
+			return failure
+		}
+		recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_VERIFY_PREPARATION_FAILURE)
+
+		return nil
+	}
+	var calls *domain.PreparationReadJournal
+	if budget.IndexAttributes {
+		calls = &journal
 	}
 	if c.queries == nil {
 		c.queries = make(map[domain.PreparedQueryKey]*commonpb.PreparedQuery)
 	}
-	c.queries[key] = change.Next
+	if failure := change.Apply(key, calls, func(key domain.PreparedQueryKey, next *commonpb.PreparedQuery) {
+		c.queries[key] = next
+	}, func(key domain.PreparedQueryKey) error {
+		c.queries[key] = nil
+
+		return nil
+	}); failure != nil {
+		return failure
+	}
+	recordPreparationReads(order, journal.Reads(), raftcmdpb.PreparationReadJournal_READY)
 
 	return nil
 }

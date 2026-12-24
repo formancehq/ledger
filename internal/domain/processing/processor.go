@@ -641,7 +641,7 @@ func processSystemScoped(ss *raftcmdpb.SystemScopedOrder, ctx *Context) (*common
 	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
 		return processCreateBucketIndex(payload.CreateBucketIndex, ctx)
 	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
-		return processDropBucketIndex(payload.DropBucketIndex, ctx.Scope)
+		return processDropBucketIndex(payload.DropBucketIndex, ctx)
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", ss.GetPayload())}
 	}

@@ -88,32 +88,47 @@ func TestPostingCallJournalRejectsMissingPostCommitRead(t *testing.T) {
 	require.EqualValues(t, 100, volume.GetInput().GetV0(), "the writes staged before the missing read must roll back")
 }
 
-func TestPostingCallBudgetPreservesReferenceConflict(t *testing.T) {
+func TestPostingJournalPreservesLargeRevert(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(t.Context())
-	const reference = "already-in-use"
-	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate(reference, false, skipReplayPosting("world", "alice"))))
-	require.NoError(t, err)
-
-	p := skipReplayPosting("world", "alice").GetPostings()[0]
-	postings := make([]*commonpb.Posting, 4097)
+	posting := skipReplayPosting("world", "alice").GetPostings()[0]
+	postings := make([]*commonpb.Posting, 4095)
 	for i := range postings {
-		postings[i] = p
+		postings[i] = posting
 	}
-	payload := &servicepb.CreateTransactionPayload{Postings: postings}
-	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate(reference, false, payload)))
-	var conflict *domain.ErrTransactionReferenceConflict
-	require.ErrorAs(t, err, &conflict)
-	journal := lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal()
-	require.Equal(t, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, journal.GetOutcome())
-	require.Equal(t, domain.PreparationCallsPerOrder, journal.GetLimitExceeded().GetUnit())
-	require.Len(t, journal.GetReads(), int(journal.GetLimitExceeded().GetLimit()))
+	created, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("", false, &servicepb.CreateTransactionPayload{Postings: postings})))
+	require.NoError(t, err)
+	id := created.Logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
+	revert := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: "metadata-replay",
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_RevertTransaction{
+			RevertTransaction: &servicepb.RevertTransactionPayload{TransactionId: id, Force: true},
+		}},
+	}}}
+	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", revert))
+	require.NoError(t, err, "every accepted transaction must remain revertible")
+}
 
-	audit := h.machine.State.NextAuditSequenceID
-	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("fresh", false, payload)))
-	var limit *domain.ErrExecutionPlanTooLarge
-	require.ErrorAs(t, err, &limit)
-	require.Equal(t, domain.PreparationCallsPerOrder, limit.Unit)
-	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+func TestSkippedReferenceJournalRecordsOnlyTheConflictLookup(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	request := numscriptReplayBatch("", skipReplayCreate("existing", true, skipReplayPosting("world", "alice")))
+	_, err := h.admission.Admit(ctx, request)
+	require.NoError(t, err)
+	second, err := h.admission.Admit(ctx, request)
+	require.NoError(t, err)
+	require.NotNil(t, second.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
+	proposal := h.proposals[len(h.proposals)-1]
+	order := proposal.GetBatch().GetOrders()[0]
+	journal := order.GetTechnical().GetJournal()
+	calls := journal.GetPreparation().GetReads()[len(prerequisiteReads(order)):]
+	require.Len(t, calls, 1)
+	call, index, ok := raftcmdpb.DecodeAttributeCall(calls[0])
+	require.True(t, ok)
+	require.Equal(t, raftcmdpb.AttributeGet, call)
+	require.Equal(t, uint32(attrcode.Reference), proposal.GetExecutionPlan().GetAttributes()[index].GetAttrCode())
+	residual := journal.GetAdditionalAccesses()
+	require.True(t, int(index/8) >= len(residual) || residual[index/8]&(1<<(index%8)) == 0)
 }

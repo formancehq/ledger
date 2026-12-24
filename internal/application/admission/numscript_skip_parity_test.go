@@ -59,7 +59,7 @@ func TestPredictOrderSkip_ExecuteNumscriptReference(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			order := executeOrderWithReference(testLedgerName, `send [USD/2 1] (source = @world destination = @a)`, tc.reference, tc.skippable)
-			got, err := newTestPreparationView(t, admission).predictOrderSkip(order, testLedgerName, newBatchEffects())
+			got, err := newTestPreparationView(t, admission).prepareOrderSkip(order, testLedgerName, newBatchEffects(), nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
@@ -413,14 +413,14 @@ func TestPredictOrderSkip_NoOptInNeverSkips(t *testing.T) {
 	// Reference present but NO skip opt-in → not predicted to skip.
 	order := scriptOrderWithReference(testLedgerName,
 		`send [USD/2 1] (source = @world destination = @x)`, "present", false)
-	skip, err := newTestPreparationView(t, admission).predictOrderSkip(order, testLedgerName, newBatchEffects())
+	skip, err := newTestPreparationView(t, admission).prepareOrderSkip(order, testLedgerName, newBatchEffects(), nil)
 	require.NoError(t, err)
 	require.False(t, skip, "without skip opt-in the order must never be predicted to skip")
 
 	// Same order WITH opt-in → predicted to skip.
 	orderOptIn := scriptOrderWithReference(testLedgerName,
 		`send [USD/2 1] (source = @world destination = @x)`, "present", true)
-	skip, err = newTestPreparationView(t, admission).predictOrderSkip(orderOptIn, testLedgerName, newBatchEffects())
+	skip, err = newTestPreparationView(t, admission).prepareOrderSkip(orderOptIn, testLedgerName, newBatchEffects(), nil)
 	require.NoError(t, err)
 	require.True(t, skip, "with opt-in and a present reference the order must be predicted to skip")
 }

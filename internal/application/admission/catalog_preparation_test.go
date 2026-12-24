@@ -8,6 +8,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -44,23 +45,36 @@ func TestCatalogReadParityAcrossBatch(t *testing.T) {
 	orders := proposal.GetBatch().GetOrders()
 	require.Len(t, orders, 8)
 
-	check := func(at int, code byte, key domain.AttributeKey, present bool) {
+	check := func(at int, code byte, key domain.AttributeKey, present bool, mutates ...raftcmdpb.AttributeCall) {
 		t.Helper()
 		var journal domain.PreparationReadJournal
 		_, failure, err := domain.ReadCatalogPresence(&journal, code, key, func() (bool, error) { return present, nil })
 		require.NoError(t, err)
 		require.Nil(t, failure)
 		reads := handlerReads(orders[at])
-		require.Len(t, reads, 1)
+		require.Len(t, reads, 1+len(mutates))
 		requireIndexedRead(t, proposal, code, key, journal.Reads()[0], reads[0])
+		for i, expected := range mutates {
+			call, index, ok := raftcmdpb.DecodeAttributeCall(reads[i+1])
+			require.True(t, ok)
+			require.Equal(t, expected, call)
+			readIndex, _ := raftcmdpb.PreparationReadIndex(reads[0])
+			require.Equal(t, readIndex, index)
+		}
 	}
 	check(0, dal.SubAttrIndex, indexes.KeyFor(ledger, id), false)
-	require.Empty(t, handlerReads(orders[1]))
+	dropCalls := handlerReads(orders[1])
+	require.Len(t, dropCalls, 1)
+	call, index, ok := raftcmdpb.DecodeAttributeCall(dropCalls[0])
+	require.True(t, ok)
+	require.Equal(t, raftcmdpb.AttributeDelete, call)
+	require.EqualValues(t, dal.SubAttrIndex, proposal.GetExecutionPlan().GetAttributes()[index].GetAttrCode())
+	require.Empty(t, orders[1].GetTechnical().GetJournal().GetAdditionalAccesses())
 	check(2, dal.SubAttrIndex, indexes.KeyFor(ledger, id), false)
 	query := domain.PreparedQueryKey{LedgerName: ledger, Name: "q"}
-	check(3, dal.SubAttrPreparedQuery, query, false)
-	check(4, dal.SubAttrPreparedQuery, query, true)
-	check(5, dal.SubAttrPreparedQuery, query, true)
+	check(3, dal.SubAttrPreparedQuery, query, false, raftcmdpb.AttributePut)
+	check(4, dal.SubAttrPreparedQuery, query, true, raftcmdpb.AttributePut)
+	check(5, dal.SubAttrPreparedQuery, query, true, raftcmdpb.AttributeDelete)
 	sink := domain.SinkConfigKey{Name: "sink"}
 	check(6, dal.SubAttrSinkConfig, sink, false)
 	check(7, dal.SubAttrSinkConfig, sink, true)

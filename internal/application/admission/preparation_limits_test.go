@@ -101,7 +101,7 @@ func TestPreparationReadLimitPreservesTransactionPrologue(t *testing.T) {
 		require.Equal(t, limit.Limit+1, limit.Size)
 		journal := lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal()
 		require.Equal(t, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, journal.GetOutcome())
-		require.Len(t, journal.GetReads(), 2)
+		require.Len(t, journal.GetReads(), 3)
 		require.Empty(t, handlerReads(lastProposedOrder(t, h)))
 		require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 	}

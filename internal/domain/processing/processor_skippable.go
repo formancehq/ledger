@@ -35,30 +35,8 @@ func orderSkippableReasons(order *raftcmdpb.Order) []commonpb.ErrorReason {
 // not need to perform their reads "dry" anymore; the overlay buffers their
 // reads-after-writes and drops the buffer on rollback.
 func matchOrderSkip(order *raftcmdpb.Order, err domain.Describable) (*commonpb.LogPayload, bool) {
-	allowed := orderSkippableReasons(order)
-	if len(allowed) == 0 {
-		return nil, false
-	}
-
-	// A skip log records the audited failure it replaces; an uncommitted
-	// failure has no audited outcome to record.
-	audited, ok := err.(domain.SerializableError)
-	if !ok {
-		return nil, false
-	}
-
-	target := domain.ReasonCode(audited.Reason())
-	if target == commonpb.ErrorReason_ERROR_REASON_UNSPECIFIED {
-		return nil, false
-	}
-
-	if domain.KindForReason(target) == domain.KindInternal {
-		return nil, false
-	}
-
-	matched := slices.Contains(allowed, target)
-
-	if !matched {
+	audited := skippableOrderFailure(order, err)
+	if audited == nil {
 		return nil, false
 	}
 
@@ -69,6 +47,40 @@ func matchOrderSkip(order *raftcmdpb.Order, err domain.Describable) (*commonpb.L
 	}
 
 	return wrapSkippedPayloadForOrder(order, skipPayload), true
+}
+
+// OrderFailureIsSkippable applies the same outcome rule in preparation and apply.
+func OrderFailureIsSkippable(order *raftcmdpb.Order, failure domain.Describable) bool {
+	return skippableOrderFailure(order, failure) != nil
+}
+
+func skippableOrderFailure(order *raftcmdpb.Order, err domain.Describable) domain.SerializableError {
+	allowed := orderSkippableReasons(order)
+	if len(allowed) == 0 {
+		return nil
+	}
+
+	// A skip log records the audited failure it replaces; an uncommitted
+	// failure has no audited outcome to record.
+	audited, ok := err.(domain.SerializableError)
+	if !ok {
+		return nil
+	}
+
+	target := domain.ReasonCode(audited.Reason())
+	if target == commonpb.ErrorReason_ERROR_REASON_UNSPECIFIED {
+		return nil
+	}
+
+	if domain.KindForReason(target) == domain.KindInternal {
+		return nil
+	}
+
+	if !slices.Contains(allowed, target) {
+		return nil
+	}
+
+	return audited
 }
 
 // wrapSkippedPayloadForOrder builds the LogPayload envelope that

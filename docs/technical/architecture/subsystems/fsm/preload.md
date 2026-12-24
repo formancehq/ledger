@@ -427,10 +427,7 @@ execution order. Admission and apply run the same volume transitions. They
 use the balance and counters available to their store; the apply verdict is
 authoritative. A speculative business failure records a prefix. A new
 call after that prefix requests re-admission. An unexpected call in a
-complete trace rejects the plan. The trace budget stops recording during
-execution. Apply reports the preparation limit only if it reaches that
-boundary, after idempotency and any earlier business verdict. The proposal-size
-limit independently bounds the encoded command.
+complete trace rejects the plan. The proposal-size limit independently bounds the encoded command.
 
 `additional_accesses` is a packed bitset over the same plan for declared
 keys without a journal entry, including bounded alternatives and tombstones

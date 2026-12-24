@@ -7,7 +7,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/application/coverage"
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -134,21 +133,11 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder)
 				addTransactionTargetNeeds(p, ledgerName, tx.TransactionId)
 			}
 
-		case *raftcmdpb.LedgerApplyOrder_DropIndex:
-			// processDropIndex calls DeleteIndex unconditionally.
-			// indexes.Remove → w.Delete → KeyStore.Tombstone.
-			// Declare coverage; Tombstone lazy-fabricates a Gen0
-			// tombstone from Gen1's tag across a
-			// CreateIndex→DropIndex race.
-			p.Add(dal.SubAttrIndex, domain.IndexKey{
-				LedgerName: ledgerName,
-				Canonical:  indexes.Canonical(applyData.DropIndex.GetId()),
-			}.Bytes())
-
-		case *raftcmdpb.LedgerApplyOrder_CreateIndex,
+		case *raftcmdpb.LedgerApplyOrder_DropIndex,
+			*raftcmdpb.LedgerApplyOrder_CreateIndex,
 			*raftcmdpb.LedgerApplyOrder_SetMetadataFieldType,
 			*raftcmdpb.LedgerApplyOrder_RemoveMetadataFieldType:
-			// The catalog read also covers a replacement or cascade delete.
+			// The catalog access declares its own coverage.
 		}
 	default:
 		// Loud failure for an unmapped ledger-scoped payload. The processor
@@ -172,11 +161,10 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder)
 // without a matching case here trips the loud default — matching the
 // invariant-7 contract that an unmapped wrapper variant must fail loudly
 // rather than degrade to a silent cache miss at apply time.
-func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder) {
-	switch payload := ss.GetPayload().(type) {
-	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
-		p.Add(dal.SubAttrIndex, indexes.KeyFor("", payload.DropBucketIndex.GetId()).Bytes())
-	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex,
+func extractSystemScopedNeeds(_ *plan.Coverage, ss *raftcmdpb.SystemScopedOrder) {
+	switch ss.GetPayload().(type) {
+	case *raftcmdpb.SystemScopedOrder_DropBucketIndex,
+		*raftcmdpb.SystemScopedOrder_CreateBucketIndex,
 		*raftcmdpb.SystemScopedOrder_AddEventsSink,
 		*raftcmdpb.SystemScopedOrder_RemoveEventsSink:
 		// The typed catalog read declares coverage for the row and any write.
@@ -193,10 +181,7 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 		*raftcmdpb.SystemScopedOrder_DeleteQueryCheckpoint,
 		*raftcmdpb.SystemScopedOrder_SetQueryCheckpointSchedule,
 		*raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule:
-		// Nothing to preload; payload identifier silenced via underscore
-		// — the case exists purely so the default catches genuinely new
-		// variants.
-		_ = payload
+		// These operations use replicated state outside the attribute plan.
 
 	default:
 		assert.Unreachable("admission: unmapped SystemScopedOrder payload in extractSystemScopedNeeds — add an explicit case (preload or no-op)", map[string]any{

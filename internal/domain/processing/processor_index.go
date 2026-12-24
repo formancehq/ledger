@@ -47,13 +47,34 @@ func processCreateBucketIndex(order *raftcmdpb.CreateIndexOrder, ctx *Context) (
 	}}, nil
 }
 
-func processDropBucketIndex(order *raftcmdpb.DropIndexOrder, scope Scope) (*commonpb.LogPayload, domain.Describable) {
+// DropIndex applies a blind tombstone through the supplied store.
+func DropIndex(key domain.IndexKey, journal *domain.PreparationReadJournal, remove func(domain.IndexKey) error) domain.Describable {
+	if failure := journal.AttributeCall(raftcmdpb.AttributeDelete, attrcode.Index, key); failure != nil {
+		return failure
+	}
+	if err := remove(key); err != nil {
+		return domain.StoreFailure("dropping index", err)
+	}
+
+	return nil
+}
+
+func (ctx *Context) dropIndex(ledger string, id *commonpb.IndexID) domain.Describable {
+	journal := ctx.preparation.reads
+	if len(journal.RemainingReads()) == 0 {
+		journal = nil
+	}
+
+	return DropIndex(indexes.KeyFor(ledger, id), journal, ctx.Scope.Indexes().Delete)
+}
+
+func processDropBucketIndex(order *raftcmdpb.DropIndexOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	id := order.GetId()
 	if !indexes.SupportsAuditField(id.GetAudit()) {
 		return nil, &domain.ErrInvalidOrderType{TypeName: "unsupported bucket index"}
 	}
-	if err := indexes.Remove(scope.Indexes(), "", id); err != nil {
-		return nil, domain.StoreFailure("dropping bucket index", err)
+	if failure := ctx.dropIndex("", id); failure != nil {
+		return nil, failure
 	}
 
 	return &commonpb.LogPayload{Type: &commonpb.LogPayload_DropBucketIndex{
@@ -114,8 +135,8 @@ func processDropIndex(ledger string, order *raftcmdpb.DropIndexOrder, ctx *Conte
 	// still tombstones the key and records a DroppedIndexLog.
 	// Key off the command envelope, never the loaded projection's mutable
 	// name field (see processCreateIndex).
-	if err := indexes.Remove(ctx.Scope.Indexes(), ledger, id); err != nil {
-		return nil, domain.StoreFailure("dropping index", err)
+	if failure := ctx.dropIndex(ledger, id); failure != nil {
+		return nil, failure
 	}
 
 	return &commonpb.LedgerLogPayload{

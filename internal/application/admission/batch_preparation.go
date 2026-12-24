@@ -43,7 +43,14 @@ func recordPreparationReads(order *raftcmdpb.Order, reads [][]byte, outcome raft
 }
 
 func continueOrderJournal(budget *domain.PreparationReadBudget, order *raftcmdpb.Order) domain.PreparationReadJournal {
-	return budget.ContinueJournal(len(order.GetTechnical().GetPreparationReadJournal().GetReads()))
+	observations := 0
+	for _, entry := range order.GetTechnical().GetPreparationReadJournal().GetReads() {
+		if _, _, call := domain.PreparationCallCandidate(entry); !call {
+			observations++
+		}
+	}
+
+	return budget.ContinueJournal(observations)
 }
 
 // markPreparationReadLimit preserves the order's prologue and any earlier
@@ -184,18 +191,17 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *nums
 
 		ledgerName := ls.GetLedger()
 
-		// Skip parity with the FSM: ProcessOrders drops a skip-tolerant order's
-		// overlay when the sub-processor hits a whitelisted skippable error
-		// (matchOrderSkip), so that order applies NO state change. Admission must
-		// mirror that decision here — a predecessor predicted to skip contributes
-		// nothing to the batch overlay, or a later Numscript's
-		// input verification would bind the phantom effects of an order the
-		// FSM actually dropped and be rejected STALE_INPUTS_RESOLUTION forever
-		// (EN-1406). The prediction is a pure function of the order plus the
-		// resolved batch state layered over Pebble.
-		skip, err := view.predictOrderSkip(order, ledgerName, batch.effects)
+		prologue := continueOrderJournal(&batch.readBudget, order)
+		var referenceCalls *domain.PreparationReadJournal
+		if indexReads {
+			referenceCalls = &prologue
+		}
+		skip, err := view.prepareOrderSkip(order, ledgerName, batch.effects, referenceCalls)
 		if err != nil {
 			return preparationReadFailure(err)
+		}
+		if len(prologue.Reads()) != 0 {
+			recordPreparationReads(order, prologue.Reads(), raftcmdpb.PreparationReadJournal_READY)
 		}
 
 		// Every preceding mutating order's effect must be folded into the batch

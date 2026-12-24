@@ -39,6 +39,35 @@ func DecidePreparedQuery(journal *domain.PreparationReadJournal, key domain.Prep
 	return PreparedQueryChange{Next: next, PreviousFilter: previous, PreviousTarget: current.GetTarget()}, failure, nil
 }
 
+// Apply writes the decided slot through either the speculative or live store.
+func (change PreparedQueryChange) Apply(key domain.PreparedQueryKey, journal *domain.PreparationReadJournal,
+	put func(domain.PreparedQueryKey, *commonpb.PreparedQuery), remove func(domain.PreparedQueryKey) error,
+) domain.Describable {
+	if change.Next == nil {
+		if failure := journal.AttributeCall(raftcmdpb.AttributeDelete, attrcode.PreparedQuery, key); failure != nil {
+			return failure
+		}
+		if err := remove(key); err != nil {
+			return domain.StoreFailure("deleting prepared query", err)
+		}
+
+		return nil
+	}
+
+	if failure := journal.AttributeCall(raftcmdpb.AttributePut, attrcode.PreparedQuery, key); failure != nil {
+		return failure
+	}
+	put(key, change.Next)
+
+	return nil
+}
+
+func (ctx *Context) applyPreparedQueryChange(key domain.PreparedQueryKey, change PreparedQueryChange) domain.Describable {
+	store := ctx.Scope.PreparedQueries()
+
+	return change.Apply(key, ctx.preparation.reads, store.Put, store.Delete)
+}
+
 func decidePreparedQuery(ctx *Context, key domain.PreparedQueryKey, create *commonpb.PreparedQuery, update *raftcmdpb.UpdatePreparedQueryOrder) (PreparedQueryChange, domain.Describable) {
 	change, failure, err := DecidePreparedQuery(ctx.currentReadJournal(), key, create, update,
 		func() (commonpb.PreparedQueryReader, error) { return ctx.Scope.PreparedQueries().Get(key) })
@@ -69,7 +98,6 @@ func updatedPreparedQuery(existing commonpb.PreparedQueryReader, order *raftcmdp
 }
 
 func processCreatePreparedQuery(ledger string, order *raftcmdpb.CreatePreparedQueryOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
-	s := ctx.Scope
 	// Validate payload BEFORE loading the ledger. After moving `ledger` off
 	// `PreparedQuery` onto the surrounding request (PR #522), a malformed
 	// request with a valid top-level ledger but a nil/empty `query` would
@@ -106,7 +134,9 @@ func processCreatePreparedQuery(ledger string, order *raftcmdpb.CreatePreparedQu
 	if failure != nil {
 		return nil, failure
 	}
-	s.PreparedQueries().Put(key, change.Next)
+	if failure := ctx.applyPreparedQueryChange(key, change); failure != nil {
+		return nil, failure
+	}
 
 	return &commonpb.LogPayload{
 		Type: &commonpb.LogPayload_CreatedPreparedQuery{
@@ -130,7 +160,9 @@ func processUpdatePreparedQuery(ledger string, order *raftcmdpb.UpdatePreparedQu
 	if failure != nil {
 		return nil, failure
 	}
-	ctx.Scope.PreparedQueries().Put(domain.PreparedQueryKey{LedgerName: ledger, Name: change.Next.GetName()}, change.Next)
+	if failure := ctx.applyPreparedQueryChange(key, change); failure != nil {
+		return nil, failure
+	}
 
 	return &commonpb.LogPayload{
 		Type: &commonpb.LogPayload_UpdatedPreparedQuery{
@@ -154,11 +186,12 @@ func processDeletePreparedQuery(ledger string, order *raftcmdpb.DeletePreparedQu
 	if _, failure := loadLiveLedgerReader(ctx, ledger); failure != nil {
 		return nil, failure
 	}
-	if _, failure := decidePreparedQuery(ctx, key, nil, nil); failure != nil {
+	change, failure := decidePreparedQuery(ctx, key, nil, nil)
+	if failure != nil {
 		return nil, failure
 	}
-	if err := ctx.Scope.PreparedQueries().Delete(key); err != nil {
-		return nil, domain.StoreFailure("deleting prepared query", err)
+	if failure := ctx.applyPreparedQueryChange(key, change); failure != nil {
+		return nil, failure
 	}
 
 	return &commonpb.LogPayload{
