@@ -6,11 +6,11 @@ import (
 
 // EnsureJournal returns the order's operation journal, creating it for a producer.
 func (x *OrderTechnical) EnsureJournal() *OperationJournal {
-	if x.Journal == nil {
+	if x.GetJournal() == nil {
 		x.Journal = &OperationJournal{}
 	}
 
-	return x.Journal
+	return x.GetJournal()
 }
 
 // GetPreparationReadJournal returns the order's optional observation trace.
@@ -20,11 +20,11 @@ func (x *OrderTechnical) GetPreparationReadJournal() *PreparationReadJournal {
 
 // EnsureJournal returns the update's operation journal, creating it for a producer.
 func (x *TechnicalUpdate) EnsureJournal() *OperationJournal {
-	if x.Journal == nil {
+	if x.GetJournal() == nil {
 		x.Journal = &OperationJournal{}
 	}
 
-	return x.Journal
+	return x.GetJournal()
 }
 
 // PreparationReadIndex decodes the index prefix of an observed cache read.
@@ -57,7 +57,7 @@ func (j *OperationJournal) AccessBits(scratch *[]byte, planCount int) []byte {
 			continue
 		}
 		index, ok := PreparationReadIndex(read)
-		if !ok || uint64(index) >= uint64(planCount) {
+		if !ok || uint64(index) >= uint64(planCount) { // #nosec G115 -- planCount is the nonnegative length of the attribute plan.
 			continue
 		}
 		if !indexed {
