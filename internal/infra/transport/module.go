@@ -10,6 +10,6 @@ import (
 func Module() fx.Option {
 	return fx.Options(
 		fx.Provide(fx.Annotate(NewRaftConnectionPool, fx.ResultTags(`name:"raft"`))),
-		fx.Provide(fx.Annotate(NewConnectionPool, fx.ResultTags(`name:"service"`))),
+		fx.Provide(fx.Annotate(NewServiceConnectionPool, fx.ResultTags(`name:"service"`))),
 	)
 }

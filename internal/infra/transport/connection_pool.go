@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/antithesishq/antithesis-sdk-go/lifecycle"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/connectivity"
@@ -48,6 +49,7 @@ type PoolConfig struct {
 	Compression       bool          // Enable gzip compression on calls
 	AuthToken         string        // Inter-node bearer attached to TLS calls only
 	authHeader        string        // Transport credential header; defaults to the peer-service header
+	traceClient       bool          // Enable OpenTelemetry gRPC client stats handler
 }
 
 func (c *PoolConfig) SetDefaults() {
@@ -166,6 +168,9 @@ func dialOptions(creds credentials.TransportCredentials, cfg PoolConfig) []grpc.
 		}
 		opts = append(opts, grpc.WithPerRPCCredentials(staticTokenCredentials{token: cfg.AuthToken, header: header}))
 	}
+	if cfg.traceClient {
+		opts = append(opts, grpc.WithStatsHandler(otelgrpc.NewClientHandler()))
+	}
 
 	return opts
 }
@@ -218,6 +223,14 @@ func NewConnectionPool(policy TLSPolicy, cfg PoolConfig) *ConnectionPool {
 // NewRaftConnectionPool uses the Raft server's authorization metadata contract.
 func NewRaftConnectionPool(policy TLSPolicy, cfg PoolConfig) *ConnectionPool {
 	cfg.authHeader = "authorization"
+
+	return NewConnectionPool(policy, cfg)
+}
+
+// NewServiceConnectionPool enables OpenTelemetry client instrumentation so
+// forwarded service RPCs propagate trace context to the leader.
+func NewServiceConnectionPool(policy TLSPolicy, cfg PoolConfig) *ConnectionPool {
+	cfg.traceClient = true
 
 	return NewConnectionPool(policy, cfg)
 }
