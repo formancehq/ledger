@@ -156,13 +156,17 @@ func TestBootstrapRejectsCheckpointWithoutSourceConfig(t *testing.T) {
 func TestBootstrapRetryCheckpoint(t *testing.T) {
 	// The EOF case temporarily replaces process stdin, so these sibling cases
 	// deliberately run sequentially and this test does not call t.Parallel.
-	for _, corrupt := range []bool{false, true} {
-		name := "download then confirmation EOF"
+	for _, tc := range []struct {
+		name              string
+		corrupt, failSync bool
+	}{
+		{name: "download then confirmation EOF"},
+		{name: "corrupt checkpoint object then retry", corrupt: true},
+		{name: "failed SST sync then retry", failSync: true},
+	} {
 		const deltaCount = 2
-		if corrupt {
-			name = "corrupt checkpoint object then retry"
-		}
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			corrupt := tc.corrupt
 			logger := logging.NopZap()
 			source, err := dal.NewStore(t.TempDir(), logger, noop.NewMeterProvider().Meter("bootstrap-retry"), dal.DefaultConfig())
 			require.NoError(t, err)
@@ -288,8 +292,18 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			}))
 			t.Cleanup(endpoint.Close)
 			dataDir := t.TempDir()
+			var failedSST string
 			run := func(yes bool) error {
 				cmd := NewBootstrapCommand()
+				if tc.failSync && failedSST == "" {
+					cmd.RunE = bootstrapRunner{beforeSync: func(f *os.File) {
+						if filepath.Ext(f.Name()) != ".sst" {
+							return
+						}
+						failedSST = filepath.Base(f.Name())
+						require.NoError(t, f.Close())
+					}}.runBootstrap
+				}
 				cmd.SilenceUsage = true
 				cmd.SilenceErrors = true
 				args := []string{"--data-dir", dataDir, "--bucket-id", "retry", "--s3-bucket", "objects", "--s3-region", "us-east-1", "--s3-endpoint", endpoint.URL, "--s3-access-key-id", "test", "--s3-secret-access-key", "test"}
@@ -300,10 +314,17 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 
 				return cmd.ExecuteContext(t.Context())
 			}
-			if corrupt {
+			switch {
+			case tc.failSync:
+				err = run(true)
+				require.ErrorContains(t, err, "syncing checkpoint file:")
+				require.ErrorIs(t, err, os.ErrClosed)
+				require.Contains(t, manifest.Checkpoint.Files, failedSST)
+				require.NoDirExists(t, filepath.Join(dataDir, "checkpoints", "0"))
+			case corrupt:
 				err = run(true)
 				require.ErrorContains(t, err, "checkpoint file")
-			} else {
+			default:
 				stdin, openErr := os.Open(os.DevNull)
 				require.NoError(t, openErr)
 				original := os.Stdin
@@ -315,7 +336,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 				require.ErrorContains(t, err, "reading confirmation")
 			}
 			staging := filepath.Join(dataDir, "restore-staging")
-			if !corrupt {
+			if !corrupt && !tc.failSync {
 				abandoned, openErr := dal.OpenReadOnly(staging, logger)
 				require.NoError(t, openErr)
 				requireBootstrapRetryVolumes(t, abandoned, uint64(100+deltaCount))
@@ -349,7 +370,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			defer mu.Unlock()
 			require.Equal(t, 2, downloads[backup.ManifestKey("retry")])
 			for _, file := range manifest.Checkpoint.Files {
-				if corrupt && file.Key != corruptKey {
+				if (corrupt && file.Key != corruptKey) || (tc.failSync && file.Key != manifest.Checkpoint.Files[failedSST].Key) {
 					require.Positive(t, downloads[file.Key])
 				} else {
 					require.Equal(t, 2, downloads[file.Key])

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // checkpointReadyMarker is the sentinel file written into a pebble checkpoint
@@ -56,14 +57,33 @@ func MarkCheckpointReady(dirPath string) error {
 	return FsyncDir(dirPath)
 }
 
-// FsyncDir fsyncs a directory so a rename/create inside it is durable.
+// SyncDirHandle syncs an open directory without reopening its path outside
+// the caller's filesystem root. Like fsyncDir, Windows cannot provide a
+// directory durability barrier via a read-only directory handle.
+func SyncDirHandle(dir *os.File) error {
+	if runtime.GOOS == "windows" {
+		info, err := dir.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a directory", dir.Name())
+		}
+
+		return nil
+	}
+
+	return dir.Sync()
+}
+
+// FsyncDir persists directory entries on platforms with directory fsync.
 func FsyncDir(dirPath string) error {
 	d, err := os.Open(dirPath) // #nosec G304 -- The caller supplies a local store directory for fsync.
 	if err != nil {
 		return fmt.Errorf("opening dir for fsync: %w", err)
 	}
 
-	if err := d.Sync(); err != nil {
+	if err := SyncDirHandle(d); err != nil {
 		_ = d.Close()
 
 		return fmt.Errorf("fsync dir: %w", err)

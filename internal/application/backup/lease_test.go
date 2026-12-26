@@ -61,7 +61,7 @@ func TestExecutorRegistryCoordinatorOwnsCompletedRemoteJob(t *testing.T) {
 func TestExecutorRegistryRemoteLeaseClearedOnLeadershipChange(t *testing.T) {
 	t.Parallel()
 	r := NewExecutorRegistry()
-	o := NewOrchestrator(nil, nil, logging.Testing(), 1, r, nil, nil)
+	o := NewOrchestrator(nil, nil, nil, logging.Testing(), 1, r, nil, nil)
 	o.OnLeadershipChange(true)
 	token := ExecutorLease{JobID: 7, StartIndex: 42, ExecutorNode: 2}
 	job := &raftcmdpb.BackupJob{JobId: token.JobID, StartedAtAppliedIndex: token.StartIndex, ExecutorNodeId: token.ExecutorNode}

@@ -13,6 +13,7 @@ import (
 type StartDownloadBackupRequestReader interface {
 	GetBucketId() string
 	GetStorage() commonpb.BackupStorageReader
+	GetRebuildReadIndex() bool
 	Mutate() *StartDownloadBackupRequest
 }
 
@@ -28,6 +29,10 @@ func (r *startDownloadBackupRequestReadonly) GetStorage() commonpb.BackupStorage
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *startDownloadBackupRequestReadonly) GetRebuildReadIndex() bool {
+	return (*StartDownloadBackupRequest)(r).GetRebuildReadIndex()
 }
 
 func (r *startDownloadBackupRequestReadonly) Mutate() *StartDownloadBackupRequest {

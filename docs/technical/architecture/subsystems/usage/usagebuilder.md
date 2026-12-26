@@ -175,7 +175,7 @@ machine-dependent, while the operation counts are the stable comparison.
 
 ## Snapshot / restore
 
-The usagestore is not part of main-store checkpoints or backups: it is a projection that is trivially rebuildable from the audit chain. On restore, the running usagebuilder catches up organically from its last successfully flushed cursor; if the primary store was rolled back beneath that cursor, `usagestore.Reset()` durably clears the projection before the next boot/tick repopulates it from audit sequence 0.
+A checkpoint backup can include the peer read index, but excludes the separate usage database. The usagebuilder reconstructs its counters from the audit chain. On restore, the running usagebuilder catches up organically from its last successfully flushed cursor; if the primary store was rolled back beneath that cursor, `usagestore.Reset()` durably clears the projection before the next boot/tick repopulates it from audit sequence 0.
 
 The audit chain remains the source of truth in every case.
 
@@ -183,7 +183,7 @@ The audit chain remains the source of truth in every case.
 
 ## Integrity verification (checker scope)
 
-The usagestore is **deliberately excluded from `internal/application/check/checker.go`**. Invariant #8 ("every persisted projection must be verified by the checker") is scoped to projections that live in the **primary** Pebble store — the store that participates in Pebble snapshots and backups, and that an operator cannot rebuild without stopping the cluster. The usagestore, like the read store (`readstore`), is a physically separate secondary Pebble instance at `<data-dir>/usage/`: it is never snapshotted, never backed up, and is rebuildable from the audit chain via the online boot/tick fold (and `usagestore.Reset()` on rollback detection). Corruption is repaired by resetting the usage projection and replaying the permanent history, whose audit chain the checker verifies. An ordinary incremental fold does not detect or repair arbitrary corruption; counter overflow stops progress with an invariant error. Extending the checker to walk a peer store would couple it to a subsystem it has no authority over and duplicate the rebuild logic that already re-derives every counter from the same source of truth.
+The usagestore is **deliberately excluded from `internal/application/check/checker.go`**. Invariant #8 ("every persisted projection must be verified by the checker") is scoped to projections that live in the **primary** Pebble store — the store that participates in Pebble snapshots and backups, and that an operator cannot rebuild without stopping the cluster. The usagestore is a physically separate secondary Pebble instance at `<data-dir>/usage/`: it is never snapshotted, never backed up, and is rebuildable from the audit chain via the online boot/tick fold (and `usagestore.Reset()` on rollback detection). Corruption is repaired by resetting the usage projection and replaying the permanent history, whose audit chain the checker verifies. An ordinary incremental fold does not detect or repair arbitrary corruption; counter overflow stops progress with an invariant error. Extending the checker to walk a peer store would couple it to a subsystem it has no authority over and duplicate the rebuild logic that already re-derives every counter from the same source of truth.
 
 The peer-store classification keeps usage counts outside the primary checker; full reconstruction requires replay from zero after reset.
 

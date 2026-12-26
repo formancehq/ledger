@@ -25,6 +25,8 @@ type RestoredMarker struct {
 	// StorageSchemaVersion is the checkpoint schema validated before preparation
 	// removed the source cluster's configuration.
 	StorageSchemaVersion uint32 `json:"storageSchemaVersion"`
+	// ReadIndexGeneration binds the prepared secondary directory to this restore.
+	ReadIndexGeneration string `json:"readIndexGeneration,omitempty"`
 }
 
 // ReadRestoredMarker reads the RESTORED marker file from the data directory.
@@ -56,6 +58,10 @@ func ReadRestoredMarker(dataDir string) (*RestoredMarker, error) {
 // A true result means the rename happened and callers must retain the
 // checkpoint even if syncing the directory fails.
 func WriteRestoredMarker(dataDir string, marker RestoredMarker) (bool, error) {
+	return writeRestoredMarker(dataDir, marker, dal.FsyncDir)
+}
+
+func writeRestoredMarker(dataDir string, marker RestoredMarker, syncParent func(string) error) (bool, error) {
 	data, err := json.Marshal(marker)
 	if err != nil {
 		return false, fmt.Errorf("marshaling restored marker: %w", err)
@@ -84,7 +90,7 @@ func WriteRestoredMarker(dataDir string, marker RestoredMarker) (bool, error) {
 		return false, fmt.Errorf("renaming restored marker into place: %w", err)
 	}
 
-	if err := dal.FsyncDir(dataDir); err != nil {
+	if err := syncParent(dataDir); err != nil {
 		return true, fmt.Errorf("syncing published restored marker directory; checkpoint retained: %w", err)
 	}
 

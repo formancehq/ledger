@@ -12,6 +12,7 @@ import (
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 // Worker observes applied Start orders on every follower. Only the named
@@ -21,6 +22,7 @@ type Worker struct {
 	leader           LeaderProbe
 	applied          AppliedWaiter
 	store            *dal.Store
+	readIndex        *readstore.Store
 	logger           logging.Logger
 	nodeID           uint64
 	credentialCipher *CredentialCipher
@@ -32,8 +34,8 @@ type AppliedWaiter interface {
 	WaitForApplied(context.Context, uint64) error
 }
 
-func NewWorker(jobs BackupJobState, leader LeaderProbe, applied AppliedWaiter, store *dal.Store, logger logging.Logger, nodeID uint64, credentialCipher ...*CredentialCipher) *Worker {
-	w := &Worker{jobs: jobs, leader: leader, applied: applied, store: store, logger: logger.WithField("cmp", "backup-worker"), nodeID: nodeID, readinessTimeout: 30 * time.Second}
+func NewWorker(jobs BackupJobState, leader LeaderProbe, applied AppliedWaiter, store *dal.Store, readIndex *readstore.Store, logger logging.Logger, nodeID uint64, credentialCipher ...*CredentialCipher) *Worker {
+	w := &Worker{jobs: jobs, leader: leader, applied: applied, store: store, readIndex: readIndex, logger: logger.WithField("cmp", "backup-worker"), nodeID: nodeID, readinessTimeout: 30 * time.Second}
 	if len(credentialCipher) != 0 {
 		w.credentialCipher = credentialCipher[0]
 	}
@@ -199,7 +201,7 @@ func (w *Worker) executeWithStorage(ctx context.Context, job *raftcmdpb.BackupJo
 	var result *backupinfra.Result
 	runErr := inventoryErr
 	if runErr == nil {
-		manifest, result, runErr = backupinfra.PrepareBackup(ctx, w.logger, w.store, storage, dst.GetBucketId(), name, incarnation, inventory)
+		manifest, result, runErr = prepareCheckpoint(ctx, w.logger, w.store, w.readIndex, storage, dst.GetBucketId(), name, incarnation, inventory)
 	}
 	if ctx.Err() != nil {
 		cancelHeartbeat()

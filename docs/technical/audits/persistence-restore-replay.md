@@ -156,6 +156,30 @@ Recovery and listing read one signing-key prefix. A malformed row is reported
 and skipped; the checker reports it as an integrity error. This behavior does
 not make altered storage a supported recovery input.
 
+## Optional physical read index
+
+Fail the selected projector after a first backup and a primary mutation.
+For both local and remote execution, restore the second published primary,
+verify the mutation and check that its manifest omits the index before intent.
+Fail primary reads and object uploads separately and require failure.
+
+For both restore entry points, compare seeded and primary-only restores of the
+same checkpoint. Take it after a meaningful mutation following the first backup.
+Exercise both leader and follower capture with same-named, same-size SSTs
+that have different contents across stores. Use an index that lags the paired
+primary and verify both its starting cursor
+and exact indexed results after catch-up. Swap the index inventory for one
+from an unrelated primary. Distinguish an absent extension and a future
+version from an invalid unversioned extension. Remove a referenced read-index object before
+publication and check that a failed upload or manifest write
+leaves both prior inventories restorable. Interrupt cleanup after detaching the
+staging tree and verify that startup can retry without touching a foreign index.
+After publication, remove an object unique to the later index. Verify default
+failure, then request a rebuild against the unchanged manifest and verify the
+mutation, CheckStore and a complete fold. Interrupt installation on a separate
+volume or fail the installed index open before live creation. Recover offline from the same finalized primary before Raft starts.
+See [read-index recovery](../architecture/subsystems/backup/README.md#read-index-recovery).
+
 ## Dynamic checks and ownership
 
 The manifest lists required adversarial questions and dynamic checks. Prefer

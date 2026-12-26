@@ -2317,7 +2317,7 @@ ledgerctl store secondary compact --json
 
 #### store backup
 
-Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.
+Back up the primary Pebble store and the selected executor’s read index to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, a follower may prepare both checkpoints for S3 or Azure; local SST file numbers remain node-specific.
 
 `store backup` accepts static S3 credentials
 through `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, the existing environment
@@ -2351,7 +2351,7 @@ ledgerctl store backup [flags]
 | `--sync` | `false` | Poll backup status until completion |
 
 **Behavior:**
-- Creates a fresh Pebble checkpoint on the selected backup executor
+- Checkpoints the read index before the primary on the selected executor
 - Flushes Pebble memtables and includes every checkpoint file, including Pebble WAL files if present
 - Reuses content-addressed objects already present and uploads missing files
 - Publishes the new manifest. S3 and Azure keep objects that the new manifest
@@ -2417,6 +2417,8 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
 | `--bucket-id` | `default` | Source namespace prefix for backup files; set it explicitly when the backup used another cluster ID |
 | `--data-dir` | | Target data directory (required, must be fresh) |
+| `--rebuild-read-index` | `false` | Ignore the index inventory and rebuild from primary history on startup |
+| `--max-manifest-bytes` | `33554432` (32 MiB) | Raise the byte limit for a trusted oversized backup |
 | `-y, --yes` | `false` | Skip confirmation prompt |
 
 **Behavior:**
@@ -2426,9 +2428,9 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 3. Rejects manifests with legacy exports or cluster-policy overrides; the checkpoint already contains the complete persisted state
 4. Opens the staging as a read-only Pebble database, requires a readable source persisted config with storage schema 5, and displays a preview (ledger count, timestamps). Earlier signing schemas are rejected before preparation; this does not verify business integrity
 5. Prompts for confirmation (unless `--yes`)
-6. Clears source cluster identity, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Retained cluster governance state and bucket attributes remain intact. Normal startup initializes fresh membership in the destination WAL
+6. Stages and verifies the matching read index when available. Clears source cluster identity, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Retained cluster governance state and bucket attributes remain intact. Normal startup initializes fresh membership in the destination WAL
 7. Hard-links staging to `checkpoints/0`, writes `RESTORED` marker
-8. Cleans up the staging directory
+8. Removes primary staging and retains the prepared read index for startup
 
 Every attempt resets staging before downloading the checkpoint. This command
 requires exclusive offline use of the target directory. Reset failure aborts
@@ -2437,11 +2439,14 @@ Download root handles close before preview. Download failures
 or confirmation EOF may leave partial or fully downloaded checkpoint staging;
 the next attempt discards it so stale files cannot mix with the current
 checkpoint. A successful finalization places the checkpoint before
-writing the `RESTORED` commit marker, then removes staging. A marked restore
+writing the `RESTORED` commit marker, then removes primary staging. A marked restore
 cannot be overwritten by retrying this command.
 
-After bootstrap, start the server with `--bootstrap` to use the restored data.
-If required, keep client traffic blocked and run `ledgerctl store check` against
+After bootstrap, start the server with `--bootstrap` and a fresh
+`--read-index-dir` (default `<data-dir>/read-indexes`). The first boot installs
+the prepared read index. See [read availability after restore](backup-restore.md#read-availability-after-restore).
+
+If required, keep client traffic blocked and [enable the experimental checker](correctness.md#enable-the-experimental-store-checker) before running `ledgerctl store check` against
 the normally started server before opening traffic. This check can use
 substantial memory on large stores.
 
@@ -2462,6 +2467,18 @@ ledgerctl store bootstrap --driver azure --azure-account-name myaccount --azure-
 ```
 
 ---
+
+### store rebuild-read-index
+
+Use this offline command only after finalization and before Raft bootstrap.
+Stop the server and supply its data and WAL directories. The command keeps
+the finalized primary, replaces the staged read index with an empty generation,
+and leaves the external index volume alone. Restart with a fresh writable
+read-index directory. See [recovery steps](backup-restore.md#recover-without-the-read-index).
+
+```bash
+ledgerctl store rebuild-read-index --data-dir ./data --wal-dir ./wal
+```
 
 ### store rebuild-audit-index
 
@@ -3940,6 +3957,7 @@ ledgerctl restore download --driver azure --azure-account-name myaccount --azure
 | `--azure-container` | azure only | Azure Blob Storage container name (required when `driver=azure`) |
 | `--azure-endpoint` | No | Custom Azure endpoint (for Azurite) |
 | `--bucket-id` | No | Namespace prefix for backup files (default: cluster-id) |
+| `--rebuild-read-index` | No | Skip the index inventory and rebuild from primary history on first boot (default off) |
 | `--poll-interval` | No | Interval between progress polls (default: 3s) |
 | `--rpc-timeout` | No | Per-RPC timeout for Start, status poll, and Cancel (default: 30s) |
 
@@ -3993,7 +4011,7 @@ In restore mode:
 - No Raft, WAL, or other production services are started
 - Requires a fresh data directory (no existing checkpoints)
 - The restore RPCs are **not authenticated**. The gRPC and HTTP listeners default to `127.0.0.1` so they are reachable only from the local host; see `--restore-listen` below to expose remotely.
-- The backup manifest is read with a 32 MiB byte cap and a 100 000 file-entry cap. File names in the manifest are validated and rejected if they are absolute or contain `..` parent-directory traversals.
+- The backup manifest is read with a 32 MiB byte cap and a 100 000 file-entry cap per checkpoint inventory. File names in the manifest are validated and rejected if they are absolute or contain `..` parent-directory traversals.
 
 After finalizing, restart without `--restore`:
 

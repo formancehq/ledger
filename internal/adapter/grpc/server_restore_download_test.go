@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -26,6 +27,36 @@ import (
 
 // checkpointPayload is the body every mocked checkpoint object serves.
 const checkpointPayload = "payload"
+
+func TestFailedPrimarySyncPreventsFinalize(t *testing.T) {
+	t.Parallel()
+	files := checkpointFilesFor(1)
+	manifest, err := json.Marshal(backup.Manifest{Checkpoint: &backup.CheckpointManifest{Files: files}})
+	require.NoError(t, err)
+	storage := NewMockStorage(gomock.NewController(t))
+	storage.EXPECT().GetFile(gomock.Any(), backup.ManifestKey(testRestoreClusterID)).Return(io.NopCloser(strings.NewReader(string(manifest))), nil)
+	storage.EXPECT().GetFile(gomock.Any(), files[uniqueName(0)].Key).Return(io.NopCloser(strings.NewReader(checkpointPayload)), nil)
+	s := newServerForTest(t, staticFactory(storage))
+	t.Cleanup(s.Shutdown)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	job := &downloadJob{
+		cancel: cancel, done: make(chan struct{}),
+		beforeSync: func(f *os.File) { assert.NoError(t, f.Close()) },
+	}
+	s.runDownloadJob(ctx, job, &restorepb.StartDownloadBackupRequest{}, s.storageFactory)
+	require.Equal(t, restorepb.DownloadState_DOWNLOAD_STATE_FAILED, job.state)
+	require.Contains(t, job.errMessage, "syncing checkpoint file:")
+	require.Contains(t, job.errMessage, os.ErrClosed.Error())
+	require.Zero(t, job.filesDownloaded.Load())
+	require.Zero(t, job.bytesDownloaded.Load())
+	_, err = s.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.ErrorContains(t, err, "no backup downloaded")
+	require.NoDirExists(t, s.stagingDir())
+	require.NoDirExists(t, filepath.Join(s.dataDir, "checkpoints", "0"))
+	require.NoFileExists(t, filepath.Join(s.dataDir, "RESTORED"))
+}
 
 func TestClampParallelism(t *testing.T) {
 	t.Parallel()

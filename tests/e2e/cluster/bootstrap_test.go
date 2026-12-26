@@ -72,7 +72,23 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 		bootstrapWalDir  string
 		bootstrapDataDir string
 		minioEndpoint    string
+		indexedPrefix    uint64
+		sourceRoles      map[string]string
 	)
+
+	indexedRoles := func(client servicepb.BucketServiceClient) map[string]string {
+		GinkgoHelper()
+		Expect(actions.WaitForMetadataIndexReady(ctx, client, ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, "role")).To(Succeed())
+		roles := make(map[string]string)
+		for _, role := range []string{"customer", "merchant"} {
+			rows, err := actions.ListAccountsFiltered(ctx, client, ledgerName, 0, "", actions.StringMetadataFilter("role", role))
+			Expect(err).To(Succeed())
+			Expect(rows).To(HaveLen(1), "role %s", role)
+			roles[role] = rows[0].GetAddress()
+		}
+
+		return roles
+	}
 
 	BeforeAll(func() {
 		ctx = logging.TestingContext()
@@ -180,7 +196,11 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 			}, nil, nil)))
 			Expect(err).To(Succeed())
 
-			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.SaveAccountMetadataAction(ledgerName, "alice", map[string]string{"role": "customer"})))
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.SetMetadataFieldTypeAction(ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, "role", commonpb.MetadataType_METADATA_TYPE_STRING),
+				actions.CreateAccountMetadataIndexAction(ledgerName, "role"),
+				actions.SaveAccountMetadataAction(ledgerName, "alice", map[string]string{"role": "customer"}),
+				actions.SaveAccountMetadataAction(ledgerName, "bob", map[string]string{"role": "customer"})))
 			Expect(err).To(Succeed())
 
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction(ledger2, nil)))
@@ -222,6 +242,12 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 			}, nil, nil)))
 			Expect(err).To(Succeed())
 
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.SaveAccountMetadataAction(ledgerName, "bob", map[string]string{"role": "merchant"})))
+			Expect(err).To(Succeed())
+			Expect(actions.WaitForMetadataIndexReady(ctx, client, ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, "role")).To(Succeed())
+			indexedPrefix = caughtUpReadIndexSequence(ctx, client)
+
 			secondResp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{
 				Storage: testutil.S3BackupStorage(&commonpb.S3StorageConfig{
 					Bucket:   bootstrapS3Bucket,
@@ -232,6 +258,8 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 			})
 			Expect(err).To(Succeed())
 			Expect(secondResp.GetTotalFiles()).To(BeNumerically(">", 0))
+			sourceRoles = indexedRoles(client)
+			Expect(sourceRoles).To(Equal(map[string]string{"customer": "alice", "merchant": "bob"}))
 		})
 	})
 
@@ -306,7 +334,7 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 				Debug:     testutil.Debug,
 				Output:    GinkgoWriter,
 			})
-			instruments = append(instruments, testserver.WithBootstrap())
+			instruments = append(instruments, testserver.WithBootstrap(), testservice.AppendArgsInstrumentation("--otel-metrics-keep-in-memory"))
 
 			server = lease.NewService(cmdserver.NewRunCommandWithBindings,
 				testservice.WithInstruments(instruments...),
@@ -329,6 +357,11 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			Expect(server.Stop(stopCtx)).To(Succeed())
+		})
+
+		It("resumes the prebuilt read index after offline bootstrap", func() {
+			expectIndexResumedFromBackup(ctx, client, ports.HTTP(), indexedPrefix)
+			Expect(indexedRoles(client)).To(Equal(sourceRoles))
 		})
 
 		It("should have consumed the RESTORED marker", func() {
@@ -360,7 +393,7 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 			Expect(commonpb.MetadataToGoMap(aliceResp.Metadata)).To(HaveKeyWithValue("role", "customer"))
 		})
 
-		It("should have the data added after the first backup (via second full backup)", func() {
+		It("should have the data added after the first backup (via the second checkpoint)", func() {
 			eveResp, err := client.GetAccount(ctx, &servicepb.GetAccountRequest{Ledger: ledgerName, Address: "eve"})
 			Expect(err).To(Succeed())
 			Expect(eveResp.FindVolume("USD", "").GetInput().DecimalString()).To(Equal(strconv.Itoa(eveTransfer)))

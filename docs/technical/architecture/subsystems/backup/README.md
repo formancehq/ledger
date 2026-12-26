@@ -16,7 +16,8 @@ objects remain available to their matching older binary.
 
 ## Current contract
 
-A backup is one complete Pebble checkpoint, published to S3 or Azure Blob Storage
+A backup includes a complete primary Pebble checkpoint and can carry a separate
+physical read-index checkpoint. It is published to S3 or Azure Blob Storage
 under a destination namespace (`bucket-id`). Each successful backup replaces the
 current manifest. A destination has one current restore point; Kubernetes
 `BackupRun` retention does not retain object-store history.
@@ -244,7 +245,9 @@ committed writes in SSTs before capture. Concurrent writes may still be carried
 by Pebble WAL files in the checkpoint. The backup walks **every** file in the
 completed checkpoint directory; neither SST-only selection nor filename-only
 comparison is valid. Pebble's `MANIFEST-NNNNNN` can grow without changing its
-name. Every file is stored under a content-addressed key. The executor reuses a SHA-256 only for a same-named,
+name. Every file is stored under a content-addressed key. The executor hashes
+every read-index file on each capture. It uses the Raft inventory and background
+prehashes only for primary SSTs. The executor reuses a Raft SHA-256 only for a same-named,
 same-size `.sst` from its own current store incarnation. If that object is
 missing on S3, the executor rehashes the local file before uploading. Mutable
 files, including Pebble MANIFEST and WAL files, are hashed on every backup.
@@ -301,11 +304,12 @@ capture point. The Raft WAL is not uploaded.
 
 For filesystem destinations, `internal/infra/backup/manager.go` enforces this order:
 
-1. Finish the local Pebble checkpoint and enumerate/hash its files.
+1. Capture the executor’s read index first, then finish the primary checkpoint.
+   Enumerate and hash both file inventories.
 2. Read the previous manifest and list destination objects.
 3. Upload every object the new manifest needs but storage lacks.
 4. Publish the new manifest.
-5. Prune checkpoint objects no longer referenced. Old export objects are left
+5. Prune checkpoint objects outside the union of both inventories. Old export objects are left
    untouched; RC.7 never writes or manages them.
 
 No deletion precedes step 4. If upload or manifest publication fails, the
@@ -318,7 +322,7 @@ should nevertheless use disjoint namespaces.
 
 For S3 and Azure, the worker uploads immutable objects and returns
 the prepared manifest. Before committing the publication intent, the leader
-checks each referenced object once by exact key with an S3 HEAD request (or
+checks each referenced object from both inventories once by exact key with an S3 HEAD request (or
 Azure blob properties request), without listing historical objects. It also
 rejects a checkpoint that regresses the prior applied/log/audit positions.
 The post-intent manifest write does not repeat those checks; it performs an
@@ -384,7 +388,89 @@ and refuses to persist a new configuration if a previous boot copied the
 seed checkpoint to the live directory but left neither a marker nor a
 persisted configuration.
 Joiners therefore receive checkpoint sync instead of replaying source-domain
-entries onto an empty store. The per-replica read store is rebuilt locally.
+entries onto an empty store. Joining replicas build their own read stores.
+
+### Read-index recovery
+
+The selected executor (leader or follower) flushes and checkpoints its
+WAL-less read store before flushing and
+checkpointing the primary. The shared projection worker may lag the primary.
+Taking the read-store checkpoint first ensures it describes a prefix of source
+history. Each paired backup captures a fresh index. Pebble pins SSTs with hard links
+on the read-index volume. The backup releases them after the attempt. After a
+crash, opening the read store reclaims abandoned links under the Pebble lock.
+For conditional publication, both executors tolerate a failed projector or
+an error confined to local index capture, validation, file preparation or
+the combined manifest limit. The executor releases the optional checkpoint,
+logs the omission and prepares the primary alone under the same job ID.
+If paired preparation already captured the primary, the retry captures it
+again. Uploaded objects remain content-addressed. A primary read or cleanup
+failure, cancellation or object storage failure cannot authorize this retry.
+
+The executor records its choice through the presence or absence of
+`checkpoint.readIndex` in the prepared manifest. It writes one prepared
+result before the leader validates objects and proposes the publication
+intent. Neither the leader nor recovery may drop a referenced index after
+that choice. Explicit paired manager calls remain strict.
+
+The optional v1 `readIndex` inventory includes file names, sizes and
+content-addressed keys. Its `inventorySHA256` binds it to the primary inventory.
+A backup with a v1 seed must fit 100,000 files per inventory and 32 MiB for
+the entire manifest. Restore checks the binding before downloading index files and checks each file
+against its size and object hash. These checks detect a mismatched inventory
+or corrupted transfer. They do not authenticate the manifest or verify source
+index rows against the audit chain.
+
+The gRPC service and offline bootstrap use the same downloader for each
+selected inventory, with separate staging roots. It confines names to the
+root, verifies sizes and hashes, syncs and closes each file before counting
+it, then syncs directories from the leaves up to the root.
+
+Capture and restore check the shared audit cursor and log watermark against
+the paired primary. Starting at the cursor, they walk back over entries that
+produced no logs. The last log of the first log-producing entry they reach
+must equal the watermark. A prefix without logs requires a zero watermark.
+Restore clears both aggregate Raft certificates and the certificate of each
+audit field in one batch, preserves native cursors and flushes before committing the
+generation. The first boot installs the generation named in `RESTORED` before
+opening either database. The worker folds the remaining history and certifies
+progress for the destination cluster before serving dependent reads.
+
+A missing extension or an explicitly unsupported nonzero version selects a
+fresh read store. An extension without a version or with version zero fails
+validation. Damage to a supported seed fails restore by default. See the
+[RC.7 decoder compatibility limits](../../../../ops/upgrades.md#signing-schema-4-boundary-next-rc). The explicit rebuild option skips decoding the index inventory and stages an
+empty generation. Primary validation and the Raft genesis boundary are unchanged.
+The separate usage store and physical query-checkpoint directories are excluded.
+
+The restored seed stays staged until startup moves it to the configured read
+store. Startup creates missing index directories from the top down. Each
+directory carries a `.restore-parent-pending` tag until its parent has been
+synced. After interruption, startup retries that sync before creating another
+component. Existing untagged ancestors require no sync. On Windows, file
+flushes use writable handles and directory handles are validated without a
+directory flush, so directory-entry durability across power loss is weaker. On a
+separate volume it syncs each copied file before publishing
+the directory, and retries reuse completed files of the same generation. Once
+the installed generation is durable, startup renames the owned staging tree
+into an owned cleanup container and syncs both parents before deleting the
+tree. If deletion stops partway through, the active staging name is free and
+the next retry can remove the remaining tree using the container's separate
+ownership tag. An unrelated installed read store or unowned staging/cleanup
+directory is left untouched.
+
+When a restore installs an index, startup opens it with Pebble before opening
+the primary. An index open failure leaves the installed files in place and
+creates neither `live/` nor `live.staging`. Normal boots open the primary first.
+
+Before Raft bootstrap, the [offline recovery command](../../../../ops/backup-restore.md#recover-without-the-read-index)
+checks the stopped WAL, pending primary and marker boundary. It first writes
+and syncs a primary-only marker. Only then can it retire the old staging tree,
+stage an empty read store and atomically publish its new generation in
+`RESTORED`. A failure between publications leaves a valid primary-only marker
+that startup can use to stage a fresh generation. A directory sync error after
+either rename leaves the renamed marker in place with uncertain durability.
+The operation never rewrites the primary or cleans the external index volume.
 
 ### Global key lifetimes
 

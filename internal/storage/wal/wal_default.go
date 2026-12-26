@@ -136,6 +136,11 @@ func walDirPopulated(walDir string) (bool, error) {
 	}
 	slices.Sort(names)
 
+	return segmentsPopulated(names)
+}
+
+func segmentsPopulated(names []string) (bool, error) {
+	var err error
 	readers := make([]fileutil.FileReader, 0, len(names))
 	var files []*os.File
 	defer func() {

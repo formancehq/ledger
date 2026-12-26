@@ -39,6 +39,60 @@ type CheckpointManifest struct {
 	LastLogSequence   uint64                    `json:"lastLogSequence"`
 	LastAuditSequence uint64                    `json:"lastAuditSequence"`
 	Files             map[string]CheckpointFile `json:"files"` // local filename → stored object
+	ReadIndex         *ReadIndexManifest        `json:"readIndex,omitempty"`
+}
+
+// ReadIndexVersion identifies the portable seed format understood by this release.
+const ReadIndexVersion = 1
+
+// ReadIndexManifest is an optional physical index captured before the primary.
+// Each store has its own local names; both reference immutable objects in data/.
+// Released primary-only manifests omit this field.
+type ReadIndexManifest struct {
+	Version         uint32                    `json:"version"`
+	InventorySHA256 string                    `json:"inventorySHA256"` // binds this v1 inventory to its paired primary
+	Files           map[string]CheckpointFile `json:"files"`
+	unknown         json.RawMessage
+}
+
+// MarshalJSON preserves a future seed when a successor fences an existing
+// publication without replacing its recovery point.
+func (m ReadIndexManifest) MarshalJSON() ([]byte, error) {
+	if m.unknown != nil {
+		return m.unknown, nil
+	}
+	type v1 ReadIndexManifest
+
+	return json.Marshal(v1(m))
+}
+
+// UnmarshalJSON interprets only the version discriminator until the reader
+// knows the seed format. A future inventory need not use v1's file map.
+func (m *ReadIndexManifest) UnmarshalJSON(data []byte) error {
+	var header struct {
+		Version uint32 `json:"version"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return err
+	}
+	if header.Version == 0 {
+		return errors.New("read index requires a nonzero version")
+	}
+	if header.Version != ReadIndexVersion {
+		*m = ReadIndexManifest{Version: header.Version, unknown: bytes.Clone(data)}
+
+		return nil
+	}
+	type v1 ReadIndexManifest
+	var decoded v1
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*m = ReadIndexManifest(decoded)
+
+	return nil
 }
 
 // CheckpointFile records where one checkpoint file lives on storage and its
@@ -118,20 +172,45 @@ func ReadManifest(ctx context.Context, storage Storage, key string) (*Manifest, 
 	return DecodeManifest(data)
 }
 
-// DecodeManifest decodes already-read manifest bytes. The gRPC restore path
-// and offline bootstrap command use this helper after their own size guards.
+// DecodeManifest decodes both inventories, including the read-index version.
 func DecodeManifest(data []byte) (*Manifest, error) {
-	var manifest Manifest
+	return DecodeManifestForRestore(data, false)
+}
+
+// DecodeManifestForRestore leaves the extension opaque on explicit rebuild.
+// Keep the exact same strict decoder for the envelope and primary in both modes.
+func DecodeManifestForRestore(data []byte, rebuildReadIndex bool) (*Manifest, error) {
+	var wire struct {
+		Manifest
+
+		Checkpoint *struct {
+			CheckpointManifest
+
+			ReadIndex json.RawMessage `json:"readIndex"`
+		} `json:"checkpoint"`
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&manifest); err != nil {
+	if err := decoder.Decode(&wire); err != nil {
 		return nil, fmt.Errorf("decoding manifest: %w", err)
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("decoding manifest: trailing data: %w", err)
 	}
+	manifest := wire.Manifest
 	if manifest.FormatVersion != CurrentManifestFormatVersion {
 		return nil, fmt.Errorf("unsupported backup manifest format version %d", manifest.FormatVersion)
+	}
+
+	if cp := wire.Checkpoint; cp != nil {
+		manifest.Checkpoint = &cp.CheckpointManifest
+		if !rebuildReadIndex && cp.ReadIndex != nil {
+			var seed ReadIndexManifest
+			if err := json.Unmarshal(cp.ReadIndex, &seed); err != nil {
+				return nil, fmt.Errorf("decoding manifest read index: %w", err)
+			}
+			manifest.Checkpoint.ReadIndex = &seed
+		}
 	}
 
 	return &manifest, nil
@@ -150,9 +229,18 @@ func ValidateCheckpointOnlyManifest(manifest *Manifest) error {
 	return nil
 }
 
-// WriteManifest encodes and writes a manifest to storage.
+// Restore bounds. Both inventories share the byte budget; each Pebble store
+// independently owns up to MaxRestoreManifestFiles names.
+const (
+	MaxRestoreManifestBytes = 32 << 20
+	MaxRestoreManifestFiles = 100_000
+)
+
+// WriteManifest encodes and writes a manifest to storage. It checks the
+// byte budget before publication when the checkpoint contains a read index.
+// Primary-only backups keep their existing limits.
 func WriteManifest(ctx context.Context, storage Storage, key string, manifest *Manifest) error {
-	data, err := json.MarshalIndent(manifest, "", "  ")
+	data, err := marshalManifest(manifest, MaxRestoreManifestFiles, MaxRestoreManifestBytes)
 	if err != nil {
 		return fmt.Errorf("marshaling manifest: %w", err)
 	}
@@ -185,12 +273,37 @@ func ReadManifestVersioned(ctx context.Context, storage ConditionalManifestStora
 
 // WriteManifestIfVersion is a compare-and-swap of the current restore point.
 func WriteManifestIfVersion(ctx context.Context, storage ConditionalManifestStorage, key string, manifest *Manifest, version string) error {
-	data, err := json.MarshalIndent(manifest, "", "  ")
+	data, err := marshalManifest(manifest, MaxRestoreManifestFiles, MaxRestoreManifestBytes)
 	if err != nil {
 		return fmt.Errorf("marshaling manifest: %w", err)
 	}
 
 	return storage.PutFileIfVersion(ctx, key, bytes.NewReader(data), int64(len(data)), version)
+}
+
+func marshalManifest(manifest *Manifest, maxFiles, maxBytes int) ([]byte, error) {
+	if manifest == nil || manifest.Checkpoint == nil || manifest.Checkpoint.ReadIndex == nil {
+		return json.MarshalIndent(manifest, "", "  ")
+	}
+	cp := manifest.Checkpoint
+	if len(cp.Files) > maxFiles || len(cp.ReadIndex.Files) > maxFiles {
+		return nil, fmt.Errorf("checkpoint inventories have %d primary and %d read index files; restore limit is %d per store", len(cp.Files), len(cp.ReadIndex.Files), maxFiles)
+	}
+	if cp.ReadIndex.Version == ReadIndexVersion {
+		if err := cp.verifyReadIndexBinding(); err != nil {
+			return nil, err
+		}
+	}
+	// Compact JSON accommodates both inventories in the restore byte budget.
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, fmt.Errorf("encoded manifest is %d bytes; restore limit is %d", len(data), maxBytes)
+	}
+
+	return data, nil
 }
 
 // ManifestKey returns the S3 key for the manifest file.

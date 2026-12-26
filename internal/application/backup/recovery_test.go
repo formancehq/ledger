@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -24,6 +25,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 //go:generate mockgen -typed -write_source_comment=false -write_package_comment=false -source=../../infra/backup/storage.go -destination=recovery_storage_generated_test.go -package=backup Storage
@@ -64,7 +66,7 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 	ctrl := gomock.NewController(t)
 	proposer := NewMockProposer(ctrl)
 	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(f.propose)
-	f.orchestrator = newOrchestrator(proposer, f.store)
+	f.orchestrator = newOrchestrator(t, proposer, f.store)
 	t.Cleanup(func() { f.orchestrator.OnLeadershipChange(false) })
 	leader := NewMockLeaderProbe(ctrl)
 	leader.EXPECT().IsLeader().AnyTimes().Return(true)
@@ -188,6 +190,7 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	if err != nil {
 		return err
 	}
+	require.NoError(f.t, state.SetAppliedIndex(batch, f.index))
 	require.NoError(f.t, batch.Commit())
 	if publishIntent != nil {
 		return nil
@@ -327,10 +330,17 @@ func (f *recoveryFixture) assertRestorable(lastSeq uint64) {
 	manifest, err := infrabackup.ReadManifest(context.Background(), f.storage, infrabackup.ManifestKey(f.dst.GetBucketId()))
 	require.NoError(f.t, err)
 	require.NotEmpty(f.t, manifest.Checkpoint.Files)
+	require.NotNil(f.t, manifest.Checkpoint.ReadIndex)
+	require.NotEmpty(f.t, manifest.Checkpoint.ReadIndex.Files)
+	f.assertPrimaryRestorable(manifest, f.objects, lastSeq)
+}
+
+func (f *recoveryFixture) assertPrimaryRestorable(manifest *infrabackup.Manifest, objects map[string][]byte, lastSeq uint64) {
+	f.t.Helper()
 	require.Equal(f.t, lastSeq, manifest.Checkpoint.LastLogSequence)
 	checkpoint := f.t.TempDir()
 	for name, file := range manifest.Checkpoint.Files {
-		body, ok := f.objects[file.Key]
+		body, ok := objects[file.Key]
 		require.True(f.t, ok, "checkpoint reference %s must exist", file.Key)
 		require.Equal(f.t, file.Size, int64(len(body)))
 		require.True(f.t, strings.HasSuffix(file.Key, fmt.Sprintf(".%x", sha256.Sum256(body))), "content-address checksum must match")
@@ -358,6 +368,114 @@ func (f *recoveryFixture) assertRestorable(lastSeq uint64) {
 		require.Equal(f.t, live, ledger, "restored ledger projection must match live state")
 	}
 	f.t.Logf("restored checkpoint: exact history bytes and %d ledgers", lastSeq)
+}
+
+func TestStartBackupAdvancesPrimaryAfterProjectionFailure(t *testing.T) {
+	t.Parallel()
+	for _, remote := range []bool{false, true} {
+		t.Run(map[bool]string{false: "leader", true: "follower"}[remote], func(t *testing.T) {
+			t.Parallel()
+			f := newRecoveryFixture(t)
+			f.dst = testDestination()
+			f.orchestrator.jobs = f.jobs
+			storage := newRemoteStorage()
+			rs := f.orchestrator.readIndex
+			run := func(seq uint64, follower bool) *infrabackup.Manifest {
+				t.Helper()
+				f.seedLedger(seq)
+				o := f.orchestrator
+				job, err := o.StartBackup(t.Context(), f.dst, storage, nil)
+				require.NoError(t, err)
+				require.Equal(t, uint64(1), job.GetExecutorNodeId())
+				require.Equal(t, follower, job.GetRemoteExecution())
+				if follower {
+					waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
+					close(waiter.release)
+					worker := NewWorker(f.jobs, nil, waiter, f.store, rs, logging.Testing(), 1)
+					token := ExecutorLease{JobID: job.GetJobId(), StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: 1}
+					worker.executeWithStorage(t.Context(), job, token, storage)
+				}
+				// StartBackup returns before publication. Wait until the coordinator
+				// has finished the terminal proposal and released admission.
+				require.Eventually(t, func() bool {
+					o.destinationMu.Lock()
+					defer o.destinationMu.Unlock()
+
+					return len(o.destinations) == 0
+				}, 10*time.Second, 10*time.Millisecond)
+				require.Len(t, f.starts, int(seq))
+				require.Len(t, f.terminals, int(seq))
+				terminal := f.terminals[seq-1]
+				require.Equal(t, job.GetJobId(), terminal.GetJobId())
+				require.Equal(t, raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_COMPLETE, terminal.GetStatus(), "%v", terminal)
+				published, err := infrabackup.ReadManifest(t.Context(), storage, infrabackup.ManifestKey(f.dst.GetBucketId()))
+				require.NoError(t, err)
+				require.NotNil(t, published)
+				require.Equal(t, uint64(1), published.ExecutorNodeID)
+				require.NotNil(t, published.Checkpoint)
+				require.Equal(t, job.GetStartedAtAppliedIndex(), published.Checkpoint.LastAppliedIndex)
+				require.Equal(t, seq, published.Checkpoint.LastLogSequence)
+
+				return published
+			}
+
+			first := run(1, false)
+			require.NotNil(t, first.Checkpoint.ReadIndex)
+			if remote {
+				// Leadership moves to node 2. Affinity must keep node 1 as executor.
+				o := f.orchestrator
+				o.OnLeadershipChange(false)
+				f.orchestrator = NewOrchestrator(o.proposer, nil, nil, logging.Testing(), 2, o.registry, f.jobs, func() []uint64 { return []uint64{1, 2} })
+				f.orchestrator.OnLeadershipChange(true)
+			}
+			rs.SetReadProjectionFailed()
+			second := run(2, remote)
+			require.Greater(t, second.Checkpoint.LastAppliedIndex, first.Checkpoint.LastAppliedIndex)
+			require.Nil(t, second.Checkpoint.ReadIndex)
+			f.assertPrimaryRestorable(second, storage.objects, 2)
+		})
+	}
+}
+
+func TestPrepareCheckpointRetriesAfterInvalidIndexCapture(t *testing.T) {
+	t.Parallel()
+	f := newRecoveryFixture(t)
+	f.seedLedger(1)
+	index := f.orchestrator.readIndex
+	batch := index.NewBatch()
+	require.NoError(t, index.WriteProgress(batch, 2))
+	require.NoError(t, batch.Commit())
+
+	storage := newRemoteStorage()
+	manifest, result, err := prepareCheckpoint(t.Context(), logging.Testing(), f.store, index, storage, "test", "retry", "", nil)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Nil(t, manifest.Checkpoint.ReadIndex)
+	f.assertPrimaryRestorable(manifest, storage.objects, 1)
+}
+
+func TestBackupRecovery_FailedReadProjectionPreservesPreviousBackup(t *testing.T) {
+	t.Parallel()
+
+	f := newRecoveryFixture(t)
+	f.seedLedger(1)
+	_, err := f.runBackup()
+	require.NoError(t, err)
+	previous := maps.Clone(f.objects)
+	puts, deletes := f.puts, f.deletes
+	f.seedLedger(2)
+	f.orchestrator.readIndex.SetReadProjectionFailed()
+
+	_, err = f.runBackup()
+	require.ErrorIs(t, err, readstore.ErrReadProjectionFailed)
+	require.Equal(t, puts, f.puts)
+	require.Equal(t, deletes, f.deletes)
+	require.Equal(t, previous, f.objects)
+	require.Len(t, f.terminals, 2)
+	require.Equal(t, raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_FAILED, f.terminals[1].GetStatus())
+	require.Empty(t, f.jobs.Snapshot())
+	require.False(t, f.orchestrator.Registry().IsAliveJob(&raftcmdpb.BackupJob{JobId: f.starts[1]}))
+	f.assertRestorable(1)
 }
 
 func TestBackupRecovery_FullUploadFailureLostFail(t *testing.T) {

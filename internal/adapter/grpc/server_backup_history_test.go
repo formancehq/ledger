@@ -101,7 +101,7 @@ func TestGetLeaderBackupStatusWaitsForRaft(t *testing.T) {
 	const startIndex = 42
 	server := &ClusterServiceServerImpl{
 		store:           store,
-		backupOrchestra: backupapp.NewOrchestrator(nil, store, logging.Testing(), 7, nil, jobs, nil),
+		backupOrchestra: backupapp.NewOrchestrator(nil, store, nil, logging.Testing(), 7, nil, jobs, nil),
 	}
 	destination := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
 

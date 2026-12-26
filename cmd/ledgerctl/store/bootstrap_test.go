@@ -82,7 +82,7 @@ func TestDownloadBootstrapCheckpointRejectsTraversal(t *testing.T) {
 	storage.EXPECT().GetFile(gomock.Any(), cf.Key).
 		Return(io.NopCloser(strings.NewReader(data)), nil).AnyTimes()
 
-	_, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{
+	_, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{
 		"../../outside/sentinel": cf,
 	})
 	bytes, readErr := os.ReadFile(sentinel)
@@ -132,7 +132,7 @@ func TestDownloadBootstrapCheckpointRejectsSymlinkEscape(t *testing.T) {
 					Return(io.NopCloser(strings.NewReader("checkpoint bytes")), nil).AnyTimes()
 			}
 
-			_, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{filename: cf})
+			_, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{filename: cf})
 			bytes, readErr := os.ReadFile(sentinel)
 			require.NoError(t, readErr)
 			require.Equal(t, "untouched", string(bytes))
@@ -174,7 +174,7 @@ func TestDownloadBootstrapCheckpointResetFailure(t *testing.T) {
 			require.NoError(t, os.Chmod(locked, 0o500))
 			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o755)) })
 			storage := NewMockStorage(gomock.NewController(t))
-			_, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{
+			_, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{
 				"CURRENT": bootstrapCheckpointFile("checkpoint bytes"),
 			})
 			require.ErrorContains(t, err, wantError)
@@ -215,7 +215,7 @@ func TestDownloadBootstrapCheckpointRejectsParentSymlinkBetweenFiles(t *testing.
 			return nil
 		},
 	}, nil)
-	_, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{
+	_, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{
 		"link/new/a": cf,
 		"link/new/b": cf,
 	})
@@ -237,7 +237,7 @@ func TestDownloadBootstrapCheckpointValidFiles(t *testing.T) {
 			cf := bootstrapCheckpointFile(data)
 			storage := NewMockStorage(gomock.NewController(t))
 			storage.EXPECT().GetFile(gomock.Any(), cf.Key).Return(io.NopCloser(strings.NewReader(data)), nil)
-			n, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{filename: cf})
+			n, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{filename: cf})
 			require.NoError(t, err)
 			require.EqualValues(t, 16, n)
 			bytes, err := os.ReadFile(filepath.Join(dataDir, "restore-staging", filename))
@@ -253,7 +253,7 @@ func TestDownloadBootstrapCheckpointEmptyCreatesStaging(t *testing.T) {
 
 	dataDir := filepath.Join(t.TempDir(), "data")
 	storage := NewMockStorage(gomock.NewController(t))
-	n, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, nil)
+	n, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, nil)
 	require.NoError(t, err)
 	require.Zero(t, n)
 	require.DirExists(t, filepath.Join(dataDir, "restore-staging"))
@@ -282,7 +282,7 @@ func TestDownloadBootstrapCheckpointDiscardsPreviousAttempt(t *testing.T) {
 				storage.EXPECT().GetFile(gomock.Any(), cf.Key).Return(io.NopCloser(strings.NewReader("checkpoint bytes")), nil)
 			}
 
-			_, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, files)
+			_, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, files)
 			require.NoError(t, err)
 			require.NoFileExists(t, filepath.Join(staging, "000099.log"))
 			require.NoDirExists(t, filepath.Join(staging, "nested"))
@@ -321,7 +321,7 @@ func TestDownloadBootstrapCheckpointRejectsNonLocalBeforeStorageRead(t *testing.
 			}
 			// With no GetFile expectation, any remote read fails this test.
 			storage := NewMockStorage(gomock.NewController(t))
-			_, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{
+			_, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{
 				filename: bootstrapCheckpointFile("checkpoint bytes"),
 			})
 			require.ErrorContains(t, err, "non-local checkpoint filename")
@@ -349,7 +349,7 @@ func TestDownloadBootstrapCheckpointRejectsSymlinkIntroducedDuringDownload(t *te
 
 		return io.NopCloser(strings.NewReader("checkpoint bytes")), nil
 	})
-	_, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{"file": cf})
+	_, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{"file": cf})
 	require.ErrorContains(t, err, "creating file")
 	bytes, readErr := os.ReadFile(sentinel)
 	require.NoError(t, readErr)
@@ -378,7 +378,7 @@ func TestDownloadBootstrapCheckpointDownloadFailures(t *testing.T) {
 			if kind != "missing" {
 				storage.EXPECT().GetFile(gomock.Any(), cf.Key).Return(io.NopCloser(strings.NewReader(data)), nil)
 			}
-			_, err := downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{"file": cf})
+			_, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{"file": cf})
 			if kind == "missing" {
 				require.ErrorIs(t, err, backup.ErrFileNotFound)
 				require.NoFileExists(t, filepath.Join(dataDir, "restore-staging", "file"))
@@ -390,4 +390,54 @@ func TestDownloadBootstrapCheckpointDownloadFailures(t *testing.T) {
 			require.NoDirExists(t, filepath.Join(dataDir, "checkpoints"))
 		})
 	}
+}
+
+func TestReadBootstrapManifestBudget(t *testing.T) {
+	t.Parallel()
+	const current = `{"formatVersion":2,"checkpoint":{"files":{}}}`
+	input := strings.NewReader(current)
+	_, err := readBootstrapManifest(input, 12, false)
+	require.ErrorContains(t, err, "manifest exceeds 12 bytes")
+	require.Equal(t, len(current)-13, input.Len())
+	manifest, err := readBootstrapManifest(strings.NewReader(current), int64(len(current)), false)
+	require.NoError(t, err)
+	require.NotNil(t, manifest.Checkpoint)
+}
+
+func TestBootstrapRebuildReadIndex(t *testing.T) {
+	t.Parallel()
+	cmd := NewBootstrapCommand()
+	rebuild, err := cmd.Flags().GetBool("rebuild-read-index")
+	require.NoError(t, err)
+	require.False(t, rebuild)
+	const data = `{"formatVersion":2,"checkpoint":{"files":{"CURRENT":{"size":1}},"readIndex":{"version":1,"files":"damaged"}}}`
+	_, err = readBootstrapManifest(strings.NewReader(data), int64(len(data)), rebuild)
+	require.Error(t, err)
+	require.NoError(t, cmd.Flags().Set("rebuild-read-index", "true"))
+	rebuild, err = cmd.Flags().GetBool("rebuild-read-index")
+	require.NoError(t, err)
+	manifest, err := readBootstrapManifest(strings.NewReader(data), int64(len(data)), rebuild)
+	require.NoError(t, err)
+	require.Nil(t, manifest.Checkpoint.ReadIndex)
+	require.Contains(t, manifest.Checkpoint.Files, "CURRENT")
+}
+
+func TestDownloadBootstrapCheckpointRejectsAliasAfterFirstWrite(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	storage := NewMockStorage(gomock.NewController(t))
+	const data = "checkpoint bytes"
+	cf := bootstrapCheckpointFile(data)
+	// Either name can be visited first. The first transfer succeeds and
+	// remains staged, while the alias must fail before another object read.
+	storage.EXPECT().GetFile(gomock.Any(), cf.Key).Return(io.NopCloser(strings.NewReader(data)), nil)
+	_, err := (bootstrapRunner{}).downloadBootstrapCheckpoint(t.Context(), storage, dataDir, map[string]backup.CheckpointFile{
+		"CURRENT": cf, "./CURRENT": cf,
+	})
+	require.ErrorIs(t, err, backup.ErrInvalidStagingName)
+	require.ErrorContains(t, err, "same staging name")
+	got, err := os.ReadFile(filepath.Join(dataDir, "restore-staging", "CURRENT"))
+	require.NoError(t, err)
+	require.Equal(t, data, string(got))
+	require.NoFileExists(t, filepath.Join(dataDir, "RESTORED"))
 }
