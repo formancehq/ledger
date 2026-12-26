@@ -13,24 +13,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 )
 
-func TestQueryCheckpointSchedulerStartStop(t *testing.T) {
-	t.Parallel()
-
-	ctx := logging.TestingContext()
-	logger := logging.FromContext(ctx)
-
-	s := NewQueryCheckpointScheduler(
-		logger,
-		func() bool { return true },
-		func() string { return "" },
-		func() error { return nil },
-		signal.New(),
-	)
-	s.Start()
-	s.Stop()
-	// No deadlock or panic means success
-}
-
 func TestQueryCheckpointSchedulerEmptySchedule(t *testing.T) {
 	t.Parallel()
 

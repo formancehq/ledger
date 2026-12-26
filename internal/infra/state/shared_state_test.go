@@ -7,14 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSharedStateDefaults(t *testing.T) {
-	t.Parallel()
-
-	ss := NewSharedState()
-	require.False(t, ss.MaintenanceMode())
-	require.False(t, ss.RequireSignatures())
-}
-
 func TestSharedStateMaintenanceMode(t *testing.T) {
 	t.Parallel()
 

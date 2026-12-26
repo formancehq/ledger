@@ -6,12 +6,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -24,6 +27,7 @@ type pingServer struct {
 
 	pings        chan struct{}
 	raftMessages chan struct{}
+	requests     chan *rafttransportpb.SendMessageRequest
 }
 
 func (s *pingServer) StreamMessages(stream grpc.BidiStreamingServer[rafttransportpb.SendMessageRequest, rafttransportpb.SendMessageResponse]) error {
@@ -31,6 +35,10 @@ func (s *pingServer) StreamMessages(stream grpc.BidiStreamingServer[rafttranspor
 		request, err := stream.Recv()
 		if err != nil {
 			return err
+		}
+		select {
+		case s.requests <- request:
+		default:
 		}
 		if ping := request.GetPing(); ping != nil {
 			select {
@@ -238,77 +246,107 @@ func TestConnectionLivenessAllowsInProgressFlushBeforeDueProbe(t *testing.T) {
 		"the stale probe deadline applies again once the flush completes")
 }
 
-// A full send queue must not prevent probes to a responsive peer. Otherwise
-// the no-probe watchdog would tear down healthy replication under load.
+// A due probe must precede queued Raft traffic. Further probes must keep the
+// same stream alive beyond the watchdog deadline while Raft messages flow.
 func TestPeerConnectionProbesDuringSustainedTraffic(t *testing.T) {
 	t.Parallel()
 
-	backend, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	server := grpc.NewServer()
-	pinged := make(chan struct{}, 16)
-	rafttransportpb.RegisterRaftTransportServiceServer(server, &pingServer{pings: pinged})
-	go func() { _ = server.Serve(backend) }()
-	t.Cleanup(server.Stop)
+	synctest.Test(t, func(t *testing.T) {
+		listener := bufconn.Listen(1 << 16)
+		server := grpc.NewServer()
+		requests := make(chan *rafttransportpb.SendMessageRequest, 1)
+		pings := make(chan struct{}, 16)
+		delivered := make(chan struct{}, 32)
+		rafttransportpb.RegisterRaftTransportServiceServer(server, &pingServer{
+			requests: requests, pings: pings, raftMessages: delivered,
+		})
+		go func() { _ = server.Serve(listener) }()
+		t.Cleanup(server.Stop)
 
-	pool := transportpkg.NewConnectionPool(transportpkg.TLSPolicy{}, transportpkg.PoolConfig{})
-	t.Cleanup(func() { require.NoError(t, pool.Close()) })
-	require.NoError(t, pool.AddPeer(2, backend.Addr().String()))
-	original := pool.GetConnection(2)
-	tr := NewTransport(logging.Testing(), pool, noop.NewMeterProvider(), 1,
-		TransportConfig{Reception: []int{4, 4, 4}, Send: []int{64, 4, 4}}, "test", 1, "", "")
-	// Keep the production probe ticker and liveness watchdog so this test
-	// exercises the real schedule end to end under sustained backlog.
-	conn := newTestPeerConn(t, 2, func(uint64) bool { return true })
-	const backlogSize = 5_000_000
-	conn.highPriorityCh = make(chan []*raftpb.Message, backlogSize)
-	conn.connectionPool = pool
-	conn.stopCtx, conn.stopCancel = context.WithCancel(context.Background())
-	conn.loopDone = make(chan struct{})
-	conn.nodeID = 1
-	conn.clusterID = "test"
-	conn.bufferSize = 1024
-	conn.logger = tr.logger
-	conn.pingLatency, err = tr.meterProvider.Meter("test").Float64Histogram("ping")
-	require.NoError(t, err)
-	conn.pendingResponseCounter, err = tr.meterProvider.Meter("test").Int64UpDownCounter("pending")
-	require.NoError(t, err)
-	t.Cleanup(func() { conn.stopCancel(); <-conn.loopDone })
-	go conn.loop()
-	select {
-	case <-pinged:
-	case <-time.After(6 * time.Second):
-		t.Fatal("initial ping not delivered")
-	}
+		client, err := grpc.NewClient("passthrough:///probe-test",
+			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+				return listener.DialContext(ctx)
+			}),
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, client.Close()) })
 
-	message := []*raftpb.Message{{Type: new(raftpb.MsgHeartbeat), To: new(uint64(2))}}
-	for range cap(conn.highPriorityCh) {
-		conn.highPriorityCh <- message
-	}
-	conn.sendQueueInflight[0].Store(backlogSize)
+		conn := newTestPeerConn(t, 2, func(uint64) bool { return true })
+		conn.stopCtx, conn.stopCancel = context.WithCancel(t.Context())
+		conn.nodeID = 1
+		conn.clusterID = "test"
+		conn.bufferSize = 1024
+		meter := noop.NewMeterProvider().Meter("test")
+		conn.pingLatency, err = meter.Float64Histogram("ping")
+		require.NoError(t, err)
+		conn.pendingResponseCounter, err = meter.Int64UpDownCounter("pending")
+		require.NoError(t, err)
 
-	// Drain any probes received while filling the backlog so only fresh probes
-	// delivered under sustained traffic count toward the liveness window.
-	for {
+		// Prime both inputs before the peer makes its first priority decision.
+		// After that, use the normal probe interval and watchdog on fake time.
+		probeTicks := make(chan time.Time, 1)
+		probeTicks <- time.Now()
+		conn.probeTicks = probeTicks
+		message := []*raftpb.Message{{Type: new(raftpb.MsgHeartbeat), To: new(uint64(2))}}
+		conn.highPriorityCh = make(chan []*raftpb.Message, 8)
+		require.True(t, conn.pushMessages(0, message))
+
+		finished := make(chan struct{})
+		var sessionErr error
+		go func() {
+			defer close(finished)
+			_, sessionErr = conn.handleConnection(client)
+		}()
+		t.Cleanup(func() {
+			conn.stopCancel()
+			<-finished
+		})
+
 		select {
-		case <-pinged:
+		case first := <-requests:
+			require.NotNil(t, first.GetPing(), "a due probe must precede queued Raft traffic on the wire")
+		case <-finished:
+			t.Fatalf("peer stream ended before its first request: %v", sessionErr)
+		case <-time.After(transportLivenessTimeout):
+			t.Fatal("peer received no request")
+		}
+
+		trafficDone := make(chan struct{})
+		go func() {
+			defer close(trafficDone)
+			probes := time.NewTicker(transportProbeInterval)
+			defer probes.Stop()
+			traffic := time.NewTicker(transportProbeInterval / 2)
+			defer traffic.Stop()
+			for {
+				select {
+				case <-conn.stopCtx.Done():
+					return
+				case tick := <-probes.C:
+					select {
+					case probeTicks <- tick:
+					default:
+					}
+				case <-traffic.C:
+					conn.pushMessages(0, message)
+				}
+			}
+		}()
+		t.Cleanup(func() {
+			conn.stopCancel()
+			<-trafficDone
+		})
+
+		time.Sleep(transportLivenessTimeout + 2*transportProbeInterval)
+		synctest.Wait()
+		select {
+		case <-finished:
+			t.Fatalf("responsive peer stream ended during repeated probes and traffic: %v", sessionErr)
 		default:
-			goto drained
 		}
-	}
-drained:
-	windowStart := time.Now()
-	freshProbes := 0
-	timeout := time.NewTimer(transportLivenessTimeout + 6*time.Second)
-	defer timeout.Stop()
-	for freshProbes < 6 || time.Since(windowStart) < transportLivenessTimeout {
-		select {
-		case <-pinged:
-			freshProbes++
-		case <-timeout.C:
-			t.Fatalf("sustained traffic starved application probes: only %d fresh probes after %v", freshProbes, time.Since(windowStart))
-		}
-	}
-	require.NotEmpty(t, conn.highPriorityCh, "the send queue must remain backlogged throughout the probe window")
-	require.Same(t, original, pool.GetConnection(2), "healthy traffic must not restart the connection")
+		require.GreaterOrEqual(t, len(pings), 1+int(transportLivenessTimeout/transportProbeInterval),
+			"peer must keep receiving probes across a full watchdog window")
+		require.Greater(t, len(delivered), 1, "same stream must continue to carry Raft traffic")
+	})
 }

@@ -144,6 +144,10 @@ identities at the reused ordinal. Install an older business checkpoint and
 confirm it cannot restore either the peer or its admission eligibility.
 Check that a preempted ConfChange committing later, against the reduced
 configuration, still passes its idempotency and identity checks.
+When testing ordinal reuse after force removal of a promoted voter, wait for
+Raft to acknowledge the promotion's apply before forcing removal. The
+promotion response can arrive before that acknowledgment, while the conflict
+scan still sees the promotion as pending.
 Self routing refreshes on restart or snapshot install must not add positive
 support evidence. Require the leader's own ConfChange refresh before automatic
 activation, including single-member recovery and transient refresh failures.
@@ -368,8 +372,12 @@ renews the deadline. Stale, duplicate, or mismatched pongs must not do so.
 Only the high-priority stream carries these probes: its pong establishes that
 stream's liveness, not independent progress on medium or low streams. The
 regression in `internal/infra/node/transport_blackhole_test.go` exercises the
-blackhole, redial, and message delivery path; its sustained-traffic and
-delayed-pong cases guard against false recovery decisions. A full voter-quorum
+blackhole, redial, and message delivery path with the production probe timer.
+Its backlog case makes a probe and queued Raft traffic ready before the peer
+starts sending, then checks that the peer receives the probe first. The same
+stream carries subsequent probes and Raft traffic for longer than the watchdog
+deadline using a virtual clock. Delayed-pong cases exercise deadline renewal
+separately. A full voter-quorum
 recovery claim still needs a cluster-level partition and commit check.
 
 For quorum-certified reads, this domain owns leader/quorum certification and the

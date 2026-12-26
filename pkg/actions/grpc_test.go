@@ -6,6 +6,7 @@ import (
 	"net"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 )
 
 type unavailableHealthServer struct {
@@ -30,34 +32,38 @@ func (s *unavailableHealthServer) Check(context.Context, *healthpb.HealthCheckRe
 func TestGRPCRetryPolicyAttempts(t *testing.T) {
 	t.Parallel()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := grpc.NewServer()
-	health := &unavailableHealthServer{}
-	healthpb.RegisterHealthServer(server, health)
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
+	synctest.Test(t, func(t *testing.T) {
+		// In-memory I/O lets the virtual clock advance through grpc-go's
+		// real backoff without waiting for wall time or changing the policy.
+		listener := bufconn.Listen(1 << 16)
+		server := grpc.NewServer()
+		health := &unavailableHealthServer{}
+		healthpb.RegisterHealthServer(server, health)
+		go func() { _ = server.Serve(listener) }()
+		t.Cleanup(server.Stop)
 
-	conn, err := grpc.NewClient(listener.Addr().String(),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultServiceConfig(GRPCRetryPolicy),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
+		conn, err := grpc.NewClient("passthrough:///retry-test",
+			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+				return listener.DialContext(ctx)
+			}),
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithDefaultServiceConfig(GRPCRetryPolicy),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	_, err = healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
-	if status.Code(err) != codes.Unavailable {
-		t.Fatalf("Check() code = %s, want UNAVAILABLE (error: %v)", status.Code(err), err)
-	}
-	if got := health.attempts.Load(); got != 5 {
-		t.Fatalf("server saw %d attempts, policy declares 5", got)
-	}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		_, err = healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+		if status.Code(err) != codes.Unavailable {
+			t.Fatalf("Check() code = %s, want UNAVAILABLE (error: %v)", status.Code(err), err)
+		}
+		if got := health.attempts.Load(); got != 5 {
+			t.Fatalf("server saw %d attempts, policy declares 5", got)
+		}
+	})
 }
 
 func TestGRPCRetryPolicyCoversLeaderElection(t *testing.T) {

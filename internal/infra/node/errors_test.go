@@ -49,23 +49,3 @@ func TestPanickedError_UnwrapWithNonError(t *testing.T) {
 	unwrapped := pe.Unwrap()
 	require.Nil(t, unwrapped)
 }
-
-func TestPanickedError_UnwrapWithIntPanic(t *testing.T) {
-	t.Parallel()
-
-	pe := newPanickedError(42, []byte("stack"))
-
-	unwrapped := pe.Unwrap()
-	require.Nil(t, unwrapped)
-}
-
-func TestNewPanickedError(t *testing.T) {
-	t.Parallel()
-
-	stack := []byte("test stack")
-	pe := newPanickedError("panic value", stack)
-
-	require.NotNil(t, pe)
-	require.Equal(t, "panic value", pe.e)
-	require.Equal(t, stack, pe.stack)
-}

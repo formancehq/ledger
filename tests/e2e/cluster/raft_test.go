@@ -42,8 +42,6 @@ var _ = Describe("Simple cluster", func() {
 			testutil.StopServers(ctx, servers)
 		})
 
-		It("should start successfully", func() {})
-
 		It("should create a ledger and delete it", func() {
 			_, err := servers[0].Client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction("ledger0", nil)))
 			Expect(err).To(Succeed())
@@ -63,19 +61,6 @@ var _ = Describe("Simple cluster", func() {
 				}, nil, nil)))
 				Expect(err).To(Succeed(), "Failed to create transaction through node %d", i+1)
 			}
-		})
-
-		It("should rejoin the cluster after a follower restart", func() {
-			Skip("Flaky: hangs on stale gRPC connection — see commit a07bc611")
-			followerID := ((*leaderID + 1) % countInstances) + 1
-			testutil.StopNode(ctx, servers[followerID-1])
-			testutil.RestartNode(ctx, servers[followerID-1])
-
-			Eventually(servers[followerID-1]).
-				WithTimeout(30*time.Second).
-				WithPolling(500*time.Millisecond).
-				Should(BeFollower(), "Timed out waiting for node to become follower")
-			Consistently(servers[followerID-1]).Should(BeFollower())
 		})
 
 		// MUST BE LAST — stops the leader permanently

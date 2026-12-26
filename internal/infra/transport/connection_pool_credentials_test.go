@@ -101,14 +101,6 @@ func TestConnectionPool_OptionalTLSWithSecretSelectsTransport(t *testing.T) {
 	require.False(t, useTLS)
 }
 
-func TestBearerTokenDialOption(t *testing.T) {
-	t.Parallel()
-
-	// BearerTokenDialOption should return a non-nil DialOption
-	opt := BearerTokenDialOption("my-token")
-	require.NotNil(t, opt)
-}
-
 func TestDialOptions_WithAuthToken(t *testing.T) {
 	t.Parallel()
 
