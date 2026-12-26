@@ -267,6 +267,9 @@ type pollTestServer struct {
 
 	delay     time.Duration
 	sampleAge atomic.Int64
+	answered  atomic.Int32
+	// nodeTimeAnswered counts clock queries answered successfully.
+	nodeTimeAnswered atomic.Int32
 }
 
 func (s *pollTestServer) GetDiskUsage(ctx context.Context, _ *clusterpb.GetDiskUsageRequest) (*clusterpb.DiskUsage, error) {
@@ -277,6 +280,7 @@ func (s *pollTestServer) GetDiskUsage(ctx context.Context, _ *clusterpb.GetDiskU
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	s.answered.Add(1)
 	volume := &clusterpb.VolumeUsage{
 		UsedBytes:    10,
 		TotalBytes:   100,
@@ -286,6 +290,12 @@ func (s *pollTestServer) GetDiskUsage(ctx context.Context, _ *clusterpb.GetDiskU
 	}
 
 	return &clusterpb.DiskUsage{WalVolume: volume, DataVolume: volume}, nil
+}
+
+func (s *pollTestServer) GetNodeTime(context.Context, *clusterpb.GetNodeTimeRequest) (*clusterpb.NodeTime, error) {
+	s.nodeTimeAnswered.Add(1)
+
+	return &clusterpb.NodeTime{TimestampUs: uint64(time.Now().UnixMicro())}, nil // #nosec G115 -- The current time is positive.
 }
 
 func pollTestConn(t *testing.T, impl clusterpb.ClusterServiceServer) *grpc.ClientConn {
@@ -491,4 +501,286 @@ func TestCheckWritesAllowed_NoTornStateBetweenReasons(t *testing.T) {
 			require.Error(t, hc.CheckWritesAllowed())
 		}
 	}
+}
+
+// newRestartTestChecker builds a leader checking peer 8, whose connection is
+// whatever conns hands out for each poll.
+func newRestartTestChecker(t *testing.T, ctrl *gomock.Controller, pool *MockpeerConnections, name string) *HealthChecker {
+	t.Helper()
+
+	ns := NewMocknodeState(ctrl)
+	ns.EXPECT().IsLeader().Return(true).AnyTimes()
+	ns.EXPECT().GetNodeID().Return(uint64(7)).AnyTimes()
+	ns.EXPECT().MemberIDs().Return([]uint64{7, 8}).AnyTimes()
+	pollFailures, err := sdkmetric.NewMeterProvider().Meter("health-check-test").Int64Counter("test." + name + ".poll.failures")
+	require.NoError(t, err)
+
+	return &HealthChecker{
+		node:         ns,
+		collector:    newFreshCollector(t),
+		servicePool:  pool,
+		logger:       logging.Testing(),
+		pollFailures: pollFailures,
+	}
+}
+
+// A peer whose polls keep failing gets its connection re-dialed on the third
+// failure, the next poll then succeeds on the replacement connection, and the
+// count starts again afterwards.
+func TestHealthChecker_RestartsStuckPeerConnection(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		stuck := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
+		replacementServer := &pollTestServer{}
+		replacement := pollTestConn(t, replacementServer)
+
+		current := stuck
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).DoAndReturn(func(uint64) *grpc.ClientConn { return current }).AnyTimes()
+		restarts := 0
+		pool.EXPECT().RestartConnectionIfCurrent(uint64(8), stuck).DoAndReturn(func(uint64, *grpc.ClientConn) (bool, error) {
+			restarts++
+			current = replacement
+
+			return true, nil
+		}).Times(1)
+
+		hc := newRestartTestChecker(t, ctrl, pool, "restart")
+
+		for range peerRestartAfterFailures - 1 {
+			hc.check(make(chan struct{}))
+			require.Zero(t, restarts, "no restart before the third failure")
+		}
+
+		hc.check(make(chan struct{}))
+		require.Equal(t, 1, restarts, "the restart happens on the third failure")
+
+		// The next poll goes to the replacement and succeeds, and nothing is
+		// restarted again.
+		hc.check(make(chan struct{}))
+		hc.check(make(chan struct{}))
+		require.Equal(t, 1, restarts)
+		require.Equal(t, int32(2), replacementServer.answered.Load(), "the polls after the restart succeed on the replacement")
+	})
+}
+
+// The clock check of the poll that triggers a restart still runs on the
+// connection that was polled: the restart waits until it is done, so the check
+// is a real measurement and not a failure caused by the connection being closed.
+func TestHealthChecker_ClockCheckFinishesBeforeRestart(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		server := &pollTestServer{delay: 2 * healthCheckCallTimeout}
+		stuck := pollTestConn(t, server)
+
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).Return(stuck).AnyTimes()
+		answeredAtRestart := int32(-1)
+		pool.EXPECT().RestartConnectionIfCurrent(uint64(8), stuck).DoAndReturn(func(uint64, *grpc.ClientConn) (bool, error) {
+			answeredAtRestart = server.nodeTimeAnswered.Load()
+
+			return true, nil
+		}).Times(1)
+
+		hc := newRestartTestChecker(t, ctrl, pool, "clock")
+		hc.clockSkewThreshold = time.Second
+
+		for range peerRestartAfterFailures {
+			hc.check(make(chan struct{}))
+		}
+
+		require.Equal(t, int32(peerRestartAfterFailures), answeredAtRestart, "the clock check of the restarting poll was answered before the restart")
+	})
+}
+
+// Failures on one connection do not add up with failures on a connection that
+// replaced it, and a restart only ever targets the connection that failed.
+func TestHealthChecker_ConnectionReplacedBetweenPollsResetsCount(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		oldConn := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
+		newConn := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
+
+		polls := 0
+		results := []*grpc.ClientConn{oldConn, oldConn, newConn, newConn, newConn}
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).DoAndReturn(func(uint64) *grpc.ClientConn {
+			conn := results[polls]
+			polls++
+
+			return conn
+		}).Times(len(results))
+		// Two failures on the old connection and one on the new one must not
+		// restart anything. Only after three failures on the new connection is it
+		// restarted, and the old connection never is.
+		restarts := 0
+		pool.EXPECT().RestartConnectionIfCurrent(gomock.Any(), oldConn).Times(0)
+		pool.EXPECT().RestartConnectionIfCurrent(uint64(8), newConn).DoAndReturn(func(uint64, *grpc.ClientConn) (bool, error) {
+			restarts++
+
+			return true, nil
+		}).Times(1)
+
+		hc := newRestartTestChecker(t, ctrl, pool, "replaced")
+
+		for range 3 {
+			hc.check(make(chan struct{}))
+		}
+		require.Zero(t, restarts, "failures on the old connection do not count against the new one")
+
+		for range 2 {
+			hc.check(make(chan struct{}))
+		}
+		require.Equal(t, 1, restarts, "the new connection is restarted after its own third failure")
+	})
+}
+
+// When the pool already replaced the connection by the time of the restart, the
+// pool reports that nothing was restarted. That is not an error, and counting
+// starts again.
+func TestHealthChecker_RestartOfReplacedConnectionIsSkipped(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		stuck := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
+
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).Return(stuck).AnyTimes()
+		// Two rounds of three failures: each round ends in one restart attempt,
+		// which the pool declines.
+		pool.EXPECT().RestartConnectionIfCurrent(uint64(8), stuck).Return(false, nil).Times(2)
+
+		hc := newRestartTestChecker(t, ctrl, pool, "declined")
+
+		for range 2 * peerRestartAfterFailures {
+			hc.check(make(chan struct{}))
+		}
+	})
+}
+
+// A successful poll clears the count, so failures separated by a success never
+// add up to a re-dial.
+func TestHealthChecker_SuccessClearsPeerFailureCount(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		failing := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
+		working := pollTestConn(t, &pollTestServer{})
+
+		polls := 0
+		results := []*grpc.ClientConn{failing, failing, working, failing, failing}
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).DoAndReturn(func(uint64) *grpc.ClientConn {
+			conn := results[polls]
+			polls++
+
+			return conn
+		}).Times(len(results))
+		pool.EXPECT().RestartConnectionIfCurrent(gomock.Any(), gomock.Any()).Times(0)
+
+		ns := NewMocknodeState(ctrl)
+		ns.EXPECT().IsLeader().Return(true).AnyTimes()
+		ns.EXPECT().GetNodeID().Return(uint64(7)).AnyTimes()
+		ns.EXPECT().MemberIDs().Return([]uint64{7, 8}).AnyTimes()
+		pollFailures, err := sdkmetric.NewMeterProvider().Meter("health-check-test").Int64Counter("test.clear.poll.failures")
+		require.NoError(t, err)
+
+		hc := &HealthChecker{
+			node:         ns,
+			collector:    newFreshCollector(t),
+			servicePool:  pool,
+			logger:       logging.Testing(),
+			pollFailures: pollFailures,
+		}
+
+		for range results {
+			hc.check(make(chan struct{}))
+		}
+	})
+}
+
+// Failures counted in one leadership term do not add up with failures of a
+// later term, also when the node lost and regained leadership between two polls
+// and so never ran as a follower in between.
+func TestHealthChecker_LeadershipChangeClearsPeerFailureCount(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		stuck := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).Return(stuck).AnyTimes()
+		restarts := 0
+		pool.EXPECT().RestartConnectionIfCurrent(uint64(8), stuck).DoAndReturn(func(uint64, *grpc.ClientConn) (bool, error) {
+			restarts++
+
+			return true, nil
+		}).Times(1)
+
+		hc := newRestartTestChecker(t, ctrl, pool, "term")
+
+		hc.check(make(chan struct{}))
+		hc.check(make(chan struct{}))
+
+		// A new term starts without any follower poll in between.
+		hc.OnLeadershipChange(true)
+
+		hc.check(make(chan struct{}))
+		hc.check(make(chan struct{}))
+		require.Zero(t, restarts, "two failures in each of two terms are not three in a row")
+
+		// Counting continues inside the new term.
+		hc.check(make(chan struct{}))
+		require.Equal(t, 1, restarts)
+	})
+}
+
+// Losing leadership clears the counts too, when the node polls as a follower in
+// between.
+func TestHealthChecker_LeadershipLossClearsPeerFailureCount(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		stuck := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).Return(stuck).AnyTimes()
+		pool.EXPECT().RestartConnectionIfCurrent(gomock.Any(), gomock.Any()).Times(0)
+
+		leader := true
+		ns := NewMocknodeState(ctrl)
+		ns.EXPECT().IsLeader().DoAndReturn(func() bool { return leader }).AnyTimes()
+		ns.EXPECT().GetNodeID().Return(uint64(7)).AnyTimes()
+		ns.EXPECT().MemberIDs().Return([]uint64{7, 8}).AnyTimes()
+		pollFailures, err := sdkmetric.NewMeterProvider().Meter("health-check-test").Int64Counter("test.loss.poll.failures")
+		require.NoError(t, err)
+
+		hc := &HealthChecker{
+			node:         ns,
+			collector:    newFreshCollector(t),
+			servicePool:  pool,
+			logger:       logging.Testing(),
+			pollFailures: pollFailures,
+		}
+
+		hc.check(make(chan struct{}))
+		hc.check(make(chan struct{}))
+
+		hc.OnLeadershipChange(false)
+		leader = false
+		hc.check(make(chan struct{}))
+
+		hc.OnLeadershipChange(true)
+		leader = true
+		hc.check(make(chan struct{}))
+		hc.check(make(chan struct{}))
+	})
 }

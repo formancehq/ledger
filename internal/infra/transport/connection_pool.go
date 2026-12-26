@@ -361,6 +361,23 @@ func (p *ConnectionPool) RestartConnection(id uint64) error {
 	return err
 }
 
+// RestartConnectionIfCurrent restarts the peer's connection only when conn is
+// still the one the pool holds for id. It reports whether a restart was
+// attempted: false means the connection was already replaced (or the peer is
+// gone), so nothing was torn down and the caller's failures say nothing about
+// the connection now in the pool.
+func (p *ConnectionPool) RestartConnectionIfCurrent(id uint64, conn *grpc.ClientConn) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	existing, ok := p.peers[id]
+	if !ok || existing.conn != conn {
+		return false, nil
+	}
+
+	return p.restartConnectionLocked(id, existing)
+}
+
 // restartConnectionLocked restarts id only if expected is nil or still owns
 // the peer slot. The identity check fences monitors whose connection was
 // replaced while they were deciding whether to restart it.

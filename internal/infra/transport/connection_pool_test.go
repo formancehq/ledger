@@ -189,6 +189,39 @@ func TestConnectionPool_RestartConnection(t *testing.T) {
 	require.NoError(t, pool.Close())
 }
 
+func TestConnectionPool_RestartConnectionIfCurrent(t *testing.T) {
+	t.Parallel()
+
+	pool := NewConnectionPool(TLSPolicy{}, PoolConfig{})
+	require.NoError(t, pool.AddPeer(1, "localhost:9001"))
+
+	oldConn := pool.GetConnection(1)
+	require.NotNil(t, oldConn)
+
+	// The connection the caller polled is still current: it is replaced.
+	restarted, err := pool.RestartConnectionIfCurrent(1, oldConn)
+	require.NoError(t, err)
+	require.True(t, restarted)
+
+	newConn := pool.GetConnection(1)
+	require.NotNil(t, newConn)
+	require.NotSame(t, oldConn, newConn)
+
+	// A caller still holding the replaced connection must not tear down its
+	// healthy replacement.
+	restarted, err = pool.RestartConnectionIfCurrent(1, oldConn)
+	require.NoError(t, err)
+	require.False(t, restarted)
+	require.Same(t, newConn, pool.GetConnection(1))
+
+	// An unknown peer is not an error: there is nothing to restart.
+	restarted, err = pool.RestartConnectionIfCurrent(999, oldConn)
+	require.NoError(t, err)
+	require.False(t, restarted)
+
+	require.NoError(t, pool.Close())
+}
+
 func TestDialOptions_WithCompression(t *testing.T) {
 	t.Parallel()
 
