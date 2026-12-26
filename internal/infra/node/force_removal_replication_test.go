@@ -49,6 +49,12 @@ func TestReplicateForcedRemovalFencesOrdinalUntilCommit(t *testing.T) {
 
 	require.NoError(t, n.AddLearner(ctx, 2, "node-2:7000", "node-2:8000", oldIdentity, nil))
 	require.NoError(t, n.PromoteLearner(ctx, 2))
+	promotionIndex := waitForConfChangeInWAL(t, n, raftpb.ConfChangeAddNode, 2)
+	// PromoteLearner can return before RawNode acknowledges the apply.
+	// ForceRemoveNode still treats the promotion as pending until that acknowledgment.
+	require.Eventually(t, func() bool {
+		return n.lastRaftApplied.Load() >= promotionIndex
+	}, 5*time.Second, time.Millisecond, "Raft did not acknowledge promotion at index %d", promotionIndex)
 	// The second voter never responds. Removing it locally restores quorum.
 	require.NoError(t, n.ForceRemoveNode(ctx, 2))
 	require.Equal(t, []uint64{1}, n.confState.Load().GetVoters())

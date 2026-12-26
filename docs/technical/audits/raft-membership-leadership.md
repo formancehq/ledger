@@ -144,6 +144,10 @@ identities at the reused ordinal. Install an older business checkpoint and
 confirm it cannot restore either the peer or its admission eligibility.
 Check that a preempted ConfChange committing later, against the reduced
 configuration, still passes its idempotency and identity checks.
+When testing ordinal reuse after force removal of a promoted voter, wait for
+Raft to acknowledge the promotion's apply before forcing removal. The
+promotion response can arrive before that acknowledgment, while the conflict
+scan still sees the promotion as pending.
 Self routing refreshes on restart or snapshot install must not add positive
 support evidence. Require the leader's own ConfChange refresh before automatic
 activation, including single-member recovery and transient refresh failures.
