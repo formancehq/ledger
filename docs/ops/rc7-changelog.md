@@ -107,6 +107,13 @@
 - The Operator applies sizing from `spec.bloom` when `spec.experimental`
   includes `bloom`. Increase `spec.clusterPolicyRevision` when changing the opt-in or
   sizing on an existing Cluster. See the [Bloom sizing procedure](deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
+- The `Cluster` CRD adds `spec.bloom.indexes`, which sizes the index registry
+  filter like the other `spec.bloom` types, and `spec.queryCheckpointLimit`,
+  which sets `--query-checkpoint-limit`. Both are optional; an unset field
+  keeps the server default. Changing either requires increasing
+  `spec.clusterPolicyRevision`. Existing `BLOOM_INDEXES_*` or
+  `QUERY_CHECKPOINT_LIMIT` entries in `spec.extraEnv` keep working while the
+  typed field is unset; remove them in the update that sets the typed field.
 
 ## Cluster API
 

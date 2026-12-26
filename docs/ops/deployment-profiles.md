@@ -335,7 +335,7 @@ Choose types from the actual preload workload:
 | `ledgerMetadata` | One key per ledger metadata field | Ledger metadata keys come from a small governed schema | Bounded but normally too low-frequency to matter |
 | `preparedQueries` | One key per named prepared query | The catalog is bounded and management calls often probe new or missing names | Usually negligible compared with volume preloads |
 | `sinkConfigs` | One key per event sink | Control-plane calls frequently probe missing sink names | Usually too few operations to justify enabling |
-| `indexes` | One key per index registry entry | Index-management operations repeatedly probe missing definitions | Low-cardinality control plane; CLI-only in the current operator API and normally not worth enabling |
+| `indexes` | One key per index registry entry | Index-management operations repeatedly probe missing definitions | Low-cardinality control plane; normally not worth enabling |
 
 Derive `expectedKeys` from the live cardinality loaded at rebuild plus the
 forecast cumulative distinct additions before the next rebuild, then add

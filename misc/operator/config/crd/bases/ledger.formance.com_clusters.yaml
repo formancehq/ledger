@@ -54,10 +54,10 @@ spec:
               ClusterSpec defines the desired state of Cluster.
 
               The leader proposes the replicated cluster policy (idempotencyTTL, backup
-              history limit and metadata limits) only when clusterPolicyRevision exceeds
-              the applied revision. Without these rules an edit that forgets the bump is
-              accepted and rolled out but never applied, which only shows up as a leader log
-              line. Presence counts as a change: setting a field to its default value
+              history limit, query checkpoint limit and metadata limits) only when
+              clusterPolicyRevision exceeds the applied revision. Without these rules an
+              edit that forgets the bump is accepted and rolled out but never applied,
+              which only shows up as a leader log line. Presence counts as a change: setting a field to its default value
               still needs a bump.
             properties:
               additionalLabels:
@@ -1070,6 +1070,18 @@ spec:
                         description: FPRate is the false positive rate (0.0-1.0).
                         type: string
                     type: object
+                  indexes:
+                    description: Indexes bloom filter configuration.
+                    properties:
+                      expectedKeys:
+                        description: ExpectedKeys is the expected number of unique
+                          keys (0 to disable this filter).
+                        format: int64
+                        type: integer
+                      fpRate:
+                        description: FPRate is the false positive rate (0.0-1.0).
+                        type: string
+                    type: object
                   ledgerMetadata:
                     description: LedgerMetadata bloom filter configuration.
                     properties:
@@ -1214,10 +1226,11 @@ spec:
                 description: |-
                   ClusterPolicyRevision is the monotonic revision number the leader must
                   propose to replace the committed cluster policy. Bump this whenever you
-                  change idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,
-                  bloom sizing, the bloom opt-in, or cache.rotationThreshold. The API server
-                  rejects these changes without a bump and rejects decreases. The leader
-                  proposes the policy only when this exceeds the applied revision.
+                  change idempotencyTTL, backupHistoryLimit, queryCheckpointLimit, a metadata
+                  limit, hashAlgorithm, bloom sizing, the bloom opt-in, or
+                  cache.rotationThreshold. The API server rejects these changes without a
+                  bump and rejects decreases. The leader proposes the policy only when this
+                  exceeds the applied revision.
                   Default: 1.
                 format: int64
                 minimum: 1
@@ -3035,6 +3048,14 @@ spec:
                         type: string
                     type: object
                 type: object
+              queryCheckpointLimit:
+                description: |-
+                  QueryCheckpointLimit is the maximum number of live query checkpoints.
+                  Replicated in the cluster policy; changing it requires bumping
+                  clusterPolicyRevision. Default: 10.
+                format: int64
+                minimum: 1
+                type: integer
               queryProfileThreshold:
                 description: |-
                   QueryProfileThreshold logs and emits OTel attributes for reads whose total
@@ -4189,6 +4210,12 @@ spec:
                 || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision :
                 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision
                 : 1)'
+            - message: changing queryCheckpointLimit requires increasing clusterPolicyRevision
+              rule: '(has(self.queryCheckpointLimit) == has(oldSelf.queryCheckpointLimit)
+                && (!has(self.queryCheckpointLimit) || self.queryCheckpointLimit ==
+                oldSelf.queryCheckpointLimit)) || (has(self.clusterPolicyRevision)
+                ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision)
+                ? oldSelf.clusterPolicyRevision : 1)'
             - message: clusterPolicyRevision must not decrease
               rule: '(has(self.clusterPolicyRevision) ? self.clusterPolicyRevision
                 : 1) >= (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision

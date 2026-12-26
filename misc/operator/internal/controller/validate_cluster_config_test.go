@@ -296,6 +296,17 @@ func TestValidateClusterConfig_CoversPreparedQueries(t *testing.T) {
 	assert.Contains(t, err.Error(), "bloom.preparedQueries.fpRate")
 }
 
+func TestValidateClusterConfig_CoversIndexes(t *testing.T) {
+	t.Parallel()
+	err := validateClusterConfig(&ledgerv1alpha1.ClusterSpec{
+		Bloom: &ledgerv1alpha1.BloomConfig{
+			Indexes: &ledgerv1alpha1.BloomFilterConfig{FPRate: "2.0"},
+		},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bloom.indexes.fpRate")
+}
+
 func TestValidateClusterConfig_HealthInterval(t *testing.T) {
 	t.Parallel()
 

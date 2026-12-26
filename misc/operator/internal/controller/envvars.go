@@ -185,11 +185,13 @@ func buildEnvVars(ledger *ledgerv1alpha1.Cluster, targetTLSMode string, credenti
 	envs = appendIfStr(envs, "HASH_ALGORITHM", spec.HashAlgorithm)
 	envs = appendIfBool(envs, "UNSAFE_SKIP_CONFIG_VALIDATION", spec.UnsafeSkipConfigValidation)
 
-	// Cluster policy fields: backup history, metadata size limits and revision.
+	// Cluster policy fields: backup history, query checkpoint and metadata size
+	// limits and revision.
 	// Each field maps directly to its CLI flag via the uppercase-with-underscores
 	// convention: --cluster-policy-revision -> CLUSTER_POLICY_REVISION, etc.
 	envs = appendIfInt64(envs, "CLUSTER_POLICY_REVISION", spec.ClusterPolicyRevision)
 	envs = appendIfInt64(envs, "BACKUP_HISTORY_LIMIT", spec.BackupHistoryLimit)
+	envs = appendIfInt64(envs, "QUERY_CHECKPOINT_LIMIT", spec.QueryCheckpointLimit)
 	envs = appendIfInt64(envs, "METADATA_MAX_ENTRIES", spec.MetadataMaxEntries)
 	envs = appendIfInt64(envs, "METADATA_MAX_KEY_BYTES", spec.MetadataMaxKeyBytes)
 	envs = appendIfInt64(envs, "METADATA_MAX_VALUE_BYTES", spec.MetadataMaxValueBytes)
@@ -518,6 +520,7 @@ func appendBloomEnvVars(envs []corev1.EnvVar, bloom *ledgerv1alpha1.BloomConfig)
 		{"BLOOM_NUMSCRIPT_CONTENTS", bloom.NumscriptContents},
 		{"BLOOM_LEDGER_METADATA", bloom.LedgerMetadata},
 		{"BLOOM_PREPARED_QUERIES", bloom.PreparedQueries},
+		{"BLOOM_INDEXES", bloom.Indexes},
 	}
 	for _, e := range entries {
 		if e.spec != nil {

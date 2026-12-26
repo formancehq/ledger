@@ -986,6 +986,7 @@ func validateClusterConfig(spec *ledgerv1alpha1.ClusterSpec) error {
 		{"numscriptContents", spec.Bloom.NumscriptContents},
 		{"ledgerMetadata", spec.Bloom.LedgerMetadata},
 		{"preparedQueries", spec.Bloom.PreparedQueries},
+		{"indexes", spec.Bloom.Indexes},
 	}
 	for _, b := range bloomFilters {
 		if b.spec == nil {

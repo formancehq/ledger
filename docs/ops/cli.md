@@ -4149,6 +4149,9 @@ To change a policy value, raise `--cluster-policy-revision` so the new policy su
 ledger-server run --cluster-policy-revision 2 --query-checkpoint-limit 20 [other flags...]
 ```
 
+With the operator, set `Cluster.spec.queryCheckpointLimit` (minimum 1) and
+increase `Cluster.spec.clusterPolicyRevision` in the same update.
+
 The metadata ceilings and `--idempotency-ttl` follow the same rule: changing one
 without bumping `--cluster-policy-revision` logs a payload-divergence error and
 changes nothing. With the operator, the `Cluster` CRD rejects such an update,
