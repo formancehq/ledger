@@ -250,6 +250,7 @@ func (s *baseServer) serveSingle(server *ggrpc.Server, lis net.Listener) error {
 // are routed to s.plaintextServer.
 func (s *baseServer) serveDual(lis net.Listener) error {
 	m := cmux.New(lis)
+	m.SetReadTimeout(handshakeTimeout)
 	tlsListener := m.Match(cmux.TLS())
 	plainListener := m.Match(cmux.HTTP2())
 
@@ -888,6 +889,12 @@ func buildBaseServer(name, host string, port int, logger logging.Logger, tlsCfg 
 	return bs, nil
 }
 
+// handshakeTimeout bounds how long an accepted connection may take to finish
+// cmux protocol sniffing, or its TLS and HTTP/2 handshake. Stop waits for
+// pending handshakes, and the Raft, public and peer servers stop one after
+// another, so three of these must fit in the total stop budget.
+const handshakeTimeout = 5 * time.Second
+
 // NewRaftServer creates a new gRPC server for Raft transport (internal).
 // This server is optimized for high-throughput inter-node communication
 // and does not include OpenTelemetry instrumentation to minimize overhead.
@@ -908,6 +915,7 @@ func buildBaseServer(name, host string, port int, logger logging.Logger, tlsCfg 
 func NewRaftServer(port int, logger logging.Logger, tlsCfg *tls.Config, acceptPlaintext bool, clusterSecret string, opts ...Option) (*RaftServer, error) {
 	serverOpts := []ggrpc.ServerOption{
 		ggrpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
+		ggrpc.ConnectionTimeout(handshakeTimeout),
 		ggrpc.InitialWindowSize(transport.GRPCInitialWindowSize),
 		ggrpc.InitialConnWindowSize(transport.GRPCInitialConnWindowSize),
 		ggrpc.ReadBufferSize(transport.GRPCReadBufferSize),
@@ -1006,6 +1014,7 @@ func NewServiceServer(authPolicy ServiceAuthPolicy, authCfg internalauth.AuthCon
 
 	serverOpts := []ggrpc.ServerOption{
 		ggrpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
+		ggrpc.ConnectionTimeout(handshakeTimeout),
 		ggrpc.StatsHandler(otelgrpc.NewServerHandler()),
 		ggrpc.InitialWindowSize(transport.GRPCInitialWindowSize),
 		ggrpc.InitialConnWindowSize(transport.GRPCInitialConnWindowSize),
