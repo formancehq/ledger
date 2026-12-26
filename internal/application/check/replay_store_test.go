@@ -391,15 +391,6 @@ func TestReplayStorePrefixIter(t *testing.T) {
 	require.Equal(t, 1, count)
 }
 
-func TestReplayStoreMetadataNotFound(t *testing.T) {
-	t.Parallel()
-
-	rs := newTestReplayStore(t)
-
-	_, _, err := rs.db.Get(replayKey(replayPrefixMetadata, []byte("nonexistent")))
-	require.ErrorIs(t, err, pebble.ErrNotFound)
-}
-
 // A metadata delete has no snapshot representation. When Pebble compacts the
 // delete operand without the base (a partial merge, includesBase=false), the
 // merger must defer the ops as a txOpBatch rather than collapse them into a

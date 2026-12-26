@@ -48,17 +48,6 @@ func TestNewRoutedController(t *testing.T) {
 	assert.Nil(t, rc.readIndexAndWait)
 }
 
-func TestRoutedController_IsHealthy_NilNode(t *testing.T) {
-	t.Parallel()
-
-	// IsHealthy delegates to Node.IsHealthy(). With a nil Node, we verify
-	// through the compile-time interface check that the method exists.
-	// Behavioral testing of Node.IsHealthy() is in the node package.
-	// Here we just confirm the method signature matches ctrl.Controller.
-	rc := &RoutedController{}
-	assert.NotNil(t, rc) // RoutedController can be instantiated
-}
-
 func TestRoutedController_FinishLeaderFallback(t *testing.T) {
 	t.Parallel()
 

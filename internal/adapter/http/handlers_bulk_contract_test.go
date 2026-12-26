@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -43,14 +44,30 @@ func bulkContractSuccess() *commonpb.Log {
 	}}}
 }
 
+// Bulk response assertions read the same schema; resolve its references once
+// per test process rather than parsing the entire spec for every response.
+var bulkResponses = sync.OnceValues(func() (*openapi3.Responses, error) {
+	doc, err := openapi3.NewLoader().LoadFromFile("../../../openapi.yml")
+	if err != nil {
+		return nil, err
+	}
+
+	path := doc.Paths.Value("/v3/{ledgerName}/bulk")
+	if path == nil || path.Post == nil || path.Post.Responses == nil {
+		return nil, errors.New("OpenAPI does not declare bulk POST responses")
+	}
+
+	return path.Post.Responses, nil
+})
+
 // requireBulkContract validates actual router output, and optionally exports it
 // for the generated SDK operation test. The SDK consumes these exact bytes,
 // rather than a separately maintained approximation of the HTTP contract.
 func requireBulkContract(t *testing.T, name string, w *httptest.ResponseRecorder) {
 	t.Helper()
-	doc, err := openapi3.NewLoader().LoadFromFile("../../../openapi.yml")
+	responses, err := bulkResponses()
 	require.NoError(t, err)
-	response := doc.Paths.Value("/v3/{ledgerName}/bulk").Post.Responses.Status(w.Code)
+	response := responses.Status(w.Code)
 	require.NotNil(t, response, "undeclared bulk status %d", w.Code)
 	mediaType, _, err := mime.ParseMediaType(w.Header().Get("Content-Type"))
 	require.NoError(t, err)

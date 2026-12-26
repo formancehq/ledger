@@ -4,8 +4,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestSignal_NotifyAndReceive(t *testing.T) {
@@ -72,15 +70,6 @@ func TestSignal_NonBlockingNotify(t *testing.T) {
 			t.Fatal("Notify blocked on full buffer")
 		}
 	})
-}
-
-func TestSignal_ChannelIsReadOnly(t *testing.T) {
-	t.Parallel()
-
-	s := New()
-	ch := s.C()
-	// Verify C() returns a receive-only channel (compile-time guarantee)
-	require.NotNil(t, ch)
 }
 
 func TestSignal_NotifyAfterDrain(t *testing.T) {

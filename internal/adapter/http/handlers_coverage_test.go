@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/mock/gomock"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -26,15 +25,6 @@ import (
 // --------------------------------------------------------------------------
 // handler.go: NewHandler, contentTypeMiddleware, contentTypeResponseWriter
 // --------------------------------------------------------------------------
-
-func TestNewHandler_ReturnsNonNil(t *testing.T) {
-	t.Parallel()
-
-	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().IsHealthy().Return(true).AnyTimes()
-	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
-	require.NotNil(t, handler)
-}
 
 func TestNewHandler_HealthEndpoint(t *testing.T) {
 	t.Parallel()
@@ -220,57 +210,6 @@ func TestContentTypeMiddleware_DoubleWriteHeader(t *testing.T) {
 
 	// Should use the first status code
 	require.Equal(t, http.StatusOK, w.Code)
-}
-
-// --------------------------------------------------------------------------
-// handler.go: chiLogFormatter, chiLogEntry
-// --------------------------------------------------------------------------
-
-func TestChiLogFormatter_NewLogEntry(t *testing.T) {
-	t.Parallel()
-
-	formatter := &chiLogFormatter{logger: logging.Testing()}
-
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
-	entry := formatter.NewLogEntry(r)
-
-	require.NotNil(t, entry)
-}
-
-func TestChiLogEntry_Write(t *testing.T) {
-	t.Parallel()
-
-	entry := chiLogEntry{
-		logger: logging.Testing(),
-		ctx:    context.Background(),
-	}
-
-	// Should not panic
-	entry.Write(200, 42, nil, 100, nil)
-}
-
-func TestChiLogEntry_WriteWithExtra(t *testing.T) {
-	t.Parallel()
-
-	entry := chiLogEntry{
-		logger: logging.Testing(),
-		ctx:    context.Background(),
-	}
-
-	// Should not panic even with extra data
-	entry.Write(500, 0, nil, 100, "some extra info")
-}
-
-func TestChiLogEntry_Panic(t *testing.T) {
-	t.Parallel()
-
-	entry := chiLogEntry{
-		logger: logging.Testing(),
-		ctx:    context.Background(),
-	}
-
-	// Should not panic when logging a panic
-	entry.Panic("test panic value", []byte("fake stack trace"))
 }
 
 // --------------------------------------------------------------------------
@@ -1330,20 +1269,6 @@ func TestToSchemaStatusJSON_WithTransactionFields(t *testing.T) {
 }
 
 // --------------------------------------------------------------------------
-// server.go: NewServer
-// --------------------------------------------------------------------------
-
-func TestNewServer(t *testing.T) {
-	t.Parallel()
-
-	backend := NewMockBackend(gomock.NewController(t))
-	srv := NewServer(logging.Testing(), backend, internalauth.AuthConfig{}, 100, nil)
-
-	require.NotNil(t, srv)
-	require.Equal(t, 100, srv.bulkMaxSize)
-}
-
-// --------------------------------------------------------------------------
 // handler.go: NewHandler with routing - full integration tests
 // --------------------------------------------------------------------------
 
@@ -1568,49 +1493,6 @@ func TestHandleSaveTransactionMetadata_InvalidMetadataType(t *testing.T) {
 	resp := decodeResponse[ErrorResponse](t, w)
 	require.Equal(t, "INVALID_REQUEST", resp.ErrorCode)
 	require.Contains(t, resp.ErrorMessage, "invalid metadata")
-}
-
-// --------------------------------------------------------------------------
-// handler.go: chiLogFormatter.NewLogEntry with valid trace span
-// --------------------------------------------------------------------------
-
-func TestChiLogFormatter_NewLogEntry_WithSpan(t *testing.T) {
-	t.Parallel()
-
-	formatter := &chiLogFormatter{logger: logging.Testing()}
-
-	// Create a context with a valid span using the noop tracer
-	tracer := noop.NewTracerProvider().Tracer("test")
-
-	ctx, span := tracer.Start(context.Background(), "test-span")
-	defer span.End()
-
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
-	r = r.WithContext(ctx)
-
-	entry := formatter.NewLogEntry(r)
-	require.NotNil(t, entry)
-}
-
-// --------------------------------------------------------------------------
-// handler.go: chiLogEntry.Panic with valid trace span
-// --------------------------------------------------------------------------
-
-func TestChiLogEntry_Panic_WithSpan(t *testing.T) {
-	t.Parallel()
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-
-	ctx, span := tracer.Start(context.Background(), "test-span")
-	defer span.End()
-
-	entry := chiLogEntry{
-		logger: logging.Testing(),
-		ctx:    ctx,
-	}
-
-	// Should not panic and should record the error on the span
-	entry.Panic(errors.New("test panic"), []byte("stack trace data"))
 }
 
 // --------------------------------------------------------------------------

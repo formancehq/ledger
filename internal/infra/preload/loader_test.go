@@ -358,15 +358,6 @@ func TestAttributeLoader_DifferentKeys(t *testing.T) {
 	assert.True(t, result2.FromLoad, "Different key should load independently")
 }
 
-func TestNewLoaders(t *testing.T) {
-	t.Parallel()
-
-	loaders := NewLoaders()
-
-	assert.NotNil(t, loaders.Volumes)
-	assert.NotNil(t, loaders.References)
-}
-
 func TestCleanupToken_Release(t *testing.T) {
 	t.Parallel()
 

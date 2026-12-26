@@ -1423,6 +1423,13 @@ checks live in [the Default workflow](../../../.github/workflows/main.yml).
 Use its recipes to reproduce a gate; a separate workflow built with host Go
 would not reproduce the repository's Nix environment, tags, or coverage inputs.
 
+The Antithesis workload race tests and the workload image checks run in
+parallel. `Tests-Antithesis-Workload` records Go test outcomes, and
+`Tests-Antithesis-Workload-Image` runs the Hegel loader smoke and the full
+instrumented image build. Both jobs gate the latest release. The coverage job
+waits directly for the jobs that upload profiles; the required `Tests`
+check still evaluates all of its suites independently.
+
 ## Next Steps
 
 To learn more:

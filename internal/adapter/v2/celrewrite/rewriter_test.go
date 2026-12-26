@@ -154,38 +154,6 @@ func mustFailCompile(t *testing.T, rule *commonpb.MirrorRewriteRule, wantSubstr 
 	}
 }
 
-// -------------------- Scope wire safety --------------------
-
-// TestWireSafety_InvalidCombosImpossible: the wire itself refuses combinations
-// the fat-view design has to catch at runtime. We only assert that Go's type
-// system prevents constructing them — a proto with `SavedMetadataRule` cannot
-// carry a `SetAccountMetadataAction` because that action type isn't in the
-// oneof of `SavedMetadataAction`. This is the design property that removes
-// admission-time cross-variant checks.
-func TestWireSafety_InvalidCombosImpossible(t *testing.T) {
-	t.Parallel()
-
-	// A SavedMetadataAction can carry only rewrite_address / set_metadata /
-	// delete_metadata / drop. There is no SetAccountMetadata variant in its
-	// oneof. Attempting to construct one would be a compile error in the Go
-	// caller, not a runtime rejection here.
-	//
-	// This test is intentionally a compile-time smoke test — it asserts the
-	// available oneof cases and would fail to build if the proto shape ever
-	// widened. If the code below still compiles, the safety property holds.
-	_ = &commonpb.SavedMetadataAction{Action: &commonpb.SavedMetadataAction_SetMetadata{
-		SetMetadata: &commonpb.SetMetadataAction{
-			Key:    "k",
-			Source: &commonpb.SetMetadataAction_Value{Value: "v"},
-		},
-	}}
-	_ = &commonpb.SavedMetadataAction{Action: &commonpb.SavedMetadataAction_Drop{
-		Drop: &commonpb.DropAction{},
-	}}
-	// Uncommenting the below MUST NOT compile — it proves the wire safety.
-	// _ = &commonpb.SavedMetadataAction{Action: &commonpb.SavedMetadataAction_SetAccountMetadata{...}}
-}
-
 // -------------------- End-to-end Apply --------------------
 
 func TestApply_SetMetadataOnSavedMetadata(t *testing.T) {

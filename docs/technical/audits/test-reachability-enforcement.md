@@ -86,6 +86,12 @@ before the API suite and preserves the wrapper's exit status through `pipefail`.
 
 ## Antithesis source and build boundary
 
+In Default CI, trace workload race tests and their outcome upload through
+`Tests-Antithesis-Workload`. Trace the Hegel smoke and the full instrumented
+workload build through `Tests-Antithesis-Workload-Image`. Both jobs must be
+dependencies of `Release-Latest`; success in either job cannot mask failure
+in the other. The Flaky Report consumes only the Go test outcomes.
+
 The Antithesis workload is a nested Go module under
 `tests/antithesis/workload`. Its `go.mod` replaces the Ledger root module with a
 relative path. During instrumentation, the generated module lives under
