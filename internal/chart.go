@@ -166,6 +166,12 @@ func (s *ChartSegment) UnmarshalJSON(data []byte) error {
 			if err != nil {
 				return fmt.Errorf("invalid account rules: %v", err)
 			}
+		} else if key == PATTERN_KEY {
+			// Validated by the caller, which knows whether this segment may carry a pattern.
+		} else {
+			// A dot-prefixed key that is not one of the known properties used to be dropped
+			// silently, so a typo such as .patern left the segment as an ungated wildcard.
+			return fmt.Errorf("unknown property: %v", key)
 		}
 	}
 	isAccount = isAccount || isLeaf
