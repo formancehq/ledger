@@ -185,6 +185,33 @@ func TestChartValidation(t *testing.T) {
 			expectedError: "invalid account rules",
 		},
 		{
+			name: "unknown property",
+			source: `{
+				"banks": {
+					"main": {
+						".patern": "^[0-9]+$"
+					}
+				}
+			}`,
+			expectedError: "unknown property: .patern",
+		},
+		{
+			name: "unknown property next to a valid one",
+			source: `{
+				"banks": {
+					"main": {
+						".self": {},
+						".metadatas": {
+							"x": {
+								"default": "y"
+							}
+						}
+					}
+				}
+			}`,
+			expectedError: "unknown property: .metadatas",
+		},
+		{
 			name: "invalid account schema",
 			source: `{
 				"banks": {
