@@ -339,8 +339,8 @@ func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
 }
 
 // CheckCoverage exposes the gate for paths that bypass the engine's
-// overlay reads. account-date maintenance uses it before a direct
-// Derived.Volumes.Parent().GetKey to keep the coverage invariant.
+// overlay reads. Account-incarnation maintenance uses it before reading
+// Derived.AccountIncarnations directly to keep the coverage invariant.
 //
 // The key's canonical bytes are built into g.scratch — a single
 // per-scope buffer reused across every gated call on the FSM apply

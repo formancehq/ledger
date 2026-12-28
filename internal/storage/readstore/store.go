@@ -952,13 +952,8 @@ func (s *Store) ReadAllIndexVersionStatesFrom(reader dal.PebbleReader) ([]IndexV
 	return out, iter.Error()
 }
 
-// ReadAllBackfillProgress returns all backfill cursors for startup recovery.
-func (s *Store) ReadAllBackfillProgress() (map[string]uint64, error) {
-	return readAllBackfillProgress(s.db)
-}
-
-// ReadAllBackfillProgressFrom is the snapshot-aware variant of
-// ReadAllBackfillProgress. Multi-step callers hold a *pebble.Snapshot
+// ReadAllBackfillProgressFrom returns all backfill cursors from the given reader.
+// Multi-step callers hold a *pebble.Snapshot
 // (via NewSnapshot()) and pass it in so every cursor in the returned
 // map is coherent with the caller's other snapshot-based reads.
 func (s *Store) ReadAllBackfillProgressFrom(reader dal.PebbleReader) (map[string]uint64, error) {

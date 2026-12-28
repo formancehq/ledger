@@ -424,10 +424,6 @@ type Node struct {
 	drainOutstanding uint64 // guarded by proposalAdmissionMu
 	drainReleaseSeen uint64 // guarded by proposalAdmissionMu
 	drainGeneration  uint64 // guarded by proposalAdmissionMu
-	// proposalAdmission is the authoritative policy gate immediately before a
-	// proposal enters the Raft queue. It is injected at construction so every
-	// proposal producer shares the same serialized-boundary check.
-	proposalAdmission ProposalAdmission
 	// membership owns the live peer address directory restored from the WAL.
 	membership *membership.Membership
 	// pendingConfChanges is keyed by the proposal-specific ID committed in
@@ -484,13 +480,6 @@ type Node struct {
 	forceRemoveScanDurationHistogram  metric.Float64Histogram
 }
 
-// ProposalAdmission is the authoritative admission check applied immediately
-// before a proposal is queued for Raft.
-type ProposalAdmission func(context.Context, *Proposal) error
-
-// NodeOption configures a Node dependency at construction time.
-type NodeOption func(*Node)
-
 // NewNode creates a new wrapper around a RawNode.
 func NewNode(
 	cfg NodeConfig,
@@ -504,7 +493,6 @@ func NewNode(
 	synchronizer *state.Synchronizer,
 	membership *membership.Membership,
 	localResponses LocalResponses,
-	opts ...NodeOption,
 ) (*Node, error) {
 	if err := cfg.validateTickIntervals(); err != nil {
 		return nil, err
@@ -690,9 +678,6 @@ func NewNode(
 		lastAutoPromote:  make(map[uint64]time.Time),
 		indexTracker:     NewIndexTracker(initialIndex(wal)),
 		observer:         NewNoOpObserver(),
-	}
-	for _, opt := range opts {
-		opt(node)
 	}
 	node.confChangeMu.Configure(node.waitForPriorMembership, node.stopChannel, node.terminalCh)
 
@@ -2432,16 +2417,6 @@ func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Fut
 		}
 	}
 
-	// Evaluate the authoritative policy gate while proposalAdmissionMu and the
-	// IndexTracker guard are held by the caller. A rejected proposal therefore
-	// never consumes a predicted Raft index and can never leave a hole for the
-	// proposals already queued behind it. Policy-changing proposals use the
-	// same canonical runner, so this is also their serialization point.
-	if node.proposalAdmission != nil {
-		if err := node.proposalAdmission(ctx, proposal); err != nil {
-			return nil, err
-		}
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -2469,8 +2444,7 @@ func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Fut
 	// mutex, so this is serialized with other proposals and with Decrement.
 	node.indexTracker.Increment(1)
 
-	// Bound only the queue wait. The store-backed admission check above may
-	// outlast this budget; caller cancellation is checked after it returns.
+	// Bound the queue wait while preserving any earlier caller deadline.
 	enqueueCtx, cancel := context.WithTimeout(ctx, proposeTimeout)
 	defer cancel()
 	select {
@@ -2491,8 +2465,6 @@ func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Fut
 }
 
 // rejectQueuedProposal resolves a proposal drained during terminal shutdown.
-// Normal capability rejection happens before index reservation in Propose and
-// never reaches the queue.
 func (node *Node) rejectQueuedProposal(proposal *Proposal, err error) {
 	node.indexTracker.Decrement(1)
 	node.applier.ResolveDroppedFuture(proposal.commandID, err)

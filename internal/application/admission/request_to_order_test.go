@@ -545,14 +545,10 @@ func TestRequestToOrder_FamilyConversionSideEffects(t *testing.T) {
 	}, nil, overlay)
 	require.NoError(t, err)
 	require.Same(t, config, added.GetSystemScoped().GetAddEventsSink().GetConfig())
-	stored, ok := overlay.sinks.Get("events")
-	require.True(t, ok)
-	require.Same(t, config, stored)
 
-	_, err = admission.requestToOrder(t.Context(), &servicepb.Request{
+	removed, err := admission.requestToOrder(t.Context(), &servicepb.Request{
 		Type: &servicepb.Request_RemoveEventsSink{RemoveEventsSink: &servicepb.RemoveEventsSinkRequest{Name: "events"}},
 	}, nil, overlay)
 	require.NoError(t, err)
-	_, ok = overlay.sinks.Get("events")
-	require.False(t, ok)
+	require.Equal(t, "events", removed.GetSystemScoped().GetRemoveEventsSink().GetName())
 }

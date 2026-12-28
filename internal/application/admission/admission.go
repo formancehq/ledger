@@ -2588,7 +2588,6 @@ func (a *Admission) systemRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 			},
 		})
 
-		overlay.sinks.Put(reqType.AddEventsSink.GetConfig().GetName(), reqType.AddEventsSink.GetConfig())
 	case *servicepb.Request_RemoveEventsSink:
 		wrapSystemScoped(order, &raftcmdpb.SystemScopedOrder{
 			Payload: &raftcmdpb.SystemScopedOrder_RemoveEventsSink{
@@ -2599,7 +2598,6 @@ func (a *Admission) systemRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 			},
 		})
 
-		overlay.sinks.Delete(reqType.RemoveEventsSink.GetName())
 	case *servicepb.Request_SetMaintenanceMode:
 		wrapSystemScoped(order, &raftcmdpb.SystemScopedOrder{
 			Payload: &raftcmdpb.SystemScopedOrder_SetMaintenanceMode{
