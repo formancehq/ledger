@@ -609,6 +609,8 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 			noteCheckpointCoverage(checkpointLimitCoverage)
 		case domain.ErrReasonInsufficientFunds:
 			assert.Reachable("singleton_driver_model: insufficient-funds rejection exercised", internal.Details{})
+		case domain.ErrReasonMetadataLimitExceeded:
+			assert.Reachable("singleton_driver_model: metadata-limit rejection exercised", internal.Details{})
 		case domain.ErrReasonTransactionReferenceConflict:
 			assert.Reachable("singleton_driver_model: reference-conflict rejection exercised", internal.Details{})
 		case domain.ErrReasonVolumeOverflow:

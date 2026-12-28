@@ -154,9 +154,10 @@ entity already absent from the frozen snapshot. Concurrent deletion of a live
 checkpoint is accepted only when an eligible model state explains it. The existing
 transient-error contract covers replicas whose checkpoint read index is not ready yet.
 
-`MODEL_QUERY_CHECKPOINT_LIMIT` defaults to 10 and must match the server's
-`--query-checkpoint-limit`. Creation deliberately attempts to exceed the cap and
-requires `CHECKPOINT_LIMIT_REACHED`. Live snapshots are bounded by that cap;
+The checkpoint cap is the committed cluster policy's `query_checkpoint_limit`,
+read from Discovery at startup and changed by the policy cycle. Creation
+deliberately attempts to exceed the cap and requires `CHECKPOINT_LIMIT_REACHED`.
+Live snapshots are bounded by the largest cap the run sets;
 only the ten most recent deleted checkpoints with known frozen snapshots are
 retained for deletion probes. Schedule set/get/delete rotates among several
 non-firing expressions so reads verify the stored value without introducing

@@ -127,10 +127,14 @@ func TestCandidateBasesRejectsIntractableInflightSet(t *testing.T) {
 func TestCandidateBasesCompletesAtInflightBound(t *testing.T) {
 	t.Parallel()
 
+	// The bound holds the workers' bulks, the maintenance recovery, one
+	// retained enable, and one pending policy change. Bulks are dispatched
+	// writes whose order changes the state; the policy change is not one.
 	c := NewChecker([]string{"L"}, nil)
-	for ticket := uint64(1); ticket <= maxCandidateInflight; ticket++ {
+	for ticket := uint64(1); ticket < maxCandidateInflight; ticket++ {
 		c.inflight[ticket] = bulkOf(oracletest.AddTypeReq(string(rune('A' + ticket))))
 	}
+	c.pendingPolicy = &pendingPolicy{ticket: maxCandidateInflight, change: policyChange{policy: oracle.ClusterPolicy{Revision: 1}}}
 
 	visited := 0
 	c.candidateBases(maxCandidateInflight, func(oracle.GlobalState) bool {
@@ -138,9 +142,11 @@ func TestCandidateBasesCompletesAtInflightBound(t *testing.T) {
 
 		return false
 	})
-	// Distinct insertion orders produce distinct fingerprints, so this is the
-	// full sum of partial permutations: sum(8!/(8-k)!, k=0..8).
-	require.Equal(t, 109601, visited)
+	// Distinct insertion orders produce distinct fingerprints, so the bulks
+	// alone reach the full sum of partial permutations, sum(8!/(8-k)!,
+	// k=0..8). The policy change commutes with them, so it only doubles that:
+	// each state is reached with it applied or not, wherever it was folded.
+	require.Equal(t, 2*109601, visited)
 }
 
 // A delete commits between a scripted create's admission and apply. The

@@ -255,9 +255,9 @@ the cache can rotate a key out while the scan runs, so a full population does no
 replay it. Only the restore of persisted blocks does.
 Use `TestBloomRebuildWaitsForPreviousCommit` in node as the focused entry point.
 
-The model test's Bloom policy cycle is the end-to-end check for rebuilds under
-live writes: it commits a new Bloom setting and policy revision while the driver
-keeps writing, so a rebuilt filter that misses an account write still awaiting
+The model test's cluster policy cycle is the end-to-end check for rebuilds
+under live writes: its Bloom changes commit a new setting for one of the twelve
+filters and a policy revision while the driver keeps writing, so a rebuilt filter that misses an account write still awaiting
 commit surfaces as a volume or metadata read the oracle refutes. Its coverage
 probe proves the committed policy changed; it does not prove the race window
 between a write and the rebuild was hit, which stays an Antithesis

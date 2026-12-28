@@ -8,12 +8,8 @@ import (
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/generation"
 )
 
-// The model template owns its cluster's checkpoint timeline. This must match
-// the server's query-checkpoint-limit configuration (10 by default).
-const (
-	defaultModelCheckpointLimit = 10
-	deletedCheckpointHistoryCap = 10
-)
+// The model template owns its cluster's checkpoint timeline.
+const deletedCheckpointHistoryCap = 10
 
 // A 100-year interval exercises configuration without introducing scheduler
 // writes outside the model driver's observed Apply stream during a test run.
