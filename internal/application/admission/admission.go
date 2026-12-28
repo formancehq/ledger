@@ -2287,7 +2287,7 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 		if err := a.applyRequestToOrder(ctx, order, apply.Apply, overlay); err != nil {
 			return nil, err
 		}
-	} else if !a.ledgerRequestToOrder(order, req, overlay) && !a.systemRequestToOrder(order, req, batchSig, overlay) {
+	} else if !a.ledgerRequestToOrder(order, req) && !a.systemRequestToOrder(order, req, batchSig) {
 		return nil, fmt.Errorf("unsupported request type: %T", req.GetType())
 	}
 	// Validate storage-safety invariants (null bytes in ledger names, metadata keys, etc.)
@@ -2337,7 +2337,7 @@ func (a *Admission) applyRequestToOrder(ctx context.Context, order *raftcmdpb.Or
 }
 
 // ledgerRequestToOrder handles ledger-scoped requests other than Apply.
-func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.Request, overlay *bulkOverlay) bool {
+func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.Request) bool {
 	switch reqType := req.GetType().(type) {
 	case *servicepb.Request_CreateLedger:
 		wrapLedgerScoped(order, &raftcmdpb.LedgerScopedOrder{
@@ -2543,8 +2543,8 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 }
 
 // systemRequestToOrder handles cluster-wide requests. Signing-key parentage
-// comes from the batch signature; sink changes update the intra-batch overlay.
-func (a *Admission) systemRequestToOrder(order *raftcmdpb.Order, req *servicepb.Request, batchSig *signaturepb.SignedApplyBatch, overlay *bulkOverlay) bool {
+// comes from the batch signature.
+func (a *Admission) systemRequestToOrder(order *raftcmdpb.Order, req *servicepb.Request, batchSig *signaturepb.SignedApplyBatch) bool {
 	switch reqType := req.GetType().(type) {
 	case *servicepb.Request_RegisterSigningKey:
 		var parentKeyID string
