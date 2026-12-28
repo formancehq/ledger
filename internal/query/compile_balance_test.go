@@ -47,7 +47,11 @@ func TestBalanceCompileUsesOnlyReadIndex(t *testing.T) {
 	require.NoError(t, batch.Commit())
 	id := indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE)
 	options := query.CompileOptions{IndexReader: store.DB(), KeyBuilder: kb, Target: commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, LedgerName: "ledger", LedgerInfo: &commonpb.LedgerInfo{Name: "ledger"}, Pin: 10, IndexRegistry: staticIndexLookup{indexes.KeyFor("ledger", id): {Ledger: "ledger", Id: id}}}
-	options.Parameters = map[string]*commonpb.ParameterValue{"minimum": {Value: &commonpb.ParameterValue_StringValue{StringValue: "20"}}}
+	options.Parameters = map[string]*commonpb.ParameterValue{
+		"minimum":       {Value: &commonpb.ParameterValue_StringValue{StringValue: "20"}},
+		"signedMinimum": {Value: &commonpb.ParameterValue_Int64Value{Int64Value: -10}},
+		"uintMinimum":   {Value: &commonpb.ParameterValue_Uint64Value{Uint64Value: 20}},
+	}
 	for _, test := range []struct {
 		expr string
 		pin  uint64
@@ -62,6 +66,8 @@ func TestBalanceCompileUsesOnlyReadIndex(t *testing.T) {
 		{"balance[USD/2,BLUE] == 90", 10, []string{"b"}},
 		{"balance[EUR/2] == 0", 10, nil},
 		{"balance[USD/2] >= $minimum", 10, []string{"d"}},
+		{"balance[USD/2] >= $signedMinimum", 10, []string{"b", "c", "d"}},
+		{"balance[USD/2] >= $uintMinimum", 10, []string{"d"}},
 	} {
 		t.Run(test.expr+new(big.Int).SetUint64(test.pin).String(), func(t *testing.T) {
 			f, err := filterexpr.Parse(test.expr, options.Target)
@@ -114,6 +120,9 @@ func TestBalanceCompileReadinessAndParameters(t *testing.T) {
 	options.Parameters = map[string]*commonpb.ParameterValue{"minimum": {Value: &commonpb.ParameterValue_StringValue{StringValue: "1.5"}}}
 	_, err = query.CompileReverse(f, options)
 	require.ErrorContains(t, err, "invalid balance bound")
+	options.Parameters = map[string]*commonpb.ParameterValue{"minimum": {Value: &commonpb.ParameterValue_BoolValue{BoolValue: true}}}
+	_, err = query.Compile(f, options)
+	require.ErrorContains(t, err, "must be an integer or an exact decimal string")
 	options.Target = commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS
 	_, err = query.Compile(f, options)
 	require.Error(t, err)

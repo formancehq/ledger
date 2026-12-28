@@ -75,11 +75,16 @@ func resolveBalanceBound(literal *string, param string, params map[string]*commo
 		if !ok {
 			return nil, domain.NewFilterCompilationError("missing balance parameter %q", param)
 		}
-		text, ok := value.GetValue().(*commonpb.ParameterValue_StringValue)
-		if !ok {
-			return nil, domain.NewFilterCompilationError("balance parameter %q must be an exact decimal string", param)
+		switch v := value.GetValue().(type) {
+		case *commonpb.ParameterValue_StringValue:
+			literal = &v.StringValue
+		case *commonpb.ParameterValue_Int64Value:
+			return big.NewInt(v.Int64Value), nil
+		case *commonpb.ParameterValue_Uint64Value:
+			return new(big.Int).SetUint64(v.Uint64Value), nil
+		default:
+			return nil, domain.NewFilterCompilationError("balance parameter %q must be an integer or an exact decimal string", param)
 		}
-		literal = &text.StringValue
 	}
 	if literal == nil {
 		return nil, nil
