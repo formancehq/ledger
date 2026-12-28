@@ -47,7 +47,7 @@ const (
 
 // gatingReason constants — stored in an atomic.Int32 for race-free observability.
 const (
-	gatingReasonNone            int32 = iota
+	_                           int32 = iota
 	gatingReasonSyncing               // leader sync in progress
 	gatingReasonSnapshotting          // checkpoint creation in progress
 	gatingReasonQueryCheckpoint       // query-checkpoint in progress
@@ -364,7 +364,6 @@ type Node struct {
 	membershipApplied uint64
 	logger            logging.Logger
 	fsm               *state.Machine
-	recovery          *state.Recovery
 	synchronizer      *state.Synchronizer
 	wal               wal.WAL
 	transport         Transport
@@ -491,11 +490,6 @@ type ProposalAdmission func(context.Context, *Proposal) error
 
 // NodeOption configures a Node dependency at construction time.
 type NodeOption func(*Node)
-
-// WithProposalAdmission installs the serialized-boundary proposal gate.
-func WithProposalAdmission(admission ProposalAdmission) NodeOption {
-	return func(node *Node) { node.proposalAdmission = admission }
-}
 
 // NewNode creates a new wrapper around a RawNode.
 func NewNode(
@@ -683,7 +677,6 @@ func NewNode(
 		proposeCh:        make(chan *Proposal, cfg.ProposeQueueCapacity),
 		clusterCommandCh: make(chan *clusterCommand, 1),
 		fsm:              fsm,
-		recovery:         recovery,
 		synchronizer:     synchronizer,
 		applier:          applier,
 		readies:          make(chan raft.Ready, 1),

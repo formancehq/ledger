@@ -373,7 +373,7 @@ func (f ledgerOwnershipFixture) reconciler(objects []client.Object, pods []runti
 		WithStatusSubresource(f.ledger).Build()
 
 	return &LedgerReconciler{
-		Client: c, Scheme: f.scheme, Clientset: k8sfake.NewClientset(pods...),
+		Client: c, Clientset: k8sfake.NewClientset(pods...),
 		Dynamic: dynamicfake.NewSimpleDynamicClient(f.scheme, f.cluster), exec: exec,
 	}, c
 }
@@ -784,7 +784,7 @@ func TestEventSinkRefusesStatefulSetNotControlledByCluster(t *testing.T) {
 			cluster := &ledgerv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "test", UID: "cluster-uid"}}
 			foreign := controlledByOtherCluster(&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: resourceName("cluster"), Namespace: "test"}})
 			kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sink, cluster, foreign).WithStatusSubresource(sink).Build()
-			r := &EventSinkReconciler{Client: kube, Scheme: scheme}
+			r := &EventSinkReconciler{Client: kube}
 			key := client.ObjectKeyFromObject(sink)
 
 			result, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key})

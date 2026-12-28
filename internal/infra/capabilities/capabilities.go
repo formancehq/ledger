@@ -232,26 +232,6 @@ func Ready(supported []CapabilityID, members []Member) ([]CapabilityID, error) {
 	return ready, nil
 }
 
-// ValidateActive verifies that every active capability is acknowledged by
-// every current member and is implemented by this binary.
-func ValidateActive(supported, active []CapabilityID, members []Member) error {
-	if len(active) == 0 {
-		return nil
-	}
-
-	ready, err := Ready(supported, members)
-	if err != nil {
-		return fmt.Errorf("validating capability activation evidence: %w", err)
-	}
-	for _, required := range active {
-		if !slices.Contains(ready, required) {
-			return fmt.Errorf("%w: capability %d is not acknowledged by every current member", ErrCapabilityUnsupported, required)
-		}
-	}
-
-	return nil
-}
-
 // Evaluate is pure. Reachability is reported separately from support: a
 // temporarily unreachable voter is still a blocker for activation, while a
 // learner is included because it must replay every committed entry.

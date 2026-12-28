@@ -17,9 +17,6 @@ import (
 // the same flow signature. It uses online accumulators instead of storing
 // the full transaction list, keeping memory at O(unique signatures).
 type txGroupAccum struct {
-	// signature is the collision-safe internal grouping key (NUL-delimited).
-	// It is never surfaced on the wire — see displaySignature.
-	signature string
 	// displaySignature is the human-readable form published on
 	// FlowPattern.signature (e.g. "world -> bank:main [USD]" or, colored,
 	// "world -> bank:main [USD/RED]").
@@ -253,7 +250,6 @@ func AnalyzeTransactionsFromIterators(
 		g, ok := groups[sig]
 		if !ok {
 			g = &txGroupAccum{
-				signature:        sig,
 				displaySignature: computeFlowDisplaySignature(normalized),
 				postings:         normalized,
 				structure:        classifyPostingStructure(normalized),

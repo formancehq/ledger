@@ -58,7 +58,7 @@ func TestOIDCCallerAttributionThroughPublicGRPC(t *testing.T) {
 	staticPublic, staticPrivate, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	cfg := internalauth.AuthConfig{
-		Enabled: true, Issuers: []string{issuer}, Service: "ledger", ScopeMapping: internalauth.DefaultMapping("ledger"),
+		Enabled: true, Issuers: []string{issuer}, ScopeMapping: internalauth.DefaultMapping("ledger"),
 		KeySet: oidc.NewStaticKeySet(
 			jose.JSONWebKey{Key: &rsaKey.PublicKey, KeyID: "oidc-first", Algorithm: string(jose.RS256), Use: "sig"},
 			jose.JSONWebKey{Key: &rotatedKey.PublicKey, KeyID: "oidc-rotated", Algorithm: string(jose.RS256), Use: "sig"},
@@ -158,7 +158,7 @@ func TestHTTPForwardingRevalidatesCallerAtLeader(t *testing.T) {
 	followerOnlyKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	followerConfig := internalauth.AuthConfig{
-		Enabled: true, Issuers: []string{issuer}, Service: "ledger",
+		Enabled: true, Issuers: []string{issuer},
 		KeySet: oidc.NewStaticKeySet(
 			jose.JSONWebKey{Key: &sharedKey.PublicKey, KeyID: "shared", Algorithm: string(jose.RS256), Use: "sig"},
 			jose.JSONWebKey{Key: &followerOnlyKey.PublicKey, KeyID: "follower-only", Algorithm: string(jose.RS256), Use: "sig"},
@@ -167,7 +167,7 @@ func TestHTTPForwardingRevalidatesCallerAtLeader(t *testing.T) {
 	}
 	followerConfig.ScopeMapping[internalauth.ScopeMappingAnonymousKey] = []internalauth.Scope{internalauth.ScopeLedgersWrite}
 	leaderConfig := internalauth.AuthConfig{
-		Enabled: true, Issuers: []string{issuer}, Service: "ledger", ClusterSecret: "trusted-cluster-secret",
+		Enabled: true, Issuers: []string{issuer}, ClusterSecret: "trusted-cluster-secret",
 		KeySet:       oidc.NewStaticKeySet(jose.JSONWebKey{Key: &sharedKey.PublicKey, KeyID: "shared", Algorithm: string(jose.RS256), Use: "sig"}),
 		ScopeMapping: internalauth.DefaultMapping("ledger"),
 	}

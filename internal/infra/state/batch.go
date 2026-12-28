@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"hash"
 
-	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -238,34 +237,6 @@ func buildLedgerScopedPrefix(zone, sub byte, ledgerName string) []byte {
 // there is no reason for a second definition of the same rule to exist.
 func buildLedgerScopedPrefixSuccessor(zone, sub byte, ledgerName string) []byte {
 	return dal.PrefixUpperBound(buildLedgerScopedPrefix(zone, sub, ledgerName))
-}
-
-// SavePreparedQuery stores a prepared query in the canonical attributes zone.
-// The ledger no longer lives on the PreparedQuery value itself, so it is
-// encoded in the canonical attribute key provided by the caller.
-func SavePreparedQuery(b *dal.WriteSession, ledger string, pq *commonpb.PreparedQuery) error {
-	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneAttributes, dal.SubAttrPreparedQuery).
-		PutBytes(domain.PreparedQueryKey{LedgerName: ledger, Name: pq.GetName()}.Bytes())
-
-	err := b.SetProto(b.KeyBuilder.Consume(), pq)
-	if err != nil {
-		return fmt.Errorf("saving prepared query: %w", err)
-	}
-
-	return nil
-}
-
-// DeletePreparedQuery removes a prepared query from the canonical attributes
-// zone. Restore replay uses the same durable key layout as the live writer.
-func DeletePreparedQuery(b *dal.WriteSession, ledger, name string) error {
-	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneAttributes, dal.SubAttrPreparedQuery).
-		PutBytes(domain.PreparedQueryKey{LedgerName: ledger, Name: name}.Bytes())
-
-	if err := b.DeleteKey(b.KeyBuilder.Consume()); err != nil {
-		return fmt.Errorf("deleting prepared query: %w", err)
-	}
-
-	return nil
 }
 
 // SaveQueryCheckpoint stores a query checkpoint state in the batch (Raft-replicated).

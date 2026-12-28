@@ -20,7 +20,6 @@ const (
 
 // SubscriptionTier describes a subscription tier with its pricing.
 type SubscriptionTier struct {
-	Name   string
 	Amount int64
 	Fund   int64
 }
@@ -28,9 +27,9 @@ type SubscriptionTier struct {
 // SubscriptionTiers returns the available subscription tiers.
 func SubscriptionTiers() []SubscriptionTier {
 	return []SubscriptionTier{
-		{"basic", 1000, 5000},
-		{"pro", 2500, 10000},
-		{"enterprise", 5000, 20000},
+		{1000, 5000},
+		{2500, 10000},
+		{5000, 20000},
 	}
 }
 
@@ -205,32 +204,22 @@ func RunSubscription(r *Runner) error {
 
 	type subscriber struct {
 		id       int
-		tier     string
 		amount   int64
 		fundedAt int64
 	}
 
-	tiers := []struct {
-		name   string
-		amount int64
-		fund   int64
-	}{
-		{"basic", 1000, 5000},
-		{"pro", 2500, 10000},
-		{"enterprise", 5000, 20000},
-	}
+	tiers := SubscriptionTiers()
 
 	subscribers := make([]subscriber, 0, numSubscribers)
 	for i := 1; i <= numSubscribers; i++ {
 		tier := tiers[(i-1)%len(tiers)]
-		fund := tier.fund
+		fund := tier.Fund
 		if i <= numUnderFunded {
-			fund = tier.amount / (int64(numCycles) + 1)
+			fund = tier.Amount / (int64(numCycles) + 1)
 		}
 		subscribers = append(subscribers, subscriber{
 			id:       i,
-			tier:     tier.name,
-			amount:   tier.amount,
+			amount:   tier.Amount,
 			fundedAt: fund,
 		})
 	}

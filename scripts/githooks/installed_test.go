@@ -162,8 +162,11 @@ esac
 
 // Keep the real entries and path filters for the Go-backed local hooks without
 // installing remote repositories or running unrelated checks in this fixture.
-func localHookConfig(t *testing.T) []byte {
+func localHookConfig(t *testing.T, hookIDs ...string) []byte {
 	t.Helper()
+	if len(hookIDs) == 0 {
+		hookIDs = []string{"lint-proto", "generate-proto", "test-dashboards"}
+	}
 	contents, err := os.ReadFile(filepath.Join("..", "..", ".pre-commit-config.yaml"))
 	require.NoError(t, err)
 	type hookRepo struct {
@@ -178,9 +181,9 @@ func localHookConfig(t *testing.T) []byte {
 	config.Repos = slices.DeleteFunc(config.Repos, func(r hookRepo) bool { return r.Repo != "local" })
 	require.Len(t, config.Repos, 1)
 	config.Repos[0].Hooks = slices.DeleteFunc(config.Repos[0].Hooks, func(hook map[string]any) bool {
-		return hook["id"] != "lint-proto" && hook["id"] != "generate-proto" && hook["id"] != "test-dashboards"
+		return !slices.Contains(hookIDs, hook["id"].(string))
 	})
-	require.Len(t, config.Repos[0].Hooks, 3)
+	require.Len(t, config.Repos[0].Hooks, len(hookIDs))
 	data, err := yaml.Marshal(config)
 	require.NoError(t, err)
 

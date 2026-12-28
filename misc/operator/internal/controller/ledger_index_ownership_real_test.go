@@ -320,7 +320,7 @@ func (h *realIndexHarness) controller(c client.Client) *LedgerReconciler {
 	}}
 
 	return &LedgerReconciler{
-		Client: c, Scheme: h.scheme, Clientset: k8sfake.NewClientset(ownedPod(h.statefulSet(), 0)),
+		Client: c, Clientset: k8sfake.NewClientset(ownedPod(h.statefulSet(), 0)),
 		Dynamic: dynamicfake.NewSimpleDynamicClient(h.scheme, cluster), exec: h.podExec,
 	}
 }

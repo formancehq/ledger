@@ -8,6 +8,8 @@ import (
 	"math/big"
 
 	"github.com/google/uuid"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
@@ -16,13 +18,7 @@ import (
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 )
-
-func currentCapabilities() []uint32 {
-	return capabilities.IDsAsUint32(capabilities.SupportedIDs())
-}
 
 // phantomPeer returns loopback addresses for a learner that is deliberately
 // never started. The addresses come from the allocator instead of literals: a
@@ -86,7 +82,7 @@ var _ = Describe("Learner node", func() {
 			waitForLearner(servers[*leaderID-1].ClusterClient, *leaderID, 4)
 		})
 
-		AfterAll(func() {
+		AfterAll(func() { // codespell:ignore afterall -- Ginkgo API name.
 			testutil.StopServers(ctx, servers)
 		})
 
@@ -200,7 +196,7 @@ var _ = Describe("Learner node", func() {
 			waitForLearner(servers[*leaderID-1].ClusterClient, *leaderID, 4)
 		})
 
-		AfterAll(func() {
+		AfterAll(func() { // codespell:ignore afterall -- Ginkgo API name.
 			testutil.StopServers(ctx, servers)
 		})
 
@@ -283,7 +279,7 @@ var _ = Describe("Learner node", func() {
 			ctx, servers, _, _ = testutil.SetupMultiNodeCluster(countInstances)
 		})
 
-		AfterAll(func() {
+		AfterAll(func() { // codespell:ignore afterall -- Ginkgo API name.
 			testutil.StopServers(ctx, servers)
 		})
 
@@ -322,7 +318,7 @@ var _ = Describe("Learner node", func() {
 			ctx, servers, _, leaderID = testutil.SetupMultiNodeCluster(countInstances)
 		})
 
-		AfterAll(func() {
+		AfterAll(func() { // codespell:ignore afterall -- Ginkgo API name.
 			testutil.StopServers(ctx, servers)
 		})
 

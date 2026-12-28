@@ -58,18 +58,6 @@ func SealProjectionAt(batch *dal.WriteSession, appliedIndex uint64) error {
 	return nil
 }
 
-// BloomConfigEnabled returns true if at least one bloom filter type has a
-// non-zero expected key count in the given ClusterConfig.
-func BloomConfigEnabled(cfg *commonpb.ClusterConfig) bool {
-	for _, tc := range bloomTypes(cfg) {
-		if tc.cfg.GetExpectedKeys() > 0 {
-			return true
-		}
-	}
-
-	return false
-}
-
 // BloomConfigEqual returns true if two ClusterConfigs have identical bloom
 // filter settings.
 func BloomConfigEqual(a, b *commonpb.ClusterConfig) bool {
@@ -723,7 +711,7 @@ func (fs *FilterSet) ClassifyPersistedNamespace(ctx context.Context, store dal.P
 		key := it.Key()
 		// Key format: [ZoneClusterPersistent][SubGlobBloom][attrCode][blockIndex BE 8].
 		// The attrCode lives at offset 2; a shorter row cannot belong to any
-		// filter's sub-range and is unparseable — treat as corruption.
+		// filter's sub-range and cannot be parsed — treat as corruption.
 		if len(key) < 3 {
 			return false, fmt.Errorf("persisted bloom row %x is too short to carry an attribute-type byte — store corrupted", key)
 		}

@@ -146,7 +146,6 @@ func TestDecideVolumeExpansion(t *testing.T) {
 	now := time.Date(2026, time.August, 5, 12, 0, 0, 0, time.UTC)
 	boundPVC := func(name, requested, capacity string) volumePVCState {
 		return volumePVCState{
-			Name:           name,
 			RequestedBytes: testQuantityValue(requested),
 			CapacityBytes:  testQuantityValue(capacity),
 			Bound:          true,
@@ -168,7 +167,7 @@ func TestDecideVolumeExpansion(t *testing.T) {
 		wantTarget   string
 	}{
 		{name: "missing group", wantKind: volumeExpansionDecisionPending},
-		{name: "unbound", pvcs: []volumePVCState{{Name: "data-0", RequestedBytes: testQuantityValue("100Gi")}}, wantKind: volumeExpansionDecisionPending},
+		{name: "unbound", pvcs: []volumePVCState{{RequestedBytes: testQuantityValue("100Gi")}}, wantKind: volumeExpansionDecisionPending},
 		{name: "converges partial patch", pvcs: []volumePVCState{boundPVC("data-0", "120Gi", "100Gi"), boundPVC("data-1", "100Gi", "100Gi")}, wantKind: volumeExpansionDecisionConverge, wantTarget: "120Gi"},
 		{name: "resize pending", pvcs: []volumePVCState{boundPVC("data-0", "120Gi", "100Gi")}, wantKind: volumeExpansionDecisionPending},
 		{name: "below threshold", pvcs: []volumePVCState{boundPVC("data-0", "100Gi", "100Gi")}, measurements: []podVolumeMeasurement{measurement("69Gi", "100Gi")}, wantKind: volumeExpansionDecisionNone},
@@ -204,7 +203,6 @@ func TestDecideVolumeExpansionHonorsCooldown(t *testing.T) {
 		Cooldown:         8 * time.Hour,
 	}
 	pvc := volumePVCState{
-		Name:            "data-0",
 		RequestedBytes:  testQuantityValue("100Gi"),
 		CapacityBytes:   testQuantityValue("100Gi"),
 		Bound:           true,
@@ -232,7 +230,6 @@ func TestDecideVolumeExpansionDoesNotPropagateRequestAboveMaximum(t *testing.T) 
 	now := time.Date(2026, time.August, 12, 12, 0, 0, 0, time.UTC)
 	pvc := func(name, size string) volumePVCState {
 		return volumePVCState{
-			Name:           name,
 			RequestedBytes: testQuantityValue(size),
 			CapacityBytes:  testQuantityValue(size),
 			Bound:          true,

@@ -153,7 +153,7 @@ func retryDelay(attempt int) time.Duration {
 // maxAttempts bounds the loop (~infinite in retry-forever mode); ctx
 // cancellation (shutdown / MODEL_MAX_SECONDS) ends it regardless.
 //
-// Aborted is NOT retried (see IsAborted): the gRPC spec allows business
+// Aborted is NOT retried (see IsTransient): the gRPC spec allows business
 // "please retry" semantics there, and we want to see it surface in the
 // classify interceptor rather than silently spinning the retry loop.
 func retryUnaryInterceptor(maxAttempts int, retryMaintenance bool) grpc.UnaryClientInterceptor {
@@ -317,24 +317,6 @@ func IsDeadlineExceeded(err error) bool {
 	return ok && st.Code() == codes.DeadlineExceeded
 }
 
-// IsAborted returns true if the error is a gRPC Aborted status.
-//
-// Deliberately NOT part of IsTransient: the gRPC spec allows business-level
-// concurrency errors to map to Aborted ("Concurrency issue, please retry"),
-// and we have no audited guarantee that no current or future server path
-// uses Aborted as a business answer. Surfacing it loud (via the classify
-// interceptor's Unreachable) is intentional — if Aborted shows up in a
-// real chaos run, that is a finding worth triaging, not silently
-// retried-then-skipped.
-func IsAborted(err error) bool {
-	if err == nil {
-		return false
-	}
-	st, ok := status.FromError(err)
-
-	return ok && st.Code() == codes.Aborted
-}
-
 // IsCanceled recognizes the wire code, not its origin. A driver can treat it as
 // its own shutdown only when its caller context is done. The unary forwarding
 // boundary maps the exact bare close status to Unavailable when the raw local
@@ -496,7 +478,7 @@ func IsNotFound(err error) bool {
 //     pressure; refused before consensus, see IsWritesBlockedDiskFull)
 //
 // NOT in IsTransient:
-//   - Aborted (see IsAborted comment — surfaced loud, not retried)
+//   - Aborted (business-level concurrency answer, surfaced rather than retried)
 //   - Canceled (see IsCanceled — the wire code alone does not prove its origin)
 //   - All business outcomes (NotFound, AlreadyExists, LedgerDeleted, generic
 //     FailedPrecondition) — definitive, validated rather than skipped.
@@ -563,7 +545,7 @@ func isBusinessError(err error) bool {
 // Aborted is DELIBERATELY NOT classified: the gRPC spec allows business
 // "please retry" semantics there, and we have no audited guarantee the
 // server keeps Aborted as a pure transport transient. Surfacing it loud
-// via the classify interceptor is the entire point — see IsAborted.
+// via the classify interceptor is the entire point — see IsTransient.
 func IsClassified(err error) bool {
 	return err == nil ||
 		IsTransient(err) ||

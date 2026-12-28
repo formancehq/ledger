@@ -164,12 +164,6 @@ func (b *Builder) LastProcessedAuditSequence() uint64 {
 	return b.lastProcessedAuditSeq.Load()
 }
 
-// PebbleLastAuditSequence returns the last known main-store audit sequence
-// (atomic hint refreshed each tick).
-func (b *Builder) PebbleLastAuditSequence() uint64 {
-	return b.pebbleLastAuditSeq.Load()
-}
-
 func (b *Builder) currentTime() time.Time {
 	if b.now != nil {
 		return b.now()

@@ -53,6 +53,16 @@ stop validation. After a later commit fixes it, whitespace unchanged since
 the merge base must not block validation. The baseline still checks tracked
 changes relative to `HEAD` and untracked files.
 
+## Staged Go formatting
+
+Exercise the [Go formatting hook](../contributing/conventions.md#pre-commit-checks)
+with staged files from the root module, a nested module, and a module inside
+that nested module. Include a filename and directory containing spaces and an
+unselected Go file. Each formatter invocation must run from the owning module
+directory with only its selected files, and a formatter failure must block the
+hook. Run the hook followed by CI normalization on the same candidate and
+verify that their module-specific import grouping leaves the tree unchanged.
+
 ## Testify polling callbacks
 
 `just lint` checks the callback invariant before golangci-lint. It scans

@@ -111,7 +111,6 @@ func main() {
 
 	if err = (&controller.EventSinkReconciler{
 		Client:    mgr.GetClient(),
-		Scheme:    mgr.GetScheme(),
 		Config:    cfg,
 		Clientset: clientset,
 	}).SetupWithManager(mgr); err != nil {
@@ -143,7 +142,6 @@ func main() {
 	if err = (&controller.LedgerReconciler{
 		Client:    mgr.GetClient(),
 		APIReader: mgr.GetAPIReader(),
-		Scheme:    mgr.GetScheme(),
 		Dynamic:   dynamicClient,
 		Config:    cfg,
 		Clientset: clientset,
@@ -156,8 +154,6 @@ func main() {
 		APIReader: mgr.GetAPIReader(),
 		Client:    mgr.GetClient(),
 		Scheme:    mgr.GetScheme(),
-		Config:    cfg,
-		Clientset: clientset,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Backup")
 		os.Exit(1)

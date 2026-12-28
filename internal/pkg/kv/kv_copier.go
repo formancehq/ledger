@@ -1,11 +1,5 @@
 package kv
 
-type CopierUpdate[K comparable, V any] struct {
-	Key K
-	Old Optional[V]
-	New V
-}
-
 type Optional[T any] struct {
 	value     T
 	isDefined bool

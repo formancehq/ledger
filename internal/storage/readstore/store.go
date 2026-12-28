@@ -1004,7 +1004,7 @@ func readAllBackfillProgress(reader dal.PebbleReader) (map[string]uint64, error)
 	return result, nil
 }
 
-// BackfillEntry is a decoded backfill progress entry returned by ListBackfillProgress.
+// BackfillEntry is a decoded backfill progress entry returned by ListBackfillProgressFrom.
 type BackfillEntry struct {
 	LedgerName string
 	Kind       byte   // BackfillKindTxBuiltin, etc.
@@ -1012,13 +1012,8 @@ type BackfillEntry struct {
 	Cursor     uint64
 }
 
-// ListBackfillProgress reads and decodes all backfill progress entries.
-func (s *Store) ListBackfillProgress() ([]BackfillEntry, error) {
-	return decodeBackfillProgress(s.ReadAllBackfillProgress())
-}
-
-// ListBackfillProgressFrom is the snapshot-aware variant of
-// ListBackfillProgress. Multi-step callers reading from a
+// ListBackfillProgressFrom reads and decodes all backfill progress entries.
+// Multi-step callers reading from a
 // *pebble.Snapshot pass it here so the per-cursor values in the
 // returned slice come from the same point-in-time view.
 func (s *Store) ListBackfillProgressFrom(reader dal.PebbleReader) ([]BackfillEntry, error) {

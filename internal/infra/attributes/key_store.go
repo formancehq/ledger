@@ -147,7 +147,7 @@ func (s *KeyStore[K, T]) Get(canonical []byte) (value T, id U128, err error) {
 // with a different canonical key) returns (zero, false) — treating it
 // as "not in cache for this key" is the only safe answer: returning the
 // other entry would let the caller make a decision against unrelated
-// data (paul-nicolas review on #359). Mirrors Get's collision handling.
+// data (paul-nicolas review on #359). Matches the collision handling in Get.
 func (s *KeyStore[K, T]) GetEntry(canonical []byte) (Entry[T], bool) {
 	id, tag := s.hasher.MakeKey(canonical)
 
@@ -327,12 +327,6 @@ func (s *DerivedKeyStore[K, T]) DirtyValues() map[K]T {
 // and then deleted appears here only, so callers observe the final write set.
 func (s *DerivedKeyStore[K, T]) DirtyDeletions() map[K]struct{} {
 	return s.deletions
-}
-
-// Parent returns the read-side parent of this overlay. May be a *KeyStore
-// (recovery/sync) or a preload.View sub-reader (FSM hot path).
-func (s *DerivedKeyStore[K, T]) Parent() ParentReader[K, T] {
-	return s.parent
 }
 
 // NewDerivedKeyStore builds a DerivedKeyStore whose read-side parent is the

@@ -29,7 +29,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
@@ -68,10 +67,8 @@ type BucketServiceServerImpl struct {
 	store                 *dal.Store
 	readStore             *readstore.Store
 	attrs                 *attributes.Attributes
-	sharedState           *state.SharedState
 	responseSigners       map[signaturepb.Algorithm]signing.ResponseSigningKey
 	queryProfileThreshold time.Duration
-	clusterID             string
 	info                  version.Info
 	redactor              *sensitive.Service
 	applyDuration         metric.Float64Histogram
@@ -81,7 +78,7 @@ type BucketServiceServerImpl struct {
 	experimentalStoreCheck bool
 }
 
-func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service, experimentalStoreCheck bool) servicepb.BucketServiceServer {
+func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service, experimentalStoreCheck bool) servicepb.BucketServiceServer {
 	responseSigners := make(map[signaturepb.Algorithm]signing.ResponseSigningKey)
 	if responseSigner != nil {
 		responseSigners[responseSigner.Algorithm()] = responseSigner
@@ -102,10 +99,8 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		store:                 s,
 		readStore:             rs,
 		attrs:                 attrs,
-		sharedState:           sharedState,
 		responseSigners:       responseSigners,
 		queryProfileThreshold: queryProfileThreshold,
-		clusterID:             clusterID,
 		info:                  info,
 		redactor:              redactor,
 		applyDuration:         applyDuration,

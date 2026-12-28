@@ -51,7 +51,6 @@ type sentinelEntryTrace struct {
 	CacheRotated bool
 	Rejected     bool
 	Error        string
-	LogCount     int
 }
 
 // SkipEntry logs a skipped non-normal/empty entry.
@@ -80,7 +79,6 @@ func (t *SentinelTracer) RecordApplied(ledgerNames []string, logCount, volumeCou
 
 	e := &t.entries[len(t.entries)-1]
 	e.LedgerNames = ledgerNames
-	e.LogCount = logCount
 
 	t.logger.WithFields(map[string]any{
 		"raftIndex":     e.RaftIndex,

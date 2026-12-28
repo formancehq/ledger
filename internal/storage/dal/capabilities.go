@@ -65,13 +65,6 @@ type SnapshotReader interface {
 	NewReadHandle() (*ReadHandle, error)
 }
 
-// BackgroundReader is the read surface used by background workers that need
-// snapshot consistency plus point lookups.
-type BackgroundReader interface {
-	SnapshotReader
-	Get(key []byte) ([]byte, io.Closer, error)
-}
-
 // RecoveryReader exposes the full read surface used by boot / recovery
 // phases (FSM Machine.RecoverState, CacheSnapshotter). It composes the
 // direct + snapshot openers and adds point lookups.

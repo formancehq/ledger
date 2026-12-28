@@ -1,7 +1,6 @@
 package dal
 
 import (
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -181,7 +180,6 @@ type Store struct {
 	logger            logging.Logger
 	dataDir           string
 	stallState        *WriteStallState
-	iopsCounters      *IOPSCounters
 	sstPrehasher      *sstPrehasher
 
 	queryCheckpointMu       sync.Mutex
@@ -440,7 +438,6 @@ func newStore(dataDir string, logger logging.Logger, meter metric.Meter, cfg Con
 		logger:                  logger.WithField("cmp", "pebble"),
 		dataDir:                 dataDir,
 		stallState:              stallState,
-		iopsCounters:            iopsCounters,
 		sstPrehasher:            sstPrehasher,
 		queryCheckpointReaders:  make(map[uint64]uint64),
 		deletedQueryCheckpoints: make(map[uint64]struct{}),
@@ -538,103 +535,6 @@ func (s *Store) SyncWAL() error {
 	}
 
 	return db.LogData(nil, &pebble.WriteOptions{Sync: true})
-}
-
-// WarmSystemKeys preloads system and configuration keys into Pebble's block
-// cache before FSM startup.
-func (s *Store) WarmSystemKeys() {
-	s.logger.Infof("Starting system key warmup...")
-
-	start := time.Now()
-	db := s.getDB()
-
-	prefixes := [][]byte{
-		DefaultBucketKey(BucketZonePerLedger),
-		{ZoneClusterRetained},
-		DefaultBucketKey(BucketZoneSettings),
-		{ZoneClusterPersistent},
-	}
-
-	var totalKeys int64
-
-	for _, prefix := range prefixes {
-		rangeStart := time.Now()
-
-		keys, err := s.warmRange(db, prefix, PrefixUpperBound(prefix))
-		if err != nil {
-			s.logger.WithFields(map[string]any{"error": err}).
-				Errorf("System key warmup failed")
-
-			return
-		}
-
-		totalKeys += keys
-		s.logger.WithFields(map[string]any{
-			"range":    hex.EncodeToString(prefix),
-			"keys":     keys,
-			"duration": time.Since(rangeStart).String(),
-		}).Infof("System key warmup range done")
-	}
-
-	s.logger.WithFields(map[string]any{
-		"duration": time.Since(start).String(),
-		"keys":     totalKeys,
-	}).Infof("System key warmup complete")
-}
-
-// WarmBlockCache preloads the bucket's attributes into Pebble's block cache.
-// It should run in the background after servers are listening.
-func (s *Store) WarmBlockCache() {
-	start := time.Now()
-
-	s.dbMu.RLock()
-	db := s.getDB()
-
-	keys, err := s.warmRange(db, DefaultBucketKey(BucketZoneAttributes), PrefixUpperBound(DefaultBucketKey(BucketZoneAttributes)))
-	s.dbMu.RUnlock()
-	if err != nil {
-		s.logger.WithFields(map[string]any{"error": err}).
-			Errorf("Block cache warmup failed")
-
-		return
-	}
-
-	m := db.Metrics()
-	s.logger.WithFields(map[string]any{
-		"duration":        time.Since(start).String(),
-		"keys":            keys,
-		"blockCacheSize":  m.BlockCache.Size,
-		"blockCacheCount": m.BlockCache.Count,
-	}).Infof("Block cache warmup complete (attributes zone)")
-}
-
-// warmRange iterates [lower, upper) reading every value to populate the block cache.
-func (s *Store) warmRange(db *pebble.DB, lower, upper []byte) (int64, error) {
-	iter, err := db.NewIter(&pebble.IterOptions{
-		LowerBound: lower,
-		UpperBound: upper,
-	})
-	if err != nil {
-		return 0, fmt.Errorf("creating warmup iterator [0x%02X, 0x%02X): %w", lower, upper, err)
-	}
-
-	defer func() { _ = iter.Close() }()
-
-	var keys int64
-
-	for iter.First(); iter.Valid(); iter.Next() {
-		if _, err := iter.ValueAndErr(); err != nil {
-			return keys, fmt.Errorf("warmup value read error at key %d: %w", keys, err)
-		}
-
-		keys++
-	}
-
-	if err := iter.Error(); err != nil {
-		return keys, fmt.Errorf("warmup iterator error: %w", err)
-	}
-
-	return keys, nil
 }
 
 // CloseSafe runs a Pebble close, turning a panic out of it into an error.
@@ -1305,7 +1205,7 @@ func (s *Store) restoreCheckpoint(checkpointDir string) error {
 	}
 
 	// Keep the rollback directory until the live rename is durable.
-	publishErr := fsyncDir(s.dataDir)
+	publicationErr := fsyncDir(s.dataDir)
 
 	s.opts.FileCache = nil
 
@@ -1313,13 +1213,13 @@ func (s *Store) restoreCheckpoint(checkpointDir string) error {
 	if err != nil {
 		return errors.Join(
 			fmt.Errorf("reopening published live directory after restore: %w", err),
-			publishErr,
+			publicationErr,
 		)
 	}
 
 	s.db = publishedDB
-	if publishErr != nil {
-		return fmt.Errorf("syncing published live directory: %w", publishErr)
+	if publicationErr != nil {
+		return fmt.Errorf("syncing published live directory: %w", publicationErr)
 	}
 
 	// Step 8: drop the rollback target.
@@ -1345,8 +1245,7 @@ type vtUnmarshaler interface {
 type ProtoCursorOption func(*protoCursorConfig)
 
 type protoCursorConfig struct {
-	reuse     bool
-	resetFunc func(proto.Message)
+	reuse bool
 }
 
 // WithReuse enables object reuse: the same proto message is reset and
@@ -1354,15 +1253,6 @@ type protoCursorConfig struct {
 // The caller must NOT retain the returned pointer across calls to Next().
 func WithReuse() ProtoCursorOption {
 	return func(c *protoCursorConfig) { c.reuse = true }
-}
-
-// WithResetFunc provides a custom reset function used when WithReuse is enabled.
-// Instead of proto.Reset (which zeros all nested pointers), the custom function
-// can preserve allocations for reuse by UnmarshalVT while clearing values to
-// prevent stale data. The function must reset all fields that might not be
-// overwritten by UnmarshalVT (e.g. optional fields absent from the wire).
-func WithResetFunc(fn func(proto.Message)) ProtoCursorOption {
-	return func(c *protoCursorConfig) { c.resetFunc = fn }
 }
 
 type protoIterator interface {
@@ -1379,14 +1269,13 @@ type protoValueIterator interface {
 
 // ProtoCursor implements Cursor[T] for Pebble where T is a proto.Message pointer.
 type ProtoCursor[T proto.Message] struct {
-	iter      protoIterator
-	decode    func(T) error
-	started   bool
-	elemTyp   reflect.Type
-	reuse     bool
-	resetFunc func(proto.Message)
-	hasItem   bool
-	item      T // reused when reuse=true
+	iter    protoIterator
+	decode  func(T) error
+	started bool
+	elemTyp reflect.Type
+	reuse   bool
+	hasItem bool
+	item    T // reused when reuse=true
 }
 
 func NewProtoCursor[T proto.Message](iter protoValueIterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
@@ -1420,11 +1309,10 @@ func NewDecodedProtoCursor[T proto.Message](iter protoIterator, decode func(T) e
 	var zero T
 
 	return &ProtoCursor[T]{
-		iter:      iter,
-		decode:    decode,
-		elemTyp:   reflect.TypeOf(zero).Elem(),
-		reuse:     cfg.reuse,
-		resetFunc: cfg.resetFunc,
+		iter:    iter,
+		decode:  decode,
+		elemTyp: reflect.TypeOf(zero).Elem(),
+		reuse:   cfg.reuse,
 	}
 }
 
@@ -1452,11 +1340,7 @@ func (c *ProtoCursor[T]) Next() (T, error) {
 
 	var item T
 	if c.reuse && c.hasItem {
-		if c.resetFunc != nil {
-			c.resetFunc(c.item)
-		} else {
-			proto.Reset(c.item)
-		}
+		proto.Reset(c.item)
 		item = c.item
 	} else {
 		item = reflect.New(c.elemTyp).Interface().(T)

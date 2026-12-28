@@ -90,8 +90,6 @@ type WAL struct {
 	decoder   Decoder                         // decoder to Decode records
 	readClose func() error                    // closer for Decode reader
 
-	unsafeNoSync bool // if set, do not fsync
-
 	mu      sync.Mutex
 	enti    uint64   // index of the last entry saved to the wal
 	encoder *encoder // encoder to encode records
@@ -278,19 +276,6 @@ func createNewWALFile[T *os.File | *fileutil.LockedFile](path string, forceNew b
 	}
 
 	return any(file).(T), nil
-}
-
-func (w *WAL) Reopen(lg *zap.Logger, snap *walmembershippb.SnapshotRecord) (*WAL, error) {
-	err := w.Close()
-	if err != nil {
-		lg.Panic("failed to close WAL during reopen", zap.Error(err))
-	}
-
-	return Open(lg, w.dir, snap)
-}
-
-func (w *WAL) SetUnsafeNoFsync() {
-	w.unsafeNoSync = true
 }
 
 func (w *WAL) cleanupWAL(lg *zap.Logger) {
@@ -1007,10 +992,6 @@ func (w *WAL) sync() error {
 		}
 	}
 
-	if w.unsafeNoSync {
-		return nil
-	}
-
 	start := time.Now()
 	err := fileutil.Fdatasync(w.tail().File)
 
@@ -1025,10 +1006,6 @@ func (w *WAL) sync() error {
 	walFsyncSec.Observe(took.Seconds())
 
 	return err
-}
-
-func (w *WAL) Sync() error {
-	return w.sync()
 }
 
 // ReleaseLockTo releases the locks, which has smaller index than the given index

@@ -39,7 +39,7 @@ func TestEventSinkDeletionWaitsForOrphanedStatefulSet(t *testing.T) {
 	sink.DeletionTimestamp = &now
 	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: resourceName("cluster"), Namespace: "test"}}
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sink, sts).Build()
-	r := &EventSinkReconciler{Client: kube, Scheme: scheme}
+	r := &EventSinkReconciler{Client: kube}
 	key := types.NamespacedName{Name: sink.Name, Namespace: sink.Namespace}
 	result, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key})
 	require.NoError(t, err)

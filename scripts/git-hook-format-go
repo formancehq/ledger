@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Format staged Go files from their owning module directories."""
+
+import argparse
+from collections import defaultdict
+from pathlib import Path
+import subprocess
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("files", nargs="+")
+    arguments = parser.parse_args()
+    root = Path.cwd().resolve()
+    modules = defaultdict(list)
+    for name in arguments.files:
+        path = (root / name).resolve()
+        if not path.is_relative_to(root):
+            parser.error(f"Go file is outside the repository: {name}")
+        for directory in path.parents:
+            if (directory / "go.mod").is_file():
+                modules[directory].append("./" + str(path.relative_to(directory)))
+                break
+            if directory == root:
+                parser.error(f"Go file has no owning module: {name}")
+
+    for directory, files in sorted(modules.items()):
+        result = subprocess.run(["golangci-lint", "fmt", *files], cwd=directory, check=False)
+        if result.returncode != 0:
+            return result.returncode
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

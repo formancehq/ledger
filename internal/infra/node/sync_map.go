@@ -40,12 +40,6 @@ func (m *SyncMap[K, V]) LoadAndDelete(k K) (V, bool) {
 	return v.(V), true
 }
 
-func (m *SyncMap[K, V]) LoadOrStore(key K, value V) (actual V, loaded bool) {
-	v, loaded := m.m.LoadOrStore(key, value)
-
-	return v.(V), loaded
-}
-
 func (m *SyncMap[K, V]) Range(f func(K, V) bool) {
 	m.m.Range(func(key, value any) bool {
 		return f(key.(K), value.(V))

@@ -74,7 +74,6 @@ type LedgerReconciler struct {
 
 	APIReader client.Reader
 
-	Scheme    *runtime.Scheme
 	Dynamic   dynamic.Interface
 	Config    *rest.Config
 	Clientset kubernetes.Interface

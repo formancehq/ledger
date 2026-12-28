@@ -572,18 +572,6 @@ func CreateTransactionMetadataIndexAction(ledger, metadataKey string) *servicepb
 	}
 }
 
-// DropTransactionMetadataIndexAction creates an action for dropping a transaction metadata index.
-func DropTransactionMetadataIndexAction(ledger, metadataKey string) *servicepb.Request {
-	return &servicepb.Request{
-		Type: &servicepb.Request_DropIndex{
-			DropIndex: &servicepb.DropIndexRequest{
-				Ledger: ledger,
-				Id:     metadataIndexID(commonpb.TargetType_TARGET_TYPE_TRANSACTION, metadataKey),
-			},
-		},
-	}
-}
-
 func metadataIndexID(target commonpb.TargetType, key string) *commonpb.IndexID {
 	return &commonpb.IndexID{Kind: &commonpb.IndexID_Metadata{Metadata: &commonpb.MetadataIndexID{
 		Target: target,

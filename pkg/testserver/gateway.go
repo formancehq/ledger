@@ -181,10 +181,6 @@ func (g *Gateway) Start(ctx context.Context) error {
 		})
 
 		snapshotpb.RegisterSnapshotServiceServer(server, &snapshotServiceGateway{
-			logger: g.logger.WithFields(map[string]any{
-				"gateway_port": port,
-				"node_addr":    nodeAddr,
-			}),
 			client:  snapshotpb.NewSnapshotServiceClient(conn),
 			gateway: g,
 		})
@@ -428,7 +424,6 @@ func (g *raftTransportGateway) StreamMessages(stream grpc.BidiStreamingServer[ra
 type snapshotServiceGateway struct {
 	snapshotpb.UnimplementedSnapshotServiceServer
 
-	logger  logging.Logger
 	client  snapshotpb.SnapshotServiceClient
 	gateway *Gateway
 }

@@ -126,12 +126,6 @@ func ExprStringLit(s string) Expression[ExprTypeString] {
 	}
 }
 
-// World is a convenience helper for `@world` — equivalent to
-// UnsafeAccount("world").
-func World() Expression[ExprTypeAccount] {
-	return UnsafeAccount("world")
-}
-
 // ExprAdd renders `<a> + <b>` between numbers.
 func ExprAdd(a, b Expression[ExprTypeNumber]) Expression[ExprTypeNumber] {
 	return func(env *env, w int) {

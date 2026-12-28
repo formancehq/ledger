@@ -151,8 +151,3 @@ func (r *StateRegistry) SetReverted(key domain.TransactionKey) uint64 {
 
 	return bs.Set(key.ID)
 }
-
-// ResetReversions clears all reversion bitsets (used during snapshot restore).
-func (r *StateRegistry) ResetReversions() {
-	r.Reversions = make(map[string]*bitset.Bitset)
-}

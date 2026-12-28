@@ -66,7 +66,6 @@ type DefaultTransport struct {
 	unreachableCh chan uint64
 
 	logger        logging.Logger
-	globalMeter   metric.Meter
 	meterProvider metric.MeterProvider
 	config        TransportConfig
 	nodeID        uint64
@@ -171,7 +170,6 @@ func NewTransport(
 		lowPriorityRecvCh:    make(chan []*raftpb.Message, config.Reception[2]),
 		peers:                make(map[uint64]*peerConnection),
 		unreachableCh:        make(chan uint64, unreachableCapacity),
-		globalMeter:          meter,
 		meterProvider:        meterProvider,
 		logger:               logger,
 		config:               config,

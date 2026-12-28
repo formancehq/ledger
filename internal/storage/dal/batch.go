@@ -39,7 +39,6 @@ type vtDeterministicMarshaler interface {
 // state every mutator returns a documented error and never touches the
 // released batch.
 type WriteSession struct {
-	store          *Store
 	batch          *pebble.Batch
 	KeyBuilder     *KeyBuilder
 	protoBuffer    []byte
@@ -76,7 +75,6 @@ func (b *WriteSession) MarshalProto(msg proto.Message) ([]byte, error) {
 // hot path. It has no read methods by design.
 func (s *Store) OpenWriteSession() *WriteSession {
 	return &WriteSession{
-		store:       s,
 		batch:       s.getDB().NewBatch(),
 		KeyBuilder:  NewKeyBuilder(),
 		protoBuffer: make([]byte, 0, 1024),

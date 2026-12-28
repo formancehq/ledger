@@ -76,7 +76,7 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 		return err
 	}
 	defer func() { _ = items.close() }()
-	fold := &folder{reader: source, logs: logs, items: items, current: expected, expected: expected, attrs: attributes.New(), ledgers: make(map[string]bool), rows: make(map[domain.AccountKey]*commonpb.AccountIncarnation), deletes: make(map[string]struct{}), seen: newAccountSeen()}
+	fold := &folder{logs: logs, items: items, current: expected, attrs: attributes.New(), ledgers: make(map[string]bool), rows: make(map[domain.AccountKey]*commonpb.AccountIncarnation), deletes: make(map[string]struct{}), seen: newAccountSeen()}
 	var sequence uint64
 	var pending int
 	for {
@@ -158,17 +158,15 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 }
 
 type folder struct {
-	reader   dal.PebbleReader
-	logs     *auditLogReader
-	items    *auditItemsReader
-	current  dal.PebbleGetter
-	expected *dal.Store
-	attrs    *attributes.Attributes
-	ledgers  map[string]bool
-	rows     map[domain.AccountKey]*commonpb.AccountIncarnation
-	deletes  map[string]struct{}
-	seen     *accountSeen
-	newKeys  [][]byte
+	logs    *auditLogReader
+	items   *auditItemsReader
+	current dal.PebbleGetter
+	attrs   *attributes.Attributes
+	ledgers map[string]bool
+	rows    map[domain.AccountKey]*commonpb.AccountIncarnation
+	deletes map[string]struct{}
+	seen    *accountSeen
+	newKeys [][]byte
 }
 
 func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
