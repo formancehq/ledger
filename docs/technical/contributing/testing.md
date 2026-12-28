@@ -739,9 +739,12 @@ On Antithesis (k8s template) the same driver rendezvous is serviced by the
 (`tests/antithesis/workload/restore-orchestrator.sh`), which drives the
 operator through a full disaster-recovery pass: quiesce-point backup, Cluster
 teardown (CR + PVCs), restore-mode round-trip (`ledgerctl restore download` /
-`finalize`), and the flip back to a full cluster. The
-`singleton_driver_model: restore cycle completed` Sometimes assertion in the
-report is the proof the path actually ran.
+`finalize`), and the flip back to a full cluster. Deleting the Cluster
+garbage-collects its backup credentials key Secret, while the re-created
+Cluster keeps the key fingerprint annotation, so the sidecar re-creates the
+original Secret under the new Cluster, as the documented recovery procedure
+requires. The `singleton_driver_model: restore cycle completed` Sometimes
+assertion in the report is the proof the path actually ran.
 
 Both orchestrators take the checkpoint with `ledgerctl store backup --sync`;
 without `--sync` the command returns once the backup has started and reports no

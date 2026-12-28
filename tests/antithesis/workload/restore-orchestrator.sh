@@ -9,8 +9,9 @@
 #
 #   1. flushed checkpoint backup at the quiesce point (exec ledgerctl in a ledger pod)
 #   2. tear the cluster down: delete the Cluster CR and every PVC
-#   3. re-create the Cluster in restore mode (1 replica), exec
-#      `ledgerctl restore download` + `restore finalize`
+#   3. re-create the Cluster in restore mode (1 replica) with its original
+#      backup credentials key Secret, exec `ledgerctl restore download` +
+#      `restore finalize`
 #   4. flip the Cluster back to normal mode: pod 0 self-bootstraps from the
 #      restored store (RESTORED marker), the other replicas join fresh and
 #      snapshot-install the restored state
@@ -44,6 +45,11 @@ STS="ledger-$CLUSTER"
 POD_PREFIX="ledger-$CLUSTER"
 NORMAL_SPEC=/tmp/cluster-normal.json
 RESTORE_SPEC=/tmp/cluster-restore.json
+# The operator's per-Cluster backup credentials key. Deleting the Cluster
+# garbage-collects it, while the re-created Cluster keeps the key fingerprint
+# annotation, so the operator reconciles nothing until the original key is back.
+KEY_SECRET="$STS-backup-credentials-key"
+KEY_DATA=/tmp/backup-credentials-key.b64
 # Set while the live Cluster may differ from the cached specs; a restore then
 # re-captures them before tearing anything down.
 SPECS_STALE=0
@@ -91,7 +97,8 @@ backup_exec() {
 			> "$BACKUP_OUT" 2> "$BACKUP_OUT.err"; then
 			return 0
 		fi
-		log "$kind via $POD_PREFIX-$i failed; trying next pod: $(tail -c 300 "$BACKUP_OUT.err" 2>/dev/null)"
+		# ledgerctl reports its own errors on stdout.
+		log "$kind via $POD_PREFIX-$i failed; trying next pod: $(tail -c 300 "$BACKUP_OUT" 2>/dev/null) $(tail -c 300 "$BACKUP_OUT.err" 2>/dev/null)"
 	done
 	return 1
 }
@@ -117,15 +124,37 @@ wait_pod_running() {
 # capture_specs -- snapshots the live Cluster CR as the normal-mode spec and
 # derives the restore-mode variant. Runs at startup and after every Bloom
 # change; the CR is deleted and re-created from these on every restore cycle.
-# The cached pair is replaced only once both specs are complete.
+# The cached pair is replaced only once both specs are complete. It also
+# caches the backup credentials key, which never changes for a Cluster.
 capture_specs() {
+	local key
+	key=$(k get secret "$KEY_SECRET" -o jsonpath='{.data.backup-credentials-key}') || return 1
+	[ -n "$key" ] || return 1
 	k get cluster "$CLUSTER" -o json \
 		| jq 'del(.status, .metadata.resourceVersion, .metadata.uid,
 		          .metadata.generation, .metadata.creationTimestamp,
 		          .metadata.managedFields)' > "$NORMAL_SPEC.tmp" || return 1
 	jq -e '.spec | objects' "$NORMAL_SPEC.tmp" >/dev/null || return 1
 	jq '.spec.restore = true | .spec.replicas = 1' "$NORMAL_SPEC.tmp" > "$RESTORE_SPEC.tmp" || return 1
+	printf '%s' "$key" > "$KEY_DATA" || return 1
 	mv "$NORMAL_SPEC.tmp" "$NORMAL_SPEC" && mv "$RESTORE_SPEC.tmp" "$RESTORE_SPEC"
+}
+
+# restore_key_secret -- re-creates the cached backup credentials key Secret,
+# controlled by the live Cluster: the operator neither adopts an unowned
+# Secret nor reconciles a Cluster whose recorded key is missing.
+restore_key_secret() {
+	local uid
+	uid=$(k get cluster "$CLUSTER" -o jsonpath='{.metadata.uid}') || return 1
+	[ -n "$uid" ] || return 1
+	jq -n --arg name "$KEY_SECRET" --arg ns "$NS" --arg cluster "$CLUSTER" --arg uid "$uid" \
+		--arg apiVersion "$(jq -r .apiVersion "$NORMAL_SPEC")" --rawfile key "$KEY_DATA" \
+		'{apiVersion: "v1", kind: "Secret",
+		  metadata: {name: $name, namespace: $ns, ownerReferences: [{
+		    apiVersion: $apiVersion, kind: "Cluster", name: $cluster, uid: $uid,
+		    controller: true}]},
+		  data: {"backup-credentials-key": $key}}' \
+		| k apply -f -
 }
 
 # teardown_cluster is idempotent and succeeds only once the CR, pods, and
@@ -146,6 +175,10 @@ teardown_cluster() {
 		[ -z "$(k get pvc "wal-$POD_PREFIX-$i" "data-$POD_PREFIX-$i" \
 			--ignore-not-found -o name 2>/dev/null)" ] || return 1
 	done
+	# Still controlled by the deleted Cluster, the key Secret would conflict
+	# with the re-created one.
+	k wait --for=delete "secret/$KEY_SECRET" --timeout=120s 2>/dev/null || true
+	[ -z "$(k get secret "$KEY_SECRET" --ignore-not-found -o name 2>/dev/null)" ] || return 1
 }
 
 # step_failure OUTPUT -- the CLI's own ERROR lines when it printed any (its
@@ -208,6 +241,7 @@ restore_commit_proof() {
 # restore-mode cluster, download + finalize, flip back to the full cluster.
 restore_from_backup() {
 	k apply -f "$RESTORE_SPEC" || { log "applying restore-mode cluster failed"; return 1; }
+	retry 5 restore_key_secret || { log "restoring the backup credentials key Secret failed"; return 1; }
 	wait_pod_running "$POD_PREFIX-0" || { log "restore-mode pod never ran"; return 1; }
 
 	retry 5 download_step || { log "restore download failed"; return 1; }
