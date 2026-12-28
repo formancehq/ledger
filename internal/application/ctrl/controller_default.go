@@ -113,14 +113,13 @@ type Admission interface {
 // The FSM is responsible for interpreting requests, validating, and applying changes.
 // Idempotency is handled in the FSM to ensure consistency in the Raft log.
 type DefaultController struct {
-	logger       logging.Logger
-	admission    Admission
-	store        *dal.Store
-	attrs        *attributes.Attributes
-	readStore    *readstore.Store
-	usageStore   *usagestore.Store
-	redactor     *sensitive.Service
-	accountTypes *accountTypeCache
+	logger     logging.Logger
+	admission  Admission
+	store      *dal.Store
+	attrs      *attributes.Attributes
+	readStore  *readstore.Store
+	usageStore *usagestore.Store
+	redactor   *sensitive.Service
 
 	// historical is true on clones produced by WithStores — reads are then
 	// served from a point-in-time checkpoint. usage counters are excluded
@@ -163,7 +162,6 @@ func NewDefaultController(
 		readStore:     readStore,
 		usageStore:    usageStore,
 		redactor:      redactor,
-		accountTypes:  newAccountTypeCache(128),
 		applyDuration: applyDuration,
 	}
 }

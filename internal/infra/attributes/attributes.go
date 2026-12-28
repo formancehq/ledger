@@ -3,7 +3,6 @@ package attributes
 import (
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -23,7 +22,7 @@ import (
 // Thread-safety:
 // - Each Attribute instance has its own pre-allocated key buffer.
 // - Use dependency injection (New) to get separate instances per Raft node.
-// - Read methods (Get, ScanEntries) allocate their own buffer for concurrent access.
+// - Get allocates its own buffer for concurrent access.
 type Attribute[V proto.Message] struct {
 	prefix      byte
 	newValue    func() V
@@ -175,30 +174,6 @@ func (a *Attribute[V]) Delete(batch *dal.WriteSession, canonicalKey []byte) erro
 	a.putPrefix(a.keyBuf, canonicalKey)
 
 	return batch.DeleteKey(a.keyBuf[:pLen])
-}
-
-// ScanResult holds the results of scanning the entry for a canonical key.
-type ScanResult[V proto.Message] struct {
-	LatestBase V
-	HasBase    bool
-}
-
-// ScanEntries reads the entry for a canonical key and returns the result.
-// Thread-safe: allocates its own buffer for concurrent access.
-func (a *Attribute[V]) ScanEntries(reader dal.PebbleGetter, canonicalKey []byte) (*ScanResult[V], error) {
-	value, err := a.Get(reader, canonicalKey)
-	if err != nil {
-		return nil, err
-	}
-
-	result := &ScanResult[V]{}
-
-	if !reflect.ValueOf(value).IsNil() {
-		result.LatestBase = value
-		result.HasBase = true
-	}
-
-	return result, nil
 }
 
 // ComputeAllForPrefix computes the final value for all canonical keys sharing the

@@ -14,9 +14,8 @@ type ComputedEntry[V proto.Message] struct {
 	Value        V
 }
 
-// accumulatorBase holds the shared computation state used by both
-// Accumulator (slice-based) and streamingAccumulator (callback-based).
-// It tracks the latest value per canonical key during a forward scan.
+// accumulatorBase tracks the latest value per canonical key during the forward
+// scan driven by StreamingIter.
 type accumulatorBase[V proto.Message] struct {
 	attr             *Attribute[V]
 	currentCanonical string
@@ -93,59 +92,4 @@ func (ab *accumulatorBase[V]) flush() *ComputedEntry[V] {
 	}
 
 	return nil
-}
-
-// Accumulator collects attribute entries fed in Pebble key order and computes
-// final values per unique canonical key. It tracks state and flushes
-// the computed value when a canonical key boundary is crossed.
-//
-// Usage: create via NewAccumulator, call Feed for each Pebble key-value pair,
-// call Flush when a logical group boundary is reached (e.g., a different entity).
-type Accumulator[V proto.Message] struct {
-	accumulatorBase[V]
-
-	pending []ComputedEntry[V]
-}
-
-// NewAccumulator creates an Accumulator for this attribute type.
-func (a *Attribute[V]) NewAccumulator() *Accumulator[V] {
-	return &Accumulator[V]{accumulatorBase: accumulatorBase[V]{attr: a}}
-}
-
-// Prefix returns the attribute type prefix byte.
-func (acc *Accumulator[V]) Prefix() byte {
-	return acc.attr.prefix
-}
-
-// Feed processes a raw Pebble key-value pair from the attribute range.
-// Returns true if the entry matched this accumulator's attribute type and was consumed.
-// Entries must be fed in Pebble key order for correct computation.
-func (acc *Accumulator[V]) Feed(pebbleKey, pebbleValue []byte) (bool, error) {
-	matched, prev, err := acc.feed(pebbleKey, pebbleValue)
-	if err != nil {
-		return false, err
-	}
-
-	if !matched {
-		return false, nil
-	}
-
-	if prev != nil {
-		acc.pending = append(acc.pending, *prev)
-	}
-
-	return true, nil
-}
-
-// Flush computes any pending value and returns all accumulated results.
-// Resets the accumulator for the next group.
-func (acc *Accumulator[V]) Flush() []ComputedEntry[V] {
-	if entry := acc.flush(); entry != nil {
-		acc.pending = append(acc.pending, *entry)
-	}
-
-	results := acc.pending
-	acc.pending = nil
-
-	return results
 }
