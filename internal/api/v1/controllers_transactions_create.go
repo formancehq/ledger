@@ -15,6 +15,8 @@ import (
 	"github.com/formancehq/ledger/internal/api/common"
 	ledgercontroller "github.com/formancehq/ledger/internal/controller/ledger"
 	ledgerstore "github.com/formancehq/ledger/internal/storage/ledger"
+
+	"github.com/formancehq/numscript"
 )
 
 type Script struct {
@@ -88,19 +90,9 @@ func createTransaction(w http.ResponseWriter, r *http.Request) {
 			RunScript: ledgercontroller.TxToScriptData(txData, false),
 		}))
 		if err != nil {
-			switch {
-			case errors.Is(err, &ledgercontroller.ErrInsufficientFunds{}):
-				api.BadRequest(w, common.ErrInsufficientFund, err)
-			case errors.Is(err, &ledgercontroller.ErrInvalidVars{}) || errors.Is(err, ledgercontroller.ErrCompilationFailed{}):
-				api.BadRequest(w, common.ErrScriptCompilationFailed, err)
-			case errors.Is(err, &ledgercontroller.ErrMetadataOverride{}):
-				api.BadRequest(w, common.ErrScriptMetadataOverride, err)
-			case errors.Is(err, ledgercontroller.ErrNoPostings) ||
-				errors.Is(err, ledgercontroller.ErrInvalidIdempotencyInput{}):
-				api.BadRequest(w, common.ErrValidation, err)
-			case errors.Is(err, ledgerstore.ErrTransactionReferenceConflict{}):
-				api.WriteErrorResponse(w, http.StatusConflict, common.ErrConflict, err)
-			default:
+			if statusCode, code, ok := createTransactionErrorResponse(err, false); ok {
+				api.WriteErrorResponse(w, statusCode, code, err)
+			} else {
 				common.HandleCommonWriteErrors(w, r, err)
 			}
 			return
@@ -129,18 +121,9 @@ func createTransaction(w http.ResponseWriter, r *http.Request) {
 		},
 	}))
 	if err != nil {
-		switch {
-		case errors.Is(err, &ledgercontroller.ErrInsufficientFunds{}):
-			api.BadRequest(w, common.ErrInsufficientFund, err)
-		case errors.Is(err, &ledgercontroller.ErrInvalidVars{}) ||
-			errors.Is(err, ledgercontroller.ErrCompilationFailed{}) ||
-			errors.Is(err, &ledgercontroller.ErrMetadataOverride{}) ||
-			errors.Is(err, ledgercontroller.ErrInvalidIdempotencyInput{}) ||
-			errors.Is(err, ledgercontroller.ErrNoPostings):
-			api.BadRequest(w, common.ErrValidation, err)
-		case errors.Is(err, ledgerstore.ErrTransactionReferenceConflict{}):
-			api.WriteErrorResponse(w, http.StatusConflict, common.ErrConflict, err)
-		default:
+		if statusCode, code, ok := createTransactionErrorResponse(err, true); ok {
+			api.WriteErrorResponse(w, statusCode, code, err)
+		} else {
 			common.HandleCommonWriteErrors(w, r, err)
 		}
 		return
@@ -150,4 +133,40 @@ func createTransaction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	api.Ok(w, []any{mapTransactionToV1(res.Transaction)})
+}
+
+// createTransactionErrorResponse maps the errors returned by the ledger controller to the
+// v1 error codes. Interpreter errors are client errors: without these cases they fall
+// through to common.HandleCommonWriteErrors, which reports them as 500 INTERNAL.
+// The v1 contract has no INTERPRETER_* codes, so parse errors reuse the code each path
+// already uses for compilation failures: COMPILATION_FAILED on the postings path,
+// VALIDATION on the script path.
+func createTransactionErrorResponse(err error, scriptPath bool) (int, string, bool) {
+	switch {
+	case errors.Is(err, &ledgercontroller.ErrInsufficientFunds{}), errors.Is(err, numscript.MissingFundsErr{}):
+		return http.StatusBadRequest, common.ErrInsufficientFund, true
+	case errors.Is(err, &ledgercontroller.ErrInvalidVars{}) || errors.Is(err, ledgercontroller.ErrCompilationFailed{}):
+		if scriptPath {
+			return http.StatusBadRequest, common.ErrValidation, true
+		}
+		return http.StatusBadRequest, common.ErrScriptCompilationFailed, true
+	case errors.Is(err, ledgercontroller.ErrParsing{}):
+		if scriptPath {
+			return http.StatusBadRequest, common.ErrValidation, true
+		}
+		return http.StatusBadRequest, common.ErrScriptCompilationFailed, true
+	case errors.Is(err, ledgercontroller.ErrRuntime{}):
+		return http.StatusBadRequest, common.ErrValidation, true
+	case errors.Is(err, &ledgercontroller.ErrMetadataOverride{}):
+		if scriptPath {
+			return http.StatusBadRequest, common.ErrValidation, true
+		}
+		return http.StatusBadRequest, common.ErrScriptMetadataOverride, true
+	case errors.Is(err, ledgercontroller.ErrNoPostings) ||
+		errors.Is(err, ledgercontroller.ErrInvalidIdempotencyInput{}):
+		return http.StatusBadRequest, common.ErrValidation, true
+	case errors.Is(err, ledgerstore.ErrTransactionReferenceConflict{}):
+		return http.StatusConflict, common.ErrConflict, true
+	}
+	return 0, "", false
 }
