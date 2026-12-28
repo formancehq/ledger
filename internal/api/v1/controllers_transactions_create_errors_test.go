@@ -86,19 +86,18 @@ func TestCreateTransactionErrorResponse(t *testing.T) {
 			handled:    true,
 		},
 		{
+			// Runtime errors stay with the common handler: the interpreter wraps
+			// storage failures as runtime errors too, and those are server errors.
 			name:       "numscript runtime error on the postings path",
 			err:        ledgercontroller.ErrRuntime{Source: "test"},
-			statusCode: http.StatusBadRequest,
-			code:       common.ErrValidation,
-			handled:    true,
+			scriptPath: false,
+			handled:    false,
 		},
 		{
 			name:       "numscript runtime error on the script path",
 			err:        ledgercontroller.ErrRuntime{Source: "test"},
 			scriptPath: true,
-			statusCode: http.StatusBadRequest,
-			code:       common.ErrValidation,
-			handled:    true,
+			handled:    false,
 		},
 		{
 			name:       "metadata override on the postings path",

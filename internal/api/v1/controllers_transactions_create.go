@@ -155,8 +155,6 @@ func createTransactionErrorResponse(err error, scriptPath bool) (int, string, bo
 			return http.StatusBadRequest, common.ErrValidation, true
 		}
 		return http.StatusBadRequest, common.ErrScriptCompilationFailed, true
-	case errors.Is(err, ledgercontroller.ErrRuntime{}):
-		return http.StatusBadRequest, common.ErrValidation, true
 	case errors.Is(err, &ledgercontroller.ErrMetadataOverride{}):
 		if scriptPath {
 			return http.StatusBadRequest, common.ErrValidation, true
