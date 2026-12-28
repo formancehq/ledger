@@ -813,8 +813,8 @@ func TestHandleListAllLedgers_CursorIterationError(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLedgers(gomock.Any()).DoAndReturn(
-		func(_ context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+	backend.EXPECT().ListLedgers(gomock.Any(), nil).DoAndReturn(
+		func(_ context.Context, _ *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 			return &errorCursor[*commonpb.LedgerInfo]{err: errors.New("cursor error")}, nil
 		}).AnyTimes()
 	srv := newTestServer(t, backend)
@@ -1399,8 +1399,8 @@ func TestNewHandler_ListAllLedgersRoute(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLedgers(gomock.Any()).DoAndReturn(
-		func(_ context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+	backend.EXPECT().ListLedgers(gomock.Any(), nil).DoAndReturn(
+		func(_ context.Context, _ *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 			return cursor.NewSliceCursor[*commonpb.LedgerInfo](nil), nil
 		}).AnyTimes()
 

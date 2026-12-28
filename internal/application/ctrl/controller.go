@@ -23,7 +23,7 @@ type GetAccountOptions struct {
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source controller.go -destination ctrlmock/controller_generated.go -package ctrlmock . Controller
 type Controller interface {
 	// Ledger management (read-only)
-	ListLedgers(ctx context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error)
+	ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error)
 	GetLedgerByName(ctx context.Context, name string) (*commonpb.LedgerInfo, error)
 
 	// Read operations

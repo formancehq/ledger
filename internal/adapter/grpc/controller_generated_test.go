@@ -983,18 +983,18 @@ func (c *MockControllerListIndexesCall) DoAndReturn(f func(context.Context, *ser
 }
 
 // ListLedgers mocks base method.
-func (m *MockController) ListLedgers(ctx context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+func (m *MockController) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListLedgers", ctx)
+	ret := m.ctrl.Call(m, "ListLedgers", ctx, filter)
 	ret0, _ := ret[0].(cursor.Cursor[*commonpb.LedgerInfo])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListLedgers indicates an expected call of ListLedgers.
-func (mr *MockControllerMockRecorder) ListLedgers(ctx any) *MockControllerListLedgersCall {
+func (mr *MockControllerMockRecorder) ListLedgers(ctx, filter any) *MockControllerListLedgersCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLedgers", reflect.TypeOf((*MockController)(nil).ListLedgers), ctx)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLedgers", reflect.TypeOf((*MockController)(nil).ListLedgers), ctx, filter)
 	return &MockControllerListLedgersCall{Call: call}
 }
 
@@ -1010,13 +1010,13 @@ func (c *MockControllerListLedgersCall) Return(arg0 cursor.Cursor[*commonpb.Ledg
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockControllerListLedgersCall) Do(f func(context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockControllerListLedgersCall {
+func (c *MockControllerListLedgersCall) Do(f func(context.Context, *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockControllerListLedgersCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockControllerListLedgersCall) DoAndReturn(f func(context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockControllerListLedgersCall {
+func (c *MockControllerListLedgersCall) DoAndReturn(f func(context.Context, *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockControllerListLedgersCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

@@ -105,7 +105,7 @@ var filterParser = participle.MustBuild[OrExpr](
 //	:= asset_cond | metadata_cond | address_cond | field_cond
 //	metadata_cond  := "metadata" "[" KEY "]" ("==" VALUE | "!=" VALUE | ">" VALUE | ">=" VALUE | "<" VALUE | "<=" VALUE | "between" VALUE "and" VALUE | "exists" | "in" "(" VALUE ("," VALUE)* ")")
 //	address_cond   := ("address" | "source" | "destination") ("==" VALUE | "^=" VALUE | "in" "(" VALUE ("," VALUE)* ")")
-//	field_cond     := FIELD ("==" VALUE | ">" VALUE | ">=" VALUE | "<" VALUE | "<=" VALUE | "between" VALUE "and" VALUE | "in" "(" VALUE ("," VALUE)* ")")
+//	field_cond     := FIELD ("contains" VALUE | "==" VALUE | ">" VALUE | ">=" VALUE | "<" VALUE | "<=" VALUE | "between" VALUE "and" VALUE | "in" "(" VALUE ("," VALUE)* ")")
 //	value          := "$" (Ident | Keyword) | "true" | "false" | String | Number | Ident
 func Parse(input string, target commonpb.QueryTarget) (*commonpb.QueryFilter, error) {
 	// Reject pathologically nested inputs BEFORE handing them to
@@ -433,7 +433,7 @@ func (a *FieldCond) auditToProto() (*commonpb.QueryFilter, error) {
 //   - `timestamp`, `insertedAt`, `revertedAt` → transaction date ranges;
 //   - `reference` → ReferenceCondition; `reverted` → RevertedCondition;
 //   - `logId` → log id range (raw uint); `date` → log date range;
-//   - `ledger` → LedgerCondition.
+//   - `ledger` → LedgerCondition; `name` → LedgerNameCondition (==/contains).
 //
 // Any other bare name (including the audit-only fields) is rejected: those
 // field names carry no meaning off the audit target and would otherwise silently
@@ -443,7 +443,12 @@ func (a *FieldCond) auditToProto() (*commonpb.QueryFilter, error) {
 // structured JSON DSL does. The public `id` field is the exception: it resolves
 // to a log ID on LOGS and a transaction ID otherwise.
 func (a *FieldCond) intrinsicToProto(target commonpb.QueryTarget) (*commonpb.QueryFilter, error) {
+	if a.Op.Contains != nil && a.Field != "name" {
+		return nil, errors.New("contains is supported only for ledger names")
+	}
 	switch a.Field {
+	case "name":
+		return a.nameToProto()
 	case "timestamp", "date", "insertedAt", "revertedAt":
 		return a.dateToProto()
 	case "id", "logId":
@@ -865,15 +870,16 @@ func (m *MetadataCond) toProto() (*commonpb.QueryFilter, error) {
 }
 
 type MetadataOp struct {
-	Eq      *Value        `parser:"  '==' @@"`
-	Prefix  *Value        `parser:"| '^=' @@"`
-	Ne      *Value        `parser:"| '!=' @@"`
-	Gte     *Value        `parser:"| '>=' @@"`
-	Gt      *Value        `parser:"| '>' @@"`
-	Lte     *Value        `parser:"| '<=' @@"`
-	Lt      *Value        `parser:"| '<' @@"`
-	Between *BetweenRange `parser:"| 'between' @@"`
-	In      []*Value      `parser:"| 'in' '(' @@ (',' @@)* ')'"`
+	Contains *Value        `parser:"  'contains' @@"`
+	Eq       *Value        `parser:"| '==' @@"`
+	Prefix   *Value        `parser:"| '^=' @@"`
+	Ne       *Value        `parser:"| '!=' @@"`
+	Gte      *Value        `parser:"| '>=' @@"`
+	Gt       *Value        `parser:"| '>' @@"`
+	Lte      *Value        `parser:"| '<=' @@"`
+	Lt       *Value        `parser:"| '<' @@"`
+	Between  *BetweenRange `parser:"| 'between' @@"`
+	In       []*Value      `parser:"| 'in' '(' @@ (',' @@)* ')'"`
 }
 
 // BetweenRange parses `LOW and HIGH` for the `between` operator. The inner
@@ -1277,4 +1283,23 @@ func unquote(s string) string {
 	}
 
 	return s
+}
+
+// nameToProto keeps name operands literal and typed in both public codecs.
+func (a *FieldCond) nameToProto() (*commonpb.QueryFilter, error) {
+	value := a.Op.Eq
+	if a.Op.Contains != nil {
+		value = a.Op.Contains
+	}
+	if value == nil || value.Param != "" || value.Num != "" || value.Bool != "" {
+		return nil, errors.New("name requires == or contains with a literal string")
+	}
+	condition := &commonpb.LedgerNameCondition{}
+	if a.Op.Contains != nil {
+		condition.Match = &commonpb.LedgerNameCondition_Contains{Contains: value.resolve()}
+	} else {
+		condition.Match = &commonpb.LedgerNameCondition_Exact{Exact: value.resolve()}
+	}
+
+	return &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_LedgerName{LedgerName: condition}}, nil
 }

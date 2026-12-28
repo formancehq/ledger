@@ -17,8 +17,8 @@ func TestHandleListAllLedgers_Success(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLedgers(gomock.Any()).DoAndReturn(
-		func(_ context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+	backend.EXPECT().ListLedgers(gomock.Any(), nil).DoAndReturn(
+		func(_ context.Context, _ *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 			return cursor.NewSliceCursor([]*commonpb.LedgerInfo{
 				{Name: "ledger-a"},
 				{Name: "ledger-b"},
@@ -38,8 +38,8 @@ func TestHandleListAllLedgers_Empty(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLedgers(gomock.Any()).DoAndReturn(
-		func(_ context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+	backend.EXPECT().ListLedgers(gomock.Any(), nil).DoAndReturn(
+		func(_ context.Context, _ *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 			return cursor.NewSliceCursor[*commonpb.LedgerInfo](nil), nil
 		}).AnyTimes()
 	srv := newTestServer(t, backend)
@@ -56,8 +56,8 @@ func TestHandleListAllLedgers_BackendError(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLedgers(gomock.Any()).DoAndReturn(
-		func(_ context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+	backend.EXPECT().ListLedgers(gomock.Any(), nil).DoAndReturn(
+		func(_ context.Context, _ *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 			return nil, commonpb.ErrNoLeader
 		}).AnyTimes()
 	srv := newTestServer(t, backend)

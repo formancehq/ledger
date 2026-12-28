@@ -1946,3 +1946,17 @@ no secondary audit indexes. Create and drop them with the standard
 `ledger:WriteIndexes` permission using `POST /v3/_/indexes` and
 `DELETE /v3/_/indexes/{canonicalId}` or the corresponding `Apply` variants
 with an empty ledger. See the [audit index contract](../architecture/subsystems/indexer/audit-indexes.md).
+
+### Ledger list selection
+
+V3 `GET /v3/` and gRPC `ListLedgers` support optional name and metadata filters.
+HTTP accepts textual expressions or the structured QueryFilter JSON DSL;
+gRPC accepts the structured protobuf. See the
+[canonical filter contract](../architecture/subsystems/read-path/query-filter.md#8-ledger-list-filters).
+V2 name `$like` uses SQL wildcard patterns. V3 instead uses case-sensitive
+literal substring matching (`name contains "customer"` or
+`{"$contains":{"name":"customer"}}`); remove SQL wildcard markers when migrating
+substring searches. V3 metadata comparisons preserve stored types rather than
+v2's string metadata convention. V3 retains name ordering and opaque position
+tokens; resend the filter and reverse flag on every page. Deleted ledgers remain
+excluded, and v2 bucket/features selectors remain unsupported.

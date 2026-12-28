@@ -22,12 +22,14 @@ import (
 //	  {"$not": QueryFilter}
 //	leaf conditions (single-key operator -> {field: value}):
 //	  {"$match":  {"<field>": <value>}}   exact / prefix / bool match
+//	  {"$contains": {"name": "<substring>"}} ledger-name literal substring
 //	  {"$gt"/"$gte"/"$lt"/"$lte": {"<field>": <value>}}   range bounds
 //	  {"$exists": {"metadata": "<key>"}}  metadata key presence
 //	  {"$exists": {"asset": "<assetRef>"}} account has-asset presence
 //	  {"$in":     {"<field>": [<value>, ...]}}  (reserved; not yet emitted)
 //
 // Fields:
+//   - ledger names: `name` (literal equality or $contains)
 //   - metadata: `metadata[<key>]`
 //   - address:  `address` (trailing ":" = prefix, else exact); `source` /
 //     `destination` for role-scoped address matches
@@ -50,17 +52,18 @@ import (
 // pair back into a single range proto condition.
 
 const (
-	opAnd    = "$and"
-	opOr     = "$or"
-	opNot    = "$not"
-	opMatch  = "$match"
-	opGt     = "$gt"
-	opGte    = "$gte"
-	opLt     = "$lt"
-	opLte    = "$lte"
-	opExists = "$exists"
-	opIn     = "$in"
-	opParam  = "$param"
+	opAnd      = "$and"
+	opOr       = "$or"
+	opNot      = "$not"
+	opMatch    = "$match"
+	opContains = "$contains"
+	opGt       = "$gt"
+	opGte      = "$gte"
+	opLt       = "$lt"
+	opLte      = "$lte"
+	opExists   = "$exists"
+	opIn       = "$in"
+	opParam    = "$param"
 )
 
 // built-in transaction uint field names <-> proto enum. Only the fields the
@@ -280,6 +283,25 @@ func kv(op, field string, value jsonValue) map[string]any {
 // expand to an $and (closed range).
 func marshalLeaf(x *QueryFilter) (map[string]any, error) {
 	switch f := x.GetFilter().(type) {
+	case *QueryFilter_LedgerName:
+		switch match := f.LedgerName.GetMatch().(type) {
+		case *LedgerNameCondition_Exact:
+			value, err := literalValue(match.Exact)
+			if err != nil {
+				return nil, err
+			}
+
+			return kv(opMatch, "name", value), nil
+		case *LedgerNameCondition_Contains:
+			value, err := literalValue(match.Contains)
+			if err != nil {
+				return nil, err
+			}
+
+			return kv(opContains, "name", value), nil
+		default:
+			return nil, errors.New("name condition has no match")
+		}
 	case *QueryFilter_Field:
 		return marshalFieldCondition(f.Field)
 	case *QueryFilter_Address:
@@ -688,7 +710,7 @@ func (d filterDecoder) decodeExpression(op string, raw any) (*QueryFilter, error
 		}
 
 		return &QueryFilter{Filter: &QueryFilter_Not{Not: &NotFilter{Filter: inner}}}, nil
-	case opMatch, opGt, opGte, opLt, opLte, opExists, opIn:
+	case opMatch, opContains, opGt, opGte, opLt, opLte, opExists, opIn:
 		return d.decodeLeaf(op, raw)
 	default:
 		return nil, fmt.Errorf("query filter: unknown operator %q", op)
@@ -825,6 +847,12 @@ func (d filterDecoder) decodeLeaf(op string, raw any) (*QueryFilter, error) {
 	}
 
 	switch op {
+	case opContains:
+		if field != "name" {
+			return nil, errors.New("$contains is supported only for ledger names")
+		}
+
+		return decodeLedgerName(value, true)
 	case opExists:
 		return decodeExists(field, value)
 	case opMatch:
@@ -885,6 +913,8 @@ func (d filterDecoder) decodeMatch(field string, value jsonValue) (*QueryFilter,
 	}
 
 	switch field {
+	case "name":
+		return decodeLedgerName(value, false)
 	case "address", "source", "destination":
 		return decodeAddressMatch(field, value)
 	case "reference":
@@ -1279,4 +1309,22 @@ func auditFilter(field AuditField, cond *AuditCondition) *QueryFilter {
 	cond.Field = field
 
 	return &QueryFilter{Filter: &QueryFilter_Audit{Audit: cond}}
+}
+
+func decodeLedgerName(value jsonValue, contains bool) (*QueryFilter, error) {
+	if value.isParam() {
+		return nil, errors.New("name requires a literal string")
+	}
+	literal, err := value.asString()
+	if err != nil {
+		return nil, fmt.Errorf("name: %w", err)
+	}
+	condition := &LedgerNameCondition{}
+	if contains {
+		condition.Match = &LedgerNameCondition_Contains{Contains: literal}
+	} else {
+		condition.Match = &LedgerNameCondition_Exact{Exact: literal}
+	}
+
+	return &QueryFilter{Filter: &QueryFilter_LedgerName{LedgerName: condition}}, nil
 }

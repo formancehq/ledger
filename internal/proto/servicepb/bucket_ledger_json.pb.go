@@ -1974,6 +1974,8 @@ func (x *UpdatePreparedQueryRequest) MarshalJSON() ([]byte, error) {
 				return "QUERY_TARGET_LOGS"
 			case commonpb.QueryTarget_QUERY_TARGET_AUDIT:
 				return "QUERY_TARGET_AUDIT"
+			case commonpb.QueryTarget_QUERY_TARGET_LEDGERS:
+				return "QUERY_TARGET_LEDGERS"
 			default:
 				return int32(*x.Target)
 			}

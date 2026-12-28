@@ -645,3 +645,26 @@ persisted migration or protocol revision change follows from this projection.
 ## Account balance filters
 
 Balance field parity covers `balance[USD/2]` and `balance[USD/2,BLUE]`, exact signed bounds outside int64, parameter discovery, complementary-bound formatting roundtrips and rejection on non-account targets. A missing cell does not match a range; inequality desugars to two ranges rather than logical complement. Preserve the distinction from NOT equality. Evidence starts in `internal/pkg/filterexpr/balance_test.go`, `parity_test.go` and `internal/proto/commonpb/query_filter_balance_test.go`.
+
+## Ledger list filter boundary
+
+Trace optional `filter` on registered `GET /v3/` through the shared dual-format
+decoder and LEDGERS target gate into `ListLedgers.options.filter`. Capture the
+same structured filter through the service client, server and forwarding path.
+Omission preserves existing listing defaults. The boundary accepts textual
+`name == "customer"` / `name contains "customer"` and structured `$match` /
+`$contains` with string operands; `%`, `_` and `:` stay literal and matching is
+case-sensitive. Preserve supported raw metadata operand types and boolean trees.
+Reject unsupported operators, targets and parameters through the established
+filter error boundary, before backend invocation when decoding rejects them.
+See [ledger list filters](../architecture/subsystems/read-path/query-filter.md#8-ledger-list-filters).
+
+Use real router and service adapter fixtures with exact captured downstream
+requests. Reconcile OpenAPI's declared query name and filter shape with actual
+parsing. Include omitted/text/JSON/protobuf controls, quoted type distinctions,
+empty substrings, malformed forms and forward/backward pagination controls.
+Clients resend the same filter and reverse option with page tokens, which carry
+position and direction only. Engine acceptance and exact selection before
+pagination belong to query-semantic-equivalence. Snapshot selection and metadata
+read-error propagation belong to read-consistency-projections. This maintenance
+adds proposed evidence, not a claim that those checks ran.

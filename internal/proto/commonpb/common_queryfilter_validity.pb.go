@@ -34,6 +34,7 @@ const (
 	ConditionKindReverted
 	ConditionKindAudit
 	ConditionKindAccountBalance
+	ConditionKindLedgerName
 )
 
 // conditionKindNames gives each kind a human-readable label used in
@@ -54,6 +55,7 @@ var conditionKindNames = map[ConditionKind]string{
 	ConditionKindReverted:        "reverted",
 	ConditionKindAudit:           "audit",
 	ConditionKindAccountBalance:  "accountbalance",
+	ConditionKindLedgerName:      "ledgername",
 }
 
 // allConditionKinds lists every real ConditionKind (excluding Unknown), in
@@ -73,6 +75,7 @@ var allConditionKinds = []ConditionKind{
 	ConditionKindReverted,
 	ConditionKindAudit,
 	ConditionKindAccountBalance,
+	ConditionKindLedgerName,
 }
 
 // String returns the human-readable label for the kind.
@@ -120,6 +123,8 @@ func ConditionKindOf(f *QueryFilter) ConditionKind {
 		return ConditionKindAudit
 	case *QueryFilter_AccountBalance:
 		return ConditionKindAccountBalance
+	case *QueryFilter_LedgerName:
+		return ConditionKindLedgerName
 	default:
 		return ConditionKindUnknown
 	}
@@ -133,6 +138,7 @@ var allQueryTargets = []QueryTarget{
 	QueryTarget_QUERY_TARGET_TRANSACTIONS,
 	QueryTarget_QUERY_TARGET_LOGS,
 	QueryTarget_QUERY_TARGET_AUDIT,
+	QueryTarget_QUERY_TARGET_LEDGERS,
 }
 
 // targetConditionValidity is the generated per-target validity table. Every
@@ -154,6 +160,7 @@ var targetConditionValidity = map[QueryTarget]map[ConditionKind]bool{
 		ConditionKindReverted:        false,
 		ConditionKindAudit:           false,
 		ConditionKindAccountBalance:  true,
+		ConditionKindLedgerName:      false,
 	},
 	QueryTarget_QUERY_TARGET_TRANSACTIONS: {
 		ConditionKindField:           true,
@@ -170,6 +177,7 @@ var targetConditionValidity = map[QueryTarget]map[ConditionKind]bool{
 		ConditionKindReverted:        true,
 		ConditionKindAudit:           false,
 		ConditionKindAccountBalance:  false,
+		ConditionKindLedgerName:      false,
 	},
 	QueryTarget_QUERY_TARGET_LOGS: {
 		ConditionKindField:           false,
@@ -186,6 +194,7 @@ var targetConditionValidity = map[QueryTarget]map[ConditionKind]bool{
 		ConditionKindReverted:        false,
 		ConditionKindAudit:           false,
 		ConditionKindAccountBalance:  false,
+		ConditionKindLedgerName:      false,
 	},
 	QueryTarget_QUERY_TARGET_AUDIT: {
 		ConditionKindField:           false,
@@ -202,6 +211,24 @@ var targetConditionValidity = map[QueryTarget]map[ConditionKind]bool{
 		ConditionKindReverted:        false,
 		ConditionKindAudit:           true,
 		ConditionKindAccountBalance:  false,
+		ConditionKindLedgerName:      false,
+	},
+	QueryTarget_QUERY_TARGET_LEDGERS: {
+		ConditionKindField:           true,
+		ConditionKindAddress:         false,
+		ConditionKindAnd:             true,
+		ConditionKindOr:              true,
+		ConditionKindNot:             true,
+		ConditionKindReference:       false,
+		ConditionKindBuiltinUint:     false,
+		ConditionKindLedger:          false,
+		ConditionKindLogId:           false,
+		ConditionKindLogBuiltinUint:  false,
+		ConditionKindAccountHasAsset: false,
+		ConditionKindReverted:        false,
+		ConditionKindAudit:           false,
+		ConditionKindAccountBalance:  false,
+		ConditionKindLedgerName:      true,
 	},
 }
 
@@ -229,6 +256,8 @@ func TargetHumanName(target QueryTarget) string {
 		return "logs"
 	case QueryTarget_QUERY_TARGET_AUDIT:
 		return "audit"
+	case QueryTarget_QUERY_TARGET_LEDGERS:
+		return "ledgers"
 	default:
 		return fmt.Sprintf("QueryTarget(%d)", int(target))
 	}

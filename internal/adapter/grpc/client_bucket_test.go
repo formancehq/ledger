@@ -352,7 +352,7 @@ func TestListLedgers_Success(t *testing.T) {
 	mock.EXPECT().ListLedgers(gomock.Any(), gomock.Any()).Return(stream, nil)
 
 	client := NewLedgerGrpcClient(mock)
-	cursor, err := client.ListLedgers(context.Background())
+	cursor, err := client.ListLedgers(context.Background(), nil)
 	require.NoError(t, err)
 
 	info1, err := cursor.Next()
@@ -368,7 +368,7 @@ func TestListLedgers_StreamError(t *testing.T) {
 	mock.EXPECT().ListLedgers(gomock.Any(), gomock.Any()).Return(nil, errors.New("list ledgers failed"))
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListLedgers(context.Background())
+	_, err := client.ListLedgers(context.Background(), nil)
 	require.Error(t, err)
 }
 
@@ -1168,4 +1168,34 @@ func TestApply_RequiresLeaderExecutionProvenance(t *testing.T) {
 			require.Equal(t, uint64(42), result.Logs[0].GetSequence())
 		})
 	}
+}
+
+func TestListLedgersForwardsFilterAcrossLeaderPages(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	mock := NewMockBucketServiceClient(mockController)
+	filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_LedgerName{LedgerName: &commonpb.LedgerNameCondition{Match: &commonpb.LedgerNameCondition_Contains{Contains: "customer"}}}}
+	token := pagecursor.Cursor{Key: "customer-a"}.Encode()
+	first := NewMockServerStreamingClient[commonpb.LedgerInfo](mockController)
+	gomock.InOrder(
+		first.EXPECT().Recv().Return(&commonpb.LedgerInfo{Name: "customer-a"}, nil),
+		first.EXPECT().Recv().Return(nil, io.EOF),
+	)
+	first.EXPECT().Trailer().Return(metadata.Pairs(NextCursorTrailerKey, token))
+	second := newRecvStream(mockController, []*commonpb.LedgerInfo{{Name: "customer-b"}}, nil)
+	gomock.InOrder(
+		mock.EXPECT().ListLedgers(gomock.Any(), &servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{Filter: filter}}).Return(first, nil),
+		mock.EXPECT().ListLedgers(gomock.Any(), &servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{Filter: filter, Cursor: token}}).Return(second, nil),
+	)
+	client := NewLedgerGrpcClient(mock)
+	listing, err := client.ListLedgers(t.Context(), filter)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, listing.Close()) }()
+	a, err := listing.Next()
+	require.NoError(t, err)
+	b, err := listing.Next()
+	require.NoError(t, err)
+	require.Equal(t, []string{"customer-a", "customer-b"}, []string{a.GetName(), b.GetName()})
+	_, err = listing.Next()
+	require.ErrorIs(t, err, io.EOF)
 }

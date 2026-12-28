@@ -166,7 +166,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 
 			// Ledgers read scope
 			r.With(requireLedgersRead).Group(func(r chi.Router) {
-				r.Get("/", knownQuery(server.handleListAllLedgers, "pageSize", "cursor", "reverse"))
+				r.Get("/", knownQuery(server.handleListAllLedgers, "pageSize", "cursor", "reverse", "filter"))
 				r.Get("/{ledgerName}", knownQuery(server.handleGetLedger))
 				r.Get("/{ledgerName}/stats", knownQuery(server.handleGetLedgerStats))
 				r.Get("/{ledgerName}/logs", knownQuery(server.handleListLedgerLogs, "pageSize", "cursor", "reverse", "startDate", "endDate", "filter"))

@@ -187,6 +187,22 @@ paths:
             type: boolean
             default: false
           description: List in descending name order when true.
+        - name: filter
+          in: query
+          schema:
+            type: string
+          description: |
+            Optional URL-encoded textual or structured QueryFilter. Selects active
+            ledgers before pagination. Name supports exact equality (`name == "customer"`,
+            `{"$match":{"name":"customer"}}`) and case-sensitive literal substring
+            matching (`name contains "customer"`, `{"$contains":{"name":"customer"}}`).
+            SQL wildcards have no special meaning. Combine with typed metadata
+            equality, numeric ranges and existence using and/or/not ($and/$or/$not).
+            Example: name contains "customer" and metadata[environment] == "production".
+            Values are compared to stored types without schema coercion or an index.
+            Parameters and other fields/operators are rejected with INVALID_REQUEST.
+            Resend the same filter and reverse value with each next/previous token;
+            tokens contain only position and direction, not the filter or a snapshot.
       responses:
         '200':
           description: List of ledgers retrieved successfully
@@ -5661,6 +5677,22 @@ components:
       required:
         - action
       type: object
+    AtomicApplyLedgerNameCondition:
+      additionalProperties: false
+      description: Ledger-list read predicate. Prepared-query admission rejects this condition.
+      allOf:
+        - oneOf:
+            - required: [exact]
+            - required: [contains]
+            - additionalProperties: false
+              properties: {}
+              type: object
+      properties:
+        exact:
+          type: string
+        contains:
+          type: string
+      type: object
     AtomicApplyLedgerCondition:
       additionalProperties: false
       properties:
@@ -5941,6 +5973,7 @@ components:
                 - QUERY_TARGET_TRANSACTIONS
                 - QUERY_TARGET_LOGS
                 - QUERY_TARGET_AUDIT
+                - QUERY_TARGET_LEDGERS
               type: string
             - format: int32
               type: integer
@@ -5973,6 +6006,8 @@ components:
             - required:
                 - ledger
             - required:
+                - ledgerName
+            - required:
                 - logId
             - required:
                 - logBuiltinUint
@@ -6004,6 +6039,8 @@ components:
           $ref: '#/components/schemas/AtomicApplyFieldCondition'
         ledger:
           $ref: '#/components/schemas/AtomicApplyLedgerCondition'
+        ledgerName:
+          $ref: '#/components/schemas/AtomicApplyLedgerNameCondition'
         logBuiltinUint:
           $ref: '#/components/schemas/AtomicApplyLogBuiltinUintCondition'
         logId:
@@ -6775,6 +6812,7 @@ components:
                 - QUERY_TARGET_TRANSACTIONS
                 - QUERY_TARGET_LOGS
                 - QUERY_TARGET_AUDIT
+                - QUERY_TARGET_LEDGERS
               type: string
             - format: int32
               type: integer
@@ -9908,6 +9946,9 @@ components:
         - `{"$match": {"<field>": <value>}}` — equality; for `address`/`source`/`destination`
           a trailing `:` means prefix match, otherwise exact.
 
+        - `{"$contains": {"name": "<substring>"}}` — case-sensitive literal substring;
+          valid only on ledger lists. `%` and `_` are ordinary characters.
+
         - `{"$gt"|"$gte"|"$lt"|"$lte": {"<field>": <value>}}` — range bound. A closed
           range is expressed as an `$and` of a lower and an upper bound on the same field.
 
@@ -9922,7 +9963,7 @@ components:
         support equality and ordered comparisons with exact decimal-string bounds.
         They require a ready account balance index; omitted color means default.
 
-        Supported fields: `metadata[<key>]`, `balance[<asset>]` (accounts), `address`, `source`, `destination`,
+        Supported fields: `name` (ledger lists), `metadata[<key>]`, `balance[<asset>]` (accounts), `address`, `source`, `destination`,
         `reference`, `reverted` (bool), `ledger`, `id`, `timestamp`, `insertedAt`,
         `revertedAt`, `logId`, `date`. Not every field applies to every query target;
         a field that does not apply is rejected. On the numeric built-ins

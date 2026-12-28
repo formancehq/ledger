@@ -604,7 +604,7 @@ func (impl *BucketServiceServerImpl) ListLedgers(req *servicepb.ListLedgersReque
 	opts := req.GetOptions()
 	read := opts.GetRead()
 
-	if err := ValidateListOptions(opts, ListOptionsSupport{Reverse: true, CheckpointID: true}); err != nil {
+	if err := ValidateListOptions(opts, ListOptionsSupport{Filter: true, Reverse: true, CheckpointID: true}); err != nil {
 		return err
 	}
 
@@ -621,7 +621,7 @@ func (impl *BucketServiceServerImpl) ListLedgers(req *servicepb.ListLedgersReque
 	}
 	defer cleanup()
 
-	c, err := listingCtrl.ListLedgers(ctx)
+	c, err := listingCtrl.ListLedgers(ctx, opts.GetFilter())
 	if err != nil {
 		return fmt.Errorf("listing ledgers: %w", err)
 	}

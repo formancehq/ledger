@@ -34,6 +34,15 @@ func Format(f *commonpb.QueryFilter) string {
 // expression, so callers can decide whether to wrap in parentheses.
 func formatFilter(f *commonpb.QueryFilter) (string, int) {
 	switch v := f.GetFilter().(type) {
+	case *commonpb.QueryFilter_LedgerName:
+		switch match := v.LedgerName.GetMatch().(type) {
+		case *commonpb.LedgerNameCondition_Exact:
+			return "name == " + formatMetadataStringCondValue(&commonpb.StringCondition{Value: &commonpb.StringCondition_Hardcoded{Hardcoded: match.Exact}}), precLeaf
+		case *commonpb.LedgerNameCondition_Contains:
+			return "name contains " + formatMetadataStringCondValue(&commonpb.StringCondition{Value: &commonpb.StringCondition_Hardcoded{Hardcoded: match.Contains}}), precLeaf
+		default:
+			return "name <unknown match>", precLeaf
+		}
 	case *commonpb.QueryFilter_Field:
 		return formatFieldCondition(v.Field), precLeaf
 	case *commonpb.QueryFilter_Address:
