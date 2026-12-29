@@ -349,9 +349,10 @@ func (c *Cache) ResetWithThreshold(threshold, raftIndex uint64) {
 	}
 }
 
-// RealignGeneration aligns currentGeneration and BaseIndex to the generation
-// raftIndex falls into under the current threshold, without touching cache
-// data or the epoch. For use when no persisted generation meta exists but the
+// RealignGeneration rotates currentGeneration and BaseIndex forward to the
+// generation raftIndex falls into under the current threshold. Each rotation
+// drops gen1 and demotes gen0, so callers run it on an empty cache; the epoch
+// is untouched. For use when no persisted generation meta exists but the
 // store's applied index is not at genesis — a restored store (PrepareForBackup
 // wipes the cache zone while preserving the applied index as the genesis
 // boundary), or a pre-meta store after an upgrade. In both, "meta absent"
