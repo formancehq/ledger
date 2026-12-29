@@ -216,8 +216,8 @@ func ReplayLedgerLog(
 		}
 	case *commonpb.LedgerLogPayload_FillGap:
 		// The log carries only the original v2 id; the skipped transaction
-		// ids live on the MirrorFillGap order, which the restore rebuild
-		// folds in from AuditItem.serialized_order (applyAuditOrderEffects).
+		// ids live on the MirrorFillGap order. The checker derives their
+		// boundary effects by replaying the chain-verified orders in an isolated FSM.
 	case *commonpb.LedgerLogPayload_CreateIndex:
 		if l := p.CreateIndex; l != nil && l.GetId() != nil {
 			if err := w.CreateIndex(ledger, l.GetId(), date); err != nil {

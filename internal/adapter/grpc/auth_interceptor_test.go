@@ -940,7 +940,7 @@ func TestAuthInterceptorLoadedEd25519Privileges(t *testing.T) {
 	loaded, err := internalauth.LoadEd25519KeySet(path)
 	require.NoError(t, err)
 	cfg := internalauth.AuthConfig{
-		Enabled: true, KeySet: loaded.KeySet, Service: "ledger", ScopeMapping: internalauth.DefaultMapping("ledger"),
+		Enabled: true, KeySet: loaded.KeySet, ScopeMapping: internalauth.DefaultMapping("ledger"),
 		Ed25519AllowedScopes: loaded.AllowedScopes, Ed25519SuperuserKeys: loaded.SuperuserKeys,
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")

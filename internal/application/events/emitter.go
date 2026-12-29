@@ -36,7 +36,6 @@ type Proposer interface {
 type EmitterConfig struct {
 	BatchSize  int
 	BatchDelay time.Duration
-	Format     Format
 	EventTypes map[commonpb.EventType]struct{} // nil or empty = all events
 }
 
@@ -47,7 +46,6 @@ func DefaultEmitterConfig() EmitterConfig {
 	return EmitterConfig{
 		BatchSize:  64,
 		BatchDelay: 10 * time.Millisecond,
-		Format:     FormatJSON,
 	}
 }
 
@@ -372,10 +370,10 @@ func (e *Emitter) publishBatch(ctx context.Context, batch []*eventspb.AuditEvent
 // message changed, or remind interval elapsed — see sinkFailureState).
 // The Raft proposal itself remains best-effort: failures to propose
 // are logged but do not propagate.
-func (e *Emitter) reportError(ctx context.Context, publishErr error) {
+func (e *Emitter) reportError(ctx context.Context, publicationErr error) {
 	now := e.now()
 
-	if !e.failure.recordFailure(now, publishErr) {
+	if !e.failure.recordFailure(now, publicationErr) {
 		// Same error within the remind interval — skip the Raft
 		// roundtrip. The SinkStatus already carries this message
 		// from the previous report.
@@ -385,7 +383,7 @@ func (e *Emitter) reportError(ctx context.Context, publishErr error) {
 	update := &raftcmdpb.EventsSinkUpdate{
 		SinkName: e.sinkName,
 		Error: &commonpb.SinkError{
-			Message:    publishErr.Error(),
+			Message:    publicationErr.Error(),
 			OccurredAt: commonpb.NewTimestamp(libtime.New(now)),
 		},
 	}

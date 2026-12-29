@@ -206,7 +206,7 @@ func TestDeleteNonExistentKey(t *testing.T) {
 	require.Nil(t, result)
 }
 
-func TestScanEntriesMultipleSets(t *testing.T) {
+func TestGetMultipleSets(t *testing.T) {
 	t.Parallel()
 
 	store := createTestStore(t)
@@ -235,14 +235,13 @@ func TestScanEntriesMultipleSets(t *testing.T) {
 	err = batch.Commit()
 	require.NoError(t, err)
 
-	scan, err := attrs.Volume.ScanEntries(store, testKey)
+	value, err := attrs.Volume.Get(store, testKey)
 	require.NoError(t, err)
-	require.NotNil(t, scan)
-	require.True(t, scan.HasBase)
-	require.Equal(t, int64(500), scan.LatestBase.GetInput().ToBigInt().Int64())
+	require.NotNil(t, value)
+	require.Equal(t, int64(500), value.GetInput().ToBigInt().Int64())
 }
 
-func TestScanEntriesMultipleSetsNoPrior(t *testing.T) {
+func TestGetMultipleSetsNoPrior(t *testing.T) {
 	t.Parallel()
 
 	store := createTestStore(t)
@@ -263,14 +262,13 @@ func TestScanEntriesMultipleSetsNoPrior(t *testing.T) {
 	err = batch.Commit()
 	require.NoError(t, err)
 
-	scan, err := attrs.Volume.ScanEntries(store, testKey)
+	value, err := attrs.Volume.Get(store, testKey)
 	require.NoError(t, err)
-	require.NotNil(t, scan)
-	require.True(t, scan.HasBase)
-	require.Equal(t, int64(200), scan.LatestBase.GetInput().ToBigInt().Int64())
+	require.NotNil(t, value)
+	require.Equal(t, int64(200), value.GetInput().ToBigInt().Int64())
 }
 
-func TestScanEntriesEmpty(t *testing.T) {
+func TestGetEmpty(t *testing.T) {
 	t.Parallel()
 
 	store := createTestStore(t)
@@ -278,10 +276,9 @@ func TestScanEntriesEmpty(t *testing.T) {
 
 	testKey := []byte("test-ledger\x00nonexistent\x00USD")
 
-	scan, err := attrs.Volume.ScanEntries(store, testKey)
+	value, err := attrs.Volume.Get(store, testKey)
 	require.NoError(t, err)
-	require.NotNil(t, scan)
-	require.False(t, scan.HasBase)
+	require.Nil(t, value)
 }
 
 func TestSetWithZeroValue(t *testing.T) {

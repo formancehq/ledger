@@ -41,8 +41,6 @@ func DefaultConfig() pebblecfg.Config {
 // rebuild story is decoupled (drop the directory + restart).
 type Store struct {
 	db       *pebble.DB
-	logger   logging.Logger
-	dir      string
 	readOnly bool
 }
 
@@ -104,9 +102,7 @@ func New(dir string, logger logging.Logger, cfg pebblecfg.Config) (*Store, error
 	}).Infof("Pebble usage store opened — LSM state")
 
 	store := &Store{
-		db:     db,
-		logger: logger.WithFields(map[string]any{"cmp": "usage-store"}),
-		dir:    dir,
+		db: db,
 	}
 
 	return store, nil
@@ -126,15 +122,8 @@ func OpenReadOnly(dirPath string, logger logging.Logger) (*Store, error) {
 
 	return &Store{
 		db:       db,
-		logger:   logger.WithFields(map[string]any{"cmp": "usage-store-readonly"}),
-		dir:      dirPath,
 		readOnly: true,
 	}, nil
-}
-
-// CreateCheckpoint creates a Pebble checkpoint of the usage store at destDir.
-func (s *Store) CreateCheckpoint(destDir string) error {
-	return s.db.Checkpoint(destDir)
 }
 
 // Flush makes every committed WAL-less batch durable by forcing the mutable
@@ -168,11 +157,6 @@ func (s *Store) DB() *pebble.DB {
 // NewBatch creates a dal.WriteSession backed by the usage store's Pebble DB.
 func (s *Store) NewBatch() *dal.WriteSession {
 	return dal.NewWriteSessionFromDB(s.db)
-}
-
-// Path returns the directory of the usage store.
-func (s *Store) Path() string {
-	return s.dir
 }
 
 // ReadProgress returns the last audit sequence consumed by the usagebuilder.

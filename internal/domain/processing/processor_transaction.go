@@ -196,8 +196,6 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	if isNumscript {
 		producer := &numscriptPostingProducer{
 			cache:       ctx.NumscriptCache,
-			ledgerName:  ledger,
-			assetCache:  ctx.AssetCache,
 			preparation: ctx.preparation,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)

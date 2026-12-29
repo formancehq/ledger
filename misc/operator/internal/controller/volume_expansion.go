@@ -488,7 +488,6 @@ func (r *VolumeExpansionReconciler) loadVolumePVCs(
 
 		pvcs = append(pvcs, pvc.DeepCopy())
 		states = append(states, volumePVCState{
-			Name:            name,
 			RequestedBytes:  requested.Value(),
 			CapacityBytes:   capacity.Value(),
 			Bound:           pvc.Status.Phase == corev1.ClaimBound && pvc.Spec.VolumeName != "",

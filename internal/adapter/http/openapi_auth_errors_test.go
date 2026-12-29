@@ -87,7 +87,7 @@ func TestOpenAPI_NumscriptAuthentication(t *testing.T) {
 					}
 					handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{
 						Enabled: tc.enabled, KeySet: keySet, Issuers: []string{testAuthIssuer},
-						Service: "ledger", ScopeMapping: mapping,
+						ScopeMapping: mapping,
 					}, version.Info{}, nil)
 					path := strings.NewReplacer("{ledgerName}", "ledger1", "{name}", "script").Replace(operation.path)
 					r := httptest.NewRequest(operation.method, "http://localhost:9000"+path,

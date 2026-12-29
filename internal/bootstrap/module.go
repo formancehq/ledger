@@ -486,9 +486,9 @@ func Module() fx.Option {
 			func() *sensitive.Service {
 				return sensitive.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 			},
-			fx.Annotate(func(cfg Config, logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, ss *state.SharedState, respSigner *signing.ResponseSigner, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service) servicepb.BucketServiceServer {
-				return grpcadp.NewBucketServiceServer(logger, c, localCtrl, s, rs, attrs, ss, respSigner, cfg.QueryProfileThreshold, cfg.ClusterID, meterProvider, n, servicePool, info, redactor, cfg.ExperimentalStoreCheck)
-			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, ``, ``, ``, `name:"service"`, ``, ``)),
+			fx.Annotate(func(cfg Config, logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, respSigner *signing.ResponseSigner, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service) servicepb.BucketServiceServer {
+				return grpcadp.NewBucketServiceServer(logger, c, localCtrl, s, rs, attrs, respSigner, cfg.QueryProfileThreshold, meterProvider, n, servicePool, info, redactor, cfg.ExperimentalStoreCheck)
+			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, ``, ``, `name:"service"`, ``, ``)),
 			func(cfg Config, logger logging.Logger, s *dal.Store, applier *node.Applier) snapshotpb.SnapshotServiceServer {
 				return grpcadp.NewSnapshotServiceServer(logger, s, cfg.SnapshotSyncConfig.SessionTTL, applier)
 			},
@@ -1215,7 +1215,7 @@ func Module() fx.Option {
 // a cluster-secret misconfiguration (EN-1080): the join flow carries no user
 // JWT, so the only credential in play is the shared cluster secret sent as a
 // Bearer token. The error is fatal and never retried — looping on the same
-// (mis)configuration cannot succeed.
+// invalid configuration cannot succeed.
 //
 // It covers both inter-node join RPCs: peer discovery
 // (ClusterBootstrapService.GetPeers, before the fx app starts, where PeerID
@@ -1651,7 +1651,7 @@ func tryAddLearner(ctx context.Context, cfg Config, tlsCfg TLSConfig, logger log
 			// Unauthenticated is a hard configuration error, never transient:
 			// the target cluster's RaftServer rejected our cluster-secret
 			// bearer (missing, wrong, or malformed). Retrying with the same
-			// (mis)configuration can only loop forever, so fail fast with an
+			// invalid configuration can only loop forever, so fail fast with an
 			// actionable message instead of leaking the opaque gRPC status
 			// ("missing authorization metadata on Raft RPC", etc.) up the
 			// bootstrap chain. EN-1080.
@@ -1991,7 +1991,6 @@ func buildAuthConfig(cfg Config, logger logging.Logger, oidcKeySet oidc.KeySet) 
 	authCfg := internalauth.AuthConfig{
 		Enabled: cfg.AuthConfig.Enabled,
 		Issuers: issuers,
-		Service: cfg.AuthConfig.Service,
 	}
 
 	// Each discovery call and the keysets' JWKS reads are bounded by

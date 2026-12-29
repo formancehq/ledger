@@ -312,16 +312,6 @@ func (fsm *Machine) LastAppliedIndex() uint64 {
 	return fsm.State.LastAppliedIndex
 }
 
-// ClusterPolicy returns the policy state at the current apply position. It is
-// intended for callbacks invoked while PrepareEntries holds fsm.mu.
-func (fsm *Machine) ClusterPolicy() *commonpb.ClusterPolicy {
-	if fsm.State.ClusterPolicy == nil {
-		return nil
-	}
-
-	return fsm.State.ClusterPolicy.CloneVT()
-}
-
 func (fsm *Machine) CapabilityState() *commonpb.CapabilityState {
 	if fsm.State.CapabilityState == nil {
 		return nil
@@ -819,7 +809,6 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 
 	// Capture sentinel data before releasing the lock.
 	if fsm.sentinelMode {
-		pb.sentinelMode = true
 		pb.sentinelUpdates = deduplicateVolumeUpdates(ret.Results)
 		pb.sentinelLedgerNames, pb.sentinelDeletedLedgerNames = collectSentinelLedgerNames(ret.Results)
 		pb.sentinelTracer = fsm.sentinelTracer
@@ -2000,15 +1989,6 @@ func (fsm *Machine) QueryCheckpointSchedule() string {
 	return fsm.State.QueryCheckpointSchedule
 }
 
-// SetQueryCheckpointSchedule updates the query checkpoint schedule and fires the changed signal.
-// Must not be called from within ApplyEntries (use setQueryCheckpointSchedule instead).
-func (fsm *Machine) SetQueryCheckpointSchedule(s string) {
-	fsm.mu.Lock()
-	defer fsm.mu.Unlock()
-
-	fsm.setQueryCheckpointSchedule(s)
-}
-
 // setQueryCheckpointSchedule is the lock-free version for use within ApplyEntries
 // where fsm.mu is already held.
 func (fsm *Machine) setQueryCheckpointSchedule(s string) {
@@ -2039,7 +2019,6 @@ type PreparedBatch struct {
 	bloomReplacementEpoch uint64
 
 	// Sentinel data (captured during prepare, validated after commit).
-	sentinelMode               bool
 	sentinelUpdates            []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
 	sentinelLedgerNames        []string
 	sentinelDeletedLedgerNames map[string]struct{}

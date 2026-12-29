@@ -28,7 +28,7 @@ repos:
     stages: [pre-commit]
     name: golangci-lint-fmt
     description: Format staged Go files.
-    entry: bash scripts/git-hook-tool golangci-lint fmt
+    entry: bash scripts/git-hook-tool python3 scripts/git-hook-format-go --
     types: [go]
     language: system
   - id: yamllint

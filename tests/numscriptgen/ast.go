@@ -71,8 +71,6 @@ type PortionDiv struct {
 	Den *big.Int
 }
 
-func (d PortionDiv) Rat() *big.Rat { return new(big.Rat).SetFrac(d.Num, d.Den) }
-
 type SourceAllotmentClause struct {
 	Portion *big.Rat
 	// Rendered as a runtime-bound portion var instead of an n/d literal.

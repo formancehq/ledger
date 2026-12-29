@@ -95,7 +95,6 @@ func init() {
 type baseServer struct {
 	tlsServer       *ggrpc.Server
 	plaintextServer *ggrpc.Server
-	tlsConfig       *tls.Config
 
 	listener net.Listener
 	// listened records that Listen bound the port. closeListener clears
@@ -870,11 +869,10 @@ func buildBaseServer(name, host string, port int, logger logging.Logger, tlsCfg 
 	}
 
 	bs := &baseServer{
-		host:      host,
-		port:      port,
-		logger:    logger,
-		name:      name,
-		tlsConfig: tlsCfg,
+		host:   host,
+		port:   port,
+		logger: logger,
+		name:   name,
 	}
 
 	if tlsCfg != nil {

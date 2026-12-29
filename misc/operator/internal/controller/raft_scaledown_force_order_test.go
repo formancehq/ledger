@@ -29,8 +29,8 @@ func TestForceRemoveCrashedNodesDefersRefusedNode(t *testing.T) {
 	}
 
 	err := forceRemoveCrashedNodes(context.Background(), []nodeToRemove{
-		{ordinal: 2, nodeID: 3, crashed: true},
-		{ordinal: 1, nodeID: 2, crashed: true},
+		{nodeID: 3},
+		{nodeID: 2},
 	}, remove)
 	require.NoError(t, err)
 	require.Equal(t, []int32{3, 2, 3}, calls)
@@ -44,8 +44,8 @@ func TestForceRemoveCrashedNodesReturnsPersistentFailure(t *testing.T) {
 	persistent := errors.New("leader unavailable")
 	var calls []int32
 	err := forceRemoveCrashedNodes(context.Background(), []nodeToRemove{
-		{ordinal: 2, nodeID: 3, crashed: true},
-		{ordinal: 1, nodeID: 2, crashed: true},
+		{nodeID: 3},
+		{nodeID: 2},
 	}, func(nodeID int32) error {
 		calls = append(calls, nodeID)
 		if nodeID == 3 {
@@ -66,7 +66,7 @@ func TestForceRemoveCrashedNodesDoesNotRetryWithoutProgress(t *testing.T) {
 	refused := errors.New("an unapplied configuration change targets this node")
 	var calls []int32
 	err := forceRemoveCrashedNodes(context.Background(), []nodeToRemove{
-		{ordinal: 2, nodeID: 3, crashed: true},
+		{nodeID: 3},
 	}, func(nodeID int32) error {
 		calls = append(calls, nodeID)
 

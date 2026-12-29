@@ -109,7 +109,6 @@ func testAuthConfig(t *testing.T, keySet oidc.KeySet) AuthConfig {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 	}
 }
@@ -213,8 +212,8 @@ func TestAuthenticate_ExpiredToken(t *testing.T) {
 	cfg := testAuthConfig(t, keySet)
 
 	claims := newTestClaims("ledger:read")
-	pastTime := time.Now().Add(-1 * time.Hour)
-	claims.Expiration = oidc.FromTime(oidc.Time(pastTime.Unix()).AsTime())
+	expiredAt := time.Now().Add(-1 * time.Hour)
+	claims.Expiration = oidc.FromTime(oidc.Time(expiredAt.Unix()).AsTime())
 
 	token := signToken(t, privKey, claims)
 	ctx := ctxWithBearer(token)
@@ -345,7 +344,6 @@ func TestAuthenticate_EdDSA_Valid(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled:      true,
 		KeySet:       edKeySet,
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 		Ed25519AllowedScopes: map[string][]string{
 			"ed-key": {"ledger:read", "ledger:write"},
@@ -372,7 +370,6 @@ func TestAuthenticate_EdDSA_ExcessiveScopes(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled:      true,
 		KeySet:       edKeySet,
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 		Ed25519AllowedScopes: map[string][]string{
 			"ed-key": {"ledger:read"},
@@ -403,7 +400,6 @@ func TestAuthenticate_EdDSA_UnknownKey(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled: true,
 		KeySet:  edKeySet,
-		Service: "ledger",
 	}
 
 	claims := newTestClaims("ledger:read")
@@ -425,13 +421,12 @@ func TestAuthenticate_EdDSA_Expired(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled: true,
 		KeySet:  edKeySet,
-		Service: "ledger",
 	}
 
 	claims := newTestClaims("ledger:read")
 	claims.Issuer = ""
-	pastTime := time.Now().Add(-1 * time.Hour)
-	claims.Expiration = oidc.FromTime(oidc.Time(pastTime.Unix()).AsTime())
+	expiredAt := time.Now().Add(-1 * time.Hour)
+	claims.Expiration = oidc.FromTime(oidc.Time(expiredAt.Unix()).AsTime())
 
 	token := signEdDSA(t, edPriv, "ed-key", claims)
 	ctx := ctxWithBearer(token)
@@ -452,7 +447,6 @@ func TestAuthenticate_EdDSA_NoIssuerCheck(t *testing.T) {
 		Enabled: true,
 		KeySet:  edKeySet,
 		Issuers: []string{"https://oidc-issuer.example.com"}, // OIDC issuer configured but should be ignored for EdDSA
-		Service: "ledger",
 	}
 
 	claims := newTestClaims("ledger:read")
@@ -512,7 +506,6 @@ func TestAuthenticate_SuperuserMode_EdDSA_Allowed(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled:      true,
 		KeySet:       edKeySet,
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 		Ed25519AllowedScopes: map[string][]string{
 			"admin-key": {},
@@ -542,7 +535,6 @@ func TestAuthenticate_SuperuserMode_EdDSA_NotAllowed(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled:      true,
 		KeySet:       edKeySet,
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 		Ed25519AllowedScopes: map[string][]string{
 			"bot-key": {"ledger:read"},
@@ -581,7 +573,6 @@ func writesOnlyGRPCConfig(t *testing.T) (AuthConfig, *rsa.PrivateKey) {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: mapping,
 	}, privKey
 }
@@ -783,7 +774,7 @@ func TestEvaluateGRPCCredentialsLoadedEd25519Privileges(t *testing.T) {
 	loaded, err := LoadEd25519KeySet(path)
 	require.NoError(t, err)
 	cfg := AuthConfig{
-		Enabled: true, KeySet: loaded.KeySet, Service: "ledger", ScopeMapping: DefaultMapping("ledger"),
+		Enabled: true, KeySet: loaded.KeySet, ScopeMapping: DefaultMapping("ledger"),
 		Ed25519AllowedScopes: loaded.AllowedScopes, Ed25519SuperuserKeys: loaded.SuperuserKeys,
 	}
 

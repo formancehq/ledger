@@ -30,11 +30,10 @@ import (
 // Static caps. cel.CostLimit bounds AST evaluation cost; the other caps guard
 // against pathological rule sets a priori (before rules ever execute).
 const (
-	MaxRules       = 64
-	MaxExprLen     = 4096
-	MaxRegexLen    = 512
-	maxEvalCost    = 1_000_000
-	maxRegexCached = 256
+	MaxRules    = 64
+	MaxExprLen  = 4096
+	MaxRegexLen = 512
+	maxEvalCost = 1_000_000
 )
 
 // Proto message names as CEL sees them.

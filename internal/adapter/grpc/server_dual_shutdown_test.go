@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"crypto/tls"
 	"net"
 	"testing"
 
@@ -18,7 +17,7 @@ func TestDualListenerClosureIsGraceful(t *testing.T) {
 	require.NoError(t, listener.Close())
 	server := &baseServer{
 		tlsServer: ggrpc.NewServer(), plaintextServer: ggrpc.NewServer(),
-		tlsConfig: &tls.Config{MinVersion: tls.VersionTLS12}, name: "shutdown-test",
+		name: "shutdown-test",
 	}
 	require.NoError(t, server.serveDual(listener))
 }

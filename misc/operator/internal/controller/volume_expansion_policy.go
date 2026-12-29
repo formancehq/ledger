@@ -142,7 +142,6 @@ func validateAndResolveVolumeSpec(
 }
 
 type volumePVCState struct {
-	Name            string
 	RequestedBytes  int64
 	CapacityBytes   int64
 	Bound           bool

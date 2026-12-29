@@ -324,13 +324,11 @@ func contentTypeMiddleware(next http.Handler) http.Handler {
 type contentTypeResponseWriter struct {
 	http.ResponseWriter
 
-	statusCode  int
 	wroteHeader bool
 }
 
 func (rw *contentTypeResponseWriter) WriteHeader(code int) {
 	if !rw.wroteHeader {
-		rw.statusCode = code
 		rw.wroteHeader = true
 
 		// Set Content-Type to application/json if:

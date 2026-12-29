@@ -9,13 +9,14 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/pkg/actions"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 )
 
 var _ = Describe("UserConfigurableIndexes", Ordered, func() {
@@ -729,22 +730,6 @@ func findTxBuiltinIndex(indexes []*commonpb.Index, want commonpb.TransactionBuil
 // hasTxBuiltinIndex reports whether the given slice declares the builtin tx index.
 func hasTxBuiltinIndex(indexes []*commonpb.Index, want commonpb.TransactionBuiltinIndex) bool {
 	return findTxBuiltinIndex(indexes, want) != nil
-}
-
-// findLogBuiltinIndex returns the Index entry matching the given
-// LogBuiltinIndex, or nil when absent.
-func findLogBuiltinIndex(indexes []*commonpb.Index, want commonpb.LogBuiltinIndex) *commonpb.Index {
-	for _, idx := range indexes {
-		b, ok := idx.GetId().GetKind().(*commonpb.IndexID_LogBuiltin)
-		if !ok {
-			continue
-		}
-		if b.LogBuiltin == want {
-			return idx
-		}
-	}
-
-	return nil
 }
 
 // hasMetadataIndex reports whether the given slice declares a metadata index

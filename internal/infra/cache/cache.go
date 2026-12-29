@@ -37,10 +37,9 @@ func newShardedMap[T any]() *kv.ShardedMap[attributes.U128, attributes.Entry[T]]
 // Only Rotate needs synchronization, which is done by the FSM goroutine
 // under Cache.mu — no contention with admission goroutines.
 type AttributeCache[T any] struct {
-	gen0      atomic.Pointer[kv.ShardedMap[attributes.U128, attributes.Entry[T]]]
-	gen1      atomic.Pointer[kv.ShardedMap[attributes.U128, attributes.Entry[T]]]
-	Cache     *Cache
-	cacheType string
+	gen0  atomic.Pointer[kv.ShardedMap[attributes.U128, attributes.Entry[T]]]
+	gen1  atomic.Pointer[kv.ShardedMap[attributes.U128, attributes.Entry[T]]]
+	Cache *Cache
 }
 
 func (a *AttributeCache[T]) Gen0() *kv.ShardedMap[attributes.U128, attributes.Entry[T]] {
@@ -114,7 +113,7 @@ type CacheStatus int
 
 const (
 	// CacheHit means the key is in cache somewhere within the reachable
-	// horizon (Gen0 hit now, or Gen1 hit that AttributeCache.Get's gen0→gen1
+	// horizon (Gen0 hit now, or Gen1 hit that the gen0→gen1
 	// fallback will surface at apply). No Pebble read is required. The
 	// coverage_bits gate (invariant #9) bounds the FSM's read horizon to
 	// admission's declared preload set, so the fallback can only reach
@@ -200,7 +199,7 @@ func (a *AttributeCache[T]) CheckCache(at uint64, k attributes.U128) CacheStatus
 		// discarded.
 		//
 		// If Gen0 has the key now, post-rotation it sits in new Gen1 only.
-		// Get's gen0→gen1 fallback still surfaces it (and lazy Del promotes
+		// The gen0→gen1 fallback in Get still surfaces it (and lazy Del promotes
 		// on tombstone if the handler deletes).
 		if _, ok := a.gen0.Load().Get(k); ok {
 			return CacheHit
@@ -220,10 +219,9 @@ func (a *AttributeCache[T]) CheckCache(at uint64, k attributes.U128) CacheStatus
 	}
 }
 
-func newAttributeCache[T any](cache *Cache, cacheType string) *AttributeCache[T] {
+func newAttributeCache[T any](cache *Cache) *AttributeCache[T] {
 	ac := &AttributeCache[T]{
-		Cache:     cache,
-		cacheType: cacheType,
+		Cache: cache,
 	}
 	ac.gen0.Store(newShardedMap[T]())
 	ac.gen1.Store(newShardedMap[T]())
@@ -277,8 +275,6 @@ type Cache struct {
 	// Metrics (nil if not initialized)
 	rotations       metric.Int64Counter
 	generationGauge metric.Int64Gauge
-	// sizeRegistration holds the callback registration for size metrics
-	sizeRegistration metric.Registration
 }
 
 // rotateLocked performs the actual rotation of all cache generations.
@@ -438,11 +434,12 @@ func (c *Cache) initMetrics(m metric.Meter) error {
 		return err
 	}
 
-	// Register callback to observe cache sizes using the caches/cacheNames slices.
+	// Register the callback for the meter provider lifetime; cache metrics have no
+	// separate shutdown lifecycle. Observe sizes through the caches/cacheNames slices.
 	allCaches := c.caches
 	allNames := c.cacheNames
 
-	registration, err := m.RegisterCallback(
+	_, err = m.RegisterCallback(
 		func(_ context.Context, o metric.Observer) error {
 			for i, ac := range allCaches {
 				o.ObserveInt64(sizeGauge, int64(ac.Size()), // #nosec G115 -- The cache-size counter tracks the number of entries in memory.
@@ -459,7 +456,6 @@ func (c *Cache) initMetrics(m metric.Meter) error {
 
 	c.rotations = rotations
 	c.generationGauge = generation
-	c.sizeRegistration = registration
 
 	return nil
 }
@@ -557,19 +553,19 @@ func New(generationThreshold uint64, m metric.Meter) (*Cache, error) {
 	// RecoverState.
 	ret.epoch.Store(1)
 	ret.generationThreshold.Store(generationThreshold)
-	ret.Volumes = newAttributeCache[*raftcmdpb.VolumePair](ret, "volumes")
-	ret.AccountMetadata = newAttributeCache[*commonpb.MetadataValue](ret, "account_metadata")
-	ret.References = newAttributeCache[*commonpb.TransactionReferenceValue](ret, "references")
-	ret.Ledgers = newAttributeCache[*commonpb.LedgerInfo](ret, "ledgers")
-	ret.Boundaries = newAttributeCache[*raftcmdpb.LedgerBoundaries](ret, "boundaries")
-	ret.Transactions = newAttributeCache[*commonpb.TransactionState](ret, "transactions")
-	ret.SinkConfigs = newAttributeCache[*commonpb.SinkConfig](ret, "sink_configs")
-	ret.NumscriptVersions = newAttributeCache[*commonpb.NumscriptVersionValue](ret, "numscript_versions")
-	ret.NumscriptContents = newAttributeCache[*commonpb.NumscriptInfo](ret, "numscript_contents")
-	ret.PreparedQueries = newAttributeCache[*commonpb.PreparedQuery](ret, "prepared_queries")
-	ret.LedgerMetadata = newAttributeCache[*commonpb.MetadataValue](ret, "ledger_metadata")
-	ret.Indexes = newAttributeCache[*commonpb.Index](ret, "indexes")
-	ret.AccountIncarnations = newAttributeCache[*commonpb.AccountIncarnation](ret, "account_incarnations")
+	ret.Volumes = newAttributeCache[*raftcmdpb.VolumePair](ret)
+	ret.AccountMetadata = newAttributeCache[*commonpb.MetadataValue](ret)
+	ret.References = newAttributeCache[*commonpb.TransactionReferenceValue](ret)
+	ret.Ledgers = newAttributeCache[*commonpb.LedgerInfo](ret)
+	ret.Boundaries = newAttributeCache[*raftcmdpb.LedgerBoundaries](ret)
+	ret.Transactions = newAttributeCache[*commonpb.TransactionState](ret)
+	ret.SinkConfigs = newAttributeCache[*commonpb.SinkConfig](ret)
+	ret.NumscriptVersions = newAttributeCache[*commonpb.NumscriptVersionValue](ret)
+	ret.NumscriptContents = newAttributeCache[*commonpb.NumscriptInfo](ret)
+	ret.PreparedQueries = newAttributeCache[*commonpb.PreparedQuery](ret)
+	ret.LedgerMetadata = newAttributeCache[*commonpb.MetadataValue](ret)
+	ret.Indexes = newAttributeCache[*commonpb.Index](ret)
+	ret.AccountIncarnations = newAttributeCache[*commonpb.AccountIncarnation](ret)
 
 	// Register all caches for iteration in Rotate/Reset/metrics.
 	ret.caches = []CacheOps{

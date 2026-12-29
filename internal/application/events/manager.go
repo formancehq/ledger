@@ -283,9 +283,6 @@ func (m *Manager) reconcileGeneration(generation uint64, isLeader, stopped bool)
 // Returns nil if the sink type is unsupported or creation fails.
 func (m *Manager) startSink(sc *commonpb.SinkConfig, generation uint64) *managedSink {
 	emitterCfg := DefaultEmitterConfig()
-	if sc.GetFormat() != "" {
-		emitterCfg.Format = Format(sc.GetFormat())
-	}
 
 	if sc.GetBatchSize() > 0 {
 		emitterCfg.BatchSize = int(sc.GetBatchSize())

@@ -333,7 +333,6 @@ func newScopedHandler(t *testing.T, keySet oidc.KeySet) http.Handler {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testAuthIssuer},
-		Service:      "ledger",
 		ScopeMapping: internalauth.DefaultMapping("ledger"),
 	}, version.Info{}, nil)
 }

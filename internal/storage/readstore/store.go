@@ -952,13 +952,8 @@ func (s *Store) ReadAllIndexVersionStatesFrom(reader dal.PebbleReader) ([]IndexV
 	return out, iter.Error()
 }
 
-// ReadAllBackfillProgress returns all backfill cursors for startup recovery.
-func (s *Store) ReadAllBackfillProgress() (map[string]uint64, error) {
-	return readAllBackfillProgress(s.db)
-}
-
-// ReadAllBackfillProgressFrom is the snapshot-aware variant of
-// ReadAllBackfillProgress. Multi-step callers hold a *pebble.Snapshot
+// ReadAllBackfillProgressFrom returns all backfill cursors from the given reader.
+// Multi-step callers hold a *pebble.Snapshot
 // (via NewSnapshot()) and pass it in so every cursor in the returned
 // map is coherent with the caller's other snapshot-based reads.
 func (s *Store) ReadAllBackfillProgressFrom(reader dal.PebbleReader) (map[string]uint64, error) {
@@ -1004,7 +999,7 @@ func readAllBackfillProgress(reader dal.PebbleReader) (map[string]uint64, error)
 	return result, nil
 }
 
-// BackfillEntry is a decoded backfill progress entry returned by ListBackfillProgress.
+// BackfillEntry is a decoded backfill progress entry returned by ListBackfillProgressFrom.
 type BackfillEntry struct {
 	LedgerName string
 	Kind       byte   // BackfillKindTxBuiltin, etc.
@@ -1012,13 +1007,8 @@ type BackfillEntry struct {
 	Cursor     uint64
 }
 
-// ListBackfillProgress reads and decodes all backfill progress entries.
-func (s *Store) ListBackfillProgress() ([]BackfillEntry, error) {
-	return decodeBackfillProgress(s.ReadAllBackfillProgress())
-}
-
-// ListBackfillProgressFrom is the snapshot-aware variant of
-// ListBackfillProgress. Multi-step callers reading from a
+// ListBackfillProgressFrom reads and decodes all backfill progress entries.
+// Multi-step callers reading from a
 // *pebble.Snapshot pass it here so the per-cursor values in the
 // returned slice come from the same point-in-time view.
 func (s *Store) ListBackfillProgressFrom(reader dal.PebbleReader) ([]BackfillEntry, error) {

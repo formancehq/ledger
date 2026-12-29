@@ -206,6 +206,6 @@ func numscriptNames(count int) []*commonpb.NumscriptInfo {
 }
 
 func numscriptServer(controller *ctrlmock.MockController) servicepb.BucketServiceServer {
-	return ledgergrpc.NewBucketServiceServer(logging.Testing(), controller, nil, nil, nil, nil, nil, nil,
-		0, "", noop.NewMeterProvider(), nil, nil, version.Info{}, nil, false)
+	return ledgergrpc.NewBucketServiceServer(logging.Testing(), controller, nil, nil, nil, nil, nil,
+		0, noop.NewMeterProvider(), nil, nil, version.Info{}, nil, false)
 }

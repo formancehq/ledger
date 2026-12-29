@@ -110,8 +110,10 @@ The Protobuf lint and generation hooks and the dashboard test hook use the
 [shared validation caches](local-validation.md#shared-external-caches) for Go
 commands.
 
-The Go formatter receives the staged Go paths. It does not run the full Go
-normalization or package tests at commit time.
+The Go formatter receives the staged Go paths and groups them by their nearest
+`go.mod`. It runs from each owning module's directory so import grouping agrees
+with that module's CI lint recipe. It does not run full Go normalization or
+package tests at commit time.
 
 Both Protobuf hooks run when you stage changes to a `.proto` file under `misc/proto/`.
 Changes to generator sources or the vtprotobuf postprocessor also trigger

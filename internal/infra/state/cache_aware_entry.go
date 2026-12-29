@@ -19,7 +19,7 @@ import (
 //   - Get / GetKey: read from the in-memory cache (delegates to KeyStore)
 //   - PutWithCache: atomically writes to KeyStore + 0xF1 (Attribute) + 0xFF (cache zone)
 //   - KeyStore: returns the inner KeyStore for DerivedKeyStore overlay construction
-//   - Attr / CacheType: expose internals for the WriteSet.Merge() pipeline
+//   - CacheType: exposes the cache type for the WriteSet.Merge() pipeline
 type CacheAwareEntry[K attributes.Key, V proto.Message] struct {
 	store     *attributes.KeyStore[K, V]
 	attr      *attributes.Attribute[V]
@@ -77,12 +77,6 @@ func (c *CacheAwareEntry[K, V]) PutWithCache(
 
 func (c *CacheAwareEntry[K, V]) KeyStore() *attributes.KeyStore[K, V] {
 	return c.store
-}
-
-// Attr returns the inner Attribute for the WriteSet.Merge() pipeline.
-// Used by mergeAndTrackBloom and mergeSimpleWithCache.
-func (c *CacheAwareEntry[K, V]) Attr() *attributes.Attribute[V] {
-	return c.attr
 }
 
 // CacheType returns the 0xFF cache sub-attribute byte.

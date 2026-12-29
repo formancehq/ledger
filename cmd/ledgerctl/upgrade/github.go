@@ -23,12 +23,11 @@ const (
 )
 
 type releaseInfo struct {
-	TagName         string      `json:"tag_name"`
-	Name            string      `json:"name"`
-	TargetCommitish string      `json:"target_commitish"`
-	Draft           bool        `json:"draft"`
-	Prerelease      bool        `json:"prerelease"`
-	Assets          []assetInfo `json:"assets"`
+	TagName    string      `json:"tag_name"`
+	Name       string      `json:"name"`
+	Draft      bool        `json:"draft"`
+	Prerelease bool        `json:"prerelease"`
+	Assets     []assetInfo `json:"assets"`
 }
 
 type assetInfo struct {

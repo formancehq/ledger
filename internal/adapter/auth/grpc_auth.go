@@ -30,7 +30,6 @@ type AuthConfig struct {
 	Enabled              bool
 	KeySet               oidc.KeySet
 	Issuers              []string // trusted OIDC issuers
-	Service              string
 	ScopeMapping         ScopeMapping
 	Ed25519AllowedScopes map[string][]string // keyID -> allowed scopes (nil = no Ed25519 auth)
 	Ed25519SuperuserKeys map[string]bool     // keyID -> true if the key can emit superuser-mode tokens

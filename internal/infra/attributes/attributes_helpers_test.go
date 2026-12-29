@@ -220,26 +220,22 @@ func TestAccumulatorFeedAndFlush(t *testing.T) {
 	require.True(t, foundBob)
 }
 
-func TestAccumulatorEmptyFlush(t *testing.T) {
+func TestAccumulatorBaseEmptyFlush(t *testing.T) {
 	t.Parallel()
 
 	attrs := New()
-	acc := attrs.Volume.NewAccumulator()
+	acc := accumulatorBase[*raftcmdpb.VolumePair]{attr: attrs.Volume}
 
 	// Flush with no data fed should return empty
-	results := acc.Flush()
-	require.Empty(t, results)
+	require.Nil(t, acc.flush())
 }
 
-func TestAccumulatorPrefix(t *testing.T) {
+func TestAttributePrefix(t *testing.T) {
 	t.Parallel()
 
 	attrs := New()
-	acc := attrs.Volume.NewAccumulator()
-	require.Equal(t, dal.SubAttrVolume, acc.Prefix())
-
-	metaAcc := attrs.Metadata.NewAccumulator()
-	require.Equal(t, dal.SubAttrMetadata, metaAcc.Prefix())
+	require.Equal(t, dal.SubAttrVolume, attrs.Volume.Prefix())
+	require.Equal(t, dal.SubAttrMetadata, attrs.Metadata.Prefix())
 }
 
 func TestGetReturnsLatestSet(t *testing.T) {
@@ -421,11 +417,11 @@ func makePebbleKey(canonical []byte, attrType byte) []byte {
 	return dal.DefaultBucketKey(key...)
 }
 
-func TestAccumulatorFeedPublicMethod(t *testing.T) {
+func TestAccumulatorBaseFeedAndFlush(t *testing.T) {
 	t.Parallel()
 
 	attrs := New()
-	acc := attrs.Metadata.NewAccumulator()
+	acc := accumulatorBase[*commonpb.MetadataValue]{attr: attrs.Metadata}
 
 	canonical := []byte("ledger\x00account\x00field")
 
@@ -436,9 +432,10 @@ func TestAccumulatorFeedPublicMethod(t *testing.T) {
 
 	pebbleKey := makePebbleKey(canonical, dal.SubAttrMetadata)
 
-	matched, feedErr := acc.Feed(pebbleKey, baseBytes)
+	matched, previous, feedErr := acc.feed(pebbleKey, baseBytes)
 	require.NoError(t, feedErr)
 	require.True(t, matched)
+	require.Nil(t, previous)
 
 	// Feed a different canonical key
 	canonical2 := []byte("ledger\x00account2\x00field")
@@ -448,20 +445,26 @@ func TestAccumulatorFeedPublicMethod(t *testing.T) {
 
 	pebbleKey2 := makePebbleKey(canonical2, dal.SubAttrMetadata)
 
-	matched, feedErr = acc.Feed(pebbleKey2, base2Bytes)
+	matched, previous, feedErr = acc.feed(pebbleKey2, base2Bytes)
 	require.NoError(t, feedErr)
 	require.True(t, matched)
+	require.NotNil(t, previous)
+	require.Equal(t, canonical, previous.CanonicalKey)
+	require.True(t, baseValue.EqualVT(previous.Value))
 
-	// Flush to get all results
-	results := acc.Flush()
-	require.Len(t, results, 2) // Both canonical keys
+	// The final key is emitted on flush, after the previous key was emitted by feed.
+	last := acc.flush()
+	require.NotNil(t, last)
+	require.Equal(t, canonical2, last.CanonicalKey)
+	require.True(t, base2Value.EqualVT(last.Value))
+	require.Nil(t, acc.flush())
 }
 
-func TestAccumulatorFeedNonMatchingPrefix(t *testing.T) {
+func TestAccumulatorBaseFeedNonMatchingPrefix(t *testing.T) {
 	t.Parallel()
 
 	attrs := New()
-	acc := attrs.Metadata.NewAccumulator()
+	acc := accumulatorBase[*commonpb.MetadataValue]{attr: attrs.Metadata}
 
 	// Build a key with a different attribute prefix (volume instead of metadata)
 	canonical := []byte("ledger\x00account\x00USD")
@@ -471,20 +474,22 @@ func TestAccumulatorFeedNonMatchingPrefix(t *testing.T) {
 
 	pebbleKey := makePebbleKey(canonical, dal.SubAttrVolume)
 
-	matched, feedErr := acc.Feed(pebbleKey, baseBytes)
+	matched, previous, feedErr := acc.feed(pebbleKey, baseBytes)
 	require.NoError(t, feedErr)
 	require.False(t, matched, "volume key should not match metadata accumulator")
+	require.Nil(t, previous)
 }
 
-func TestAccumulatorFeedTooShortKey(t *testing.T) {
+func TestAccumulatorBaseFeedTooShortKey(t *testing.T) {
 	t.Parallel()
 
 	attrs := New()
-	acc := attrs.Metadata.NewAccumulator()
+	acc := accumulatorBase[*commonpb.MetadataValue]{attr: attrs.Metadata}
 
 	// Key shorter than 1+SuffixLen (need <= 2 bytes to be too short)
 	shortKey := make([]byte, 1)
-	matched, feedErr := acc.Feed(shortKey, []byte("value"))
+	matched, previous, feedErr := acc.feed(shortKey, []byte("value"))
 	require.NoError(t, feedErr)
 	require.False(t, matched)
+	require.Nil(t, previous)
 }

@@ -135,7 +135,7 @@ func TestAtomicApplyHTTPAuthorizesEveryOperation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			router := NewHandler(logging.Testing(), NewMockBackend(gomock.NewController(t)), internalauth.AuthConfig{Enabled: true, KeySet: keySet, Issuers: []string{testAuthIssuer}, Service: "ledger", ScopeMapping: internalauth.DefaultMapping("ledger")}, version.Info{}, nil)
+			router := NewHandler(logging.Testing(), NewMockBackend(gomock.NewController(t)), internalauth.AuthConfig{Enabled: true, KeySet: keySet, Issuers: []string{testAuthIssuer}, ScopeMapping: internalauth.DefaultMapping("ledger")}, version.Info{}, nil)
 			r := httptest.NewRequest(http.MethodPost, "/v3/_/apply", strings.NewReader(body))
 			r.Header.Set("Content-Type", "application/json")
 			if tc.token != "" {
@@ -171,7 +171,7 @@ func TestAtomicApplyHTTPIndexMutationsRequireWriteIndexes(t *testing.T) {
 
 					return &servicepb.ApplyResponse{}, nil
 				}}
-				router := NewHandler(logging.Testing(), NewMockBackend(gomock.NewController(t)), internalauth.AuthConfig{Enabled: true, KeySet: keySet, Issuers: []string{testAuthIssuer}, Service: "ledger", ScopeMapping: internalauth.DefaultMapping("ledger")}, version.Info{}, service)
+				router := NewHandler(logging.Testing(), NewMockBackend(gomock.NewController(t)), internalauth.AuthConfig{Enabled: true, KeySet: keySet, Issuers: []string{testAuthIssuer}, ScopeMapping: internalauth.DefaultMapping("ledger")}, version.Info{}, service)
 				r := httptest.NewRequest(http.MethodPost, "/v3/_/apply", strings.NewReader(body))
 				r.Header.Set("Content-Type", "application/json")
 				r.Header.Set("Authorization", "Bearer "+signToken(t, key, testClaims(tc.scope)))

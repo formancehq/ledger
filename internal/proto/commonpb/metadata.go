@@ -185,15 +185,6 @@ func AccountMetadataToHTTPMap(m map[string]*MetadataMap) map[string]map[string]a
 	return result
 }
 
-// MetadataMapToAnyMap converts a *MetadataMap to map[string]any with typed values.
-func MetadataMapToAnyMap(mm *MetadataMap) map[string]any {
-	if mm == nil {
-		return nil
-	}
-
-	return MetadataToAnyMap(mm.GetValues())
-}
-
 // MetadataValueFromAny infers a MetadataValue from a JSON-decoded any value.
 // Per RFC section 5.2:
 //   - bool → bool_value
@@ -401,20 +392,6 @@ func MetadataFromAnyMap(m map[string]any) (map[string]*MetadataValue, error) {
 	}
 
 	return result, nil
-}
-
-// AccountMetadataToAnyMap converts a map[string]*MetadataMap to map[string]map[string]any.
-func AccountMetadataToAnyMap(m map[string]*MetadataMap) map[string]map[string]any {
-	if m == nil {
-		return nil
-	}
-
-	result := make(map[string]map[string]any, len(m))
-	for k, v := range m {
-		result[k] = MetadataMapToAnyMap(v)
-	}
-
-	return result
 }
 
 // MarshalJSON implements json.Marshaler for MetadataMap.

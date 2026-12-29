@@ -2,7 +2,6 @@
 package testenv
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"sort"
@@ -58,40 +57,6 @@ func Environment(overrides ...string) []string {
 	}
 
 	return environment
-}
-
-// EnvironmentMap is Environment with map-shaped fixture overrides.
-func EnvironmentMap(overrides map[string]string) []string {
-	names := make([]string, 0, len(overrides))
-	for name := range overrides {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	values := make([]string, 0, len(names))
-	for _, name := range names {
-		values = append(values, name+"="+overrides[name])
-	}
-
-	return Environment(values...)
-}
-
-// SanitizeProcess removes outer AI identity from the test binary itself. Use
-// it from TestMain when production code called in-process resolves Git before a
-// per-command fixture environment can be supplied.
-func SanitizeProcess() error {
-	environment := Environment()
-	os.Clearenv()
-	for _, item := range environment {
-		name, value, found := strings.Cut(item, "=")
-		if !found {
-			continue
-		}
-		if err := os.Setenv(name, value); err != nil {
-			return fmt.Errorf("restore sanitized environment variable %s: %w", name, err)
-		}
-	}
-
-	return nil
 }
 
 // Command gives a test subprocess the sanitized environment.

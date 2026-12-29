@@ -39,7 +39,6 @@ func TestHTTPAuthMiddleware_PublicEndpoints(t *testing.T) {
 		Enabled: true,
 		KeySet:  keySet,
 		Issuers: []string{testIssuer},
-		Service: "ledger",
 	})(ok200)
 
 	for _, path := range []string{"/health", "/livez", "/readyz", "/_info"} {
@@ -223,7 +222,6 @@ func TestHTTPAuthMiddleware_ExpandsScopesInContext(t *testing.T) {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 	}
 	handler := HTTPAuthMiddleware(cfg)(inner)
@@ -335,7 +333,6 @@ func TestRequireScope_NoClaims(t *testing.T) {
 
 	cfg := AuthConfig{
 		Enabled:      true,
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 	}
 	handler := RequireScope(cfg, ScopeTransactionsWrite)(ok200)
@@ -354,7 +351,6 @@ func TestRequireScope_MatchingScope(t *testing.T) {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 	}
 
@@ -378,7 +374,6 @@ func TestRequireScope_WrongScope(t *testing.T) {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 	}
 
@@ -401,7 +396,6 @@ func TestRequireScope_WriteScope(t *testing.T) {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 	}
 
@@ -438,7 +432,6 @@ func TestRequireScope_LedgersRead_GatesLogListing(t *testing.T) {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 	}
 
@@ -490,7 +483,6 @@ func TestHTTPAuthMiddleware_EdDSA_ValidToken(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled: true,
 		KeySet:  edKeySet,
-		Service: "ledger",
 		Ed25519AllowedScopes: map[string][]string{
 			"ed-http-key": {"ledger:read", "ledger:write"},
 		},
@@ -517,7 +509,6 @@ func TestHTTPAuthMiddleware_EdDSA_ExcessiveScopes(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled: true,
 		KeySet:  edKeySet,
-		Service: "ledger",
 		Ed25519AllowedScopes: map[string][]string{
 			"ed-http-key": {"ledger:read"},
 		},
@@ -543,7 +534,6 @@ func TestHTTPAuthMiddleware_EdDSA_GranularScopeFromVirtualScopeKey(t *testing.T)
 	cfg := AuthConfig{
 		Enabled:      true,
 		KeySet:       edKeySet,
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 		Ed25519AllowedScopes: map[string][]string{
 			"ed-http-key": {"ledger:read"},
@@ -574,7 +564,6 @@ func TestHTTPAuthMiddleware_EdDSA_UnknownKey(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled: true,
 		KeySet:  edKeySet,
-		Service: "ledger",
 	}
 	handler := HTTPAuthMiddleware(cfg)(ok200)
 
@@ -596,7 +585,6 @@ func TestRequireScope_EdDSA_MatchingScope(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled:      true,
 		KeySet:       edKeySet,
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 		Ed25519AllowedScopes: map[string][]string{
 			"ed-http-key": {"ledger:read", "ledger:write"},
@@ -634,7 +622,6 @@ func TestHTTPAuthMiddleware_SuperuserMode_GrantsAllScopes(t *testing.T) {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 	}
 	handler := HTTPAuthMiddleware(cfg)(inner)
@@ -664,7 +651,6 @@ func TestRequireScope_SuperuserMode_PassesAnyScope(t *testing.T) {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 	}
 
@@ -699,7 +685,6 @@ func writesOnlyConfig(t *testing.T) (AuthConfig, *rsa.PrivateKey) {
 		Enabled:      true,
 		KeySet:       keySet,
 		Issuers:      []string{testIssuer},
-		Service:      "ledger",
 		ScopeMapping: mapping,
 	}, privKey
 }
@@ -780,7 +765,6 @@ func TestRequireScope_EdDSA_WrongScope(t *testing.T) {
 	cfg := AuthConfig{
 		Enabled:      true,
 		KeySet:       edKeySet,
-		Service:      "ledger",
 		ScopeMapping: DefaultMapping("ledger"),
 		Ed25519AllowedScopes: map[string][]string{
 			"ed-http-key": {"ledger:read", "ledger:write"},

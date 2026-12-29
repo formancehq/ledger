@@ -58,7 +58,7 @@ func TestBackupCLIAuthenticatedSyncScopes(t *testing.T) {
 			require.NoError(t, err)
 			const keyID = "operator"
 			cfg := internalauth.AuthConfig{
-				Enabled: true, Service: "ledger", ScopeMapping: internalauth.DefaultMapping("ledger"),
+				Enabled: true, ScopeMapping: internalauth.DefaultMapping("ledger"),
 				KeySet:               oidc.NewStaticKeySet(jose.JSONWebKey{Key: publicKey, KeyID: keyID, Algorithm: string(jose.EdDSA), Use: "sig"}),
 				Ed25519AllowedScopes: map[string][]string{keyID: {"ledger:WriteCluster", "ledger:ReadCluster"}},
 			}

@@ -199,7 +199,6 @@ func RunMarketplace(r *Runner) error {
 
 	// Track purchase details for reverts and payout calculations
 	type purchaseRecord struct {
-		customer int
 		merchant int
 		amount   int64
 		reverted bool
@@ -241,7 +240,6 @@ func RunMarketplace(r *Runner) error {
 			}, nil))
 
 			purchaseRecords = append(purchaseRecords, purchaseRecord{
-				customer: customer,
 				merchant: merchant,
 				amount:   amount,
 			})

@@ -120,9 +120,7 @@ func podExecWithTimeout(ctx context.Context, cfg *rest.Config, clientset kuberne
 
 // nodeToRemove is a scale-down target classified by its pod state.
 type nodeToRemove struct {
-	ordinal int32
-	nodeID  int32
-	crashed bool
+	nodeID int32
 }
 
 // raftScaleDown removes Raft nodes before StatefulSet scale-down.
@@ -179,7 +177,7 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 		pod := podName(ledger.Name, int(ordinal))
 
 		crashed := isPodCrashed(ctx, clientset, ledger.Namespace, pod)
-		n := nodeToRemove{ordinal: ordinal, nodeID: nodeID, crashed: crashed}
+		n := nodeToRemove{nodeID: nodeID}
 		if crashed {
 			crashedNodes = append(crashedNodes, n)
 		} else {
