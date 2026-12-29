@@ -1,13 +1,13 @@
 package accounts
 
 import (
-	"errors"
+	"context"
 	"fmt"
-	"io"
 	"strconv"
 
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
 	"github.com/formancehq/invariants"
@@ -152,128 +152,24 @@ func fetchAllAccounts(cmd *cobra.Command, client servicepb.BucketServiceClient, 
 }
 
 func fetchAccountsWithPager(cmd *cobra.Command, client servicepb.BucketServiceClient, ledgerName string, pgn cmdutil.PaginationFlags, filter *commonpb.QueryFilter, cns cmdutil.ConsistencyFlags, showProfile bool, rescale *uint8) error {
-	page := pgn
-	pageNum := 1
-
-	for {
-		ctx, cancel := cmdutil.GetContext(cmd)
-		if showProfile {
-			ctx = cmdutil.ProfileContext(ctx)
-		}
-
-		spinner := cmdutil.StartSpinner(fmt.Sprintf("Fetching page %d...", pageNum))
-
-		stream, err := client.ListAccounts(ctx, &servicepb.ListAccountsRequest{
-			Ledger:  ledgerName,
-			Options: cmdutil.BuildListOptions(page, cns, filter),
-		})
-		if err != nil {
-			cancel()
-
-			_ = spinner.Stop()
-
-			return cmdutil.FormatGRPCError("failed to list accounts", err)
-		}
-
-		var accounts []*commonpb.Account
-
-		for {
-			account, err := stream.Recv()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-
-			if err != nil {
-				cancel()
-
-				_ = spinner.Stop()
-
-				return cmdutil.FormatGRPCError("failed to receive account", err)
-			}
-
-			accounts = append(accounts, account)
-		}
-
-		cancel()
-
-		if len(accounts) == 0 {
-			spinner.Info("No more accounts.")
-
-			if pageNum == 1 {
-				pterm.Info.Println("No accounts found.")
-				pterm.Println(pterm.Gray("Create transactions to populate accounts."))
-			}
-
-			if showProfile {
-				cmdutil.RenderProfile(cmdutil.ExtractProfile(stream.Trailer()))
-			}
-
-			cmdutil.EmitCursorHints(cmd, cmdutil.CursorsFromTrailer(stream.Trailer()))
-
-			return nil
-		}
-
-		_ = spinner.Stop()
-
-		structuredOutput := cmdutil.IsStructuredOutput(cmd)
-
-		if structuredOutput {
-			if handled, err := cmdutil.EncodeStructured(cmd, accounts); handled && err != nil {
-				return err
-			}
-		} else {
+	return cmdutil.RunPager(cmd, pgn, showProfile, cmdutil.Pager[commonpb.Account]{
+		Singular:  "account",
+		Plural:    "accounts",
+		EmptyHint: "Create transactions to populate accounts.",
+		Fetch: func(ctx context.Context, page cmdutil.PaginationFlags) (grpc.ServerStreamingClient[commonpb.Account], error) {
+			return client.ListAccounts(ctx, &servicepb.ListAccountsRequest{
+				Ledger:  ledgerName,
+				Options: cmdutil.BuildListOptions(page, cns, filter),
+			})
+		},
+		Render: func(items []*commonpb.Account, pageNum int) error {
 			pterm.Println()
 			pterm.Printf("Accounts (Page %d)\n", pageNum)
 			pterm.Println(pterm.Gray("─────────────────────────────────"))
 
-			if err := renderAccountsTable(accounts, rescale); err != nil {
-				return err
-			}
-		}
-
-		if showProfile {
-			cmdutil.RenderProfile(cmdutil.ExtractProfile(stream.Trailer()))
-		}
-
-		cursors := cmdutil.CursorsFromTrailer(stream.Trailer())
-
-		if structuredOutput {
-			// The JSON/YAML payload went to stdout above; the page tokens go to
-			// stderr so scripts can pick them up without parsing gRPC trailers.
-			cmdutil.EmitCursorHints(cmd, cursors)
-
-			return nil
-		}
-
-		if cursors.Next == "" {
-			pterm.Info.Println("End of accounts.")
-			cmdutil.EmitPreviousCursorHint(cmd, cursors.Previous)
-
-			return nil
-		}
-
-		page.Cursor = cursors.Next
-
-		// Declining the prompt below ends the walk, so both tokens are shown
-		// first.
-		cmdutil.EmitCursorHints(cmd, cursors)
-		if !cmdutil.CanPrompt() {
-			return nil
-		}
-
-		result, err := cmdutil.PromptConfirm(pterm.DefaultInteractiveConfirm.
-			WithDefaultText("Load next page?").
-			WithDefaultValue(true))
-		if err != nil {
-			return fmt.Errorf("failed to read input: %w", err)
-		}
-
-		if !result {
-			return nil
-		}
-
-		pageNum++
-	}
+			return renderAccountsTable(items, rescale)
+		},
+	})
 }
 
 func renderAccountsTable(accounts []*commonpb.Account, rescale *uint8) error {

@@ -1,14 +1,13 @@
 package transactions
 
 import (
-	"errors"
-	"fmt"
-	"io"
+	"context"
 	"strconv"
 	"time"
 
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
@@ -157,125 +156,25 @@ func fetchAllTransactions(cmd *cobra.Command, client servicepb.BucketServiceClie
 }
 
 func fetchTransactionsWithPager(cmd *cobra.Command, client servicepb.BucketServiceClient, ledgerName string, pgn cmdutil.PaginationFlags, filter *commonpb.QueryFilter, cns cmdutil.ConsistencyFlags, showProfile bool) error {
-	page := pgn
-	pageNum := 1
-
-	for {
-		ctx, cancel := cmdutil.GetContext(cmd)
-		if showProfile {
-			ctx = cmdutil.ProfileContext(ctx)
-		}
-
-		spinner := cmdutil.StartSpinner(fmt.Sprintf("Fetching page %d...", pageNum))
-
-		stream, err := client.ListTransactions(ctx, &servicepb.ListTransactionsRequest{
-			Ledger:  ledgerName,
-			Options: cmdutil.BuildListOptions(page, cns, filter),
-		})
-		if err != nil {
-			cancel()
-
-			_ = spinner.Stop()
-
-			return cmdutil.FormatGRPCError("failed to list transactions", err)
-		}
-
-		var transactions []*commonpb.Transaction
-
-		for {
-			tx, err := stream.Recv()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-
-			if err != nil {
-				cancel()
-
-				_ = spinner.Stop()
-
-				return cmdutil.FormatGRPCError("failed to receive transaction", err)
-			}
-
-			transactions = append(transactions, tx)
-		}
-
-		cancel()
-
-		if len(transactions) == 0 {
-			spinner.Info("No more transactions.")
-
-			if pageNum == 1 {
-				pterm.Info.Println("No transactions found.")
-				pterm.Println(pterm.Gray("Create one with: ledgerctl transactions create --ledger " + ledgerName))
-			}
-
-			if showProfile {
-				cmdutil.RenderProfile(cmdutil.ExtractProfile(stream.Trailer()))
-			}
-
-			cmdutil.EmitCursorHints(cmd, cmdutil.CursorsFromTrailer(stream.Trailer()))
-
-			return nil
-		}
-
-		_ = spinner.Stop()
-
-		structuredOutput := cmdutil.IsStructuredOutput(cmd)
-
-		if structuredOutput {
-			if handled, err := cmdutil.EncodeStructured(cmd, transactions); handled && err != nil {
-				return err
-			}
-		} else {
+	return cmdutil.RunPager(cmd, pgn, showProfile, cmdutil.Pager[commonpb.Transaction]{
+		Singular:  "transaction",
+		Plural:    "transactions",
+		EmptyHint: "Create one with: ledgerctl transactions create --ledger " + ledgerName,
+		Fetch: func(ctx context.Context, page cmdutil.PaginationFlags) (grpc.ServerStreamingClient[commonpb.Transaction], error) {
+			return client.ListTransactions(ctx, &servicepb.ListTransactionsRequest{
+				Ledger:  ledgerName,
+				Options: cmdutil.BuildListOptions(page, cns, filter),
+			})
+		},
+		Render: func(items []*commonpb.Transaction, pageNum int) error {
 			pterm.Println()
 			pterm.Printf("Transactions (Page %d)\n", pageNum)
 			pterm.Println(pterm.Gray("─────────────────────────────────"))
-			renderTransactionsTable(transactions)
-		}
-
-		if showProfile {
-			cmdutil.RenderProfile(cmdutil.ExtractProfile(stream.Trailer()))
-		}
-
-		cursors := cmdutil.CursorsFromTrailer(stream.Trailer())
-
-		if structuredOutput {
-			// The JSON/YAML payload went to stdout above; the page tokens go to
-			// stderr so scripts can pick them up without parsing gRPC trailers.
-			cmdutil.EmitCursorHints(cmd, cursors)
+			renderTransactionsTable(items)
 
 			return nil
-		}
-
-		if cursors.Next == "" {
-			pterm.Info.Println("End of transactions.")
-			cmdutil.EmitPreviousCursorHint(cmd, cursors.Previous)
-
-			return nil
-		}
-
-		page.Cursor = cursors.Next
-
-		// Declining the prompt below ends the walk, so both tokens are shown
-		// first.
-		cmdutil.EmitCursorHints(cmd, cursors)
-		if !cmdutil.CanPrompt() {
-			return nil
-		}
-
-		result, err := cmdutil.PromptConfirm(pterm.DefaultInteractiveConfirm.
-			WithDefaultText("Load next page?").
-			WithDefaultValue(true))
-		if err != nil {
-			return fmt.Errorf("failed to read input: %w", err)
-		}
-
-		if !result {
-			return nil
-		}
-
-		pageNum++
-	}
+		},
+	})
 }
 
 func renderTransactionsTable(transactions []*commonpb.Transaction) {
