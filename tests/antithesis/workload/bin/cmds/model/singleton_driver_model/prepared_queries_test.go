@@ -14,7 +14,8 @@ import (
 
 // roundTripFilters covers every parameterizable arm: address prefix and exact,
 // a reference string, a ledger string, a uint range (two-sided, so each bound
-// rolls independently), a log-id range, and each FieldCondition value kind.
+// rolls independently), a log-id range, each FieldCondition value kind, and
+// balance bounds that fit int64, fit only uint64, or fit neither.
 func roundTripFilters() map[string]*commonpb.QueryFilter {
 	lo, hi := int64(-4), int64(9)
 	ulo, uhi := uint64(3), uint64(77)
@@ -39,6 +40,10 @@ func roundTripFilters() map[string]*commonpb.QueryFilter {
 		"field exists": filterFieldExists("k5", false),
 		"reverted":     filterReverted(true),
 		"has asset":    filterHasAsset("USD", 2),
+		"balance range": filterBalance("USD", 2, "BLUE", &commonpb.BigIntCondition{
+			Min: new("-99999999999999999999999"), Max: new("007"), MinExclusive: true,
+		}),
+		"balance equality": filterBalance("COIN", 0, "", &commonpb.BigIntCondition{Min: new("18446744073709551615"), Max: new("18446744073709551615")}),
 		"nested": filterAnd(
 			filterOr(filterAddrPrefix("a:"), filterNot(filterReference("r"))),
 			filterFieldUint("k6", &ulo, &uhi),

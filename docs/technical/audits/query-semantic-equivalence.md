@@ -215,3 +215,9 @@ product audit or dynamic query campaign.
 ## Account balance filters
 
 Balance evidence must include metadata-only, balance-only and combined predicates; exact signed values beyond int64; retained zero and absent cells; default and explicit colors; forward/reverse pages and exact independently expected account identities. Candidate selection must work without a primary-store reader. See `internal/query/compile_balance_test.go` and `internal/application/ctrl/account_balance_filter_test.go`.
+
+The Antithesis model driver adds dynamic evidence: it generates balance
+predicates on ListAccounts, AggregateVolumes and prepared queries, with literal
+and parameterized bounds, under create/drop churn of the balance index, and
+judges each page against accounts selected from the model's own volume cells
+(`tests/antithesis/workload/bin/cmds/model/singleton_driver_model/balance_filters.go`).

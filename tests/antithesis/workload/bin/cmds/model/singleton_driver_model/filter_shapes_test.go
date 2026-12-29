@@ -41,7 +41,7 @@ func TestAnyFilterShapeIsTotal(t *testing.T) {
 		kinds := map[string]bool{}
 
 		for range 5000 {
-			f := mutateFilter(src, genAccountFilter(src, nil))
+			f := mutateFilter(src, genAccountFilter(src, accountFilterSeeds{}))
 			if oneIn(src, 2) {
 				f = genAnyFilter(src, 0)
 			}

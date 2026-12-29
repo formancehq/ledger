@@ -26,10 +26,11 @@ import (
 
 // Index lifecycle. The query surface has index-backed conditions the compiler
 // serves only from created indexes: AccountHasAsset (account-by-asset builtin)
-// on accounts, and reference / date builtins on transactions. To exercise those
-// paths with validated results (not just the not-found rejection), the
-// generator emits CreateIndex / DropIndex bulks for each (workloadIndexes) and
-// the model tracks each index's lifecycle:
+// and AccountBalance (balance builtin) on accounts, and reference / date
+// builtins on transactions. To exercise those paths with validated results
+// (not just the not-found rejection), the generator emits CreateIndex /
+// DropIndex bulks for each (workloadIndexes) and the model tracks each index's
+// lifecycle:
 //
 //   - absent — no index. A has-asset query must be rejected (FailedPrecondition).
 //   - ambiguous — created, but not yet confirmed READY on every replica. A query
@@ -93,11 +94,12 @@ type workloadIndex struct {
 }
 
 // workloadIndexes is every index the workload creates and drops: the
-// account-by-asset builtin, the tx builtins, and the log-date builtin the LOGS
-// date filters are served from.
+// account-by-asset and balance builtins, the tx builtins, and the log-date
+// builtin the LOGS date filters are served from.
 func workloadIndexes() []workloadIndex {
 	out := []workloadIndex{
 		{assetIndexID(), assetIndexCanonical},
+		{balanceIndexID(), balanceIndexCanonical},
 		{logDateIndexID(), logDateIndexCanonical},
 	}
 	for _, field := range workloadTxBuiltins {
@@ -1335,6 +1337,14 @@ func (c *Checker) validateIndexedAccountQuery(maxTicket uint64, ledger string, f
 			if anyLeaf(filter, func(leaf *commonpb.QueryFilter) bool { return leaf.GetAccountHasAsset() != nil }) {
 				// Coverage: a has-asset leaf composed with other arms matched the model.
 				assert.Reachable("singleton_driver_model: has-asset under a combinator served results", internal.Details{"ledger": ledger})
+			}
+			if len(serverAccts) > 0 && filterHasBalanceLeaf(filter) && filter.GetAccountBalance() == nil {
+				// Coverage: a balance leaf composed with other arms selected verified rows.
+				assert.Reachable("singleton_driver_model: balance predicate under a combinator served rows", internal.Details{"ledger": ledger})
+			}
+			if len(serverAccts) > 0 && filterHasColoredBalanceLeaf(filter) {
+				// Coverage: an explicit-color balance predicate selected verified rows.
+				assert.Reachable("singleton_driver_model: explicit-color balance predicate served rows", internal.Details{"ledger": ledger})
 			}
 		case indexedErrCompilation:
 			assert.Reachable("singleton_driver_model: kind-mismatched field query rejected on accounts", internal.Details{"ledger": ledger})

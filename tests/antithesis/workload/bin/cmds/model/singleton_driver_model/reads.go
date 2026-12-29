@@ -224,9 +224,9 @@ func pickCell(src *generation.Source, g oracle.GlobalState, ledgers []string) (l
 // accountVolumeSet extracts the account's full volume set as (asset, color) ->
 // volumes, so validation covers every returned cell — a ghost row under any
 // bucket is caught, not just the probed one. ok=false marks a response shape no
-// model state explains — a repeated bucket, or an unparseable amount — and the
-// caller's validation fails it outright rather than mistaking it for an empty
-// reading.
+// model state explains — a repeated bucket, an unparseable amount, or a balance
+// other than input - output — and the caller's validation fails it outright
+// rather than mistaking it for an empty reading.
 func accountVolumeSet(acct *commonpb.Account) (map[assetColor]oracle.VolumePair, bool) {
 	if acct == nil {
 		return nil, true
@@ -245,7 +245,8 @@ func accountVolumeSet(acct *commonpb.Account) (map[assetColor]oracle.VolumePair,
 			return nil, false
 		}
 		if vp.Input.SetFromDecimal(vols.GetInput().DecimalString()) != nil ||
-			vp.Output.SetFromDecimal(vols.GetOutput().DecimalString()) != nil {
+			vp.Output.SetFromDecimal(vols.GetOutput().DecimalString()) != nil ||
+			!balanceConsistent(vols, &vp.Input, &vp.Output) {
 			return nil, false
 		}
 

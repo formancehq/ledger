@@ -78,6 +78,11 @@ type VolumePair struct {
 	Output uint256.Int
 }
 
+// Balance is the cell's signed balance, input - output.
+func (p VolumePair) Balance() *big.Int {
+	return new(big.Int).Sub(p.Input.ToBig(), p.Output.ToBig())
+}
+
 // CompareVolumeKey compares VolumeKeys by address, then asset, then color —
 // the order the write set stamps touched volumes in (write_set_new_volumes.go).
 func CompareVolumeKey(a, b VolumeKey) int {

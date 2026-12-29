@@ -136,7 +136,7 @@ func genPreparedQueryFilter(src *generation.Source, ls oracle.LedgerState, ledge
 
 	switch target {
 	case commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS:
-		concrete = genAccountFilter(src, sampleFieldSeeds(ls, target))
+		concrete = genAccountFilter(src, accountFilterSeedsOf(src, ls))
 	case commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS:
 		concrete = genTransactionFilter(src, txFilterSeedsOf(src, ls))
 	case commonpb.QueryTarget_QUERY_TARGET_LOGS:
@@ -174,6 +174,7 @@ const (
 	paramKindUint
 	paramKindInt
 	paramKindBool
+	paramKindBalance
 )
 
 // paramNeed is one parameter reference a stored filter carries.
@@ -247,6 +248,8 @@ func parameterizeInto(src *generation.Source, f *commonpb.QueryFilter, pz *param
 		parameterizeUint(src, c.LogBuiltinUint.GetCond(), pz)
 	case *commonpb.QueryFilter_Field:
 		parameterizeField(src, c.Field, pz)
+	case *commonpb.QueryFilter_AccountBalance:
+		parameterizeBalance(src, c.AccountBalance.GetCond(), pz)
 	}
 	// AccountHasAsset, Reverted and Audit carry no parameterizable value.
 }
@@ -360,9 +363,10 @@ func boolParam(v bool) *commonpb.ParameterValue {
 // by its bound value, and reports whether every reference resolved. It mirrors
 // the compiler's resolution rules: a reference to a parameter that was not
 // supplied, or one supplied with the wrong value type, is a compilation error
-// (extractString / extractUint64 / extractInt64 in internal/query/compile.go) —
-// here that surfaces as ok=false, so a base whose stored filter needs a missing
-// parameter predicts a rejection rather than a window.
+// (extractString / extractUint64 / extractInt64 in internal/query/compile.go,
+// resolveBalanceBound in compile_balance.go) — here that surfaces as ok=false,
+// so a base whose stored filter needs a missing parameter predicts a rejection
+// rather than a window.
 func substituteParams(f *commonpb.QueryFilter, params preparedParams) (*commonpb.QueryFilter, bool) {
 	if f == nil {
 		return nil, true
@@ -396,6 +400,8 @@ func substituteInto(f *commonpb.QueryFilter, params preparedParams) bool {
 		return substituteUint(c.LogBuiltinUint.GetCond(), params)
 	case *commonpb.QueryFilter_Field:
 		return substituteField(c.Field, params)
+	case *commonpb.QueryFilter_AccountBalance:
+		return substituteBalance(c.AccountBalance.GetCond(), params)
 	default:
 		return true
 	}
@@ -650,6 +656,8 @@ func collectParamsInto(f *commonpb.QueryFilter, out *[]paramNeed) {
 		collectUintParams(c.LogBuiltinUint.GetCond(), out)
 	case *commonpb.QueryFilter_Field:
 		collectFieldParams(c.Field, out)
+	case *commonpb.QueryFilter_AccountBalance:
+		collectBalanceParams(c.AccountBalance.GetCond(), out)
 	}
 }
 
@@ -815,6 +823,8 @@ func genParamValue(src *generation.Source, ls oracle.LedgerState, kind paramKind
 		return uintParam(sampleUint(src, ls))
 	case paramKindInt:
 		return intParam(int64(generation.Choice(src, []uint8{0, 1, 2, 5, 10})) - 4)
+	case paramKindBalance:
+		return genBalanceParamValue(src, ls)
 	default:
 		return boolParam(oneIn(src, 2))
 	}
@@ -823,7 +833,7 @@ func genParamValue(src *generation.Source, ls oracle.LedgerState, kind paramKind
 // mistypedParam returns a value of a type the kind's condition rejects, so the
 // compiler's type gate is exercised as well as its presence gate.
 func mistypedParam(kind paramKind) *commonpb.ParameterValue {
-	if kind == paramKindUint || kind == paramKindInt {
+	if kind == paramKindUint || kind == paramKindInt || kind == paramKindBalance {
 		return stringParam("not-a-number")
 	}
 
