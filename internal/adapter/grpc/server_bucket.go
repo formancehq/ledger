@@ -335,29 +335,15 @@ func (impl *BucketServiceServerImpl) GetTransaction(ctx context.Context, req *se
 		return nil, domain.ErrLedgerNameRequired
 	}
 
-	var (
-		tx  *commonpb.Transaction
-		err error
-	)
+	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
 
-	checkpoint := req.GetCheckpointId() > 0
-	if checkpoint {
-		mainStore, _, cleanup, closeErr := impl.openCheckpointStores(ctx, req.GetCheckpointId())
-		if closeErr != nil {
-			return nil, closeErr
-		}
-
-		defer cleanup()
-
-		tx, err = impl.localCtrl.GetTransactionFrom(ctx, mainStore, req.GetLedger(), req.GetTransactionId())
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		tx, err = impl.ctrl.GetTransaction(ctx, req.GetLedger(), req.GetTransactionId())
-		if err != nil {
-			return nil, err
-		}
+	tx, err := c.GetTransaction(ctx, req.GetLedger(), req.GetTransactionId())
+	if err != nil {
+		return nil, err
 	}
 
 	return &servicepb.GetTransactionResponse{Transaction: tx}, nil
@@ -561,24 +547,15 @@ func (impl *BucketServiceServerImpl) ListTransactions(req *servicepb.ListTransac
 			req.GetLedger(), pageSize, afterTxID, page.Back, opts.GetFilter() != nil, opts.GetReverse())
 	}
 
-	var c cursor.Cursor[*commonpb.Transaction]
-
-	if cpID := opts.GetRead().GetCheckpointId(); cpID > 0 {
-		mainStore, readIdx, cleanup, openErr := impl.openCheckpointStores(ctx, cpID)
-		if openErr != nil {
-			return openErr
-		}
-
-		defer cleanup()
-
-		profile.EnterExecute()
-		c, err = impl.localCtrl.ListTransactionsFrom(ctx, mainStore, readIdx, req.GetLedger(), fetchSize, transactionAfterID(page.Key, afterTxID), opts.GetFilter(), reverse)
-		profile.LeaveExecute()
-	} else {
-		profile.EnterExecute()
-		c, err = impl.ctrl.ListTransactions(ctx, req.GetLedger(), fetchSize, transactionAfterID(page.Key, afterTxID), opts.GetFilter(), reverse)
-		profile.LeaveExecute()
+	listingCtrl, cleanup, err := impl.readController(ctx, opts.GetRead().GetCheckpointId())
+	if err != nil {
+		return err
 	}
+	defer cleanup()
+
+	profile.EnterExecute()
+	c, err := listingCtrl.ListTransactions(ctx, req.GetLedger(), fetchSize, transactionAfterID(page.Key, afterTxID), opts.GetFilter(), reverse)
+	profile.LeaveExecute()
 
 	if err != nil {
 		return fmt.Errorf("listing transactions: %w", err)

@@ -194,10 +194,6 @@ func (ctrl *DefaultController) ListLedgers(ctx context.Context) (cursor.Cursor[*
 	return &ledgerInfoCursor{Cursor: cursor.NewClosingCursor(filtered, handle), ctx: ctx, handle: handle, attrs: ctrl.attrs}, nil
 }
 
-func (ctrl *DefaultController) GetTransaction(ctx context.Context, ledgerName string, transactionID uint64) (*commonpb.Transaction, error) {
-	return ctrl.GetTransactionFrom(ctx, ctrl.store, ledgerName, transactionID)
-}
-
 // WithStores returns a shallow copy of the controller whose reads are served
 // from the given main store and read index instead of the live ones. It is
 // intended for read-only query-checkpoint access: callers open a checkpoint's
@@ -213,8 +209,7 @@ func (ctrl *DefaultController) WithStores(store *dal.Store, readStore *readstore
 	return &clone
 }
 
-// GetTransactionFrom reads a transaction using the provided store (live or checkpoint).
-func (ctrl *DefaultController) GetTransactionFrom(ctx context.Context, store *dal.Store, ledgerName string, transactionID uint64) (*commonpb.Transaction, error) {
+func (ctrl *DefaultController) GetTransaction(ctx context.Context, ledgerName string, transactionID uint64) (*commonpb.Transaction, error) {
 	_, span := tracer.Start(ctx, "ctrl.get_transaction",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
@@ -222,7 +217,7 @@ func (ctrl *DefaultController) GetTransactionFrom(ctx context.Context, store *da
 		))
 	defer span.End()
 
-	handle, err := store.NewReadHandle()
+	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
 	}
@@ -323,11 +318,6 @@ func assembleTransactionFromState(ctx context.Context, reader dal.PebbleReader, 
 // API convention: reverse=false means newest-first (descending), reverse=true means oldest-first.
 // Internally listEntities uses reverse=true for descending, so we invert the flag here.
 func (ctrl *DefaultController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
-	return ctrl.ListTransactionsFrom(ctx, ctrl.store, ctrl.readStore, ledgerName, pageSize, afterTxID, filter, reverse)
-}
-
-// ListTransactionsFrom returns a cursor over transactions using the provided stores (live or checkpoint).
-func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
 	ctx, span := tracer.Start(ctx, "ctrl.list_transactions",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
@@ -340,7 +330,7 @@ func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *
 
 	// Create a Pebble snapshot first so that GetLedgerByName and the listing
 	// read from the same consistent point-in-time view.
-	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, store, filter, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS)
+	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, ctrl.store, filter, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS)
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
 	}
@@ -367,7 +357,7 @@ func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *
 
 	indexStart := time.Now()
 
-	result, err := listEntities(ctx, rs, entityListParams[uint64]{
+	result, err := listEntities(ctx, ctrl.readStore, entityListParams[uint64]{
 		target:        commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS,
 		ledgerName:    ledgerInfo.GetName(),
 		pageSize:      pageSize,
@@ -455,7 +445,7 @@ func (ctrl *DefaultController) ListAccounts(ctx context.Context, ledgerName stri
 		return nil, err
 	}
 
-	// Defense in depth — see ListTransactionsFrom for rationale.
+	// Defense in depth — see ListTransactions for rationale.
 	pageSize = ClampFetchSize(pageSize)
 
 	schemaFields := query.SchemaFieldsForTarget(ledgerInfo.GetMetadataSchema(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)

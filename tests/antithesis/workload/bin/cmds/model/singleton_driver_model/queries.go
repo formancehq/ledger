@@ -754,7 +754,7 @@ type txWindowRow struct {
 // fixed prefix cut would be wrong.
 //
 // The transactions endpoint INVERTS the API reverse flag (controller
-// ListTransactionsFrom passes reverse=!reverse to listEntities): reverse=false
+// ListTransactions passes reverse=!reverse to listEntities): reverse=false
 // yields newest-first (descending id), reverse=true yields oldest-first
 // (ascending). This is the opposite of accounts, which follow reverse literally.
 // Descending pages drop ids >= afterID (older-than cursor); ascending pages drop
