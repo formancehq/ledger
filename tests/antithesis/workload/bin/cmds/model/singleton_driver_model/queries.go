@@ -108,8 +108,11 @@ func noteClampedPageSize(requested, effective int) {
 // page against the model's ordered window (see validateAccountQuery). Filters
 // cover indexed and index-free reads plus missing-index and invalid-kind probes.
 func runAccountQuery(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
-	ledger, _ := pickLedgerReadTarget(src, c.liveLedgerNamesSnapshot(), 0)
-	filter := rollFilterShape(src, genAccountFilter(src, c.sampleAccountFieldSeeds(ledger)))
+	c.mu.Lock()
+	checkpoint, state := c.pickReadCheckpoint(src)
+	c.mu.Unlock()
+	ledger, _ := pickLedgerReadTarget(src, liveLedgerNames(state, c.ledgerNamesSnapshot()), 0)
+	filter := rollFilterShape(src, genAccountFilter(src, sampleFieldSeeds(state.Ledger(ledger), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)))
 	needed := map[string]struct{}{}
 	neededIndexCanonicals(filter, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, needed)
 	_, _, bareAsset := hasAssetTarget(filter)
@@ -141,6 +144,7 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 	stream, err := client.ListAccounts(readCtx, &servicepb.ListAccountsRequest{
 		Ledger: ledger,
 		Options: &commonpb.ListOptions{
+			Read:     &commonpb.ReadOptions{CheckpointId: checkpoint},
 			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   pageToken(cursor),
 			Reverse:  reverse,
@@ -166,14 +170,14 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 	// High-water at the read's completion: only bulks dispatched by now could be
 	// reflected in the page. Captured before validation so later dispatches
 	// aren't folded into this read's candidate states.
-	maxTicket := responseFrontier()
+	at := readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}
 
 	if err != nil {
-		if (internal.IsTransient(err) && !isIndexNotReady(err)) || isShutdownError(err) {
+		if (internal.IsTransient(err) && !isIndexNotReady(err)) || isShutdownError(err) || c.checkpointAbsent(at, err) {
 			return
 		}
 		if status.Code(err) == codes.NotFound {
-			c.validateLedgerNotFound(maxTicket, ledger, "ListAccounts")
+			c.validateLedgerNotFound(at, ledger, "ListAccounts")
 
 			return
 		}
@@ -186,26 +190,27 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 
 			return
 		}
-		if c.handleRejectedFilterError(maxTicket, refused, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, ledger, filter, err) {
+		if c.handleRejectedFilterError(at, refused, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, ledger, filter, err) {
 			return
 		}
 		if bareAsset {
 			// The account-by-asset index governs this filter's outcome; a not-ready
 			// error is legal while the index is absent or ambiguous.
-			c.validateAssetAccountQuery(maxTicket, ledger, filter, cursor, pageSize, reverse, nil, next, err)
+			c.validateAssetAccountQuery(at, ledger, filter, cursor, pageSize, reverse, nil, next, err)
 
 			return
 		}
 		if len(needed) > 0 {
-			c.validateIndexedAccountQuery(maxTicket, ledger, filter, needed, cursor, pageSize, reverse, nil, next, err)
+			c.validateIndexedAccountQuery(at, ledger, filter, needed, cursor, pageSize, reverse, nil, next, err)
 
 			return
 		}
 
 		assert.Unreachable("singleton_driver_model: ListAccounts returned unexpected error", internal.Details{
-			"ledger": ledger,
-			"filter": describeFilter(filter),
-			"error":  err.Error(),
+			"ledger":     ledger,
+			"filter":     describeFilter(filter),
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
@@ -240,35 +245,29 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 	}
 
 	if bareAsset {
-		c.validateAssetAccountQuery(maxTicket, ledger, filter, cursor, pageSize, reverse, accounts, next, nil)
+		c.validateAssetAccountQuery(at, ledger, filter, cursor, pageSize, reverse, accounts, next, nil)
 
 		return
 	}
 
 	if len(needed) > 0 {
-		c.validateIndexedAccountQuery(maxTicket, ledger, filter, needed, cursor, pageSize, reverse, accounts, next, nil)
+		c.validateIndexedAccountQuery(at, ledger, filter, needed, cursor, pageSize, reverse, accounts, next, nil)
 
 		return
 	}
 
-	c.validateAccountQuery(maxTicket, ledger, filter, cursor, pageSize, reverse, accounts, next)
-}
-
-// sampleAccountFieldSeeds snapshots the ledger's declared account fields plus
-// value samples for the filter generator. Acquires c.mu.
-func (c *Checker) sampleAccountFieldSeeds(ledger string) []fieldSeed {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return sampleFieldSeeds(c.modelState.Ledger(ledger), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
+	c.validateAccountQuery(at, ledger, filter, cursor, pageSize, reverse, accounts, next)
 }
 
 // runTransactionQuery issues a linearizable ListTransactions and checks the
 // streamed page against the model's ordered window (see validateTransactionQuery).
 // Filters cover indexed and index-free reads plus missing-index and invalid-kind probes.
 func runTransactionQuery(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
-	ledger, _ := pickLedgerReadTarget(src, c.liveLedgerNamesSnapshot(), 0)
-	filter := genTransactionFilter(src, c.sampleTxFilterSeeds(src, ledger))
+	c.mu.Lock()
+	checkpoint, state := c.pickReadCheckpoint(src)
+	c.mu.Unlock()
+	ledger, _ := pickLedgerReadTarget(src, liveLedgerNames(state, c.ledgerNamesSnapshot()), 0)
+	filter := genTransactionFilter(src, txFilterSeedsOf(src, state.Ledger(ledger)))
 	unsupportedBuiltin := false
 	if probe, rolledProbe := rollUnsupportedBuiltinField(src); rolledProbe {
 		filter, unsupportedBuiltin = probe, true
@@ -314,6 +313,7 @@ func runTransactionQuery(src *generation.Source, ctx context.Context, client ser
 	stream, err := client.ListTransactions(readCtx, &servicepb.ListTransactionsRequest{
 		Ledger: ledger,
 		Options: &commonpb.ListOptions{
+			Read:     &commonpb.ReadOptions{CheckpointId: checkpoint},
 			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   cursor,
 			Reverse:  reverse,
@@ -336,17 +336,17 @@ func runTransactionQuery(src *generation.Source, ctx context.Context, client ser
 		nextRaw, previous = nextTokenOf(stream), previousTokenOf(stream)
 	}
 
-	maxTicket := responseFrontier()
+	at := readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}
 
 	if err != nil {
 		if (internal.IsTransient(err) && !isIndexNotReady(err)) || isShutdownError(err) {
 			return
 		}
-		if handleMalformedCursorError(rolled, "transaction", cursor, err) {
+		if handleMalformedCursorError(rolled, "transaction", cursor, err) || c.checkpointAbsent(at, err) {
 			return
 		}
 		if status.Code(err) == codes.NotFound {
-			c.validateLedgerNotFound(maxTicket, ledger, "ListTransactions")
+			c.validateLedgerNotFound(at, ledger, "ListTransactions")
 
 			return
 		}
@@ -356,19 +356,20 @@ func runTransactionQuery(src *generation.Source, ctx context.Context, client ser
 		if handleInvalidTargetError(invalidTarget, "transaction", ledger, filter, err) {
 			return
 		}
-		if c.handleRejectedFilterError(maxTicket, refused, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS, ledger, filter, err) {
+		if c.handleRejectedFilterError(at, refused, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS, ledger, filter, err) {
 			return
 		}
 		if len(needed) > 0 {
-			c.validateIndexedTransactionQuery(maxTicket, ledger, filter, needed, afterID, pageSize, reverse, nil, next, err)
+			c.validateIndexedTransactionQuery(at, ledger, filter, needed, afterID, pageSize, reverse, nil, next, err)
 
 			return
 		}
 
 		assert.Unreachable("singleton_driver_model: ListTransactions returned unexpected error", internal.Details{
-			"ledger": ledger,
-			"filter": describeFilter(filter),
-			"error":  err.Error(),
+			"ledger":     ledger,
+			"filter":     describeFilter(filter),
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
@@ -423,12 +424,12 @@ func runTransactionQuery(src *generation.Source, ctx context.Context, client ser
 	}
 
 	if len(needed) > 0 {
-		c.validateIndexedTransactionQuery(maxTicket, ledger, filter, needed, afterID, pageSize, reverse, txs, next, nil)
+		c.validateIndexedTransactionQuery(at, ledger, filter, needed, afterID, pageSize, reverse, txs, next, nil)
 
 		return
 	}
 
-	c.validateTransactionQuery(maxTicket, ledger, filter, afterID, pageSize, reverse, txs, next)
+	c.validateTransactionQuery(at, ledger, filter, afterID, pageSize, reverse, txs, next)
 }
 
 // bareLeaf reports whether f is a single non-empty leaf, the only shape the
@@ -558,8 +559,8 @@ func drainStream[T any](stream grpc.ServerStreamingClient[T]) ([]*T, error) {
 // page-capped — equals the streamed accounts position-for-position, each row's
 // address AND its whole volumes/metadata snapshot matching on that same base,
 // and the resume token that base's own window implies rides with it.
-func (c *Checker) validateAccountQuery(maxTicket uint64, ledger string, filter *commonpb.QueryFilter, cursor string, pageSize int, reverse bool, serverAccts []*commonpb.Account, next string) {
-	if c.matchesModel(maxTicket, "AQUERY", func(base oracle.GlobalState) bool {
+func (c *Checker) validateAccountQuery(at readAt, ledger string, filter *commonpb.QueryFilter, cursor string, pageSize int, reverse bool, serverAccts []*commonpb.Account, next string) {
+	if c.matchesRead(at, "AQUERY", func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return false
@@ -567,8 +568,10 @@ func (c *Checker) validateAccountQuery(maxTicket uint64, ledger string, filter *
 
 		return accountPageMatches(ls, filter, cursor, pageSize, reverse, serverAccts, next)
 	}) {
-		for _, acct := range serverAccts {
-			c.observeAccountDates(maxTicket, ledger, acct)
+		if at.checkpoint == 0 {
+			for _, acct := range serverAccts {
+				c.observeAccountDates(at.maxTicket, ledger, acct)
+			}
 		}
 
 		return
@@ -641,8 +644,8 @@ func (c *Checker) modelAccountWindow(ledger string, filter *commonpb.QueryFilter
 // legal iff some candidate base's ordered window equals the streamed
 // transactions position-for-position, each row matching the model record at its
 // id (see txRecordMatches) on that same base.
-func (c *Checker) validateTransactionQuery(maxTicket uint64, ledger string, filter *commonpb.QueryFilter, afterID uint64, pageSize int, reverse bool, serverTxs []*commonpb.Transaction, next string) {
-	if c.matchesModel(maxTicket, "TXQUERY", func(base oracle.GlobalState) bool {
+func (c *Checker) validateTransactionQuery(at readAt, ledger string, filter *commonpb.QueryFilter, afterID uint64, pageSize int, reverse bool, serverTxs []*commonpb.Transaction, next string) {
+	if c.matchesRead(at, "TXQUERY", func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return false
@@ -1164,27 +1167,17 @@ func genAccountFilterFree(src *generation.Source, depth int) *commonpb.QueryFilt
 	return genBoolean(src, depth, func(d int) *commonpb.QueryFilter { return genAccountFilterFree(src, d) })
 }
 
-// txFilterSeeds carries committed-state samples the transaction filter
-// generator aims at, so index-backed leaves hit live data instead of always
-// missing: committed references and learned date stamps. Sampled under the
-// checker's lock (sampleTxFilterSeeds) — the generator itself runs outside it.
+// txFilterSeeds carries state samples the transaction filter generator aims
+// at, so index-backed leaves hit stored data instead of always missing:
+// committed references and learned date stamps.
 type txFilterSeeds struct {
 	refs   []string
 	stamps []uint64
 	fields []fieldSeed
 }
 
-// sampleTxFilterSeeds snapshots up to a handful of committed references and
-// known date stamps of the ledger. Acquires c.mu.
-func (c *Checker) sampleTxFilterSeeds(src *generation.Source, ledger string) txFilterSeeds {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return txFilterSeedsOf(src, c.modelState.Ledger(ledger))
-}
-
-// txFilterSeedsOf is the lock-free core of sampleTxFilterSeeds, for callers
-// that already hold a committed state snapshot (the bulk generator).
+// txFilterSeedsOf samples the filter seeds of a state snapshot; it takes no
+// lock.
 func txFilterSeedsOf(src *generation.Source, ls oracle.LedgerState) txFilterSeeds {
 	var seeds txFilterSeeds
 

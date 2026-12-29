@@ -28,8 +28,12 @@ import (
 // sequence at commit, so the entry must name exactly one bulk's logs, in the
 // ledgers those logs belong to. A failed entry names ledgers and a reason; it
 // must be a rejection the model explained. Entries for bulks the model has not
-// yet drained are admissible only while such bulks are in flight.
+// yet drained are admissible only while such bulks are in flight. A query
+// checkpoint serves the trail up to its frozen horizon.
 func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
+	c.mu.Lock()
+	checkpoint, _ := c.pickReadCheckpoint(src)
+	c.mu.Unlock()
 	filter, probe := c.genAuditFilter(src)
 
 	requestedPageSize, pageSize := queryPageSize(src)
@@ -56,6 +60,7 @@ func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb
 
 	stream, err := client.ListAuditEntries(readCtx, &servicepb.ListAuditEntriesRequest{
 		Options: &commonpb.ListOptions{
+			Read:     &commonpb.ReadOptions{CheckpointId: checkpoint},
 			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   cursor,
 			Reverse:  reverse,
@@ -83,14 +88,14 @@ func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb
 
 	// High-water at the read's response: only bulks dispatched by now could be
 	// reflected in what the server returned.
-	maxTicket := c.ticketSeq.Load()
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: checkpoint}
 
 	if err != nil {
 		if internal.IsTransient(err) || isShutdownError(err) {
 			return
 		}
 
-		if handleMalformedCursorError(rolled, "audit", cursor, err) {
+		if handleMalformedCursorError(rolled, "audit", cursor, err) || c.checkpointAbsent(at, err) {
 			return
 		}
 
@@ -117,8 +122,9 @@ func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb
 		}
 
 		assert.Unreachable("singleton_driver_model: ListAuditEntries returned unexpected error", internal.Details{
-			"filter": describeFilter(filter),
-			"error":  err.Error(),
+			"filter":     describeFilter(filter),
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
@@ -145,6 +151,7 @@ func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb
 	c.noteAuditSamples(src, entries)
 
 	details := internal.Details{
+		"checkpoint": checkpoint,
 		"filter":     describeFilter(filter),
 		"pageSize":   pageSize,
 		"requested":  requestedPageSize,
@@ -162,7 +169,7 @@ func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb
 		return
 	}
 
-	verdict := c.validateAuditPage(maxTicket, learnedBefore, entries, reverse, filter, pageSize, afterSeq, next)
+	verdict := c.validateAuditPage(at, learnedBefore, entries, reverse, filter, pageSize, afterSeq, next)
 	if verdict.finding != "" {
 		details["entry"] = verdict.entry
 		details["why"] = verdict.why
@@ -285,13 +292,25 @@ type auditVerdict struct {
 // learns a log's global sequence only when its bulk drains, so bulks still in
 // flight at the read's high-water have committed logs the model cannot name
 // yet; an entry past the committed frontier is admissible exactly then.
+// A checkpoint's trail ends at its max_sequence: every committed bulk up to it
+// drained before the creation did, so its success frontier is exact. A
+// rejection is recorded when its response is observed, which can come after
+// the creation drains, so rejections keep the live rule. Until the creation
+// drains the horizon is unknown and the live frontier rules apply.
 // learnedBefore is c.auditLearnSeq when the read registered. Acquires c.mu.
-func (c *Checker) validateAuditPage(maxTicket, learnedBefore uint64, entries []auditEntry, reverse bool, filter *commonpb.QueryFilter, pageSize int, afterSeq uint64, next string) auditVerdict {
+func (c *Checker) validateAuditPage(at readAt, learnedBefore uint64, entries []auditEntry, reverse bool, filter *commonpb.QueryFilter, pageSize int, afterSeq uint64, next string) auditVerdict {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	logs, committedMax := c.committedLogsBySequence()
-	unknownBulks := c.bulksOutstandingAt(maxTicket)
+	unknownBulks := c.bulksOutstandingAt(at.maxTicket)
+	undrained := unknownBulks
+	if at.checkpoint != 0 {
+		if horizon, bounded := c.modelState.QueryCheckpointMaxSequence(at.checkpoint); bounded {
+			logs, committedMax = logsThrough(logs, horizon)
+			undrained = false
+		}
+	}
 	typed := auditFiltersOrderType(filter)
 
 	var (
@@ -341,7 +360,7 @@ func (c *Checker) validateAuditPage(maxTicket, learnedBefore uint64, entries []a
 		}
 
 		if e.minLog > committedMax {
-			if unknownBulks {
+			if undrained {
 				continue
 			}
 
@@ -385,11 +404,11 @@ func (c *Checker) validateAuditPage(maxTicket, learnedBefore uint64, entries []a
 	// is the real tail. A resumed page starts below its cursor and says nothing
 	// about the tail; a filtered one selects its own newest entry, which
 	// auditKnownMatchViolation judges against the entries the trail has shown.
-	if reverse && afterSeq == 0 && filter == nil && !unknownBulks && newestSeen && !newestFail && committedMax > 0 && latestSeen < committedMax {
+	if reverse && afterSeq == 0 && filter == nil && !undrained && newestSeen && !newestFail && committedMax > 0 && latestSeen < committedMax {
 		return auditVerdict{finding: "audit tail misses the newest committed bulk", entry: describeAuditEntry(entries[0]), why: "committed frontier is " + strconv.FormatUint(committedMax, 10) + ", newest covered " + strconv.FormatUint(latestSeen, 10)}
 	}
 
-	known := c.auditKnownMatchViolation(learnedBefore, entries, reverse, filter, pageSize, afterSeq, next, logs)
+	known := c.auditKnownMatchViolation(at, learnedBefore, entries, reverse, filter, pageSize, afterSeq, next, logs)
 	if known.finding != "" {
 		return known
 	}
@@ -407,8 +426,10 @@ func (c *Checker) validateAuditPage(maxTicket, learnedBefore uint64, entries []a
 //
 // The trail cannot lose an entry between reads: audit history is permanent, and
 // a linearizable read takes its barrier at read time, so its snapshot is at or
-// past every entry already committed. Caller holds c.mu.
-func (c *Checker) auditKnownMatchViolation(learnedBefore uint64, entries []auditEntry, reverse bool, filter *commonpb.QueryFilter, pageSize int, afterSeq uint64, next string, logs map[uint64]committedLog) auditVerdict {
+// past every entry already committed. A checkpoint holds only the known entries
+// whose logs its horizon covers; a rejection has no log to place it by. Caller
+// holds c.mu.
+func (c *Checker) auditKnownMatchViolation(at readAt, learnedBefore uint64, entries []auditEntry, reverse bool, filter *commonpb.QueryFilter, pageSize int, afterSeq uint64, next string, logs map[uint64]committedLog) auditVerdict {
 	served := make(map[uint64]bool, len(entries))
 	for _, e := range entries {
 		served[e.seq] = true
@@ -431,6 +452,13 @@ func (c *Checker) auditKnownMatchViolation(learnedBefore uint64, entries []audit
 		k := known.entry
 		if afterSeq != 0 && (!reverse && seq <= afterSeq || reverse && seq >= afterSeq) {
 			continue // before the cursor: not this page's business
+		}
+
+		if at.checkpoint != 0 {
+			horizon, bounded := c.modelState.QueryCheckpointMaxSequence(at.checkpoint)
+			if !bounded || k.failed || k.maxLog > horizon {
+				continue
+			}
 		}
 
 		if !auditEntryCertainlyMatches(filter, k, logs) {
@@ -521,6 +549,21 @@ type committedLog struct {
 	ledger string
 	id     uint64
 	kind   string // the oracle's log kind; empty for a ledger-level log
+}
+
+// logsThrough keeps the committed logs at or below horizon, with the highest
+// such sequence.
+func logsThrough(logs map[uint64]committedLog, horizon uint64) (map[uint64]committedLog, uint64) {
+	kept := make(map[uint64]committedLog, len(logs))
+	var maxSeq uint64
+	for seq, l := range logs {
+		if seq <= horizon {
+			kept[seq] = l
+			maxSeq = max(maxSeq, seq)
+		}
+	}
+
+	return kept, maxSeq
 }
 
 // committedLogsBySequence indexes every committed log a sequence was learned

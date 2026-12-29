@@ -32,11 +32,15 @@ func TestGenerateEnforcementMode(t *testing.T) {
 
 func TestLedgerReadRequiresModeFromSameSnapshot(t *testing.T) {
 	t.Parallel()
-	base := oracle.NewGlobalState().Apply(oracle.Bulk{Requests: []*servicepb.Request{oracletest.AddTypeReq("known")}}).State
+	create := &servicepb.Request{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{Name: "L"}}}
+	base := oracle.NewGlobalState().Apply(oracle.Bulk{Requests: []*servicepb.Request{create, oracletest.AddTypeReq("known")}}).State
 	audit := base.Apply(oracle.Bulk{Requests: []*servicepb.Request{enforcementModeRequest("L", commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT, false)}}).State
 	chart := map[string]*commonpb.AccountType{"known": {Name: "known", Pattern: "known:{id}"}}
-	require.True(t, ledgerReadMatches(audit.Ledger("L"), chart, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
-	require.False(t, ledgerReadMatches(audit.Ledger("L"), chart, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT))
-	require.False(t, ledgerReadMatches(base.Ledger("L"), chart, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
-	require.False(t, ledgerReadMatches(audit.Ledger("L"), nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
+	info := func(types map[string]*commonpb.AccountType, mode commonpb.ChartEnforcementMode) *commonpb.LedgerInfo {
+		return &commonpb.LedgerInfo{Name: "L", AccountTypes: types, DefaultEnforcementMode: mode}
+	}
+	require.True(t, ledgerInfoMatches(audit, info(chart, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)))
+	require.False(t, ledgerInfoMatches(audit, info(chart, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)))
+	require.False(t, ledgerInfoMatches(base, info(chart, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)))
+	require.False(t, ledgerInfoMatches(audit, info(nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)))
 }

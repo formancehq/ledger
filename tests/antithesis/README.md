@@ -109,70 +109,70 @@ color grouping. Missing or invented zero buckets fail the comparison.
 ## Model checkpoint coverage
 
 The model template exclusively owns the checkpoint timeline, with no other
-driver or automatic checkpoint creator running alongside it. At startup it
-disables the inherited schedule, frees one inherited slot when the registry is
-at capacity, and creates a probe checkpoint. The probe's assigned ID seeds the
-allocation counter in constant RPC count even after arbitrarily long prior runs;
-the current registry seeds the live set. The probe also receives a frozen
-snapshot, while other inherited checkpoints do not.
-An unrelated active schedule is not supported: disabling it cannot cancel an
-already proposed creation. Only
-checkpoints created during the current invocation receive frozen read snapshots. Checkpoint
-creates and deletes use the same concurrent Apply workers and ordered response
-buffer as business writes. A create publishes an immutable oracle snapshot only
-when its response drains in global sequence order; its `max_sequence` must be
-the sequence immediately before the creation log. Frozen reads never validate
-against live candidate states.
+driver or automatic checkpoint creator running alongside it. Every model run
+starts on a fresh cluster: setup disables the schedule and requires an empty
+checkpoint registry, so the oracle allocates IDs from 1. An unrelated active
+schedule is not supported: disabling it cannot cancel an already proposed
+creation. Checkpoint creates and deletes use the same concurrent Apply workers
+and ordered response buffer as business writes; a create's `max_sequence` must
+be the sequence immediately before the creation log.
 
-The driver exercises account and transaction point reads and index-free first
-pages against retained snapshots, even while live writes continue. Listing and
-schedule reads must match a possible ordering of in-flight lifecycle writes.
-Before these node-local metadata reads, the harness obtains a fixed Raft index
-from `BucketService.Barrier`, then polls the pinned node's explicit `NodeId`
-until its `LastPersistedIndex` reaches that index (or passes it) and sync is
-normal. The leader's topology verifies the advertised address/ID association
-and resolves IDs left unknown by initial best-effort dialing; its progress is
-never used as local evidence. Follower state need not contain a topology list.
-The explicit response must identify the expected node and carry durable progress;
-an unresolved identity, malformed response, or deadline cannot authorize a read.
-A successful routed `GetLedger` is insufficient: it may run on the leader while
-the original node still lags. Raft `Commit`/`Applied` and a default
-`GetClusterState{NodeId:0}` response do not prove local Pebble progress.
-The registry/schedule read then uses the same pinned connection. Candidate
-states and the existing read-drain gate remain unchanged. The response-frontier
-lock covers discovery, the fence, and the metadata response, so writes cannot
-register between that response and its ticket snapshot. Registry and schedule
-reads are global: they remain valid when all live ledgers have been deleted and
-do not excuse metadata errors using ledger lifecycle states. Frozen checkpoint
-reads retain their lifecycle checks. Barrier no-ops add no business logs. Setup
-uses the same fence before seeding the registry.
-Deleted-checkpoint reads accept gRPC `NotFound` or a success matching the original
-frozen snapshot: a replica may lag deletion, and committed deletion precedes
-filesystem cleanup. Successful reads never count as deleted-read coverage;
-that property requires observing `NotFound` that cannot be explained by an
-entity already absent from the frozen snapshot. Concurrent deletion of a live
-checkpoint is accepted only when an eligible model state explains it. The existing
-transient-error contract covers replicas whose checkpoint read index is not ready yet.
+Checkpoints are ordinary oracle state. Applying a creation stores the state it
+freezes under the assigned ID; deletion unregisters the ID but keeps that
+state, because a replica that has not applied the deletion still serves it.
+Values the model learns after commit (transaction stamps, log dates and
+sequences, the checkpoint's own `max_sequence`) reach every frozen state that
+holds the same record. Every read surface that accepts a checkpoint draws its
+checkpoint ID like any other input, one read in four: registered, deleted and
+never-created IDs alike, with the rest of the request (filters, cursors, page
+sizes, targets) generated exactly as for a live read. The same checks then run
+against the state each candidate base resolves the ID to. `NotFound` is
+additionally explained by a candidate base that does not register the ID. A
+ledger deleted after a checkpoint stays readable at it. Checkpoint stats serve
+boundaries only: every usage counter must be zero. A checkpoint's audit trail
+ends at its `max_sequence`. Index readiness frozen at a checkpoint is exact,
+so a filtered read gated on a checkpoint whose index was active when it froze
+is a finding. `GetTemplateUsage` and `GetAuditEntry` take no checkpoint.
+
+Before the node-local registry and schedule reads, the harness obtains a fixed
+Raft index from `BucketService.Barrier`, then polls the pinned node's explicit
+`NodeId` until its `LastPersistedIndex` reaches that index (or passes it) and
+sync is normal. The leader's topology verifies the advertised address/ID
+association and resolves IDs left unknown by initial best-effort dialing; its
+progress is never used as local evidence. Follower state need not contain a
+topology list. The explicit response must identify the expected node and carry
+durable progress; an unresolved identity, malformed response, or deadline
+cannot authorize a read. A successful routed `GetLedger` is insufficient: it
+may run on the leader while the original node still lags. Raft
+`Commit`/`Applied` and a default `GetClusterState{NodeId:0}` response do not
+prove local Pebble progress. The registry/schedule read then uses the same
+pinned connection, and each listed `max_sequence` must be the one the
+creation log reported. The response-frontier lock covers discovery, the fence,
+and the metadata response, so writes cannot register between that response and
+its ticket snapshot. Registry and schedule reads are global: they remain valid
+when all live ledgers have been deleted and do not excuse metadata errors using
+ledger lifecycle states. Barrier no-ops add no business logs.
+Successful checkpoint reads never count as deleted-read coverage; that property
+requires observing `NotFound` from a checkpoint every candidate base has
+deleted. The existing transient-error contract covers replicas whose checkpoint
+is not materialized yet.
 
 `MODEL_QUERY_CHECKPOINT_LIMIT` defaults to 10 and must match the server's
 `--query-checkpoint-limit`. Creation deliberately attempts to exceed the cap and
-requires `CHECKPOINT_LIMIT_REACHED`. Live snapshots are bounded by that cap;
-only the ten most recent deleted checkpoints with known frozen snapshots are
-retained for deletion probes. Schedule set/get/delete rotates among several
-non-firing expressions so reads verify the stored value without introducing
-scheduler-generated writes into the model timeline. Restore cycles retain the
-frozen business snapshots, but audit rebuild cannot reconstruct their physical
-checkpoint files. Those inherited IDs therefore remain retryably unavailable
-until the workload deletes them; newly created checkpoints resume frozen-read
-coverage afterward.
+requires `CHECKPOINT_LIMIT_REACHED`. Frozen states share structure with the
+live state, so the oracle keeps every created checkpoint's. Schedule
+set/get/delete rotates among several non-firing expressions so reads verify the
+stored value without introducing scheduler-generated writes into the model
+timeline. Restore cycles retain the frozen oracle states, but audit rebuild
+cannot reconstruct their physical checkpoint files. Those IDs therefore remain
+retryably unavailable until the workload deletes them; newly created
+checkpoints resume frozen-read coverage afterward.
 
 Coverage properties are registered before workers start for lifecycle commits,
 cap rejection, nonempty frozen reads, deleted reads, listing, and schedule
 configuration. Actual cron firings and business-list cursor continuation are not
 part of this coverage. Checkpoint creation uses singleton bulks; mixed business
-and checkpoint-creation batches are covered by oracle unit tests only. Exercising
-that admitted wire shape requires capturing the model state immediately before
-the creation order within the batch, rather than after the whole response drains.
+and checkpoint-creation batches are covered by oracle unit tests only.
 
 ## Deleted-ledger isolation
 

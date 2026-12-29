@@ -114,7 +114,7 @@ func serverIndexLabel(leaf *commonpb.QueryFilter, target commonpb.QueryTarget) s
 // InvalidArgument refusal, or a not-ready rejection from an index an earlier
 // leaf needs while some candidate base does not hold it active. Returns true
 // when it has fully handled err.
-func (c *Checker) handleRejectedFilterError(maxTicket uint64, rf rejectedFilter, target commonpb.QueryTarget, ledger string, filter *commonpb.QueryFilter, err error) bool {
+func (c *Checker) handleRejectedFilterError(at readAt, rf rejectedFilter, target commonpb.QueryTarget, ledger string, filter *commonpb.QueryFilter, err error) bool {
 	if !rf.rejected {
 		return false
 	}
@@ -134,7 +134,7 @@ func (c *Checker) handleRejectedFilterError(maxTicket uint64, rf rejectedFilter,
 		return true
 	}
 
-	if (isIndexNotReady(err) || isIndexNotFound(err)) && c.matchesModel(maxTicket, "REFUSED-FILTER", func(base oracle.GlobalState) bool {
+	if (isIndexNotReady(err) || isIndexNotFound(err)) && c.matchesRead(at, "REFUSED-FILTER", func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 
 		return live && refusedFilterNotReadyLegal(ls, rf, target, err)

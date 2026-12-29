@@ -561,13 +561,20 @@ func (s *LedgerState) AccountMetadata(addr string) map[string]*commonpb.Metadata
 // separate from the checker's bookkeeping (in-flight set, re-order buffer,
 // observations) so it can be unit-tested and forked.
 type GlobalState struct {
-	ledgers            map[string]LedgerState
-	checkpoints        Map[string, uint64]
-	nextCheckpointID   uint64
-	checkpointLimit    uint64
-	checkpointSchedule string
-	lifecycle          Map[string, LedgerLifecycle]
-	maintenance        bool
+	ledgers     map[string]LedgerState
+	checkpoints Map[string, uint64]
+	// checkpointStates holds the state each created query checkpoint froze,
+	// keyed by ID. Deletion keeps the entry: a replica that has not applied the
+	// deletion yet still serves the checkpoint.
+	checkpointStates Map[uint64, GlobalState]
+	// checkpointSequences holds each checkpoint's max_sequence, learned from
+	// its creation log: the global sequence its frozen state ends at.
+	checkpointSequences Map[uint64, uint64]
+	nextCheckpointID    uint64
+	checkpointLimit     uint64
+	checkpointSchedule  string
+	lifecycle           Map[string, LedgerLifecycle]
+	maintenance         bool
 	// idempotency freezes the committed outcome of every keyed bulk, so a later
 	// bulk carrying the same key replays it (Apply). It spans ledgers because a
 	// bulk's key covers the whole atomic batch, whatever ledgers it touched.
@@ -636,12 +643,14 @@ func frozenOutcomeTerm(key string, outcome *frozenOutcome) Digest {
 
 func NewGlobalState() GlobalState {
 	return GlobalState{
-		ledgers:          map[string]LedgerState{},
-		checkpoints:      NewMap[string, uint64](stringComparer{}, checkpointTerm),
-		nextCheckpointID: 1,
-		lifecycle:        NewMap[string, LedgerLifecycle](stringComparer{}, lifecycleTerm),
-		idempotency:      NewMap[string, *frozenOutcome](stringComparer{}, frozenOutcomeTerm),
-		logs:             NewMap[uint64, *globalLog](uint64Comparer{}, globalLogTerm),
+		ledgers:             map[string]LedgerState{},
+		checkpoints:         NewMap[string, uint64](stringComparer{}, checkpointTerm),
+		checkpointStates:    NewMap[uint64, GlobalState](uint64Comparer{}, checkpointStateTerm),
+		checkpointSequences: NewMap[uint64, uint64](uint64Comparer{}, checkpointSequenceTerm),
+		nextCheckpointID:    1,
+		lifecycle:           NewMap[string, LedgerLifecycle](stringComparer{}, lifecycleTerm),
+		idempotency:         NewMap[string, *frozenOutcome](stringComparer{}, frozenOutcomeTerm),
+		logs:                NewMap[uint64, *globalLog](uint64Comparer{}, globalLogTerm),
 	}
 }
 
@@ -695,6 +704,8 @@ func (g GlobalState) Fingerprint() Digest {
 	// state likewise remain observable independently of ledger data projections.
 	t := newTerm("query-checkpoint-state")
 	t.digest(g.checkpoints.Fingerprint())
+	t.digest(g.checkpointStates.Fingerprint())
+	t.digest(g.checkpointSequences.Fingerprint())
 	t.u64(g.nextCheckpointID, g.checkpointLimit)
 	t.str(g.checkpointSchedule)
 
@@ -1112,6 +1123,14 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	}
 	for name := range retired {
 		delete(next.ledgers, name)
+	}
+
+	// A checkpoint creation is the last order of its batch, so the finalized
+	// working copy is exactly the state it captures.
+	for i, req := range bulk.Requests {
+		if req.GetCreateQueryCheckpoint() != nil {
+			next.checkpointStates = next.checkpointStates.Set(orders[i].CheckpointID, next.capturedByCheckpoint())
+		}
 	}
 
 	// Freeze the committed outcome so a later bulk with this key replays it. Only
@@ -2284,6 +2303,41 @@ func checkpointTerm(key string, id uint64) Digest {
 	return t.sum()
 }
 
+func checkpointStateTerm(id uint64, state GlobalState) Digest {
+	t := newTerm("QCS")
+	t.u64(id)
+	t.digest(state.Fingerprint())
+
+	return t.sum()
+}
+
+func checkpointSequenceTerm(id, maxSequence uint64) Digest {
+	t := newTerm("QCSEQ")
+	t.u64(id, maxSequence)
+
+	return t.sum()
+}
+
+// capturedByCheckpoint is g as a query checkpoint freezes it. The checkpoint
+// registry is not part of a checkpoint's readable state.
+func (g GlobalState) capturedByCheckpoint() GlobalState {
+	g.checkpoints = NewMap[string, uint64](stringComparer{}, checkpointTerm)
+	g.checkpointStates = NewMap[uint64, GlobalState](uint64Comparer{}, checkpointStateTerm)
+	g.checkpointSequences = NewMap[uint64, uint64](uint64Comparer{}, checkpointSequenceTerm)
+
+	return g
+}
+
+// updateCheckpointStates applies update to every frozen checkpoint state,
+// rebinding the ones it reports changed.
+func (g *GlobalState) updateCheckpointStates(update func(*GlobalState) bool) {
+	for id, state := range g.checkpointStates.All() {
+		if update(&state) {
+			g.checkpointStates = g.checkpointStates.Set(id, state)
+		}
+	}
+}
+
 // WithQueryCheckpointLimit configures the replicated policy used by Apply.
 // Zero means no cap, matching the unconfigured FSM policy.
 func (g GlobalState) WithQueryCheckpointLimit(limit uint64) GlobalState {
@@ -2312,6 +2366,30 @@ func (g GlobalState) QueryCheckpointIDs() []uint64 {
 // QueryCheckpointExists reports whether an ID remains live.
 func (g GlobalState) QueryCheckpointExists(id uint64) bool {
 	return g.checkpoints.Has(strconv.FormatUint(id, 10))
+}
+
+// QueryCheckpointState returns the state checkpoint id froze when it was
+// created, ok=false when no checkpoint with that ID was ever created. A deleted
+// checkpoint keeps its state; QueryCheckpointExists tells whether it is still
+// registered.
+func (g GlobalState) QueryCheckpointState(id uint64) (GlobalState, bool) {
+	return g.checkpointStates.Get(id)
+}
+
+// LearnQueryCheckpointSequence records the max_sequence checkpoint id's
+// creation log reported. Fill-once, like a log's sequence.
+func (g *GlobalState) LearnQueryCheckpointSequence(id, maxSequence uint64) {
+	if g.checkpointSequences.Has(id) {
+		return
+	}
+
+	g.checkpointSequences = g.checkpointSequences.Set(id, maxSequence)
+}
+
+// QueryCheckpointMaxSequence returns the max_sequence learned for checkpoint
+// id, ok=false before its creation log was learned.
+func (g GlobalState) QueryCheckpointMaxSequence(id uint64) (uint64, bool) {
+	return g.checkpointSequences.Get(id)
 }
 
 // QueryCheckpointSchedule returns the configured cron expression, or empty
@@ -2488,27 +2566,6 @@ func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool)
 	default:
 		return OrderResult{}, false
 	}
-}
-
-// SeedQueryCheckpoints initializes the cluster lifecycle baseline before model
-// workers start. Inherited IDs count toward the cap but have no business-state
-// snapshots in the checker. nextID includes deleted historical checkpoints.
-// The caller must disable the inherited schedule before seeding.
-func (g GlobalState) SeedQueryCheckpoints(ids []uint64, nextID uint64) GlobalState {
-	if nextID == 0 {
-		panic("model: checkpoint baseline next ID must be positive")
-	}
-	g.checkpoints = NewMap[string, uint64](stringComparer{}, checkpointTerm)
-	for _, id := range ids {
-		if id == 0 || id >= nextID {
-			panic("model: live checkpoint ID outside baseline counter")
-		}
-		g.checkpoints = g.checkpoints.Set(strconv.FormatUint(id, 10), id)
-	}
-	g.nextCheckpointID = nextID
-	g.checkpointSchedule = ""
-
-	return g
 }
 
 // mirrorRefuses is the documented client-write contract of a mirror ledger
