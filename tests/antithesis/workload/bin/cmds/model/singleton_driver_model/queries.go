@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -109,7 +110,7 @@ func noteClampedPageSize(requested, effective int) {
 // cover indexed and index-free reads plus missing-index and invalid-kind probes.
 func runAccountQuery(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
 	ledger, _ := pickLedgerReadTarget(src, c.liveLedgerNamesSnapshot(), 0)
-	filter := rollFilterShape(src, genAccountFilter(src, c.sampleAccountFieldSeeds(ledger)))
+	filter := rollFilterShape(src, genAccountFilter(src, c.sampleAccountFilterSeeds(src, ledger)))
 	needed := map[string]struct{}{}
 	neededIndexCanonicals(filter, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, needed)
 	_, _, bareAsset := hasAssetTarget(filter)
@@ -254,13 +255,30 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 	c.validateAccountQuery(maxTicket, ledger, filter, cursor, pageSize, reverse, accounts, next)
 }
 
-// sampleAccountFieldSeeds snapshots the ledger's declared account fields plus
-// value samples for the filter generator. Acquires c.mu.
-func (c *Checker) sampleAccountFieldSeeds(ledger string) []fieldSeed {
+// accountFilterSeeds carries committed-state samples the account filter
+// generator aims at: declared fields with sample values, and volume cells with
+// their balances.
+type accountFilterSeeds struct {
+	fields   []fieldSeed
+	balances []balanceSeed
+}
+
+// sampleAccountFilterSeeds snapshots the ledger's account filter seeds.
+// Acquires c.mu.
+func (c *Checker) sampleAccountFilterSeeds(src *generation.Source, ledger string) accountFilterSeeds {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return sampleFieldSeeds(c.modelState.Ledger(ledger), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
+	return accountFilterSeedsOf(src, c.modelState.Ledger(ledger))
+}
+
+// accountFilterSeedsOf is the lock-free core of sampleAccountFilterSeeds, for
+// callers that already hold a committed state snapshot.
+func accountFilterSeedsOf(src *generation.Source, ls oracle.LedgerState) accountFilterSeeds {
+	return accountFilterSeeds{
+		fields:   sampleFieldSeeds(ls, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS),
+		balances: sampleBalanceSeeds(src, ls),
+	}
 }
 
 // runTransactionQuery issues a linearizable ListTransactions and checks the
@@ -902,9 +920,9 @@ func accountUniverse(ls oracle.LedgerState) []string {
 }
 
 // accountMatches reports whether the server account is exactly what the model
-// holds for addr: the same volume cells (per asset and color, input and output)
-// and the same metadata. metadataMatches is shared with the single GetAccount
-// read.
+// holds for addr: the same volume cells (per asset and color, input and output,
+// with balance = input - output) and the same metadata. metadataMatches is
+// shared with the single GetAccount read.
 func accountMatches(ls oracle.LedgerState, addr string, serverAcct *commonpb.Account) bool {
 	return accountMatchesCollapsed(ls, addr, serverAcct, false)
 }
@@ -934,6 +952,9 @@ func accountMatchesCollapsed(ls oracle.LedgerState, addr string, serverAcct *com
 		if err := out.SetFromDecimal(vols.GetOutput().DecimalString()); err != nil {
 			return false
 		}
+		if !balanceConsistent(vols, &in, &out) {
+			return false
+		}
 
 		key := assetColor{Asset: av.GetAsset(), Color: av.GetColor()}
 		if _, dup := server[key]; dup {
@@ -949,6 +970,18 @@ func accountMatchesCollapsed(ls oracle.LedgerState, addr string, serverAcct *com
 	}
 
 	return accountVolumesMatch(ls, addr, got, collapsed)
+}
+
+// balanceConsistent reports whether a served volume entry carries the signed
+// balance its input and output imply.
+func balanceConsistent(vols *commonpb.VolumesWithBalance, in, out *uint256.Int) bool {
+	if vols.GetBalance() == nil {
+		return false
+	}
+
+	balance, err := vols.GetBalance().ToBigInt()
+
+	return err == nil && balance.Cmp(new(big.Int).Sub(in.ToBig(), out.ToBig())) == 0
 }
 
 // txRecordView is the subset of oracle's (unexported) transaction record that
@@ -1088,24 +1121,29 @@ func oneIn(src *generation.Source, n int) bool {
 
 // genAccountFilter rolls a query filter for ListAccounts. The sequential rolls
 // try an undeclared-field probe (1/8), a kind-mismatch probe (1/12), has-asset
-// (1/6), a target-invalid condition (1/16), then the no-filter universe (1/4).
-// These nominal weights apply only after earlier rolls miss; Hegel controls
-// actual frequencies. The remaining choices mix declared metadata filters with
-// address leaves or use index-free filters.
-func genAccountFilter(src *generation.Source, seeds []fieldSeed) *commonpb.QueryFilter {
+// or a balance predicate (1/3, split evenly), a target-invalid condition
+// (1/16), then the no-filter universe (1/4). These nominal weights apply only after earlier
+// rolls miss; Hegel controls actual frequencies. The remaining choices mix
+// declared metadata, has-asset and balance filters with address leaves or use
+// index-free filters.
+func genAccountFilter(src *generation.Source, seeds accountFilterSeeds) *commonpb.QueryFilter {
 	switch {
 	case oneIn(src, 8):
 		// A Field leaf on an UNDECLARED key: the index-not-found probe.
 		return filterMetaExists("undeclared-" + metaKey(src))
 	case oneIn(src, 12):
 		// A bare kind-mismatched Field leaf: the FILTER_COMPILATION probe.
-		if f := genMismatchedFieldLeaf(src, seeds); f != nil {
+		if f := genMismatchedFieldLeaf(src, seeds.fields); f != nil {
 			return f
 		}
 
 		return filterMetaExists(metaKey(src))
-	case oneIn(src, 6):
-		return genAccountAssetFilter(src)
+	case oneIn(src, 3):
+		if generation.Choice(src, []uint8{0, 1}) == 0 {
+			return genAccountAssetFilter(src)
+		}
+
+		return genAccountBalanceFilter(src, seeds.balances)
 	case oneIn(src, 16):
 		// Target-invalid probe: a transactions-only condition, rejected on accounts.
 		if generation.Choice(src, []uint8{0, 1}) == 0 {
@@ -1123,14 +1161,17 @@ func genAccountFilter(src *generation.Source, seeds []fieldSeed) *commonpb.Query
 }
 
 // genAccountFilterIndexed rolls an accounts filter mixing metadata Field
-// leaves (on declared keys) and has-asset leaves with the index-free address
-// leaves.
-func genAccountFilterIndexed(src *generation.Source, seeds []fieldSeed, depth int) *commonpb.QueryFilter {
+// leaves (on declared keys), has-asset and balance leaves with the index-free
+// address leaves.
+func genAccountFilterIndexed(src *generation.Source, seeds accountFilterSeeds, depth int) *commonpb.QueryFilter {
 	if depth >= maxQueryGenDepth || generation.Choice(src, []uint8{0, 1}) == 0 {
 		if oneIn(src, 4) {
 			return genAccountAssetFilter(src)
 		}
-		if f := genFieldLeaf(src, seeds); f != nil && generation.Choice(src, []uint8{0, 1, 2}) != 0 {
+		if oneIn(src, 3) {
+			return genAccountBalanceFilter(src, seeds.balances)
+		}
+		if f := genFieldLeaf(src, seeds.fields); f != nil && generation.Choice(src, []uint8{0, 1, 2}) != 0 {
 			return f
 		}
 
@@ -1537,9 +1578,9 @@ func filterNeedsIndex(f *commonpb.QueryFilter, target commonpb.QueryTarget) bool
 }
 
 // neededIndexCanonicals collects the canonical ids of every index the filter
-// needs on target — the builtin transaction indexes, the account-by-asset index,
-// per-(target, key) metadata indexes — plus a sentinel for any index-backed
-// leaf whose index the workload never creates. The sentinel is never in the
+// needs on target — the builtin transaction indexes, the account-by-asset and
+// balance indexes, per-(target, key) metadata indexes — plus a sentinel for any
+// index-backed leaf whose index the workload never creates. The sentinel is never in the
 // model's index set, so those filters always predict rejection. The set drives
 // the per-index lifecycle validation (validateIndexedTransactionQuery /
 // validateIndexedAccountQuery); empty means the filter is index-free and
@@ -1555,6 +1596,8 @@ func neededIndexCanonicals(f *commonpb.QueryFilter, target commonpb.QueryTarget,
 			out[metadataCanonical(target, x.Field.GetField().GetMetadata())] = struct{}{}
 		case *commonpb.QueryFilter_AccountHasAsset:
 			out[assetIndexCanonical] = struct{}{}
+		case *commonpb.QueryFilter_AccountBalance:
+			out[balanceIndexCanonical] = struct{}{}
 		case *commonpb.QueryFilter_Reference:
 			out[txBuiltinCanonical(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE)] = struct{}{}
 		case *commonpb.QueryFilter_Address:
@@ -1612,7 +1655,8 @@ func indexNeeds(f *commonpb.QueryFilter, target commonpb.QueryTarget) (asset, ot
 				// timestamp/inserted_at/reverted_at builtins need an index.
 				return indexNeed{other: x.BuiltinUint.GetField() != commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ID}
 			default:
-				// Field, Reference, log conditions — index-backed, non-asset.
+				// Field, Reference, AccountBalance, log conditions —
+				// index-backed, non-asset.
 				return indexNeed{other: true}
 			}
 		},
@@ -1665,9 +1709,9 @@ func matchAccountFilter(ls oracle.LedgerState, f *commonpb.QueryFilter, addr str
 
 // matchAccountFilterIn evaluates an accounts filter against one address.
 // inUniverse says whether addr is a current account — one the server's account
-// scan yields. Every arm but has-asset selects from that scan: the universe
-// (a nil node, an empty And), an address leaf, a metadata leaf, and the
-// complement a Not takes. Has-asset reads the account-by-asset index, whose
+// scan yields. Every arm but has-asset and balance selects from that scan: the
+// universe (a nil node, an empty And), an address leaf, a metadata leaf, and
+// the complement a Not takes. Has-asset and balance read their indexes, whose
 // members hold a volume cell and are therefore current accounts too. An empty
 // Or matches nothing.
 func matchAccountFilterIn(ls oracle.LedgerState, f *commonpb.QueryFilter, addr string, inUniverse bool) bool {
@@ -1690,6 +1734,8 @@ func matchAccountFilterIn(ls oracle.LedgerState, f *commonpb.QueryFilter, addr s
 				return false
 			case *commonpb.QueryFilter_AccountHasAsset:
 				return accountHasAsset(ls, addr, x.AccountHasAsset.GetAssetBase(), x.AccountHasAsset.GetPrecision())
+			case *commonpb.QueryFilter_AccountBalance:
+				return accountBalanceMatches(ls, addr, x.AccountBalance)
 			case *commonpb.QueryFilter_Field:
 				return inUniverse && matchFieldCondition(ls.AccountFieldTypes(), func(key string) (*commonpb.MetadataValue, bool) {
 					v, ok := ls.Metadata().Get(oracle.MetaKey{Address: addr, Key: key})
@@ -1877,6 +1923,8 @@ func describeFilter(f *commonpb.QueryFilter) string {
 				return "field:" + x.Field.GetField().GetMetadata() + describeFieldCondition(x.Field)
 			case *commonpb.QueryFilter_AccountHasAsset:
 				return "hasAsset:" + x.AccountHasAsset.GetAssetBase() + "/" + strconv.FormatUint(uint64(x.AccountHasAsset.GetPrecision()), 10)
+			case *commonpb.QueryFilter_AccountBalance:
+				return describeBalance(x.AccountBalance)
 			case *commonpb.QueryFilter_Ledger:
 				return "ledger=" + x.Ledger.GetCond().GetHardcoded()
 			case *commonpb.QueryFilter_LogId:

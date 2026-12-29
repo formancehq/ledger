@@ -233,12 +233,16 @@ func TestAccountWindow(t *testing.T) {
 func TestAccountPageMatches_JudgesTheResumeToken(t *testing.T) {
 	t.Parallel()
 
-	served := func(addr, input, output string) *commonpb.Account {
+	served := func(addr, input, output, balance string) *commonpb.Account {
 		return &commonpb.Account{
 			Address: addr,
 			Volumes: []*commonpb.AccountVolume{{
-				Asset:   "USD",
-				Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal(input), Output: commonpb.MustBigUintFromDecimal(output)},
+				Asset: "USD",
+				Volumes: &commonpb.VolumesWithBalance{
+					Input:   commonpb.MustBigUintFromDecimal(input),
+					Output:  commonpb.MustBigUintFromDecimal(output),
+					Balance: commonpb.MustSignedBigIntFromDecimal(balance),
+				},
 			}},
 			InsertionDate: stamp(1),
 			UpdatedAt:     stamp(1),
@@ -253,12 +257,12 @@ func TestAccountPageMatches_JudgesTheResumeToken(t *testing.T) {
 	)
 	// Universe: acc:1, acc:2, acc:3, world.
 
-	cut := []*commonpb.Account{served("acc:1", "5", "0"), served("acc:2", "5", "0")}
+	cut := []*commonpb.Account{served("acc:1", "5", "0", "5"), served("acc:2", "5", "0", "5")}
 	require.True(t, accountPageMatches(ls, nil, "", 2, false, cut, "acc:2"))
 	require.False(t, accountPageMatches(ls, nil, "", 2, false, cut, ""), "two accounts are still waiting")
 	require.False(t, accountPageMatches(ls, nil, "", 2, false, cut, "acc:3"), "the token names the last row sent, not the peeked one")
 
-	whole := append(append([]*commonpb.Account{}, cut...), served("acc:3", "5", "0"), served("world", "0", "15"))
+	whole := append(append([]*commonpb.Account{}, cut...), served("acc:3", "5", "0", "5"), served("world", "0", "15", "-15"))
 	require.True(t, accountPageMatches(ls, nil, "", 10, false, whole, ""))
 	require.False(t, accountPageMatches(ls, nil, "", 10, false, whole, "world"), "a token promises a page that does not exist")
 }

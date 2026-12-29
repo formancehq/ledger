@@ -126,7 +126,7 @@ func genAnyFilter(src *generation.Source, depth int) *commonpb.QueryFilter {
 // genAnyLeaf rolls one leaf of any arm, with every sub-field drawn
 // independently.
 func genAnyLeaf(src *generation.Source) *commonpb.QueryFilter {
-	switch src.Intn(11) {
+	switch src.Intn(12) {
 	case 0:
 		return &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Field{Field: anyFieldCondition(src)}}
 	case 1:
@@ -156,6 +156,8 @@ func genAnyLeaf(src *generation.Source) *commonpb.QueryFilter {
 		return &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Reverted{Reverted: &commonpb.RevertedCondition{Value: oneIn(src, 2)}}}
 	case 9:
 		return &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{Audit: anyAuditCondition(src)}}
+	case 10:
+		return &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_AccountBalance{AccountBalance: anyAccountBalance(src)}}
 	default:
 		return &commonpb.QueryFilter{}
 	}
