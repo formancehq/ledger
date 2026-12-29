@@ -173,10 +173,10 @@ retryably unavailable until the workload deletes them; newly created
 checkpoints resume frozen-read coverage afterward.
 
 Coverage properties are registered before workers start for lifecycle commits,
-cap rejection, nonempty frozen reads, deleted reads, listing, and schedule
-configuration. Actual cron firings and business-list cursor continuation are not
-part of this coverage. Checkpoint creation uses singleton bulks; mixed business
-and checkpoint-creation batches are covered by oracle unit tests only.
+creations after ordinary orders, misplaced-creation refusals, cap rejection,
+nonempty frozen reads, deleted reads, listing, and schedule configuration.
+Actual cron firings and business-list cursor continuation are not part of this
+coverage.
 
 ## Deleted-ledger isolation
 
