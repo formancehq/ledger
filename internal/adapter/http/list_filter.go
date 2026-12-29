@@ -61,6 +61,34 @@ func parseFilterDateMicros(w http.ResponseWriter, param, raw string) (uint64, bo
 	return uint64(micros), true
 }
 
+// parseListDateRange parses the optional inclusive startDate and exclusive
+// endDate bounds. No bounds yields nil; invalid dates write a response and
+// return ok=false, so the caller must return immediately.
+func parseListDateRange(w http.ResponseWriter, r *http.Request) (*commonpb.UintCondition, bool) {
+	values := r.URL.Query()
+	condition := &commonpb.UintCondition{}
+	if raw := values.Get("startDate"); raw != "" {
+		value, ok := parseFilterDateMicros(w, "startDate", raw)
+		if !ok {
+			return nil, false
+		}
+		condition.Min = &value
+	}
+	if raw := values.Get("endDate"); raw != "" {
+		value, ok := parseFilterDateMicros(w, "endDate", raw)
+		if !ok {
+			return nil, false
+		}
+		condition.Max = &value
+		condition.MaxExclusive = true
+	}
+	if condition.Min == nil && condition.Max == nil {
+		return nil, true
+	}
+
+	return condition, true
+}
+
 // combineFilters AND-combines the non-nil filters into a single QueryFilter.
 // Returns nil for zero filters (unfiltered read) and the sole filter unwrapped
 // for one, so a single-condition query is not needlessly wrapped in a 1-element
