@@ -305,8 +305,12 @@ func (c *Checker) validateAuditPage(at readAt, learnedBefore uint64, entries []a
 	logs, committedMax := c.committedLogsBySequence()
 	unknownBulks := c.bulksOutstandingAt(at.maxTicket)
 	undrained := unknownBulks
+	var (
+		horizon uint64
+		bounded bool
+	)
 	if at.checkpoint != 0 {
-		if horizon, bounded := c.modelState.QueryCheckpointMaxSequence(at.checkpoint); bounded {
+		if horizon, bounded = c.modelState.QueryCheckpointMaxSequence(at.checkpoint); bounded {
 			logs, committedMax = logsThrough(logs, horizon)
 			undrained = false
 		}
@@ -321,6 +325,12 @@ func (c *Checker) validateAuditPage(at readAt, learnedBefore uint64, entries []a
 	)
 
 	for _, e := range entries {
+		// The frozen store holds the entry of the creation itself, whose log is
+		// one past max_sequence, and nothing later.
+		if bounded && !e.failed && e.maxLog > horizon+1 {
+			return auditVerdict{finding: "checkpoint audit entry past its frozen horizon", entry: describeAuditEntry(e), why: "checkpoint max_sequence is " + strconv.FormatUint(horizon, 10)}
+		}
+
 		// System-scoped orders (query checkpoints and the like) touch no ledger
 		// and are not modelled; their entries are neither predicted nor denied.
 		// Their logs are committed all the same, so a success one still counts

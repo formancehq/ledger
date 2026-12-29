@@ -99,3 +99,21 @@ func TestInflightCheckpointReadResolvesItsCapture(t *testing.T) {
 	require.False(t, ledgerMetaAt(c, at, "impossible"))
 	require.True(t, c.checkpointAbsent(at, status.Error(codes.NotFound, "not yet created")))
 }
+
+func TestCheckpointAuditStopsAtItsCreation(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	write, response := checkpointMetadataWrite("frozen", 10)
+	c.validateBulkSuccess(write, response)
+	c.validateBulkSuccess(createCheckpointBulk(), checkpointCreateResponse(11, 1))
+	c.validateBulkSuccess(deleteCheckpointResponse(12, 1))
+
+	creation := auditEntry{seq: 2, orderCount: 1, minLog: 11, maxLog: 11}
+	deletion := auditEntry{seq: 3, orderCount: 1, minLog: 12, maxLog: 12}
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}
+	require.Empty(t, c.validateAuditPage(at, c.auditLearnSeq, []auditEntry{creation}, true, nil, 5, 0, "").finding)
+	require.Equal(t, "checkpoint audit entry past its frozen horizon",
+		c.validateAuditPage(at, c.auditLearnSeq, []auditEntry{deletion, creation}, true, nil, 5, 0, "").finding)
+	require.Empty(t, c.validateAuditPage(readAt{maxTicket: at.maxTicket}, c.auditLearnSeq, []auditEntry{deletion, creation}, true, nil, 5, 0, "").finding,
+		"the live trail holds the later system entry")
+}
