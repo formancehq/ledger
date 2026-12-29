@@ -489,17 +489,36 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 		currentGen = meta.GetCurrentGeneration()
 	case errors.Is(err, pebble.ErrNotFound):
 		// The meta key is written on rotation, so absence means either a
-		// young store still in generation 0, or a store whose applied index
-		// is real but whose cache zone carries no meta — a restored store
+		// young store still in generation 0, or a restored store whose
+		// applied index is real but whose cache zone carries no meta
 		// (PrepareForBackup preserves the applied index as the genesis
-		// boundary but wipes the cache zone) or a pre-meta upgrade. The
-		// realignment below disambiguates via the applied index.
+		// boundary but wipes the cache zone). The realignment below
+		// disambiguates via the applied index.
 		metaAbsent = true
 	default:
 		// Any other Get/closer failure is a real read error, not absence:
 		// silently defaulting to gen0 would restore the wrong generation
 		// mapping. Fail closed (EN-1527).
 		return fmt.Errorf("reading cache snapshot meta: %w", err)
+	}
+
+	// Absent meta with a non-genesis applied index: realign the generation
+	// to the one the applied index falls into. Leaving it at 0 would make
+	// admission's CheckCache see Gen(appliedIndex+1) as 2+ generations ahead
+	// and reject every proposal as CacheUnreachable — and with admission
+	// refusing all proposals, no apply ever runs CheckRotationNeeded to
+	// catch the generation up. The realignment runs while the cache is still
+	// empty and before the gen-byte mapping: the FSM mirrors every row under
+	// CurrentGeneration()%2, so rows written after the realigned boot must be
+	// read back under the realigned generation's parity.
+	if metaAbsent {
+		appliedIndex, err := query.ReadLastAppliedIndex(reader)
+		if err != nil {
+			return fmt.Errorf("reading applied index for generation realignment: %w", err)
+		}
+
+		s.registry.Cache.RealignGeneration(appliedIndex)
+		currentGen = s.registry.Cache.CurrentGeneration()
 	}
 
 	// Gen-byte mapping: gen0 at currentGeneration % 2, gen1 at the other byte.
@@ -527,21 +546,6 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 
 	s.registry.Cache.SetCurrentGeneration(currentGen)
 
-	// Absent meta with a non-genesis applied index: realign the generation
-	// to the one the applied index falls into. Leaving it at 0 would make
-	// admission's CheckCache see Gen(appliedIndex+1) as 2+ generations ahead
-	// and reject every proposal as CacheUnreachable — and with admission
-	// refusing all proposals, no apply ever runs CheckRotationNeeded to
-	// catch the generation up.
-	if metaAbsent {
-		appliedIndex, err := query.ReadLastAppliedIndex(reader)
-		if err != nil {
-			return fmt.Errorf("reading applied index for generation realignment: %w", err)
-		}
-
-		s.registry.Cache.RealignGeneration(appliedIndex)
-	}
-
 	s.logger.WithFields(map[string]any{
 		"duration":          time.Since(restoreStart).String(),
 		"currentGeneration": s.registry.Cache.CurrentGeneration(),
@@ -568,12 +572,13 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 // in-memory generation to populate (0=gen0, 1=gen1).
 //
 // The per-generation meta key ([0xFF][gen][CacheGenMeta]) is only written on
-// rotation. When absent, BaseIndex defaults to 0 (the pre-rotation value) and
-// we still iterate the per-entry rows that mergeSimpleWithCache emits every
-// batch.
+// rotation. When absent, BaseIndex keeps its current value (0 before the
+// first rotation, or the value the generation realignment set) and we still
+// iterate the per-entry rows that mergeSimpleWithCache emits every batch.
 func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte byte, genIndex int) error {
 	// Read generation metadata if present.
 	baseIndex := uint64(0)
+	haveMeta := false
 
 	genMetaKey := dal.DefaultBucketKey(dal.BucketZoneCache, genByte, dal.SubCacheGenMeta)
 
@@ -593,18 +598,22 @@ func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte by
 		}
 
 		baseIndex = genMeta.GetBaseIndex()
+		haveMeta = true
 	case errors.Is(err, pebble.ErrNotFound):
 		// Per-generation meta is only written on rotation; before the first
-		// rotation it is legitimately absent and BaseIndex stays 0. Only
-		// ErrNotFound is treated as absence.
+		// rotation it is legitimately absent and BaseIndex keeps its value.
+		// Only ErrNotFound is treated as absence.
 	default:
 		return fmt.Errorf("reading gen meta (byte %d): %w", genByte, err)
 	}
 
-	if genIndex == 0 {
-		s.registry.Cache.BaseIndex.Gen0 = baseIndex
-	} else {
-		s.registry.Cache.BaseIndex.Gen1 = baseIndex
+	// Absent meta leaves the base index the generation realignment set.
+	if haveMeta {
+		if genIndex == 0 {
+			s.registry.Cache.BaseIndex.Gen0 = baseIndex
+		} else {
+			s.registry.Cache.BaseIndex.Gen1 = baseIndex
+		}
 	}
 
 	// Restore each cache type by iterating over its Pebble prefix.
