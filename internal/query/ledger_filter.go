@@ -1,6 +1,7 @@
 package query
 
 import (
+	"math"
 	"strings"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -109,24 +110,10 @@ func compileLedgerMetadata(field *commonpb.FieldCondition) (LedgerPredicate, err
 			case *commonpb.MetadataValue_DatetimeValue:
 				value = actual.DatetimeValue
 			case *commonpb.MetadataValue_UintValue:
-				c := condition.IntCond
-				if minimum := c.GetMin(); c.Min != nil && minimum >= 0 {
-					bound := uint64(minimum)
-					if actual.UintValue < bound || (actual.UintValue == bound && c.GetMinExclusive()) {
-						return false
-					}
+				if actual.UintValue > math.MaxInt64 {
+					return condition.IntCond.Max == nil
 				}
-				if maximum := c.GetMax(); c.Max != nil {
-					if maximum < 0 {
-						return false
-					}
-					bound := uint64(maximum)
-					if actual.UintValue > bound || (actual.UintValue == bound && c.GetMaxExclusive()) {
-						return false
-					}
-				}
-
-				return true
+				value = int64(actual.UintValue)
 			default:
 				return false
 			}

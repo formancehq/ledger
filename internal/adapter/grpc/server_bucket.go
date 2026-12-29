@@ -615,6 +615,10 @@ func (impl *BucketServiceServerImpl) ListLedgers(req *servicepb.ListLedgersReque
 		return err
 	}
 
+	if err := domain.ValidateFilterForTarget(opts.GetFilter(), commonpb.QueryTarget_QUERY_TARGET_LEDGERS); err != nil {
+		return err
+	}
+
 	listingCtrl, cleanup, err := impl.readController(ctx, read.GetCheckpointId())
 	if err != nil {
 		return err

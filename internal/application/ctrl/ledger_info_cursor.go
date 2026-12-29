@@ -39,10 +39,10 @@ func (c *ledgerInfoCursor) Next() (*commonpb.LedgerInfo, error) {
 		if ledger.GetDeletedAt() != nil {
 			continue
 		}
+		// Unfiltered listings retain best-effort decorative metadata enrichment.
 		if err := query.EnrichLedgerMetadata(c.handle, c.attrs, ledger); err != nil && c.filtered {
 			return nil, fmt.Errorf("reading filtered ledger metadata: %w", err)
 		}
-		// Unfiltered listings retain best-effort decorative metadata enrichment.
 		if c.predicate(ledger) {
 			break
 		}

@@ -111,6 +111,33 @@ func TestListLedgerFilterRejectsMalformedProtobuf(t *testing.T) {
 	}
 }
 
+func TestListLedgerFilterRejectsBeforeRoutingOrCheckpointOpen(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name         string
+		checkpointID uint64
+	}{
+		{name: "live"},
+		{name: "checkpoint", checkpointID: gateCheckpointID},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			// No controller calls are expected, and no checkpoint store is wired.
+			impl, _ := newListHandlerHarness(t)
+			stream := newFakeServerStream[commonpb.LedgerInfo](t)
+			filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_LedgerName{
+				LedgerName: &commonpb.LedgerNameCondition{},
+			}}
+			err := impl.ListLedgers(&servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{
+				Filter: filter,
+				Read:   &commonpb.ReadOptions{CheckpointId: test.checkpointID},
+			}}, stream)
+			require.Equal(t, codes.InvalidArgument, status.Code(convertToGRPCError(err, testLogger())))
+			require.Empty(t, stream.sent)
+		})
+	}
+}
+
 func TestListLedgerTypedProtobufFilters(t *testing.T) {
 	t.Parallel()
 	impl := newCheckpointGateFixture(t, func(store *dal.Store) {
