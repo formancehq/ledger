@@ -942,6 +942,12 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		}
 	}
 
+	// Admission checks where the creation sits once every request converted,
+	// before resolving scripts.
+	if present, last := CheckpointCreationPlaced(bulk.Requests); present && !last {
+		return refuseTechnical(ReasonCheckpointOrderNotLast).bulk(g, nil)
+	}
+
 	if admission.rejection != nil {
 		return admission.rejection.bulk(g, nil)
 	}
@@ -2392,13 +2398,31 @@ func (g GlobalState) QueryCheckpointMaxSequence(id uint64) (uint64, bool) {
 	return g.checkpointSequences.Get(id)
 }
 
+// ReasonCheckpointOrderNotLast names admission's refusal of a bulk whose
+// checkpoint creation is not its last request. The server serves it as a bare
+// InvalidArgument without an ErrorInfo reason.
+const ReasonCheckpointOrderNotLast = "CHECKPOINT_ORDER_NOT_LAST"
+
+// CheckpointCreationPlaced reports whether reqs carry a checkpoint creation
+// and, if so, whether the first one is the last request, the only place
+// admission accepts.
+func CheckpointCreationPlaced(reqs []*servicepb.Request) (present, last bool) {
+	for i, req := range reqs {
+		if req.GetCreateQueryCheckpoint() != nil {
+			return true, i == len(reqs)-1
+		}
+	}
+
+	return false, false
+}
+
 // QueryCheckpointSchedule returns the configured cron expression, or empty
 // when automatic creation is disabled. Actual timer firings are not modeled.
 func (g GlobalState) QueryCheckpointSchedule() string { return g.checkpointSchedule }
 
 // applyCheckpoint handles cluster-scoped lifecycle orders without introducing
-// a ledger or ledger-local log. Frozen business state belongs to the checker;
-// the forward model only predicts deterministic registry and schedule effects.
+// a ledger or ledger-local log. A creation's frozen state is captured once the
+// whole bulk has applied.
 func (g *GlobalState) applyCheckpoint(req *servicepb.Request) (OrderResult, bool) {
 	switch r := req.GetType().(type) {
 	case *servicepb.Request_CreateQueryCheckpoint:

@@ -8,6 +8,8 @@ import (
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/holiman/uint256"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
@@ -573,7 +575,7 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 	c.admittedBases(maxTicket, failedBulk, func(base oracle.GlobalState, verdicts []oracle.Admission) bool {
 		for _, verdict := range verdicts {
 			res := base.ApplyAdmitted(failedBulk, verdict)
-			if !res.OK && internal.HasErrorReason(reqErr, res.Reason) && failureFactsMatch(reqErr, res.Details) {
+			if !res.OK && rejectionServed(reqErr, res.Reason) && failureFactsMatch(reqErr, res.Details) {
 				reason, details = res.Reason, res.Details
 				matched = true
 
@@ -599,7 +601,11 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 		}
 		invalidOptIn := reason == domain.ErrReasonValidation && bulkHasInvalidSkippableReason(failedBulk)
 		emitCoverage(invalidOptIn, invalidSkipCoverageMessage, nil)
-		c.recordRejection(failedBulk, reason, details)
+		// Admission refuses a misplaced creation before a proposal exists, so
+		// the audit trail never records it.
+		if reason != oracle.ReasonCheckpointOrderNotLast {
+			c.recordRejection(failedBulk, reason, details)
+		}
 		emitCoverage(details != nil, coverageFailureFactsMessage, internal.Details{"reason": reason})
 		// Coverage: each deliberately-triggered rejection branch must actually be
 		// exercised — if one stops firing, the generator has stopped emitting that
@@ -607,6 +613,8 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 		switch reason {
 		case domain.ErrReasonCheckpointLimitReached:
 			noteCheckpointCoverage(checkpointLimitCoverage)
+		case oracle.ReasonCheckpointOrderNotLast:
+			noteCheckpointCoverage(checkpointMisplacedCoverage)
 		case domain.ErrReasonInsufficientFunds:
 			assert.Reachable("singleton_driver_model: insufficient-funds rejection exercised", internal.Details{})
 		case domain.ErrReasonTransactionReferenceConflict:
@@ -659,6 +667,16 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 		"modelTypes":  modelTypes,
 		"buffered":    buffered,
 	})
+}
+
+// rejectionServed reports whether err is the rejection reason names. A
+// misplaced checkpoint creation is served as a bare InvalidArgument.
+func rejectionServed(err error, reason string) bool {
+	if reason == oracle.ReasonCheckpointOrderNotLast {
+		return status.Code(err) == codes.InvalidArgument && internal.ErrorReason(err) == ""
+	}
+
+	return internal.HasErrorReason(err, reason)
 }
 
 // failureFactsMatch reports whether a rejection's ErrorInfo metadata is the

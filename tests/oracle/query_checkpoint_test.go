@@ -83,7 +83,7 @@ func TestGlobalState_QueryCheckpointMixedBulk(t *testing.T) {
 	require.True(t, committed.State.QueryCheckpointExists(1))
 	require.Equal(t, 1, committed.State.Ledger("L").logs.Len())
 	require.Len(t, committed.State.ledgers, 1)
-	rejected := base.Apply(bulkOf(createCheckpointRequest(), oracletest.AddTypeReq("T"), oracletest.AddTypeReq("T")))
+	rejected := base.Apply(bulkOf(oracletest.AddTypeReq("T"), oracletest.AddTypeReq("T"), createCheckpointRequest()))
 	require.False(t, rejected.OK)
 	require.Equal(t, domain.ErrReasonAccountTypeAlreadyExists, rejected.Reason)
 	require.Equal(t, base.Fingerprint(), rejected.State.Fingerprint())
@@ -129,4 +129,27 @@ func TestGlobalState_QueryCheckpointStates(t *testing.T) {
 	createFirst := NewGlobalState().Apply(bulkOf(createCheckpointRequest())).State.Apply(bulkOf(oracletest.TxReqForce("world", "a", "USD", 1, true))).State
 	require.Equal(t, txFirst.Ledger("L").Fingerprint(), createFirst.Ledger("L").Fingerprint())
 	require.NotEqual(t, txFirst.Fingerprint(), createFirst.Fingerprint())
+}
+
+func TestGlobalState_CheckpointCreationPlacement(t *testing.T) {
+	t.Parallel()
+	tx := func(dest string) *servicepb.Request { return oracletest.TxReqForce("world", dest, "USD", 1, true) }
+
+	mixed := NewGlobalState().Apply(bulkOf(tx("a"), tx("b"), createCheckpointRequest()))
+	require.True(t, mixed.OK)
+	frozen, ok := mixed.State.QueryCheckpointState(1)
+	require.True(t, ok)
+	require.Equal(t, 2, frozen.Ledger("L").Txs().Len(), "the checkpoint holds the orders before it in its own bulk")
+
+	for name, reqs := range map[string][]*servicepb.Request{
+		"first":  {createCheckpointRequest(), tx("a")},
+		"middle": {tx("a"), createCheckpointRequest(), tx("b")},
+		"twice":  {createCheckpointRequest(), createCheckpointRequest()},
+	} {
+		refused := NewGlobalState().Apply(keyedBulk(name, reqs...))
+		require.False(t, refused.OK, name)
+		require.Equal(t, ReasonCheckpointOrderNotLast, refused.Reason, name)
+		require.Equal(t, uint64(1), refused.State.NextQueryCheckpointID(), name)
+		require.Zero(t, refused.State.Ledger("L").Txs().Len(), name)
+	}
 }

@@ -292,8 +292,9 @@ type auditVerdict struct {
 // learns a log's global sequence only when its bulk drains, so bulks still in
 // flight at the read's high-water have committed logs the model cannot name
 // yet; an entry past the committed frontier is admissible exactly then.
-// A checkpoint's trail ends at its max_sequence: every committed bulk up to it
-// drained before the creation did, so its success frontier is exact. A
+// A checkpoint's trail ends at its creation log, one past max_sequence: every
+// committed bulk up to it drained before the creation did, so its success
+// frontier is exact. A
 // rejection is recorded when its response is observed, which can come after
 // the creation drains, so rejections keep the live rule. Until the creation
 // drains the horizon is unknown and the live frontier rules apply.
@@ -311,7 +312,7 @@ func (c *Checker) validateAuditPage(at readAt, learnedBefore uint64, entries []a
 	)
 	if at.checkpoint != 0 {
 		if horizon, bounded = c.modelState.QueryCheckpointMaxSequence(at.checkpoint); bounded {
-			logs, committedMax = logsThrough(logs, horizon)
+			logs, committedMax = logsThrough(logs, horizon+1)
 			undrained = false
 		}
 	}
@@ -466,7 +467,7 @@ func (c *Checker) auditKnownMatchViolation(at readAt, learnedBefore uint64, entr
 
 		if at.checkpoint != 0 {
 			horizon, bounded := c.modelState.QueryCheckpointMaxSequence(at.checkpoint)
-			if !bounded || k.failed || k.maxLog > horizon {
+			if !bounded || k.failed || k.maxLog > horizon+1 {
 				continue
 			}
 		}
@@ -671,7 +672,10 @@ func auditSuccessMismatch(e auditEntry, logs map[uint64]committedLog, bulks map[
 			return "sequence " + strconv.FormatUint(seq, 10) + " is no committed log", seq
 		}
 
-		seen[l.ledger] = true
+		// System-scoped orders name no ledger on the entry.
+		if l.ledger != "" {
+			seen[l.ledger] = true
+		}
 	}
 
 	items := map[uint64]bool{}

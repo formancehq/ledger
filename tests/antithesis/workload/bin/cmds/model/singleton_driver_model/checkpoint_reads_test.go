@@ -117,3 +117,24 @@ func TestCheckpointAuditStopsAtItsCreation(t *testing.T) {
 	require.Empty(t, c.validateAuditPage(readAt{maxTicket: at.maxTicket}, c.auditLearnSeq, []auditEntry{deletion, creation}, true, nil, 5, 0, "").finding,
 		"the live trail holds the later system entry")
 }
+
+func TestMixedCheckpointCreationFreezesItsWholeBulk(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	before, beforeResponse := checkpointMetadataWrite("before", 10)
+	c.validateBulkSuccess(before, beforeResponse)
+	write, writeResponse := checkpointMetadataWrite("same bulk", 11)
+	mixed := bulkOf(write.Requests[0], createCheckpointBulk().Requests[0])
+	c.validateBulkSuccess(mixed, &servicepb.ApplyResponse{Logs: append(writeResponse.GetLogs(), checkpointCreateResponse(12, 1).GetLogs()...)})
+	after, afterResponse := checkpointMetadataWrite("after", 13)
+	c.validateBulkSuccess(after, afterResponse)
+
+	require.True(t, ledgerMetaAt(c, readAt{checkpoint: 1}, "same bulk"), "the creation captures the orders before it")
+	require.True(t, ledgerMetaAt(c, readAt{}, "after"))
+
+	entry := auditEntry{seq: 3, ledgers: []string{"L"}, orderCount: 2, minLog: 11, maxLog: 12}
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}
+	require.Empty(t, c.validateAuditPage(at, c.auditLearnSeq, []auditEntry{entry}, true, nil, 5, 0, "").finding,
+		"the creation's own entry names its ledger and ends one past max_sequence")
+	require.Empty(t, c.validateAuditPage(readAt{maxTicket: at.maxTicket}, c.auditLearnSeq, []auditEntry{entry}, false, nil, 1, 0, "3").finding)
+}

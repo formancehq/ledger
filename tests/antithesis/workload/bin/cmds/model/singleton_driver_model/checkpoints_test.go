@@ -9,12 +9,16 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"hegel.dev/go/hegel"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/tests/oracle"
+	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
+
+	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/generation"
 )
 
 func TestApplyModelRequestFoldsCommittedCheckpointAfterKeyedReplay(t *testing.T) {
@@ -221,4 +225,57 @@ func TestCheckpointReplayMustPreserveIdentityAndFrontier(t *testing.T) {
 
 func checkpointCreateResponse(sequence, id uint64) *servicepb.ApplyResponse {
 	return &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: sequence, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: id, MaxSequence: sequence - 1, AppliedIndex: sequence, CreatedAt: &commonpb.Timestamp{Data: 1}}}}}}}
+}
+
+// A creation mostly lands last, the one place admission accepts it, but every
+// other position and a second creation stay reachable.
+func TestMixCheckpointBulkPlacesCreationEverywhere(t *testing.T) {
+	t.Parallel()
+	hegel.Test(t, func(ht *hegel.T) {
+		src := generation.NewSource(ht)
+		ordinary := bulkOf(oracletest.TxReqL("L", "world", "a", "USD", 1), oracletest.TxReqL("L", "world", "b", "USD", 1))
+
+		const draws = 5000
+
+		positions := map[int]int{}
+		doubled := 0
+		for range draws {
+			mixed := mixCheckpointBulk(src, createCheckpointBulk(), ordinary)
+			creations := 0
+			for i, req := range mixed.Requests {
+				if req.GetCreateQueryCheckpoint() != nil {
+					creations++
+					if creations == 1 {
+						positions[i-len(mixed.Requests)+1]++
+					}
+				}
+			}
+			if creations > 1 {
+				doubled++
+			}
+		}
+
+		require.Greater(t, positions[0], draws*7/10, "the first creation is mostly last")
+		require.NotZero(t, positions[-1], "a creation before the last order is reachable")
+		require.NotZero(t, positions[-2], "a creation before every order is reachable")
+		require.NotZero(t, doubled, "a second creation is reachable")
+	}, hegel.WithTestCases(1), hegel.WithDatabase(""), hegel.WithBackend(hegel.BackendURandom))
+}
+
+func TestCheckpointCreatePlacement(t *testing.T) {
+	t.Parallel()
+	tx := oracletest.TxReqL("L", "world", "a", "USD", 1)
+	create := createCheckpointBulk().Requests[0]
+
+	require.True(t, isCheckpointCreate(bulkOf(tx, create)))
+	require.False(t, isCheckpointCreate(bulkOf(create, tx)), "admission refuses it, so no ID is assigned")
+	require.False(t, isCheckpointCreate(bulkOf(create, create)))
+	require.False(t, isCheckpointCreate(bulkOf(tx)))
+
+	misplaced := status.Error(codes.InvalidArgument, "invalid argument")
+	require.True(t, rejectionServed(misplaced, oracle.ReasonCheckpointOrderNotLast))
+	require.False(t, rejectionServed(status.Error(codes.FailedPrecondition, "x"), oracle.ReasonCheckpointOrderNotLast))
+	reasoned, err := status.New(codes.InvalidArgument, "x").WithDetails(&errdetails.ErrorInfo{Reason: domain.ErrReasonValidation})
+	require.NoError(t, err)
+	require.False(t, rejectionServed(reasoned.Err(), oracle.ReasonCheckpointOrderNotLast), "a typed validation rejection is another refusal")
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/tests/oracle"
@@ -16,9 +18,8 @@ const defaultModelCheckpointLimit = 10
 // writes outside the model driver's observed Apply stream during a test run.
 var modelCheckpointCrons = []string{"@every 876000h", "@every 900000h", "@every 950000h"}
 
-// generateCheckpointBulk emits singleton bulks so a checkpoint's max_sequence
-// is the predecessor of its creation log. Ordinary workers continue writing
-// while the checkpoint Apply is in flight.
+// generateCheckpointBulk emits one checkpoint lifecycle request. Ordinary
+// workers continue writing while the checkpoint Apply is in flight.
 func generateCheckpointBulk(src *generation.Source, state oracle.GlobalState) oracle.Bulk {
 	ids := state.QueryCheckpointIDs()
 	var req *servicepb.Request
@@ -43,6 +44,28 @@ func generateCheckpointBulk(src *generation.Source, state oracle.GlobalState) or
 	}
 
 	return oracle.Bulk{Requests: []*servicepb.Request{req}}
+}
+
+// mixCheckpointBulk places the checkpoint requests among an ordinary bulk's
+// orders. A creation lands last four times in five, the only place admission
+// accepts it; anywhere else, or doubled, the whole bulk must be refused.
+func mixCheckpointBulk(src *generation.Source, checkpoint, ordinary oracle.Bulk) oracle.Bulk {
+	reqs := slices.Clone(ordinary.Requests)
+	place := func(req *servicepb.Request) {
+		at := len(reqs)
+		if req.GetCreateQueryCheckpoint() == nil || !percentChance(src, 80) {
+			at = src.Intn(len(reqs) + 1)
+		}
+		reqs = slices.Insert(reqs, at, req)
+	}
+	for _, req := range checkpoint.Requests {
+		place(req)
+	}
+	if oneIn(src, 10) {
+		place(&servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}}})
+	}
+
+	return oracle.Bulk{Requests: reqs}
 }
 
 // checkpointOrdersMatch checks the independent lifecycle prediction against
@@ -95,6 +118,9 @@ func (c *Checker) recordCheckpoints(logs []*commonpb.Log) {
 			cp := payload.GetCreatedQueryCheckpoint()
 			c.modelState.LearnQueryCheckpointSequence(cp.GetCheckpointId(), cp.GetMaxSequence())
 			noteCheckpointCoverage(checkpointCreateCoverage)
+			if len(logs) > 1 {
+				noteCheckpointCoverage(checkpointMixedCreateCoverage)
+			}
 		case payload.GetDeletedQueryCheckpoint() != nil:
 			noteCheckpointCoverage(checkpointDeleteCoverage)
 		case payload.GetSetQueryCheckpointSchedule() != nil:

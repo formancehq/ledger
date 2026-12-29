@@ -115,7 +115,11 @@ checkpoint registry, so the oracle allocates IDs from 1. An unrelated active
 schedule is not supported: disabling it cannot cancel an already proposed
 creation. Checkpoint creates and deletes use the same concurrent Apply workers
 and ordered response buffer as business writes; a create's `max_sequence` must
-be the sequence immediately before the creation log.
+be the sequence immediately before the creation log. Half of the checkpoint
+requests ride inside an ordinary bulk at any position. A creation lands last
+four times in five, sometimes alongside a second one; admission must refuse a
+bulk whose first creation is not last as a bare `InvalidArgument`, and a
+creation that is last freezes the state after its whole bulk.
 
 Checkpoints are ordinary oracle state. Applying a creation stores the state it
 freezes under the assigned ID; deletion unregisters the ID but keeps that
@@ -130,7 +134,7 @@ against the state each candidate base resolves the ID to. `NotFound` is
 additionally explained by a candidate base that does not register the ID. A
 ledger deleted after a checkpoint stays readable at it. Checkpoint stats serve
 boundaries only: every usage counter must be zero. A checkpoint's audit trail
-ends at its `max_sequence`. Index readiness frozen at a checkpoint is exact,
+ends at its creation's own entry, whose last log is one past `max_sequence`. Index readiness frozen at a checkpoint is exact,
 so a filtered read gated on a checkpoint whose index was active when it froze
 is a finding. `GetTemplateUsage` and `GetAuditEntry` take no checkpoint.
 

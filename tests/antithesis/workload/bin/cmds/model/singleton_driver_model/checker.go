@@ -185,8 +185,12 @@ type observation struct {
 	processed     chan struct{}
 }
 
+// isCheckpointCreate reports whether admission accepts bulk's checkpoint
+// creation, which then assigns the next checkpoint ID if the bulk commits.
 func isCheckpointCreate(bulk oracle.Bulk) bool {
-	return len(bulk.Requests) == 1 && bulk.Requests[0].GetCreateQueryCheckpoint() != nil
+	present, last := oracle.CheckpointCreationPlaced(bulk.Requests)
+
+	return present && last
 }
 
 // Buffered observation awaiting in-order replay. minSeq = the bulk's smallest
