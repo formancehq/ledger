@@ -136,6 +136,8 @@ existing fallback when no audited expectation is available; extraction does not
 strengthen guarantees after a truncated chain. Keep greatest-version selection,
 whole `NumscriptInfo` equality and both comparison directions for content and
 latest pointers. Empty expectations still require scanning for surplus rows.
+Explicit-expectation fixtures call `numscriptProjection.compare` directly;
+lifecycle evidence runs `Checker.Check` through the production comparison slot.
 
 `checker_numscript_test.go` covers saves out of version order, altered and
 missing/surplus content, missing/surplus latest pointers including empty history,
@@ -158,6 +160,10 @@ fed successful chain-verified audit proposals; stored logs and either stored
 ledger projection are not its policy oracle. Record actual persisted keys as
 well as embedded names. Agreement between the two stored copies is insufficient
 when both are corrupted.
+Schema, account-type and presence regressions exercise `Checker.Check` through
+`ledgerPolicyVerifier` with audit-derived expectations. Retired standalone
+comparison methods are not evidence for the live pipeline. Preserve complete
+typed events, keyspace identities and terminal outcomes.
 
 Include a canonical row at the bare attribute prefix (an empty canonical key):
 the streaming iterator omits it, so the policy pass must read it separately

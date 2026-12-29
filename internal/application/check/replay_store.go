@@ -428,9 +428,9 @@ func (s *replayStore) SetTxUpdatedAt(canonicalKey []byte, updatedAt *commonpb.Ti
 }
 
 // SetMetadataFieldType / RemoveMetadataFieldType are no-ops here: the schema
-// lives on LedgerInfo, not in this attribute merge store. The checker re-derives
-// the expected schema in the Check() replay loop (as it does for index activity)
-// and verifies it against the stored LedgerInfo in compareSchema.
+// lives on LedgerInfo, not in this attribute merge store. The checker derives
+// the expected schema through isolated audit replay and verifies both stored
+// LedgerInfo projections in ledgerPolicyVerifier.compare.
 func (s *replayStore) SetMetadataFieldType(string, commonpb.TargetType, string, commonpb.MetadataType) error {
 	return nil
 }
@@ -452,9 +452,8 @@ func (s *replayStore) DropIndex(string, *commonpb.IndexID) error {
 
 // AddAccountType / RemoveAccountType are no-ops here for the same reason as the
 // schema callbacks: account types live on LedgerInfo, not in this attribute merge
-// store. The checker maintains the account-type chart via ReplayLedgerLog's
-// rawLedgerTypes and verifies it against the stored LedgerInfo in
-// compareAccountTypes.
+// store. ledgerPolicyVerifier.compare verifies both stored LedgerInfo
+// projections against the account types derived through isolated audit replay.
 func (s *replayStore) AddAccountType(string, *commonpb.AccountType) error {
 	return nil
 }

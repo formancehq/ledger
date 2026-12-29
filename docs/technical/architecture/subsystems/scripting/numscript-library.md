@@ -340,7 +340,7 @@ Numscript data lives in the attributes zone as two projections, both keyed by le
 each semver, and choose the highest matching numeric version. Lexicographic
 string order is not semantic version order (for example `1.10.0` vs `1.2.0`).
 
-Both projections are audit-log derivable and are re-verified by the checker — see [Checker: `compareNumscripts`](../checker/checker.md).
+Both projections are audit-log derivable and are re-verified by the checker — see [Checker: Numscript projection ownership](../checker/checker.md#numscript-projection-ownership).
 
 ### Attribute Caches
 
@@ -442,7 +442,7 @@ Controller → query.ReadNumscript(versionAttr, contentAttr, reader, ledger, nam
 | Query | `internal/query/numscript.go` | `ReadNumscript`, `ReadNumscriptLatestVersion`, `ReadAllNumscripts`, `ReadAllNumscriptVersions` |
 | Admission | `internal/application/admission/admission.go` | `plan.Coverage` declaration + script reference planning |
 | Admission overlay | `internal/application/admission/overlay.go` | Intra-bulk greatest-wins overlay |
-| Checker | `internal/application/check/checker.go` | `compareNumscripts` projection verification |
+| Checker | `internal/application/check/numscript_projection.go` | `numscriptProjection.compare` projection verification |
 | Semver | `internal/pkg/semver/semver.go` | `Version`, `Parse`, `ParsePartial`, `Compare` |
 | DAL keys | `internal/domain/keys.go` | `NumscriptVersionKey`, `NumscriptEntryKey` |
 | DAL codes | `internal/storage/dal/keyspace.go` | `SubAttrNumscriptVersion`, `SubAttrNumscriptContent` |
@@ -456,7 +456,7 @@ Controller → query.ReadNumscript(versionAttr, contentAttr, reader, ledger, nam
 
 - [Numscript Language](../../../contributing/numscript.md) — DSL syntax, features, and usage in transactions
 - [Deterministic FSM](../fsm/deterministic-fsm.md) — Cache, preloading, and generation-based architecture
-- [Checker](../checker/checker.md) — `compareNumscripts` projection verification
+- [Checker](../checker/checker.md) — Numscript projection verification
 - [System Attributes](../attributes/attributes.md) — Attribute types, caching, and compaction
 - [Idempotency Keys](../admission/idempotency.md#numscript-dependency-resolution-failures) — how admission classifies a dependency-*discovery* failure (distinct from the `ScriptReference` version resolution above) as terminal vs. forwardable, by selector mutability and read-attempt provenance
 - [API Comparison](../../../contributing/api-comparison.md) — Feature parity tracking

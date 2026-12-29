@@ -144,12 +144,10 @@ const (
 	// RemoveAccountType log payloads. The account-type chart is a projection of
 	// those audit-bound orders.
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH CheckStoreErrorType = 13
-	// Emitted when the audit says a ledger is live (a CreateLedger event with no
-	// later DeleteLedger) but the store has no live LedgerInfo for it — the entry is either
-	// absent or tampered to a soft-deleted tombstone. The stored-ledger loops in
-	// compareSchema / compareAccountTypes only visit live ledgers Pebble returns,
-	// so both shapes would otherwise escape every projection check. This is the
-	// reverse of UNKNOWN_LEDGER.
+	// Emitted when a ledger row expected by verified audit replay is absent from
+	// either the canonical or global LedgerInfo projection. Retained tombstones
+	// are expected rows too; a mismatched deletion state is reported separately
+	// as LEDGER_INFO_MISMATCH.
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MISSING_LEDGER CheckStoreErrorType = 14
 	// Emitted when the store holds a live LedgerInfo for a ledger the audit never
 	// created (no CreateLedger event). Such a row exposes an unaudited ledger through ListLedgers while

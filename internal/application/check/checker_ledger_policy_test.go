@@ -291,3 +291,89 @@ func TestCheck_LedgerPolicyBrokenChain(t *testing.T) {
 		require.NotContains(t, event.GetMessage(), "audit-derived state", "an unverified prefix cannot certify final policy")
 	}
 }
+
+// These cases preserve the retired schema, account-type and presence triggers
+// through Checker.Check, including independent verification of both projections.
+func TestCheck_LedgerPolicyRetiredPassRegressions(t *testing.T) {
+	t.Parallel()
+	for _, projection := range []string{"canonical", "global", "both"} {
+		for _, trigger := range []string{
+			"Schema_Identical", "Schema_MissingFromStored", "Schema_ExtraInStored",
+			"AccountTypes_Identical", "AccountTypes_MissingFromStored", "AccountTypes_PatternTampered",
+			"LedgerPresence_Present", "LedgerPresence_MissingFromStored",
+			"LedgerPresence_SoftDeletedTreatedAsMissing", "LedgerPresence_UnauditedStored",
+		} {
+			t.Run(projection+"/"+trigger, func(t *testing.T) {
+				t.Parallel()
+				engine := newTestEngine(t)
+				order := createLedgerOrder("ledger")
+				create := order.GetLedgerScoped().GetCreateLedger()
+				if trigger != "Schema_ExtraInStored" {
+					create.InitialSchema = []*commonpb.SetMetadataFieldTypeCommand{{TargetType: commonpb.TargetType_TARGET_TYPE_ACCOUNT, Key: "tier", Type: commonpb.MetadataType_METADATA_TYPE_STRING}}
+				}
+				create.AccountTypes = map[string]*commonpb.AccountType{"asset": {Name: "asset", Pattern: "assets:{id}"}}
+				engine.processAndCommit(order)
+				// Expectations come from a verified audited create, never from mutated rows.
+				events, terminalErr := runMetadataAuditCheck(engine)
+				require.NoError(t, terminalErr)
+				require.Empty(t, events, "the audited baseline must pass every live check")
+
+				info := engine.ledgers["ledger"].CloneVT()
+				key, field := "ledger", ""
+				kind := servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH
+				switch trigger {
+				case "Schema_Identical", "AccountTypes_Identical", "LedgerPresence_Present":
+					// Rewrite identical rows as well: a matching projection stays clean.
+				case "Schema_MissingFromStored":
+					info.MetadataSchema = nil
+					field = "metadata schema"
+				case "Schema_ExtraInStored":
+					info.MetadataSchema = &commonpb.MetadataSchema{AccountFields: map[string]*commonpb.MetadataFieldSchema{"tier": {Type: commonpb.MetadataType_METADATA_TYPE_STRING}}}
+					field = "metadata schema"
+				case "AccountTypes_MissingFromStored":
+					info.AccountTypes = nil
+					kind, field = servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH, "account types"
+				case "AccountTypes_PatternTampered":
+					info.AccountTypes["asset"].Pattern = "tampered:{id}"
+					kind, field = servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH, "account types"
+				case "LedgerPresence_MissingFromStored":
+					info = nil
+					kind, field = servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MISSING_LEDGER, "missing ledger row"
+				case "LedgerPresence_SoftDeletedTreatedAsMissing":
+					info.DeletedAt = &commonpb.Timestamp{Data: 1_700_000_000_000_000}
+					// The live owner verifies retained tombstones and diagnoses deletion-state
+					// corruption more precisely than the retired presence-only pass did.
+					kind, field = servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH, "deletion state"
+				case "LedgerPresence_UnauditedStored":
+					key = "ghost"
+					info = &commonpb.LedgerInfo{Name: "ghost", Id: 2}
+					kind, field = servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER, "unaudited ledger row"
+				}
+				batch := engine.store.OpenWriteSession()
+				writeLedgerPolicyRow(t, engine, batch, projection, key, info)
+				require.NoError(t, batch.Commit())
+				events, terminalErr = runMetadataAuditCheck(engine)
+				require.NoError(t, terminalErr)
+				if field == "" {
+					require.Empty(t, events)
+
+					return
+				}
+				mismatches := errorsOfType(events, kind)
+				projections := []string{projection}
+				if projection == "both" {
+					projections = []string{"canonical", "global"}
+				}
+				require.Len(t, mismatches, len(projections))
+				var messages []string
+				for _, mismatch := range mismatches {
+					require.Equal(t, key, mismatch.GetLedger())
+					messages = append(messages, mismatch.GetMessage())
+				}
+				for _, source := range projections {
+					require.Contains(t, messages, fmt.Sprintf("%s ledger %q %s differs from audit-derived state", source, key, field))
+				}
+			})
+		}
+	}
+}

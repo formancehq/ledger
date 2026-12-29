@@ -17,9 +17,8 @@ owns the disposable content and latest-pointer expectations, their initializatio
 `SavedNumscript` and `DeleteLedger` transitions, and their final comparison.
 `replayLogs` passes the selected log after audit-derived substitution to the
 owner; `checkReplayState` transports that owner to the existing comparison slot.
-The `Checker.compareNumscripts` signature remains available for explicit
-expectations and delegates to the same comparison. Stored library rows never
-seed the expected maps.
+`numscriptProjection.compare` consumes those expectations directly. Stored
+library rows never seed the expected maps.
 
 This boundary reduces the coordination needed to revise a family rule. For
 example, a diagnostic identifying the physical log sequence that last advanced
@@ -28,9 +27,9 @@ initialization and save/deletion handling in `replayLogs`, a `checkReplayState`
 field, return wiring, aliases and arguments in `compareProjections`, and a
 comparison input. With the owner, the field, initialization, save/deletion
 handling and diagnostic consumption stay in the family file; only the replay
-hook also changes to supply the physical sequence. Existing state transport,
-comparison orchestration and compatibility signature need no new wiring. This
-is an edit-surface example, not an added diagnostic: reported sequences,
+hook also changes to supply the physical sequence. Existing state transport and
+comparison orchestration need no new wiring. This is an edit-surface example,
+not an added diagnostic: reported sequences,
 messages and other event fields remain unchanged.
 
 The extraction preserves the selected-log fallback after incomplete audit
@@ -80,7 +79,7 @@ Each pass takes a persisted projection, re-derives the expected value by replayi
 | 8 | `compareIndexes` | `SubAttrIndex` registry matches the replayed index set and identities, including the creation timestamp of bucket audit indexes | Replay of the index-affecting log types and the verified audit timestamp of each bucket index creation | `INDEX_MISMATCH` |
 | 9 | `compareMirrorV2LogID` | Stored `LedgerBoundaries.last_mirror_v2_log_id` **equals** the max audited `MirrorIngest.v2_log_id` per ledger (full equality) | Audit chain (`recordMirrorIngestMutations`) | `MIRROR_V2LOGID_MISMATCH` (any divergence) |
 | 10 | `compareReversions` | Stored reversion bitsets (`BucketZonePerLedger`/`SubPLReversions`, the rows the already-reverted gate reads) equal the audit-derived reverted set, both ways; stored rows for non-live ledgers and malformed or noncanonical physical keys are flagged | Replayed `RevertedTransaction` logs | `REVERTED_MISMATCH` |
-| 11 | `compareNumscripts` | `SubAttrNumscriptContent` immutable version entries and `SubAttrNumscriptVersion` latest pointers (the greatest stored semver) match the saved versions | Replay of `SavedNumscript` / `DeleteLedger` logs | `NUMSCRIPT_MISMATCH` |
+| 11 | `numscriptProjection.compare` | `SubAttrNumscriptContent` immutable version entries and `SubAttrNumscriptVersion` latest pointers (the greatest stored semver) match the saved versions | Replay of `SavedNumscript` / `DeleteLedger` logs | `NUMSCRIPT_MISMATCH` |
 | 12 | `signingVerifier.compare` | Length-framed `SubBucketSigningKey` rows (algorithm, complete public-key bytes and `parent_key_id`), plus the `SubBucketSigningConfig` require-signatures flag, compared in both directions | Fold of the chain-bound `RegisterSigningKey` / `RevokeSigningKey` / `SetSigningConfig` orders over the audit range | `SIGNING_KEY_MISMATCH`, `SIGNING_CONFIG_MISMATCH`, `SIGNING_VERIFICATION_INCOMPLETE` |
 | 13 | log sequence encoding | The Pebble key supplies the global sequence. A persisted log value must omit its sequence field. The checker reports a nonzero field and uses the key as the replay coordinate. | The Pebble key | `LOG_SEQUENCE_MISMATCH` |
 | 14 | `logBoundsVerifier.compare` | The stored `Log` KEY sequences agree with the range the audit chain accounts for, in **both** directions and **independently**: a deleted log **tail**, which the interior gap scan of pass 1 cannot see, and rows above everything the audit produced. Bounds the audited interval from **above only** — its lower end is pinned in the log loop, which reports a row at reserved key sequence 0 (a position `NextSequenceID` never allocates, and one no other pass can see) | Union of the chain-verified `AuditSuccess` `[min_log_sequence, max_log_sequence]` ranges, each validated against its own entry's chain-verified `AuditItem` sequences | `SEQUENCE_GAP` (tail), `LOG_UNAUDITED`, `LOG_VERIFICATION_INCOMPLETE` |
@@ -106,7 +105,7 @@ Notes:
 - **`compareReversions` requires canonical reversion-word keys.** The shared `ReadReversions` scan accepts only the exact word-key length and the canonical encoding of the decoded ledger name and word index. A padded ledger-name alias is reported as a malformed `REVERTED_MISMATCH` and cannot satisfy an audit-derived revert. Recovery skips the same row before populating its bitset, so an alias cannot overwrite a canonical word; incremental rebuild rejects malformed checkpoint rows.
 - **`compareIndexes` decides membership from the physical key alone.** Every production writer sets `Index.Id`, so a stored value without one is malformed identity. At a surplus ledger-scoped key it is reported as having no matching `CreateIndex`; at an audited key it is reported as `Id` drift. Only legacy non-audit bucket-scoped keys are exempt; bucket audit declarations are compared normally.
 - **`compareIndexes` has no unmatched-row tolerance.** An unmatched stored registry entry is a mismatch against the replayed registry.
-- **`compareNumscripts`** re-derives both numscript projections from the audit chain. The library is immutable and append-only: a `SavedNumscript` writes an immutable content entry and advances the per-name latest pointer to the greatest stored semver (versions may be saved out of order). It catches altered/missing/extra content and a latest pointer that is not the greatest saved semver. A stored row the replay never produced is flagged as surplus.
+- **`numscriptProjection`** re-derives both numscript projections from the audit chain. The library is immutable and append-only: a `SavedNumscript` writes an immutable content entry and advances the per-name latest pointer to the greatest stored semver (versions may be saved out of order). It catches altered/missing/extra content and a latest pointer that is not the greatest saved semver. A stored row the replay never produced is flagged as surplus.
 - **Physical key identity:** ledger metadata and both Numscript projections compare each decoded key's re-encoding with its stored bytes before using it as evidence for an expected row. In particular, a nonzero byte after the first NUL in the fixed-width ledger-name padding cannot stand in for the canonical row. The checker reports the alias and the missing canonical row in physical scan order followed by sorted missing keys. This adds one linear comparison per scanned row and does not change the persisted key format or normal readers.
 - **`compareIdempotencyOutcomes`** consumes a side-effect of `verifyAuditHashChain` (the expected-outcome map). The two are coupled by design — re-deriving the idempotency outcome means re-walking the chain anyway. `signingVerifier` is coupled the same way: its live-range fold rides inside the chain walk, which already classifies entries as successful or failed, rather than iterating the audit range a second time.
 - **`compareMirrorV2LogID` is a full equality check.** The FSM enforces a contiguous applied prefix (`processMirrorIngest` rejects any `v2LogId` gap with `ErrMirrorV2LogIDGap`), so at rest the stored EN-1550 high-water mark must be exactly `max(audited v2_log_id)`. Any divergence is flagged: `stored > max` claims a source log the audit never recorded; `stored < max` means the projection lost applied ground. A never-mirrored ledger has stored `0` and max `0` → equal → clean. There is no legacy/no-backfill leniency — pre-field clusters are unsupported. The comparison is driven from the **union** of stored boundary rows and audited-mirror ledgers, so a mirror ledger whose `Boundary` row is absent while it still has audited ingests (audited max > 0, no row) is treated as stored `0` and flagged — not silently skipped. The absent-row branch is suppressed only for a ledger audited as **deleted** (a `DeleteLedger` log replayed in the verified range, `deletedInReplay`): the DeleteLedger apply legitimately removes the boundary row, so its missing row is expected. Present-row equality still applies to every ledger.
@@ -309,7 +308,7 @@ flowchart TB
     B --> J[compareIndexes]
     B --> L[compareMirrorV2LogID]
     B --> M[compareReversions]
-    B --> N[compareNumscripts]
+    B --> N["numscriptProjection.compare"]
     B -->|"on success: fold signing orders"| P["signingVerifier.compare"]
     B -->|"complete isolated replay"| Q["ledgerPolicyVerifier.compare"]
     D & E & F & G & J & L & M & N --> K[stream errors as they happen]
