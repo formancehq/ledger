@@ -353,9 +353,9 @@ func (c *Cache) ResetWithThreshold(threshold, raftIndex uint64) {
 // generation raftIndex falls into under the current threshold. Each rotation
 // drops gen1 and demotes gen0, so callers run it on an empty cache; the epoch
 // is untouched. For use when no persisted generation meta exists but the
-// store's applied index is not at genesis — a restored store (PrepareForBackup
-// wipes the cache zone while preserving the applied index as the genesis
-// boundary), or a pre-meta store after an upgrade. In both, "meta absent"
+// store's applied index is not at genesis: a restored store, since
+// PrepareForBackup wipes the cache zone while preserving the applied index as
+// the genesis boundary. There, "meta absent"
 // does NOT imply generation 0: leaving 0 makes admission's CheckCache observe
 // Gen(appliedIndex+1) as 2+ generations ahead and reject every proposal as
 // CacheUnreachable — and no apply ever runs to rotate the generation forward.

@@ -489,11 +489,11 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 		currentGen = meta.GetCurrentGeneration()
 	case errors.Is(err, pebble.ErrNotFound):
 		// The meta key is written on rotation, so absence means either a
-		// young store still in generation 0, or a store whose applied index
-		// is real but whose cache zone carries no meta — a restored store
+		// young store still in generation 0, or a restored store whose
+		// applied index is real but whose cache zone carries no meta
 		// (PrepareForBackup preserves the applied index as the genesis
-		// boundary but wipes the cache zone) or a pre-meta upgrade. The
-		// realignment below disambiguates via the applied index.
+		// boundary but wipes the cache zone). The realignment below
+		// disambiguates via the applied index.
 		metaAbsent = true
 	default:
 		// Any other Get/closer failure is a real read error, not absence:
@@ -572,9 +572,9 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 // in-memory generation to populate (0=gen0, 1=gen1).
 //
 // The per-generation meta key ([0xFF][gen][CacheGenMeta]) is only written on
-// rotation. When absent, BaseIndex defaults to 0 (the pre-rotation value) and
-// we still iterate the per-entry rows that mergeSimpleWithCache emits every
-// batch.
+// rotation. When absent, BaseIndex keeps its current value (0 before the
+// first rotation, or the value the generation realignment set) and we still
+// iterate the per-entry rows that mergeSimpleWithCache emits every batch.
 func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte byte, genIndex int) error {
 	// Read generation metadata if present.
 	baseIndex := uint64(0)
