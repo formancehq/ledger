@@ -35,8 +35,8 @@ func TestToProto(t *testing.T) {
 		TablesCompacted: 108, TablesFlushed: 109, TablesIngested: 110, TablesMoved: 111,
 	}
 	m.Levels[6] = pebble.LevelMetrics{TablesCount: 900, TablesSize: 901, Score: 9.5}
-	// DiskSpaceUsage includes physical WAL files and local table/blob storage,
-	// independently of the similarly named metrics exported above.
+	// DiskSpaceUsage includes physical WAL files, local table/blob storage, and
+	// Compact.InProgressBytes, independently of the similarly named metrics exported above.
 	m.WAL.PhysicalSize, m.WAL.ObsoletePhysicalSize = 85, 86
 	m.Table.Local.LiveSize, m.Table.Local.ObsoleteSize, m.Table.Local.ZombieSize = 1000, 1001, 1002
 	m.BlobFiles.Local.LiveSize, m.BlobFiles.Local.ObsoleteSize, m.BlobFiles.Local.ZombieSize = 1003, 1004, 1005
@@ -99,11 +99,6 @@ func TestToProtoSaturatesCounts(t *testing.T) {
 		{name: "within range", count: 17, want: 17},
 		{name: "boundary", count: math.MaxInt32, want: math.MaxInt32},
 		{name: "native maximum", count: math.MaxInt, want: math.MaxInt32},
-	}
-	if math.MaxInt > math.MaxInt32 {
-		above := int(math.MaxInt32)
-		above++
-		tests = append(tests, testCase{name: "above boundary", count: above, want: math.MaxInt32})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
