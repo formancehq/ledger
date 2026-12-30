@@ -649,7 +649,7 @@ jobs:
       # bare commit, so it is ordered against releases.
       - name: Compute development version
         id: dev-version
-        uses: formancehq/ci/actions/dev-version@891d4b6b91d45bf6f690468f716cd1141e8316cd # v1.0.5
+        uses: formancehq/ci/actions/dev-version@370e76fcde8b5cb9af8ff142e80638f845898ad8 # v1.1.1
       - name: Release nightly
         run: >
           nix develop .#ci --command just release-ci
@@ -660,7 +660,7 @@ jobs:
       # <version>.main: the build Kargo may deploy on eks-formance-staging-euw1-01,
       # once every test this job needs passed.
       - name: Add the deploy tag
-        uses: formancehq/ci/actions/deploy-tag@891d4b6b91d45bf6f690468f716cd1141e8316cd # v1.0.5
+        uses: formancehq/ci/actions/deploy-tag@370e76fcde8b5cb9af8ff142e80638f845898ad8 # v1.1.1
         with:
           images: ${{ env.IMAGE_REPOSITORY }}
           version: ${{ steps.dev-version.outputs.version }}
