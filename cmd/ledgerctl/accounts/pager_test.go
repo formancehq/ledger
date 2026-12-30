@@ -3,12 +3,14 @@ package accounts
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/pterm/pterm"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
@@ -77,9 +79,36 @@ func TestPagerStopsAfterFirstPageAtEOF(t *testing.T) {
 	if client.calls != 1 {
 		t.Fatalf("expected one page request, got %d", client.calls)
 	}
-	for _, want := range []string{"users:alice", "next-page"} {
+	for _, want := range []string{"Accounts (Page 1)", "users:alice", "next-page"} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("missing %q in output: %q", want, output.String())
 		}
 	}
+}
+
+// Sequential because structured output writes directly to os.Stdout.
+func TestPagerStructuredOutput(t *testing.T) {
+	output, err := os.CreateTemp(t.TempDir(), "stdout")
+	require.NoError(t, err)
+	original := os.Stdout
+	os.Stdout = output
+	t.Cleanup(func() { os.Stdout = original; require.NoError(t, output.Close()) })
+	var stderr bytes.Buffer
+	cmd := NewListCommand()
+	cmd.SetContext(context.Background())
+	cmd.SetErr(&stderr)
+	cmd.Flags().String("auth-token", "test", "")
+	require.NoError(t, cmd.Flags().Set("json", "true"))
+	client := &accountPagerClient{}
+	require.NoError(t, fetchAccountsWithPager(cmd, client, "ledger", cmdutil.PaginationFlags{}, nil, cmdutil.ConsistencyFlags{}, false, new(uint8)))
+	require.Equal(t, 1, client.calls)
+	payload, err := os.ReadFile(output.Name())
+	require.NoError(t, err)
+	var rows []struct {
+		Address string `json:"address"`
+	}
+	require.NoError(t, json.Unmarshal(payload, &rows))
+	require.Len(t, rows, 1)
+	require.Equal(t, "users:alice", rows[0].Address)
+	require.Equal(t, "next_cursor=next-page\n", stderr.String())
 }

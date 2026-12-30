@@ -155,6 +155,7 @@ func fetchAccountsWithPager(cmd *cobra.Command, client servicepb.BucketServiceCl
 	return cmdutil.RunPager(cmd, pgn, showProfile, cmdutil.Pager[commonpb.Account]{
 		Singular:  "account",
 		Plural:    "accounts",
+		Title:     "Accounts",
 		EmptyHint: "Create transactions to populate accounts.",
 		Fetch: func(ctx context.Context, page cmdutil.PaginationFlags) (grpc.ServerStreamingClient[commonpb.Account], error) {
 			return client.ListAccounts(ctx, &servicepb.ListAccountsRequest{
@@ -162,11 +163,7 @@ func fetchAccountsWithPager(cmd *cobra.Command, client servicepb.BucketServiceCl
 				Options: cmdutil.BuildListOptions(page, cns, filter),
 			})
 		},
-		Render: func(items []*commonpb.Account, pageNum int) error {
-			pterm.Println()
-			pterm.Printf("Accounts (Page %d)\n", pageNum)
-			pterm.Println(pterm.Gray("─────────────────────────────────"))
-
+		Render: func(items []*commonpb.Account, _ int) error {
 			return renderAccountsTable(items, rescale)
 		},
 	})

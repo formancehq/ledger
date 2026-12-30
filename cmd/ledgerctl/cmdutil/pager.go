@@ -11,6 +11,8 @@ import (
 
 // Pager supplies the resource-specific parts of an interactive stream page walk.
 type Pager[T any] struct {
+	// Title labels the human-readable page heading; structured output bypasses it.
+	Title     string
 	Singular  string
 	Plural    string
 	EmptyHint string
@@ -69,8 +71,13 @@ func RunPager[T any](cmd *cobra.Command, pgn PaginationFlags, showProfile bool, 
 			if handled, err := EncodeStructured(cmd, items); handled && err != nil {
 				return err
 			}
-		} else if err := pager.Render(items, pageNum); err != nil {
-			return err
+		} else {
+			pterm.Println()
+			pterm.Printf("%s (Page %d)\n", pager.Title, pageNum)
+			pterm.Println(pterm.Gray("─────────────────────────────────"))
+			if err := pager.Render(items, pageNum); err != nil {
+				return err
+			}
 		}
 
 		if showProfile {

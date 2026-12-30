@@ -159,6 +159,7 @@ func fetchTransactionsWithPager(cmd *cobra.Command, client servicepb.BucketServi
 	return cmdutil.RunPager(cmd, pgn, showProfile, cmdutil.Pager[commonpb.Transaction]{
 		Singular:  "transaction",
 		Plural:    "transactions",
+		Title:     "Transactions",
 		EmptyHint: "Create one with: ledgerctl transactions create --ledger " + ledgerName,
 		Fetch: func(ctx context.Context, page cmdutil.PaginationFlags) (grpc.ServerStreamingClient[commonpb.Transaction], error) {
 			return client.ListTransactions(ctx, &servicepb.ListTransactionsRequest{
@@ -166,10 +167,7 @@ func fetchTransactionsWithPager(cmd *cobra.Command, client servicepb.BucketServi
 				Options: cmdutil.BuildListOptions(page, cns, filter),
 			})
 		},
-		Render: func(items []*commonpb.Transaction, pageNum int) error {
-			pterm.Println()
-			pterm.Printf("Transactions (Page %d)\n", pageNum)
-			pterm.Println(pterm.Gray("─────────────────────────────────"))
+		Render: func(items []*commonpb.Transaction, _ int) error {
 			renderTransactionsTable(items)
 
 			return nil

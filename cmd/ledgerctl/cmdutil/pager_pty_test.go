@@ -32,7 +32,7 @@ func TestRunPagerTerminal(t *testing.T) {
 		cmd.SetContext(context.WithValue(t.Context(), contextKeyKeyring{}, emptyKeyring{}))
 		AddOutputFlags(cmd)
 		calls := 0
-		err := RunPager(cmd, PaginationFlags{PageSize: 3, Cursor: "initial", Reverse: true}, false, Pager[string]{Singular: "widget", Plural: "widgets", EmptyHint: "Create a widget.", Fetch: func(ctx context.Context, p PaginationFlags) (grpc.ServerStreamingClient[string], error) {
+		err := RunPager(cmd, PaginationFlags{PageSize: 3, Cursor: "initial", Reverse: true}, false, Pager[string]{Singular: "widget", Plural: "widgets", Title: "Widgets", EmptyHint: "Create a widget.", Fetch: func(ctx context.Context, p PaginationFlags) (grpc.ServerStreamingClient[string], error) {
 			calls++
 			require.Equal(t, uint32(3), p.PageSize)
 			require.True(t, p.Reverse)
@@ -126,17 +126,21 @@ func TestRunPagerTerminal(t *testing.T) {
 			require.NoError(t, waitErr, transcript.String())
 			require.True(t, answered, transcript.String())
 			require.Contains(t, transcript.String(), "PAGER_COMPLETE")
+			require.Contains(t, transcript.String(), "Widgets (Page 1)")
 			switch mode {
 			case "next":
 				require.Contains(t, transcript.String(), "RENDER_PAGE_2")
+				require.Contains(t, transcript.String(), "Widgets (Page 2)")
 				require.Contains(t, transcript.String(), "End of widgets.")
 			case "empty":
 				require.NotContains(t, transcript.String(), "RENDER_PAGE_2")
+				require.NotContains(t, transcript.String(), "Widgets (Page 2)")
 				require.Contains(t, transcript.String(), "No more widgets.")
 				require.NotContains(t, transcript.String(), "No widgets found.")
 				require.NotContains(t, transcript.String(), "Create a widget.")
 			case "decline":
 				require.NotContains(t, transcript.String(), "RENDER_PAGE_2")
+				require.NotContains(t, transcript.String(), "Widgets (Page 2)")
 			}
 		})
 	}

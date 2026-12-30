@@ -100,15 +100,15 @@ func TestRunPagerHumanPage(t *testing.T) {
 		want   []string
 		absent []string
 	}{
-		{name: "first empty", empty: true, want: []string{"No widgets found.", "Create a widget."}, absent: []string{"End of widgets."}},
-		{name: "final page", want: []string{"End of widgets.", "back-token"}, absent: []string{"Load next page?"}},
-		{name: "nonterminal next page", next: "next-token", want: []string{"back-token", "next-token"}, absent: []string{"Load next page?", "End of widgets."}},
+		{name: "first empty", empty: true, want: []string{"No widgets found.", "Create a widget."}, absent: []string{"End of widgets.", "Widgets (Page"}},
+		{name: "final page", want: []string{"Widgets (Page 1)", "─────────────────────────────────", "End of widgets.", "back-token"}, absent: []string{"Load next page?"}},
+		{name: "nonterminal next page", next: "next-token", want: []string{"Widgets (Page 1)", "back-token", "next-token"}, absent: []string{"Load next page?", "End of widgets."}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, _, out := pagerTestCommand(t)
 			calls, renders := 0, 0
 			original := PaginationFlags{PageSize: 7, Cursor: "initial", Reverse: true}
-			err := RunPager(cmd, original, false, Pager[string]{Singular: "widget", Plural: "widgets", EmptyHint: "Create a widget.", Fetch: func(ctx context.Context, p PaginationFlags) (grpc.ServerStreamingClient[string], error) {
+			err := RunPager(cmd, original, false, Pager[string]{Singular: "widget", Plural: "widgets", Title: "Widgets", EmptyHint: "Create a widget.", Fetch: func(ctx context.Context, p PaginationFlags) (grpc.ServerStreamingClient[string], error) {
 				calls++
 				require.Equal(t, original, p)
 				rows := []*string{new("first")}
@@ -148,7 +148,7 @@ func TestRunPagerFailureCancellation(t *testing.T) {
 			var pageContextError func() error
 			sentinel := errors.New("pager sentinel")
 			renders := 0
-			err := RunPager(cmd, PaginationFlags{}, false, Pager[string]{Singular: "widget", Plural: "widgets", Fetch: func(ctx context.Context, _ PaginationFlags) (grpc.ServerStreamingClient[string], error) {
+			err := RunPager(cmd, PaginationFlags{}, false, Pager[string]{Singular: "widget", Plural: "widgets", Title: "Widgets", Fetch: func(ctx context.Context, _ PaginationFlags) (grpc.ServerStreamingClient[string], error) {
 				pageContextError = ctx.Err
 				if stage == "fetch" {
 					return nil, sentinel
@@ -192,7 +192,7 @@ func TestRunPagerStructuredProfile(t *testing.T) {
 			profile, err := proto.Marshal(&servicepb.QueryProfile{ItemsCollected: 17})
 			require.NoError(t, err)
 			calls := 0
-			err = RunPager(cmd, PaginationFlags{}, true, Pager[string]{Singular: "widget", Plural: "widgets", Fetch: func(ctx context.Context, _ PaginationFlags) (grpc.ServerStreamingClient[string], error) {
+			err = RunPager(cmd, PaginationFlags{}, true, Pager[string]{Singular: "widget", Plural: "widgets", Title: "Widgets", Fetch: func(ctx context.Context, _ PaginationFlags) (grpc.ServerStreamingClient[string], error) {
 				calls++
 				md, ok := metadata.FromOutgoingContext(ctx)
 				require.True(t, ok)
