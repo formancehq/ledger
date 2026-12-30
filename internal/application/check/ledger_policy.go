@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -125,4 +127,45 @@ func (v *ledgerPolicyVerifier) compareRow(projection, name string, info *commonp
 func (v *ledgerPolicyVerifier) report(projection, name, field string, kind servicepb.CheckStoreErrorType, callback func(*servicepb.CheckStoreEvent)) {
 	// Mirror sources can carry credentials; never include configuration values.
 	callback(errorEvent(kind, fmt.Sprintf("%s ledger %q %s differs from audit-derived state", projection, name, field), 0, name, "", ""))
+}
+
+// accountTypesEqual compares two account-type sets by content, treating a nil
+// map and an empty one as equal.
+func accountTypesEqual(a, b map[string]*commonpb.AccountType) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for k, av := range a {
+		bv, ok := b[k]
+		if !ok || !proto.Equal(av, bv) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// schemaEqual compares two metadata schemas by field-type content, treating a
+// nil schema and one with no fields as equal (nil vs empty maps must not read
+// as a divergence).
+func schemaEqual(a, b *commonpb.MetadataSchema) bool {
+	return fieldTypesEqual(a.GetAccountFields(), b.GetAccountFields()) &&
+		fieldTypesEqual(a.GetTransactionFields(), b.GetTransactionFields()) &&
+		fieldTypesEqual(a.GetLedgerFields(), b.GetLedgerFields())
+}
+
+func fieldTypesEqual(a, b map[string]*commonpb.MetadataFieldSchema) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for k, av := range a {
+		bv, ok := b[k]
+		if !ok || av.GetType() != bv.GetType() {
+			return false
+		}
+	}
+
+	return true
 }

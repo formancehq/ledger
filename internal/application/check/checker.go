@@ -4193,47 +4193,6 @@ func logSequenceFromAuditEntry(entry *auditpb.AuditEntry) uint64 {
 	return 0
 }
 
-// accountTypesEqual compares two account-type sets by content, treating a nil
-// map and an empty one as equal.
-func accountTypesEqual(a, b map[string]*commonpb.AccountType) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	for k, av := range a {
-		bv, ok := b[k]
-		if !ok || !proto.Equal(av, bv) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// schemaEqual compares two metadata schemas by field-type content, treating a
-// nil schema and one with no fields as equal (nil vs empty maps must not read
-// as a divergence).
-func schemaEqual(a, b *commonpb.MetadataSchema) bool {
-	return fieldTypesEqual(a.GetAccountFields(), b.GetAccountFields()) &&
-		fieldTypesEqual(a.GetTransactionFields(), b.GetTransactionFields()) &&
-		fieldTypesEqual(a.GetLedgerFields(), b.GetLedgerFields())
-}
-
-func fieldTypesEqual(a, b map[string]*commonpb.MetadataFieldSchema) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	for k, av := range a {
-		bv, ok := b[k]
-		if !ok || av.GetType() != bv.GetType() {
-			return false
-		}
-	}
-
-	return true
-}
-
 func errorEvent(errorType servicepb.CheckStoreErrorType, message string, logSequence uint64, ledger, account, asset string) *servicepb.CheckStoreEvent {
 	return &servicepb.CheckStoreEvent{
 		Type: &servicepb.CheckStoreEvent_Error{
