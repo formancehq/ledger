@@ -50,7 +50,7 @@ func collectMirrorV2LogIDEvents(t *testing.T, store *dal.Store, attrs *attribute
 
 	var got []*servicepb.CheckStoreError
 
-	checker.compareMirrorV2LogID(handle, chainBound, deletedInReplay, func(event *servicepb.CheckStoreEvent) {
+	checker.compareMirrorV2LogID(handle, chainBound.maxMirrorV2LogID, deletedInReplay, func(event *servicepb.CheckStoreEvent) {
 		if e, ok := event.GetType().(*servicepb.CheckStoreEvent_Error); ok &&
 			e.Error.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH {
 			got = append(got, e.Error)

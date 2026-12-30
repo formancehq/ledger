@@ -40,6 +40,28 @@ work is a constant dispatch per log, with no new storage reads, writes, replay
 or persisted format. The owner lives only for one check, so no migration or
 rolling-upgrade boundary is introduced.
 
+## Skip verification ownership
+
+`skipVerifier` in `internal/application/check/skip_verifier.go` owns the
+per-log expected skippable orders and their `chainBoundState`: reference claims,
+reversions, metadata and account-type timelines, replay uncertainty, saved
+metadata expectations and the audited mirror high-water marks.
+`auditVerification` carries this owner across the existing checker phases.
+The verified audit walk supplies successful fresh-log items; isolated replay
+reconciles their derived state, or records uncertainty when replay is suppressed.
+The log walk delegates saved-metadata, reason/context and skip-elision checks to
+the same owner. Mirror-boundary comparison borrows the existing audited maxima
+as a read-only map view; it must not mutate the owner through that view. Stored
+projections never seed these expectations.
+
+The owner is disposable state for one check. It keeps observation, replay
+reconciliation and projection checks together without changing phase order,
+reason-specific rules, incomplete-replay suppression or streamed diagnostics.
+In particular, uncertain metadata presence defers only the affected presence
+verdict after its earliest uncertainty sequence; reason and context checks
+remain active. No additional history traversal, storage capability or persisted
+state is introduced.
+
 ## Surface
 
 `misc/proto/bucket.proto`:

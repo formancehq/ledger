@@ -143,7 +143,7 @@ func TestVerifyAuditHashChain_SigningFoldIgnoresLegacyReplayReferences(t *testin
 	folds := newChainVerifierFolds()
 	folds.signing = verifier
 
-	_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newChainBoundState(), folds, func(*servicepb.CheckStoreEvent) {})
+	_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newSkipVerifier(), folds, func(*servicepb.CheckStoreEvent) {})
 	require.NoError(t, err)
 
 	require.Contains(t, folds.bounds.incompleteReason, "outside its log range")

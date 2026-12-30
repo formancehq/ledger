@@ -127,6 +127,25 @@ this manifest.
 
 ## Scope refinements
 
+## Skip verification owner evidence
+
+Trace `internal/application/check/skip_verifier.go` together with the verified
+audit walk, `auditVerification`, the log loop and projection orchestration in
+`checker.go`. The same `skipVerifier` owns the expected skippable orders and
+chain-bound state through fresh-log observation, isolated-replay reconciliation
+or uncertainty, saved-metadata comparison, reason/context verification and
+skip-elision checks. Mirror-boundary comparison must consume the same audited
+maxima through the owner's borrowed read-only map view, without mutating it. See [the canonical ownership contract](../architecture/subsystems/checker/checker.md#skip-verification-ownership).
+
+Keep the existing rule-helper controls and full `Checker.Check` evidence
+distinct. Pair healthy committed histories with malformed, forged and elided
+skip projections; retain reference/reversion and metadata/account-type timeline
+controls, earliest-uncertainty cases with unaffected-key and wrong-context
+controls, and mirror maxima ahead/behind, absent/deleted and multi-ledger cases.
+Inspect complete callback events and terminal status. Encapsulation must not
+change expectation provenance, check ordering or incomplete-replay suppression,
+and helper-only success does not prove that the checker calls the owner.
+
 ## Numscript lifecycle evidence
 
 Trace `numscript_projection.go` together with the selected-log hook in
