@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync/atomic"
 	"time"
 
@@ -61,10 +60,8 @@ type Builder struct {
 	backfillTasks []*backfillTask
 
 	// ledgerHistory is the committed per-ledger EMPTY/NON_EMPTY tracker for
-	// the current ledger incarnation. historyOverlay holds only the current
-	// processLogs batch and is merged after its durable commit.
-	ledgerHistory  map[string]ledgerHistoryState
-	historyOverlay map[string]ledgerHistoryMutation
+	// the current ledger incarnation. Temporary mutations belong to the fold.
+	ledgerHistory map[string]ledgerHistoryState
 
 	// unresolvedIndexes are registry entries whose local IndexVersionState is
 	// absent/tombstoned at boot. They remain inactive until replay reaches the
@@ -140,11 +137,9 @@ type Builder struct {
 	// always interpreted as string(canonical) for map lookups.
 	indexVersions map[string]map[string]readstore.IndexVersionState
 
-	// foldRollbacks is a lazy undo journal for builder-local mutations whose
-	// durable counterparts are staged in the current processLogs batch. It is
-	// nil in the common data-only fold and outside processLogs.
-	foldRollbacks []func()
-	foldBatchOpen bool
+	// fold is the current business-fold session. Backfills and GC use ordinary
+	// batches and do not register undo actions with a fold journal.
+	fold *foldSession
 }
 
 // versionFor returns (current, pending) for an indexed (ledger, canonicalID).
@@ -726,48 +721,29 @@ func (b *Builder) initBatch(batch *dal.WriteSession) {
 	b.seenAcctAsset = make(map[string]struct{})
 }
 
-func (b *Builder) initFoldBatch(batch *dal.WriteSession) {
+// beginFold binds the shared scratch batch to one explicit fold lifetime.
+func (b *Builder) beginFold(batch *dal.WriteSession) *foldSession {
+	if b.fold != nil {
+		panic("invariant: index fold already active")
+	}
 	b.initBatch(batch)
-	b.foldRollbacks = nil
-	b.foldBatchOpen = true
-	b.historyOverlay = make(map[string]ledgerHistoryMutation)
+	fold := &foldSession{builder: b, batch: batch, journal: newFoldJournal()}
+	b.fold = fold
+
+	return fold
 }
 
 func (b *Builder) recordFoldRollback(rollback func()) {
-	if b.foldBatchOpen {
-		b.foldRollbacks = append(b.foldRollbacks, rollback)
+	if b.fold != nil && b.fold.journal.isOpen() {
+		b.fold.journal.recordUndo(rollback)
 	}
 }
 
-func (b *Builder) rollbackFoldBatch() {
-	if !b.foldBatchOpen {
-		return
+func (b *Builder) stageHistory(ledger string, mutation ledgerHistoryMutation) {
+	if b.fold == nil {
+		panic("invariant: ledger history mutation outside an index fold")
 	}
-
-	b.foldBatchOpen = false
-	for _, rollback := range slices.Backward(b.foldRollbacks) {
-		rollback()
-	}
-	b.foldRollbacks = nil
-	b.historyOverlay = nil
-}
-
-func (b *Builder) commitFoldBatch() {
-	if b.ledgerHistory == nil {
-		b.ledgerHistory = make(map[string]ledgerHistoryState)
-	}
-	for ledger, mutation := range b.historyOverlay {
-		if mutation.deleted {
-			delete(b.ledgerHistory, ledger)
-
-			continue
-		}
-
-		b.ledgerHistory[ledger] = mutation.state
-	}
-	b.foldBatchOpen = false
-	b.foldRollbacks = nil
-	b.historyOverlay = nil
+	b.fold.journal.stageHistory(ledger, mutation)
 }
 
 // SetNotifications sets the dedicated Notifications signal for the builder.

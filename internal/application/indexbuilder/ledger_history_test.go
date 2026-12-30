@@ -253,15 +253,15 @@ func TestLedgerHistoryTrackerCategories(t *testing.T) {
 			b := newTestBuilderWithStore(t)
 			seedCachedLedgerHistory(b, "ledger", ledgerHistoryEmpty)
 			batch := b.readStore.NewBatch()
-			b.initFoldBatch(batch)
+			fold := b.beginFold(batch)
+			defer fold.close()
 			require.NoError(t, b.observeLedgerPayload("ledger", test.payload))
 
 			if b.wb.Empty() {
 				require.NoError(t, batch.Cancel())
-				b.rollbackFoldBatch()
+				fold.close()
 			} else {
-				require.NoError(t, b.wb.Flush())
-				b.commitFoldBatch()
+				require.NoError(t, fold.commit())
 			}
 
 			state, ok := b.historyStateFor("ledger")
@@ -347,10 +347,10 @@ func TestHandleCreatedIndexLogHistoryStateMatrix(t *testing.T) {
 				b := newTestBuilderWithStore(t)
 				seedCachedLedgerHistory(b, "ledger", state)
 				batch := b.readStore.NewBatch()
-				b.initFoldBatch(batch)
+				fold := b.beginFold(batch)
+				defer fold.close()
 				require.NoError(t, b.handleCreatedIndexLog("ledger", &commonpb.CreatedIndexLog{Id: indexType.id}))
-				require.NoError(t, b.wb.Flush())
-				b.commitFoldBatch()
+				require.NoError(t, fold.commit())
 
 				current, pending := b.versionFor("ledger", indexes.Canonical(indexType.id))
 				if state == ledgerHistoryEmpty {
@@ -374,13 +374,14 @@ func TestHandleCreatedIndexLogMissingHistoryFailsLoudly(t *testing.T) {
 
 	b := newTestBuilderWithStore(t)
 	batch := b.readStore.NewBatch()
-	b.initFoldBatch(batch)
+	fold := b.beginFold(batch)
+	defer fold.close()
 	err := b.handleCreatedIndexLog("missing", &commonpb.CreatedIndexLog{
 		Id: indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE),
 	})
 	require.ErrorContains(t, err, "no EMPTY/NON_EMPTY history state")
 	require.NoError(t, batch.Cancel())
-	b.rollbackFoldBatch()
+	fold.close()
 }
 
 func TestHandleCreatedIndexLogRejectsInvalidStateAndMissingBatch(t *testing.T) {
@@ -705,7 +706,8 @@ func TestDropLedgerBuilderStateRollbackRestoresAllState(t *testing.T) {
 	b.nextBackfillIdx = 1
 
 	batch := b.readStore.NewBatch()
-	b.initFoldBatch(batch)
+	fold := b.beginFold(batch)
+	defer fold.close()
 	b.dropLedgerBuilderState(ledger)
 	assert.NotContains(t, b.indexConfig, ledger)
 	assert.NotContains(t, b.indexVersions, ledger)
@@ -716,7 +718,7 @@ func TestDropLedgerBuilderStateRollbackRestoresAllState(t *testing.T) {
 
 	require.NoError(t, batch.Cancel())
 	b.wb.Reset()
-	b.rollbackFoldBatch()
+	fold.close()
 	assert.Same(t, config, b.indexConfig[ledger])
 	assert.Equal(t, versions, b.indexVersions[ledger])
 	assert.Equal(t, unresolved, b.unresolvedIndexes[ledger])
@@ -748,14 +750,15 @@ func TestTombstoneVersionStateRollback(t *testing.T) {
 			}
 
 			batch := b.readStore.NewBatch()
-			b.initFoldBatch(batch)
+			fold := b.beginFold(batch)
+			defer fold.close()
 			require.NoError(t, b.tombstoneVersionState(ledger, canonical))
 			_, exists := b.versionStateFor(ledger, canonical)
 			require.True(t, exists)
 
 			require.NoError(t, batch.Cancel())
 			b.wb.Reset()
-			b.rollbackFoldBatch()
+			fold.close()
 			got, exists := b.versionStateFor(ledger, canonical)
 			if test.withPrior {
 				require.True(t, exists)
@@ -1003,7 +1006,8 @@ func TestCommitFailureRollsBackHistoryVersionTaskAndCursor(t *testing.T) {
 	stage := func() error {
 		attempts++
 		batch := b.readStore.NewBatch()
-		b.initFoldBatch(batch)
+		fold := b.beginFold(batch)
+		defer fold.close()
 		if err := b.observeCreatedLedger(ledger); err != nil {
 			return err
 		}
@@ -1018,12 +1022,11 @@ func TestCommitFailureRollsBackHistoryVersionTaskAndCursor(t *testing.T) {
 		if err := b.readStore.WriteProgress(batch, 9); err != nil {
 			return err
 		}
-		if err := b.flushWriteBatch(); err != nil {
-			b.rollbackFoldBatch()
+		if err := fold.commit(); err != nil {
+			fold.close()
 
 			return err
 		}
-		b.commitFoldBatch()
 
 		return nil
 	}
@@ -1064,12 +1067,13 @@ func TestCreateIndexRejectsHighWaterOverflow(t *testing.T) {
 	seedCachedLedgerHistory(b, ledger, ledgerHistoryEmpty)
 	b.putVersionState(ledger, indexes.Canonical(id), readstore.IndexVersionState{HighWater: ^uint32(0)})
 	batch := b.readStore.NewBatch()
-	b.initFoldBatch(batch)
+	fold := b.beginFold(batch)
+	defer fold.close()
 	err := b.handleCreatedIndexLog(ledger, &commonpb.CreatedIndexLog{Id: id})
 	require.ErrorContains(t, err, "high-water exhausted")
 	require.NoError(t, batch.Cancel())
 	b.wb.Reset()
-	b.rollbackFoldBatch()
+	fold.close()
 }
 
 func TestRetypeRejectsHighWaterOverflow(t *testing.T) {
@@ -1080,12 +1084,13 @@ func TestRetypeRejectsHighWaterOverflow(t *testing.T) {
 	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "role")
 	b.putVersionState(ledger, indexes.Canonical(id), readstore.IndexVersionState{HighWater: ^uint32(0)})
 	batch := b.readStore.NewBatch()
-	b.initFoldBatch(batch)
+	fold := b.beginFold(batch)
+	defer fold.close()
 	err := b.bumpPendingVersion(ledger, id, commonpb.MetadataType_METADATA_TYPE_STRING)
 	require.ErrorContains(t, err, "high-water exhausted")
 	require.NoError(t, batch.Cancel())
 	b.wb.Reset()
-	b.rollbackFoldBatch()
+	fold.close()
 }
 
 func TestLogDateBackfillIncludesControlAndHistory(t *testing.T) {
@@ -1096,10 +1101,10 @@ func TestLogDateBackfillIncludesControlAndHistory(t *testing.T) {
 	id := indexes.LogBuiltinID(commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE)
 	seedCachedLedgerHistory(b, ledger, ledgerHistoryNonEmpty)
 	batch := b.readStore.NewBatch()
-	b.initFoldBatch(batch)
+	fold := b.beginFold(batch)
+	defer fold.close()
 	require.NoError(t, b.handleCreatedIndexLog(ledger, &commonpb.CreatedIndexLog{Id: id}))
-	require.NoError(t, b.wb.Flush())
-	b.commitFoldBatch()
+	require.NoError(t, fold.commit())
 	require.Len(t, b.backfillTasks, 1)
 
 	writeLogToFSM(t, b, ledgerPayloadLog(1, ledger, 11, &commonpb.LedgerLogPayload_AddedAccountType{
@@ -1255,14 +1260,15 @@ func TestEmptyLogDateCancelledFoldRetry(t *testing.T) {
 	for attempts < 2 {
 		attempts++
 		batch := b.readStore.NewBatch()
-		b.initFoldBatch(batch)
+		fold := b.beginFold(batch)
+		defer fold.close()
 		require.NoError(t, b.observeCreatedLedger(ledger))
 		require.NoError(t, b.wb.WriteLedgerLogDateIndex(b.kb, ledger, 100, 1))
 		require.NoError(t, b.handleCreatedIndexLog(ledger, &commonpb.CreatedIndexLog{Id: id}))
 		require.NoError(t, b.readStore.WriteProgress(batch, 2))
 		if attempts == 1 {
 			require.NoError(t, batch.Cancel())
-			b.rollbackFoldBatch()
+			fold.close()
 			assert.Empty(t, scanLogDates(t, b.readStore, ledger))
 			_, exists := b.historyStateFor(ledger)
 			assert.False(t, exists)
@@ -1275,8 +1281,7 @@ func TestEmptyLogDateCancelledFoldRetry(t *testing.T) {
 
 			continue
 		}
-		require.NoError(t, b.wb.Flush())
-		b.commitFoldBatch()
+		require.NoError(t, fold.commit())
 	}
 	assert.Equal(t, 2, attempts)
 	assert.Equal(t, [][2]uint64{{100, 1}}, scanLogDates(t, b.readStore, ledger))
@@ -1307,10 +1312,10 @@ func TestHistoricalDeletePreservesCurrentGenerationBuildStateAcrossRestart(t *te
 			persistLedgerAndIndexRegistry(t, b, ledger, test.id)
 			persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
 			batch := b.readStore.NewBatch()
-			b.initFoldBatch(batch)
+			fold := b.beginFold(batch)
+			defer fold.close()
 			require.NoError(t, b.handleCreatedIndexLog(ledger, &commonpb.CreatedIndexLog{Id: test.id}))
-			require.NoError(t, b.wb.Flush())
-			b.commitFoldBatch()
+			require.NoError(t, fold.commit())
 			require.Len(t, b.backfillTasks, 1)
 
 			writeLogToFSM(t, b, ledgerPayloadLog(1, ledger, 1, &commonpb.LedgerLogPayload_OrderSkipped{OrderSkipped: &commonpb.OrderSkippedLog{}}, 10))

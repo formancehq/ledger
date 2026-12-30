@@ -384,10 +384,11 @@ func TestBootInitRetainsDeletedLedgerUntilDeleteReplay(t *testing.T) {
 	// A cancelled deletion batch must restore its replay obligation as well
 	// as its config. The real processLogs retry below must then discharge it.
 	aborted := b.readStore.NewBatch()
-	b.initFoldBatch(aborted)
+	fold := b.beginFold(aborted)
+	defer fold.close()
 	require.NoError(t, b.observeDeletedLedger(ledger))
 	require.NoError(t, aborted.Cancel())
-	b.rollbackFoldBatch()
+	fold.close()
 	b.wb.Reset()
 	require.True(t, b.ledgerConfig(ledger).isIndexed(id))
 	require.ErrorIs(t, b.validateHistoryReplayState(), errHistoryReplayInvariant,

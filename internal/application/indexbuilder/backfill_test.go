@@ -2403,12 +2403,13 @@ func TestPurgeBackfillTaskGenerationRejectsInvalidTasks(t *testing.T) {
 
 			b := newTestBuilderWithStore(t)
 			batch := b.readStore.NewBatch()
-			b.initFoldBatch(batch)
+			fold := b.beginFold(batch)
+			defer fold.close()
 			err := b.purgeBackfillTaskGeneration(test.task)
 			require.ErrorContains(t, err, test.want)
 			require.NoError(t, batch.Cancel())
 			b.wb.Reset()
-			b.rollbackFoldBatch()
+			fold.close()
 		})
 	}
 }

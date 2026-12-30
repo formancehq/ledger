@@ -78,6 +78,27 @@ store already saw deleted into an obligation no later log can resolve. See
 `TestWorkerBootsAfterLeaderSyncRestoresMainStoreBehindReadStore` in
 `internal/application/indexbuilder/resync_boot_test.go`.
 
+### Fold journal publication evidence
+
+The indexbuilder's private `foldJournal` and `foldSession` separate staged
+history/undo from batch ownership. Follow [the canonical sequence](../architecture/subsystems/indexer/indexer.md#fold-journal-and-session-ownership):
+projection rows, tracker/version/task state and progress commit together before
+committed in-memory history is published. GC write epochs advance only after
+that successful commit. Cursor/metric publication and notification remain after
+session completion. `WriteBatch.Flush` is the existing `NoSync` commit, not a
+new SST flush; promotion and query-checkpoint durability gates remain unchanged.
+
+Retain full failed-fold/retry evidence alongside journal state tests. Inspect
+prior persisted rows/cursors, committed history, optimistic configuration,
+versions, tasks and deletion obligations after failure, then verify the exact
+retry's nonempty rows and progress. Require unchanged dirty-zone epochs on
+failed/cancelled commits, successful epochs on committed event writes and no
+rollback from deferred close after success. Check that abort marks the
+journal aborted before reverse undo, retains overlay reads through those
+callbacks, then clears the active session and resets scratch for the next fold.
+Local session lifetime belongs to `concurrency-lifecycle-shutdown`; false projection
+certification or publication belongs here.
+
 ### Generated history classification and readiness
 
 Include `tools/protoc-gen-ledger-log-category/**`, its descriptor inputs in
