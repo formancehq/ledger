@@ -1137,18 +1137,18 @@ func (c *MockBackendListIndexesCall) DoAndReturn(f func(context.Context, *servic
 }
 
 // ListLedgers mocks base method.
-func (m *MockBackend) ListLedgers(ctx context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+func (m *MockBackend) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListLedgers", ctx)
+	ret := m.ctrl.Call(m, "ListLedgers", ctx, filter)
 	ret0, _ := ret[0].(cursor.Cursor[*commonpb.LedgerInfo])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListLedgers indicates an expected call of ListLedgers.
-func (mr *MockBackendMockRecorder) ListLedgers(ctx any) *MockBackendListLedgersCall {
+func (mr *MockBackendMockRecorder) ListLedgers(ctx, filter any) *MockBackendListLedgersCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLedgers", reflect.TypeOf((*MockBackend)(nil).ListLedgers), ctx)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLedgers", reflect.TypeOf((*MockBackend)(nil).ListLedgers), ctx, filter)
 	return &MockBackendListLedgersCall{Call: call}
 }
 
@@ -1164,13 +1164,13 @@ func (c *MockBackendListLedgersCall) Return(arg0 cursor.Cursor[*commonpb.LedgerI
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBackendListLedgersCall) Do(f func(context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockBackendListLedgersCall {
+func (c *MockBackendListLedgersCall) Do(f func(context.Context, *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockBackendListLedgersCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBackendListLedgersCall) DoAndReturn(f func(context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockBackendListLedgersCall {
+func (c *MockBackendListLedgersCall) DoAndReturn(f func(context.Context, *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockBackendListLedgersCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

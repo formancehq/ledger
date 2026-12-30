@@ -1187,7 +1187,8 @@ const (
 	// condition, are rejected — which the per-arm annotations below reflect. On
 	// the textual DSL these are the bare audit fields (outcome, ledger, seq, …)
 	// resolved against QUERY_TARGET_AUDIT (EN-1549).
-	QueryTarget_QUERY_TARGET_AUDIT QueryTarget = 3
+	QueryTarget_QUERY_TARGET_AUDIT   QueryTarget = 3
+	QueryTarget_QUERY_TARGET_LEDGERS QueryTarget = 4
 )
 
 // Enum value maps for QueryTarget.
@@ -1197,12 +1198,14 @@ var (
 		1: "QUERY_TARGET_TRANSACTIONS",
 		2: "QUERY_TARGET_LOGS",
 		3: "QUERY_TARGET_AUDIT",
+		4: "QUERY_TARGET_LEDGERS",
 	}
 	QueryTarget_value = map[string]int32{
 		"QUERY_TARGET_ACCOUNTS":     0,
 		"QUERY_TARGET_TRANSACTIONS": 1,
 		"QUERY_TARGET_LOGS":         2,
 		"QUERY_TARGET_AUDIT":        3,
+		"QUERY_TARGET_LEDGERS":      4,
 	}
 )
 
@@ -19625,6 +19628,7 @@ type QueryFilter struct {
 	//	*QueryFilter_Reverted
 	//	*QueryFilter_Audit
 	//	*QueryFilter_AccountBalance
+	//	*QueryFilter_LedgerName
 	Filter        isQueryFilter_Filter `protobuf_oneof:"filter"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -19793,13 +19797,23 @@ func (x *QueryFilter) GetAccountBalance() *AccountBalanceCondition {
 	return nil
 }
 
+func (x *QueryFilter) GetLedgerName() *LedgerNameCondition {
+	if x != nil {
+		if x, ok := x.Filter.(*QueryFilter_LedgerName); ok {
+			return x.LedgerName
+		}
+	}
+	return nil
+}
+
 type isQueryFilter_Filter interface {
 	isQueryFilter_Filter()
 }
 
 type QueryFilter_Field struct {
 	// Metadata field conditions ($match/$gt/$exists on metadata[<key>]) are
-	// valid on ACCOUNTS and TRANSACTIONS, which have a populated metadata index.
+	// valid on ACCOUNTS and TRANSACTIONS through their metadata indexes and
+	// on LEDGERS through its main-snapshot predicate scan.
 	// LOGS is deliberately excluded: there is no log-metadata index — the index
 	// builder never populates the NamespaceLog metadata keyspace that
 	// compileFieldCondition scans — so a metadata filter on LOGS would return
@@ -19886,6 +19900,10 @@ type QueryFilter_AccountBalance struct {
 	AccountBalance *AccountBalanceCondition `protobuf:"bytes,14,opt,name=account_balance,json=accountBalance,proto3,oneof"`
 }
 
+type QueryFilter_LedgerName struct {
+	LedgerName *LedgerNameCondition `protobuf:"bytes,15,opt,name=ledger_name,json=ledgerName,proto3,oneof"`
+}
+
 func (*QueryFilter_Field) isQueryFilter_Filter() {}
 
 func (*QueryFilter_Address) isQueryFilter_Filter() {}
@@ -19914,6 +19932,92 @@ func (*QueryFilter_Audit) isQueryFilter_Filter() {}
 
 func (*QueryFilter_AccountBalance) isQueryFilter_Filter() {}
 
+func (*QueryFilter_LedgerName) isQueryFilter_Filter() {}
+
+// LedgerNameCondition selects ledger names with case-sensitive literal matching.
+// Contains treats SQL wildcard characters as ordinary characters.
+type LedgerNameCondition struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Match:
+	//
+	//	*LedgerNameCondition_Exact
+	//	*LedgerNameCondition_Contains
+	Match         isLedgerNameCondition_Match `protobuf_oneof:"match"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LedgerNameCondition) Reset() {
+	*x = LedgerNameCondition{}
+	mi := &file_common_proto_msgTypes[278]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LedgerNameCondition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LedgerNameCondition) ProtoMessage() {}
+
+func (x *LedgerNameCondition) ProtoReflect() protoreflect.Message {
+	mi := &file_common_proto_msgTypes[278]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LedgerNameCondition.ProtoReflect.Descriptor instead.
+func (*LedgerNameCondition) Descriptor() ([]byte, []int) {
+	return file_common_proto_rawDescGZIP(), []int{278}
+}
+
+func (x *LedgerNameCondition) GetMatch() isLedgerNameCondition_Match {
+	if x != nil {
+		return x.Match
+	}
+	return nil
+}
+
+func (x *LedgerNameCondition) GetExact() string {
+	if x != nil {
+		if x, ok := x.Match.(*LedgerNameCondition_Exact); ok {
+			return x.Exact
+		}
+	}
+	return ""
+}
+
+func (x *LedgerNameCondition) GetContains() string {
+	if x != nil {
+		if x, ok := x.Match.(*LedgerNameCondition_Contains); ok {
+			return x.Contains
+		}
+	}
+	return ""
+}
+
+type isLedgerNameCondition_Match interface {
+	isLedgerNameCondition_Match()
+}
+
+type LedgerNameCondition_Exact struct {
+	Exact string `protobuf:"bytes,1,opt,name=exact,proto3,oneof"`
+}
+
+type LedgerNameCondition_Contains struct {
+	Contains string `protobuf:"bytes,2,opt,name=contains,proto3,oneof"`
+}
+
+func (*LedgerNameCondition_Exact) isLedgerNameCondition_Match() {}
+
+func (*LedgerNameCondition_Contains) isLedgerNameCondition_Match() {}
+
 // ReferenceCondition filters transactions by reference (exact match).
 type ReferenceCondition struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -19924,7 +20028,7 @@ type ReferenceCondition struct {
 
 func (x *ReferenceCondition) Reset() {
 	*x = ReferenceCondition{}
-	mi := &file_common_proto_msgTypes[278]
+	mi := &file_common_proto_msgTypes[279]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19936,7 +20040,7 @@ func (x *ReferenceCondition) String() string {
 func (*ReferenceCondition) ProtoMessage() {}
 
 func (x *ReferenceCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[278]
+	mi := &file_common_proto_msgTypes[279]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19949,7 +20053,7 @@ func (x *ReferenceCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReferenceCondition.ProtoReflect.Descriptor instead.
 func (*ReferenceCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{278}
+	return file_common_proto_rawDescGZIP(), []int{279}
 }
 
 func (x *ReferenceCondition) GetCond() *StringCondition {
@@ -19971,7 +20075,7 @@ type RevertedCondition struct {
 
 func (x *RevertedCondition) Reset() {
 	*x = RevertedCondition{}
-	mi := &file_common_proto_msgTypes[279]
+	mi := &file_common_proto_msgTypes[280]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19983,7 +20087,7 @@ func (x *RevertedCondition) String() string {
 func (*RevertedCondition) ProtoMessage() {}
 
 func (x *RevertedCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[279]
+	mi := &file_common_proto_msgTypes[280]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19996,7 +20100,7 @@ func (x *RevertedCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevertedCondition.ProtoReflect.Descriptor instead.
 func (*RevertedCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{279}
+	return file_common_proto_rawDescGZIP(), []int{280}
 }
 
 func (x *RevertedCondition) GetValue() bool {
@@ -20042,7 +20146,7 @@ type AuditCondition struct {
 
 func (x *AuditCondition) Reset() {
 	*x = AuditCondition{}
-	mi := &file_common_proto_msgTypes[280]
+	mi := &file_common_proto_msgTypes[281]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20054,7 +20158,7 @@ func (x *AuditCondition) String() string {
 func (*AuditCondition) ProtoMessage() {}
 
 func (x *AuditCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[280]
+	mi := &file_common_proto_msgTypes[281]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20067,7 +20171,7 @@ func (x *AuditCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditCondition.ProtoReflect.Descriptor instead.
 func (*AuditCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{280}
+	return file_common_proto_rawDescGZIP(), []int{281}
 }
 
 func (x *AuditCondition) GetField() AuditField {
@@ -20145,7 +20249,7 @@ type LedgerCondition struct {
 
 func (x *LedgerCondition) Reset() {
 	*x = LedgerCondition{}
-	mi := &file_common_proto_msgTypes[281]
+	mi := &file_common_proto_msgTypes[282]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20157,7 +20261,7 @@ func (x *LedgerCondition) String() string {
 func (*LedgerCondition) ProtoMessage() {}
 
 func (x *LedgerCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[281]
+	mi := &file_common_proto_msgTypes[282]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20170,7 +20274,7 @@ func (x *LedgerCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerCondition.ProtoReflect.Descriptor instead.
 func (*LedgerCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{281}
+	return file_common_proto_rawDescGZIP(), []int{282}
 }
 
 func (x *LedgerCondition) GetCond() *StringCondition {
@@ -20190,7 +20294,7 @@ type LogIdCondition struct {
 
 func (x *LogIdCondition) Reset() {
 	*x = LogIdCondition{}
-	mi := &file_common_proto_msgTypes[282]
+	mi := &file_common_proto_msgTypes[283]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20202,7 +20306,7 @@ func (x *LogIdCondition) String() string {
 func (*LogIdCondition) ProtoMessage() {}
 
 func (x *LogIdCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[282]
+	mi := &file_common_proto_msgTypes[283]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20215,7 +20319,7 @@ func (x *LogIdCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogIdCondition.ProtoReflect.Descriptor instead.
 func (*LogIdCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{282}
+	return file_common_proto_rawDescGZIP(), []int{283}
 }
 
 func (x *LogIdCondition) GetCond() *UintCondition {
@@ -20236,7 +20340,7 @@ type BuiltinUintCondition struct {
 
 func (x *BuiltinUintCondition) Reset() {
 	*x = BuiltinUintCondition{}
-	mi := &file_common_proto_msgTypes[283]
+	mi := &file_common_proto_msgTypes[284]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20248,7 +20352,7 @@ func (x *BuiltinUintCondition) String() string {
 func (*BuiltinUintCondition) ProtoMessage() {}
 
 func (x *BuiltinUintCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[283]
+	mi := &file_common_proto_msgTypes[284]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20261,7 +20365,7 @@ func (x *BuiltinUintCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuiltinUintCondition.ProtoReflect.Descriptor instead.
 func (*BuiltinUintCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{283}
+	return file_common_proto_rawDescGZIP(), []int{284}
 }
 
 func (x *BuiltinUintCondition) GetField() TransactionBuiltinIndex {
@@ -20289,7 +20393,7 @@ type LogBuiltinUintCondition struct {
 
 func (x *LogBuiltinUintCondition) Reset() {
 	*x = LogBuiltinUintCondition{}
-	mi := &file_common_proto_msgTypes[284]
+	mi := &file_common_proto_msgTypes[285]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20301,7 +20405,7 @@ func (x *LogBuiltinUintCondition) String() string {
 func (*LogBuiltinUintCondition) ProtoMessage() {}
 
 func (x *LogBuiltinUintCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[284]
+	mi := &file_common_proto_msgTypes[285]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20314,7 +20418,7 @@ func (x *LogBuiltinUintCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogBuiltinUintCondition.ProtoReflect.Descriptor instead.
 func (*LogBuiltinUintCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{284}
+	return file_common_proto_rawDescGZIP(), []int{285}
 }
 
 func (x *LogBuiltinUintCondition) GetField() LogBuiltinIndex {
@@ -20343,7 +20447,7 @@ type AccountHasAssetCondition struct {
 
 func (x *AccountHasAssetCondition) Reset() {
 	*x = AccountHasAssetCondition{}
-	mi := &file_common_proto_msgTypes[285]
+	mi := &file_common_proto_msgTypes[286]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20355,7 +20459,7 @@ func (x *AccountHasAssetCondition) String() string {
 func (*AccountHasAssetCondition) ProtoMessage() {}
 
 func (x *AccountHasAssetCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[285]
+	mi := &file_common_proto_msgTypes[286]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20368,7 +20472,7 @@ func (x *AccountHasAssetCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountHasAssetCondition.ProtoReflect.Descriptor instead.
 func (*AccountHasAssetCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{285}
+	return file_common_proto_rawDescGZIP(), []int{286}
 }
 
 func (x *AccountHasAssetCondition) GetAssetBase() string {
@@ -20399,7 +20503,7 @@ type AccountBalanceCondition struct {
 
 func (x *AccountBalanceCondition) Reset() {
 	*x = AccountBalanceCondition{}
-	mi := &file_common_proto_msgTypes[286]
+	mi := &file_common_proto_msgTypes[287]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20411,7 +20515,7 @@ func (x *AccountBalanceCondition) String() string {
 func (*AccountBalanceCondition) ProtoMessage() {}
 
 func (x *AccountBalanceCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[286]
+	mi := &file_common_proto_msgTypes[287]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20424,7 +20528,7 @@ func (x *AccountBalanceCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountBalanceCondition.ProtoReflect.Descriptor instead.
 func (*AccountBalanceCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{286}
+	return file_common_proto_rawDescGZIP(), []int{287}
 }
 
 func (x *AccountBalanceCondition) GetAssetBase() string {
@@ -20470,7 +20574,7 @@ type BigIntCondition struct {
 
 func (x *BigIntCondition) Reset() {
 	*x = BigIntCondition{}
-	mi := &file_common_proto_msgTypes[287]
+	mi := &file_common_proto_msgTypes[288]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20482,7 +20586,7 @@ func (x *BigIntCondition) String() string {
 func (*BigIntCondition) ProtoMessage() {}
 
 func (x *BigIntCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[287]
+	mi := &file_common_proto_msgTypes[288]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20495,7 +20599,7 @@ func (x *BigIntCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BigIntCondition.ProtoReflect.Descriptor instead.
 func (*BigIntCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{287}
+	return file_common_proto_rawDescGZIP(), []int{288}
 }
 
 func (x *BigIntCondition) GetMin() string {
@@ -20549,7 +20653,7 @@ type AndFilter struct {
 
 func (x *AndFilter) Reset() {
 	*x = AndFilter{}
-	mi := &file_common_proto_msgTypes[288]
+	mi := &file_common_proto_msgTypes[289]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20561,7 +20665,7 @@ func (x *AndFilter) String() string {
 func (*AndFilter) ProtoMessage() {}
 
 func (x *AndFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[288]
+	mi := &file_common_proto_msgTypes[289]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20574,7 +20678,7 @@ func (x *AndFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndFilter.ProtoReflect.Descriptor instead.
 func (*AndFilter) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{288}
+	return file_common_proto_rawDescGZIP(), []int{289}
 }
 
 func (x *AndFilter) GetFilters() []*QueryFilter {
@@ -20593,7 +20697,7 @@ type OrFilter struct {
 
 func (x *OrFilter) Reset() {
 	*x = OrFilter{}
-	mi := &file_common_proto_msgTypes[289]
+	mi := &file_common_proto_msgTypes[290]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20605,7 +20709,7 @@ func (x *OrFilter) String() string {
 func (*OrFilter) ProtoMessage() {}
 
 func (x *OrFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[289]
+	mi := &file_common_proto_msgTypes[290]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20618,7 +20722,7 @@ func (x *OrFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrFilter.ProtoReflect.Descriptor instead.
 func (*OrFilter) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{289}
+	return file_common_proto_rawDescGZIP(), []int{290}
 }
 
 func (x *OrFilter) GetFilters() []*QueryFilter {
@@ -20637,7 +20741,7 @@ type NotFilter struct {
 
 func (x *NotFilter) Reset() {
 	*x = NotFilter{}
-	mi := &file_common_proto_msgTypes[290]
+	mi := &file_common_proto_msgTypes[291]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20649,7 +20753,7 @@ func (x *NotFilter) String() string {
 func (*NotFilter) ProtoMessage() {}
 
 func (x *NotFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[290]
+	mi := &file_common_proto_msgTypes[291]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20662,7 +20766,7 @@ func (x *NotFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotFilter.ProtoReflect.Descriptor instead.
 func (*NotFilter) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{290}
+	return file_common_proto_rawDescGZIP(), []int{291}
 }
 
 func (x *NotFilter) GetFilter() *QueryFilter {
@@ -20674,7 +20778,7 @@ func (x *NotFilter) GetFilter() *QueryFilter {
 
 // FieldRef identifies the metadata key for a condition.
 // The execution context (QueryTarget) determines whether this refers to
-// account or transaction metadata.
+// account, transaction, or ledger metadata.
 type FieldRef struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Metadata      string                 `protobuf:"bytes,1,opt,name=metadata,proto3" json:"metadata,omitempty"`
@@ -20684,7 +20788,7 @@ type FieldRef struct {
 
 func (x *FieldRef) Reset() {
 	*x = FieldRef{}
-	mi := &file_common_proto_msgTypes[291]
+	mi := &file_common_proto_msgTypes[292]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20696,7 +20800,7 @@ func (x *FieldRef) String() string {
 func (*FieldRef) ProtoMessage() {}
 
 func (x *FieldRef) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[291]
+	mi := &file_common_proto_msgTypes[292]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20709,7 +20813,7 @@ func (x *FieldRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FieldRef.ProtoReflect.Descriptor instead.
 func (*FieldRef) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{291}
+	return file_common_proto_rawDescGZIP(), []int{292}
 }
 
 func (x *FieldRef) GetMetadata() string {
@@ -20737,7 +20841,7 @@ type FieldCondition struct {
 
 func (x *FieldCondition) Reset() {
 	*x = FieldCondition{}
-	mi := &file_common_proto_msgTypes[292]
+	mi := &file_common_proto_msgTypes[293]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20749,7 +20853,7 @@ func (x *FieldCondition) String() string {
 func (*FieldCondition) ProtoMessage() {}
 
 func (x *FieldCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[292]
+	mi := &file_common_proto_msgTypes[293]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20762,7 +20866,7 @@ func (x *FieldCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FieldCondition.ProtoReflect.Descriptor instead.
 func (*FieldCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{292}
+	return file_common_proto_rawDescGZIP(), []int{293}
 }
 
 func (x *FieldCondition) GetField() *FieldRef {
@@ -20871,7 +20975,7 @@ type StringCondition struct {
 
 func (x *StringCondition) Reset() {
 	*x = StringCondition{}
-	mi := &file_common_proto_msgTypes[293]
+	mi := &file_common_proto_msgTypes[294]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20883,7 +20987,7 @@ func (x *StringCondition) String() string {
 func (*StringCondition) ProtoMessage() {}
 
 func (x *StringCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[293]
+	mi := &file_common_proto_msgTypes[294]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20896,7 +21000,7 @@ func (x *StringCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StringCondition.ProtoReflect.Descriptor instead.
 func (*StringCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{293}
+	return file_common_proto_rawDescGZIP(), []int{294}
 }
 
 func (x *StringCondition) GetValue() isStringCondition_Value {
@@ -20954,7 +21058,7 @@ type IntCondition struct {
 
 func (x *IntCondition) Reset() {
 	*x = IntCondition{}
-	mi := &file_common_proto_msgTypes[294]
+	mi := &file_common_proto_msgTypes[295]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20966,7 +21070,7 @@ func (x *IntCondition) String() string {
 func (*IntCondition) ProtoMessage() {}
 
 func (x *IntCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[294]
+	mi := &file_common_proto_msgTypes[295]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20979,7 +21083,7 @@ func (x *IntCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntCondition.ProtoReflect.Descriptor instead.
 func (*IntCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{294}
+	return file_common_proto_rawDescGZIP(), []int{295}
 }
 
 func (x *IntCondition) GetMin() int64 {
@@ -21038,7 +21142,7 @@ type UintCondition struct {
 
 func (x *UintCondition) Reset() {
 	*x = UintCondition{}
-	mi := &file_common_proto_msgTypes[295]
+	mi := &file_common_proto_msgTypes[296]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21050,7 +21154,7 @@ func (x *UintCondition) String() string {
 func (*UintCondition) ProtoMessage() {}
 
 func (x *UintCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[295]
+	mi := &file_common_proto_msgTypes[296]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21063,7 +21167,7 @@ func (x *UintCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UintCondition.ProtoReflect.Descriptor instead.
 func (*UintCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{295}
+	return file_common_proto_rawDescGZIP(), []int{296}
 }
 
 func (x *UintCondition) GetMin() uint64 {
@@ -21121,7 +21225,7 @@ type BoolCondition struct {
 
 func (x *BoolCondition) Reset() {
 	*x = BoolCondition{}
-	mi := &file_common_proto_msgTypes[296]
+	mi := &file_common_proto_msgTypes[297]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21133,7 +21237,7 @@ func (x *BoolCondition) String() string {
 func (*BoolCondition) ProtoMessage() {}
 
 func (x *BoolCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[296]
+	mi := &file_common_proto_msgTypes[297]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21146,7 +21250,7 @@ func (x *BoolCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoolCondition.ProtoReflect.Descriptor instead.
 func (*BoolCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{296}
+	return file_common_proto_rawDescGZIP(), []int{297}
 }
 
 func (x *BoolCondition) GetValue() isBoolCondition_Value {
@@ -21199,7 +21303,7 @@ type ExistsCondition struct {
 
 func (x *ExistsCondition) Reset() {
 	*x = ExistsCondition{}
-	mi := &file_common_proto_msgTypes[297]
+	mi := &file_common_proto_msgTypes[298]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21211,7 +21315,7 @@ func (x *ExistsCondition) String() string {
 func (*ExistsCondition) ProtoMessage() {}
 
 func (x *ExistsCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[297]
+	mi := &file_common_proto_msgTypes[298]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21224,7 +21328,7 @@ func (x *ExistsCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExistsCondition.ProtoReflect.Descriptor instead.
 func (*ExistsCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{297}
+	return file_common_proto_rawDescGZIP(), []int{298}
 }
 
 func (x *ExistsCondition) GetIncludeNull() bool {
@@ -21250,7 +21354,7 @@ type AddressMatch struct {
 
 func (x *AddressMatch) Reset() {
 	*x = AddressMatch{}
-	mi := &file_common_proto_msgTypes[298]
+	mi := &file_common_proto_msgTypes[299]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21262,7 +21366,7 @@ func (x *AddressMatch) String() string {
 func (*AddressMatch) ProtoMessage() {}
 
 func (x *AddressMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[298]
+	mi := &file_common_proto_msgTypes[299]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21275,7 +21379,7 @@ func (x *AddressMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddressMatch.ProtoReflect.Descriptor instead.
 func (*AddressMatch) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{298}
+	return file_common_proto_rawDescGZIP(), []int{299}
 }
 
 func (x *AddressMatch) GetMatch() isAddressMatch_Match {
@@ -21373,7 +21477,7 @@ type PreparedQuery struct {
 
 func (x *PreparedQuery) Reset() {
 	*x = PreparedQuery{}
-	mi := &file_common_proto_msgTypes[299]
+	mi := &file_common_proto_msgTypes[300]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21385,7 +21489,7 @@ func (x *PreparedQuery) String() string {
 func (*PreparedQuery) ProtoMessage() {}
 
 func (x *PreparedQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[299]
+	mi := &file_common_proto_msgTypes[300]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21398,7 +21502,7 @@ func (x *PreparedQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreparedQuery.ProtoReflect.Descriptor instead.
 func (*PreparedQuery) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{299}
+	return file_common_proto_rawDescGZIP(), []int{300}
 }
 
 func (x *PreparedQuery) GetName() string {
@@ -21438,7 +21542,7 @@ type AggregatedVolume struct {
 
 func (x *AggregatedVolume) Reset() {
 	*x = AggregatedVolume{}
-	mi := &file_common_proto_msgTypes[300]
+	mi := &file_common_proto_msgTypes[301]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21450,7 +21554,7 @@ func (x *AggregatedVolume) String() string {
 func (*AggregatedVolume) ProtoMessage() {}
 
 func (x *AggregatedVolume) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[300]
+	mi := &file_common_proto_msgTypes[301]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21463,7 +21567,7 @@ func (x *AggregatedVolume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AggregatedVolume.ProtoReflect.Descriptor instead.
 func (*AggregatedVolume) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{300}
+	return file_common_proto_rawDescGZIP(), []int{301}
 }
 
 func (x *AggregatedVolume) GetAsset() string {
@@ -21505,7 +21609,7 @@ type AggregateResult struct {
 
 func (x *AggregateResult) Reset() {
 	*x = AggregateResult{}
-	mi := &file_common_proto_msgTypes[301]
+	mi := &file_common_proto_msgTypes[302]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21517,7 +21621,7 @@ func (x *AggregateResult) String() string {
 func (*AggregateResult) ProtoMessage() {}
 
 func (x *AggregateResult) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[301]
+	mi := &file_common_proto_msgTypes[302]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21530,7 +21634,7 @@ func (x *AggregateResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AggregateResult.ProtoReflect.Descriptor instead.
 func (*AggregateResult) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{301}
+	return file_common_proto_rawDescGZIP(), []int{302}
 }
 
 func (x *AggregateResult) GetVolumes() []*AggregatedVolume {
@@ -21558,7 +21662,7 @@ type GroupedAggregateResult struct {
 
 func (x *GroupedAggregateResult) Reset() {
 	*x = GroupedAggregateResult{}
-	mi := &file_common_proto_msgTypes[302]
+	mi := &file_common_proto_msgTypes[303]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21570,7 +21674,7 @@ func (x *GroupedAggregateResult) String() string {
 func (*GroupedAggregateResult) ProtoMessage() {}
 
 func (x *GroupedAggregateResult) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[302]
+	mi := &file_common_proto_msgTypes[303]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21583,7 +21687,7 @@ func (x *GroupedAggregateResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupedAggregateResult.ProtoReflect.Descriptor instead.
 func (*GroupedAggregateResult) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{302}
+	return file_common_proto_rawDescGZIP(), []int{303}
 }
 
 func (x *GroupedAggregateResult) GetPrefix() string {
@@ -21618,7 +21722,7 @@ type PreparedQueryCursor struct {
 
 func (x *PreparedQueryCursor) Reset() {
 	*x = PreparedQueryCursor{}
-	mi := &file_common_proto_msgTypes[303]
+	mi := &file_common_proto_msgTypes[304]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21630,7 +21734,7 @@ func (x *PreparedQueryCursor) String() string {
 func (*PreparedQueryCursor) ProtoMessage() {}
 
 func (x *PreparedQueryCursor) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[303]
+	mi := &file_common_proto_msgTypes[304]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21643,7 +21747,7 @@ func (x *PreparedQueryCursor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreparedQueryCursor.ProtoReflect.Descriptor instead.
 func (*PreparedQueryCursor) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{303}
+	return file_common_proto_rawDescGZIP(), []int{304}
 }
 
 func (x *PreparedQueryCursor) GetPageSize() uint32 {
@@ -21711,7 +21815,7 @@ type LedgerStats struct {
 
 func (x *LedgerStats) Reset() {
 	*x = LedgerStats{}
-	mi := &file_common_proto_msgTypes[304]
+	mi := &file_common_proto_msgTypes[305]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21723,7 +21827,7 @@ func (x *LedgerStats) String() string {
 func (*LedgerStats) ProtoMessage() {}
 
 func (x *LedgerStats) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[304]
+	mi := &file_common_proto_msgTypes[305]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21736,7 +21840,7 @@ func (x *LedgerStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerStats.ProtoReflect.Descriptor instead.
 func (*LedgerStats) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{304}
+	return file_common_proto_rawDescGZIP(), []int{305}
 }
 
 func (x *LedgerStats) GetTransactionCount() uint64 {
@@ -21803,7 +21907,7 @@ type PersistedConfig struct {
 
 func (x *PersistedConfig) Reset() {
 	*x = PersistedConfig{}
-	mi := &file_common_proto_msgTypes[305]
+	mi := &file_common_proto_msgTypes[306]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21815,7 +21919,7 @@ func (x *PersistedConfig) String() string {
 func (*PersistedConfig) ProtoMessage() {}
 
 func (x *PersistedConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[305]
+	mi := &file_common_proto_msgTypes[306]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21828,7 +21932,7 @@ func (x *PersistedConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PersistedConfig.ProtoReflect.Descriptor instead.
 func (*PersistedConfig) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{305}
+	return file_common_proto_rawDescGZIP(), []int{306}
 }
 
 func (x *PersistedConfig) GetNodeId() uint64 {
@@ -21880,7 +21984,7 @@ type CallerIdentity struct {
 
 func (x *CallerIdentity) Reset() {
 	*x = CallerIdentity{}
-	mi := &file_common_proto_msgTypes[306]
+	mi := &file_common_proto_msgTypes[307]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21892,7 +21996,7 @@ func (x *CallerIdentity) String() string {
 func (*CallerIdentity) ProtoMessage() {}
 
 func (x *CallerIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[306]
+	mi := &file_common_proto_msgTypes[307]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21905,7 +22009,7 @@ func (x *CallerIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallerIdentity.ProtoReflect.Descriptor instead.
 func (*CallerIdentity) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{306}
+	return file_common_proto_rawDescGZIP(), []int{307}
 }
 
 func (x *CallerIdentity) GetSubject() string {
@@ -21967,7 +22071,7 @@ type AuthenticatedCaller struct {
 
 func (x *AuthenticatedCaller) Reset() {
 	*x = AuthenticatedCaller{}
-	mi := &file_common_proto_msgTypes[307]
+	mi := &file_common_proto_msgTypes[308]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21979,7 +22083,7 @@ func (x *AuthenticatedCaller) String() string {
 func (*AuthenticatedCaller) ProtoMessage() {}
 
 func (x *AuthenticatedCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[307]
+	mi := &file_common_proto_msgTypes[308]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21992,7 +22096,7 @@ func (x *AuthenticatedCaller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticatedCaller.ProtoReflect.Descriptor instead.
 func (*AuthenticatedCaller) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{307}
+	return file_common_proto_rawDescGZIP(), []int{308}
 }
 
 func (x *AuthenticatedCaller) GetIdentity() *CallerIdentity {
@@ -22025,7 +22129,7 @@ type AnonymousCaller struct {
 
 func (x *AnonymousCaller) Reset() {
 	*x = AnonymousCaller{}
-	mi := &file_common_proto_msgTypes[308]
+	mi := &file_common_proto_msgTypes[309]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22037,7 +22141,7 @@ func (x *AnonymousCaller) String() string {
 func (*AnonymousCaller) ProtoMessage() {}
 
 func (x *AnonymousCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[308]
+	mi := &file_common_proto_msgTypes[309]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22050,7 +22154,7 @@ func (x *AnonymousCaller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnonymousCaller.ProtoReflect.Descriptor instead.
 func (*AnonymousCaller) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{308}
+	return file_common_proto_rawDescGZIP(), []int{309}
 }
 
 func (x *AnonymousCaller) GetScopes() []string {
@@ -22069,7 +22173,7 @@ type SystemCaller struct {
 
 func (x *SystemCaller) Reset() {
 	*x = SystemCaller{}
-	mi := &file_common_proto_msgTypes[309]
+	mi := &file_common_proto_msgTypes[310]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22081,7 +22185,7 @@ func (x *SystemCaller) String() string {
 func (*SystemCaller) ProtoMessage() {}
 
 func (x *SystemCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[309]
+	mi := &file_common_proto_msgTypes[310]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22094,7 +22198,7 @@ func (x *SystemCaller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemCaller.ProtoReflect.Descriptor instead.
 func (*SystemCaller) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{309}
+	return file_common_proto_rawDescGZIP(), []int{310}
 }
 
 func (x *SystemCaller) GetComponent() string {
@@ -22112,7 +22216,7 @@ type AuthDisabledCaller struct {
 
 func (x *AuthDisabledCaller) Reset() {
 	*x = AuthDisabledCaller{}
-	mi := &file_common_proto_msgTypes[310]
+	mi := &file_common_proto_msgTypes[311]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22124,7 +22228,7 @@ func (x *AuthDisabledCaller) String() string {
 func (*AuthDisabledCaller) ProtoMessage() {}
 
 func (x *AuthDisabledCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[310]
+	mi := &file_common_proto_msgTypes[311]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22137,7 +22241,7 @@ func (x *AuthDisabledCaller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthDisabledCaller.ProtoReflect.Descriptor instead.
 func (*AuthDisabledCaller) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{310}
+	return file_common_proto_rawDescGZIP(), []int{311}
 }
 
 // CallerSnapshot is the *admission-time* record of who initiated an action.
@@ -22163,7 +22267,7 @@ type CallerSnapshot struct {
 
 func (x *CallerSnapshot) Reset() {
 	*x = CallerSnapshot{}
-	mi := &file_common_proto_msgTypes[311]
+	mi := &file_common_proto_msgTypes[312]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22175,7 +22279,7 @@ func (x *CallerSnapshot) String() string {
 func (*CallerSnapshot) ProtoMessage() {}
 
 func (x *CallerSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[311]
+	mi := &file_common_proto_msgTypes[312]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22188,7 +22292,7 @@ func (x *CallerSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallerSnapshot.ProtoReflect.Descriptor instead.
 func (*CallerSnapshot) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{311}
+	return file_common_proto_rawDescGZIP(), []int{312}
 }
 
 func (x *CallerSnapshot) GetPrincipal() isCallerSnapshot_Principal {
@@ -22276,7 +22380,7 @@ type S3StorageConfig struct {
 
 func (x *S3StorageConfig) Reset() {
 	*x = S3StorageConfig{}
-	mi := &file_common_proto_msgTypes[312]
+	mi := &file_common_proto_msgTypes[313]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22288,7 +22392,7 @@ func (x *S3StorageConfig) String() string {
 func (*S3StorageConfig) ProtoMessage() {}
 
 func (x *S3StorageConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[312]
+	mi := &file_common_proto_msgTypes[313]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22301,7 +22405,7 @@ func (x *S3StorageConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use S3StorageConfig.ProtoReflect.Descriptor instead.
 func (*S3StorageConfig) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{312}
+	return file_common_proto_rawDescGZIP(), []int{313}
 }
 
 func (x *S3StorageConfig) GetBucket() string {
@@ -22352,7 +22456,7 @@ type AzureStorageConfig struct {
 
 func (x *AzureStorageConfig) Reset() {
 	*x = AzureStorageConfig{}
-	mi := &file_common_proto_msgTypes[313]
+	mi := &file_common_proto_msgTypes[314]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22364,7 +22468,7 @@ func (x *AzureStorageConfig) String() string {
 func (*AzureStorageConfig) ProtoMessage() {}
 
 func (x *AzureStorageConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[313]
+	mi := &file_common_proto_msgTypes[314]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22377,7 +22481,7 @@ func (x *AzureStorageConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AzureStorageConfig.ProtoReflect.Descriptor instead.
 func (*AzureStorageConfig) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{313}
+	return file_common_proto_rawDescGZIP(), []int{314}
 }
 
 func (x *AzureStorageConfig) GetAccountName() string {
@@ -22424,7 +22528,7 @@ type BackupStorage struct {
 
 func (x *BackupStorage) Reset() {
 	*x = BackupStorage{}
-	mi := &file_common_proto_msgTypes[314]
+	mi := &file_common_proto_msgTypes[315]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22436,7 +22540,7 @@ func (x *BackupStorage) String() string {
 func (*BackupStorage) ProtoMessage() {}
 
 func (x *BackupStorage) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[314]
+	mi := &file_common_proto_msgTypes[315]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22449,7 +22553,7 @@ func (x *BackupStorage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupStorage.ProtoReflect.Descriptor instead.
 func (*BackupStorage) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{314}
+	return file_common_proto_rawDescGZIP(), []int{315}
 }
 
 func (x *BackupStorage) GetProvider() isBackupStorage_Provider {
@@ -22508,7 +22612,7 @@ type ReadOptions struct {
 
 func (x *ReadOptions) Reset() {
 	*x = ReadOptions{}
-	mi := &file_common_proto_msgTypes[315]
+	mi := &file_common_proto_msgTypes[316]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22520,7 +22624,7 @@ func (x *ReadOptions) String() string {
 func (*ReadOptions) ProtoMessage() {}
 
 func (x *ReadOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[315]
+	mi := &file_common_proto_msgTypes[316]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22533,7 +22637,7 @@ func (x *ReadOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadOptions.ProtoReflect.Descriptor instead.
 func (*ReadOptions) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{315}
+	return file_common_proto_rawDescGZIP(), []int{316}
 }
 
 func (x *ReadOptions) GetCheckpointId() uint64 {
@@ -22581,7 +22685,7 @@ type ListOptions struct {
 
 func (x *ListOptions) Reset() {
 	*x = ListOptions{}
-	mi := &file_common_proto_msgTypes[316]
+	mi := &file_common_proto_msgTypes[317]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22593,7 +22697,7 @@ func (x *ListOptions) String() string {
 func (*ListOptions) ProtoMessage() {}
 
 func (x *ListOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[316]
+	mi := &file_common_proto_msgTypes[317]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22606,7 +22710,7 @@ func (x *ListOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOptions.ProtoReflect.Descriptor instead.
 func (*ListOptions) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{316}
+	return file_common_proto_rawDescGZIP(), []int{317}
 }
 
 func (x *ListOptions) GetRead() *ReadOptions {
@@ -22655,7 +22759,7 @@ type CapabilityState struct {
 
 func (x *CapabilityState) Reset() {
 	*x = CapabilityState{}
-	mi := &file_common_proto_msgTypes[317]
+	mi := &file_common_proto_msgTypes[318]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22667,7 +22771,7 @@ func (x *CapabilityState) String() string {
 func (*CapabilityState) ProtoMessage() {}
 
 func (x *CapabilityState) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[317]
+	mi := &file_common_proto_msgTypes[318]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22680,7 +22784,7 @@ func (x *CapabilityState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilityState.ProtoReflect.Descriptor instead.
 func (*CapabilityState) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{317}
+	return file_common_proto_rawDescGZIP(), []int{318}
 }
 
 func (x *CapabilityState) GetActivations() []*CapabilityActivation {
@@ -22700,7 +22804,7 @@ type CapabilityActivation struct {
 
 func (x *CapabilityActivation) Reset() {
 	*x = CapabilityActivation{}
-	mi := &file_common_proto_msgTypes[318]
+	mi := &file_common_proto_msgTypes[319]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22712,7 +22816,7 @@ func (x *CapabilityActivation) String() string {
 func (*CapabilityActivation) ProtoMessage() {}
 
 func (x *CapabilityActivation) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[318]
+	mi := &file_common_proto_msgTypes[319]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22725,7 +22829,7 @@ func (x *CapabilityActivation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilityActivation.ProtoReflect.Descriptor instead.
 func (*CapabilityActivation) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{318}
+	return file_common_proto_rawDescGZIP(), []int{319}
 }
 
 func (x *CapabilityActivation) GetId() uint32 {
@@ -22754,7 +22858,7 @@ type AccountMetadataUpdated struct {
 
 func (x *AccountMetadataUpdated) Reset() {
 	*x = AccountMetadataUpdated{}
-	mi := &file_common_proto_msgTypes[319]
+	mi := &file_common_proto_msgTypes[320]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22766,7 +22870,7 @@ func (x *AccountMetadataUpdated) String() string {
 func (*AccountMetadataUpdated) ProtoMessage() {}
 
 func (x *AccountMetadataUpdated) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[319]
+	mi := &file_common_proto_msgTypes[320]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22779,7 +22883,7 @@ func (x *AccountMetadataUpdated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountMetadataUpdated.ProtoReflect.Descriptor instead.
 func (*AccountMetadataUpdated) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{319}
+	return file_common_proto_rawDescGZIP(), []int{320}
 }
 
 func (x *AccountMetadataUpdated) GetAccountMetadata() map[string]*MetadataMap {
@@ -24276,13 +24380,13 @@ const file_common_proto_rawDesc = "" +
 	"\x15RemovedAccountTypeLog\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name:\x04\xd8\xd5\"\x01\"q\n" +
 	" UpdatedDefaultEnforcementModeLog\x12G\n" +
-	"\x10enforcement_mode\x18\x01 \x01(\x0e2\x1c.common.ChartEnforcementModeR\x0fenforcementMode:\x04\xd8\xd5\"\x01\"\x8c\a\n" +
-	"\vQueryFilter\x126\n" +
-	"\x05field\x18\x01 \x01(\v2\x16.common.FieldConditionB\x06ڼ\x18\x02\x00\x01H\x00R\x05field\x128\n" +
-	"\aaddress\x18\x02 \x01(\v2\x14.common.AddressMatchB\x06ڼ\x18\x02\x00\x01H\x00R\aaddress\x12/\n" +
-	"\x03and\x18\x03 \x01(\v2\x11.common.AndFilterB\bڼ\x18\x04\x00\x01\x02\x03H\x00R\x03and\x12,\n" +
-	"\x02or\x18\x04 \x01(\v2\x10.common.OrFilterB\bڼ\x18\x04\x00\x01\x02\x03H\x00R\x02or\x12.\n" +
-	"\x03not\x18\x05 \x01(\v2\x11.common.NotFilterB\aڼ\x18\x03\x00\x01\x02H\x00R\x03not\x12A\n" +
+	"\x10enforcement_mode\x18\x01 \x01(\x0e2\x1c.common.ChartEnforcementModeR\x0fenforcementMode:\x04\xd8\xd5\"\x01\"\xd7\a\n" +
+	"\vQueryFilter\x127\n" +
+	"\x05field\x18\x01 \x01(\v2\x16.common.FieldConditionB\aڼ\x18\x03\x00\x01\x04H\x00R\x05field\x128\n" +
+	"\aaddress\x18\x02 \x01(\v2\x14.common.AddressMatchB\x06ڼ\x18\x02\x00\x01H\x00R\aaddress\x120\n" +
+	"\x03and\x18\x03 \x01(\v2\x11.common.AndFilterB\tڼ\x18\x05\x00\x01\x02\x03\x04H\x00R\x03and\x12-\n" +
+	"\x02or\x18\x04 \x01(\v2\x10.common.OrFilterB\tڼ\x18\x05\x00\x01\x02\x03\x04H\x00R\x02or\x12/\n" +
+	"\x03not\x18\x05 \x01(\v2\x11.common.NotFilterB\bڼ\x18\x04\x00\x01\x02\x04H\x00R\x03not\x12A\n" +
 	"\treference\x18\x06 \x01(\v2\x1a.common.ReferenceConditionB\x05ڼ\x18\x01\x01H\x00R\treference\x12H\n" +
 	"\fbuiltin_uint\x18\a \x01(\v2\x1c.common.BuiltinUintConditionB\x05ڼ\x18\x01\x01H\x00R\vbuiltinUint\x128\n" +
 	"\x06ledger\x18\b \x01(\v2\x17.common.LedgerConditionB\x05ڼ\x18\x01\x02H\x00R\x06ledger\x126\n" +
@@ -24292,8 +24396,14 @@ const file_common_proto_rawDesc = "" +
 	"\x11account_has_asset\x18\v \x01(\v2 .common.AccountHasAssetConditionB\x05ڼ\x18\x01\x00H\x00R\x0faccountHasAsset\x12>\n" +
 	"\breverted\x18\f \x01(\v2\x19.common.RevertedConditionB\x05ڼ\x18\x01\x01H\x00R\breverted\x125\n" +
 	"\x05audit\x18\r \x01(\v2\x16.common.AuditConditionB\x05ڼ\x18\x01\x03H\x00R\x05audit\x12Q\n" +
-	"\x0faccount_balance\x18\x0e \x01(\v2\x1f.common.AccountBalanceConditionB\x05ڼ\x18\x01\x00H\x00R\x0eaccountBalanceB\b\n" +
-	"\x06filter\"A\n" +
+	"\x0faccount_balance\x18\x0e \x01(\v2\x1f.common.AccountBalanceConditionB\x05ڼ\x18\x01\x00H\x00R\x0eaccountBalance\x12E\n" +
+	"\vledger_name\x18\x0f \x01(\v2\x1b.common.LedgerNameConditionB\x05ڼ\x18\x01\x04H\x00R\n" +
+	"ledgerNameB\b\n" +
+	"\x06filter\"T\n" +
+	"\x13LedgerNameCondition\x12\x16\n" +
+	"\x05exact\x18\x01 \x01(\tH\x00R\x05exact\x12\x1c\n" +
+	"\bcontains\x18\x02 \x01(\tH\x00R\bcontainsB\a\n" +
+	"\x05match\"A\n" +
 	"\x12ReferenceCondition\x12+\n" +
 	"\x04cond\x18\x01 \x01(\v2\x17.common.StringConditionR\x04cond\")\n" +
 	"\x11RevertedCondition\x12\x14\n" +
@@ -24650,12 +24760,13 @@ const file_common_proto_rawDesc = "" +
 	"\vAddressRole\x12\x14\n" +
 	"\x10ADDRESS_ROLE_ANY\x10\x00\x12\x17\n" +
 	"\x13ADDRESS_ROLE_SOURCE\x10\x01\x12\x1c\n" +
-	"\x18ADDRESS_ROLE_DESTINATION\x10\x02*v\n" +
+	"\x18ADDRESS_ROLE_DESTINATION\x10\x02*\x90\x01\n" +
 	"\vQueryTarget\x12\x19\n" +
 	"\x15QUERY_TARGET_ACCOUNTS\x10\x00\x12\x1d\n" +
 	"\x19QUERY_TARGET_TRANSACTIONS\x10\x01\x12\x15\n" +
 	"\x11QUERY_TARGET_LOGS\x10\x02\x12\x16\n" +
-	"\x12QUERY_TARGET_AUDIT\x10\x03*B\n" +
+	"\x12QUERY_TARGET_AUDIT\x10\x03\x12\x18\n" +
+	"\x14QUERY_TARGET_LEDGERS\x10\x04*B\n" +
 	"\tQueryMode\x12\x13\n" +
 	"\x0fQUERY_MODE_LIST\x10\x00\x12 \n" +
 	"\x1cQUERY_MODE_AGGREGATE_VOLUMES\x10\x01:[\n" +
@@ -24685,7 +24796,7 @@ func file_common_proto_rawDescGZIP() []byte {
 }
 
 var file_common_proto_enumTypes = make([]protoimpl.EnumInfo, 17)
-var file_common_proto_msgTypes = make([]protoimpl.MessageInfo, 339)
+var file_common_proto_msgTypes = make([]protoimpl.MessageInfo, 340)
 var file_common_proto_goTypes = []any{
 	(AuthScope)(0),                                          // 0: common.AuthScope
 	(DynamicAuthResolver)(0),                                // 1: common.DynamicAuthResolver
@@ -24982,88 +25093,89 @@ var file_common_proto_goTypes = []any{
 	(*RemovedAccountTypeLog)(nil),                           // 292: common.RemovedAccountTypeLog
 	(*UpdatedDefaultEnforcementModeLog)(nil),                // 293: common.UpdatedDefaultEnforcementModeLog
 	(*QueryFilter)(nil),                                     // 294: common.QueryFilter
-	(*ReferenceCondition)(nil),                              // 295: common.ReferenceCondition
-	(*RevertedCondition)(nil),                               // 296: common.RevertedCondition
-	(*AuditCondition)(nil),                                  // 297: common.AuditCondition
-	(*LedgerCondition)(nil),                                 // 298: common.LedgerCondition
-	(*LogIdCondition)(nil),                                  // 299: common.LogIdCondition
-	(*BuiltinUintCondition)(nil),                            // 300: common.BuiltinUintCondition
-	(*LogBuiltinUintCondition)(nil),                         // 301: common.LogBuiltinUintCondition
-	(*AccountHasAssetCondition)(nil),                        // 302: common.AccountHasAssetCondition
-	(*AccountBalanceCondition)(nil),                         // 303: common.AccountBalanceCondition
-	(*BigIntCondition)(nil),                                 // 304: common.BigIntCondition
-	(*AndFilter)(nil),                                       // 305: common.AndFilter
-	(*OrFilter)(nil),                                        // 306: common.OrFilter
-	(*NotFilter)(nil),                                       // 307: common.NotFilter
-	(*FieldRef)(nil),                                        // 308: common.FieldRef
-	(*FieldCondition)(nil),                                  // 309: common.FieldCondition
-	(*StringCondition)(nil),                                 // 310: common.StringCondition
-	(*IntCondition)(nil),                                    // 311: common.IntCondition
-	(*UintCondition)(nil),                                   // 312: common.UintCondition
-	(*BoolCondition)(nil),                                   // 313: common.BoolCondition
-	(*ExistsCondition)(nil),                                 // 314: common.ExistsCondition
-	(*AddressMatch)(nil),                                    // 315: common.AddressMatch
-	(*PreparedQuery)(nil),                                   // 316: common.PreparedQuery
-	(*AggregatedVolume)(nil),                                // 317: common.AggregatedVolume
-	(*AggregateResult)(nil),                                 // 318: common.AggregateResult
-	(*GroupedAggregateResult)(nil),                          // 319: common.GroupedAggregateResult
-	(*PreparedQueryCursor)(nil),                             // 320: common.PreparedQueryCursor
-	(*LedgerStats)(nil),                                     // 321: common.LedgerStats
-	(*PersistedConfig)(nil),                                 // 322: common.PersistedConfig
-	(*CallerIdentity)(nil),                                  // 323: common.CallerIdentity
-	(*AuthenticatedCaller)(nil),                             // 324: common.AuthenticatedCaller
-	(*AnonymousCaller)(nil),                                 // 325: common.AnonymousCaller
-	(*SystemCaller)(nil),                                    // 326: common.SystemCaller
-	(*AuthDisabledCaller)(nil),                              // 327: common.AuthDisabledCaller
-	(*CallerSnapshot)(nil),                                  // 328: common.CallerSnapshot
-	(*S3StorageConfig)(nil),                                 // 329: common.S3StorageConfig
-	(*AzureStorageConfig)(nil),                              // 330: common.AzureStorageConfig
-	(*BackupStorage)(nil),                                   // 331: common.BackupStorage
-	(*ReadOptions)(nil),                                     // 332: common.ReadOptions
-	(*ListOptions)(nil),                                     // 333: common.ListOptions
-	(*CapabilityState)(nil),                                 // 334: common.CapabilityState
-	(*CapabilityActivation)(nil),                            // 335: common.CapabilityActivation
-	(*AccountMetadataUpdated)(nil),                          // 336: common.AccountMetadataUpdated
-	nil,                                                     // 337: common.MetadataMap.ValuesEntry
-	nil,                                                     // 338: common.Transaction.MetadataEntry
-	nil,                                                     // 339: common.Script.VarsEntry
-	nil,                                                     // 340: common.PostCommitVolumes.VolumesByAccountEntry
-	nil,                                                     // 341: common.Account.MetadataEntry
-	nil,                                                     // 342: common.MetadataSchema.AccountFieldsEntry
-	nil,                                                     // 343: common.MetadataSchema.TransactionFieldsEntry
-	nil,                                                     // 344: common.MetadataSchema.LedgerFieldsEntry
-	nil,                                                     // 345: common.SavedLedgerMetadataLog.MetadataEntry
-	nil,                                                     // 346: common.CreatedLedgerLog.AccountTypesEntry
-	nil,                                                     // 347: common.CreatedLedgerLog.MetadataEntry
-	nil,                                                     // 348: common.CreatedTransaction.AccountMetadataEntry
-	nil,                                                     // 349: common.SavedMetadata.MetadataEntry
-	nil,                                                     // 350: common.LedgerInfo.AccountTypesEntry
-	nil,                                                     // 351: common.LedgerInfo.MetadataEntry
-	nil,                                                     // 352: common.SaveMetadataCommand.MetadataEntry
-	nil,                                                     // 353: common.TransactionState.MetadataEntry
-	nil,                                                     // 354: common.AccountType.SegmentTypesEntry
-	nil,                                                     // 355: common.AccountMetadataUpdated.AccountMetadataEntry
-	(*signaturepb.SignedLog)(nil),                           // 356: signature.SignedLog
-	(signaturepb.Algorithm)(0),                              // 357: signature.Algorithm
-	(*descriptorpb.MethodOptions)(nil),                      // 358: google.protobuf.MethodOptions
-	(*descriptorpb.MessageOptions)(nil),                     // 359: google.protobuf.MessageOptions
-	(*descriptorpb.FileOptions)(nil),                        // 360: google.protobuf.FileOptions
-	(*descriptorpb.FieldOptions)(nil),                       // 361: google.protobuf.FieldOptions
+	(*LedgerNameCondition)(nil),                             // 295: common.LedgerNameCondition
+	(*ReferenceCondition)(nil),                              // 296: common.ReferenceCondition
+	(*RevertedCondition)(nil),                               // 297: common.RevertedCondition
+	(*AuditCondition)(nil),                                  // 298: common.AuditCondition
+	(*LedgerCondition)(nil),                                 // 299: common.LedgerCondition
+	(*LogIdCondition)(nil),                                  // 300: common.LogIdCondition
+	(*BuiltinUintCondition)(nil),                            // 301: common.BuiltinUintCondition
+	(*LogBuiltinUintCondition)(nil),                         // 302: common.LogBuiltinUintCondition
+	(*AccountHasAssetCondition)(nil),                        // 303: common.AccountHasAssetCondition
+	(*AccountBalanceCondition)(nil),                         // 304: common.AccountBalanceCondition
+	(*BigIntCondition)(nil),                                 // 305: common.BigIntCondition
+	(*AndFilter)(nil),                                       // 306: common.AndFilter
+	(*OrFilter)(nil),                                        // 307: common.OrFilter
+	(*NotFilter)(nil),                                       // 308: common.NotFilter
+	(*FieldRef)(nil),                                        // 309: common.FieldRef
+	(*FieldCondition)(nil),                                  // 310: common.FieldCondition
+	(*StringCondition)(nil),                                 // 311: common.StringCondition
+	(*IntCondition)(nil),                                    // 312: common.IntCondition
+	(*UintCondition)(nil),                                   // 313: common.UintCondition
+	(*BoolCondition)(nil),                                   // 314: common.BoolCondition
+	(*ExistsCondition)(nil),                                 // 315: common.ExistsCondition
+	(*AddressMatch)(nil),                                    // 316: common.AddressMatch
+	(*PreparedQuery)(nil),                                   // 317: common.PreparedQuery
+	(*AggregatedVolume)(nil),                                // 318: common.AggregatedVolume
+	(*AggregateResult)(nil),                                 // 319: common.AggregateResult
+	(*GroupedAggregateResult)(nil),                          // 320: common.GroupedAggregateResult
+	(*PreparedQueryCursor)(nil),                             // 321: common.PreparedQueryCursor
+	(*LedgerStats)(nil),                                     // 322: common.LedgerStats
+	(*PersistedConfig)(nil),                                 // 323: common.PersistedConfig
+	(*CallerIdentity)(nil),                                  // 324: common.CallerIdentity
+	(*AuthenticatedCaller)(nil),                             // 325: common.AuthenticatedCaller
+	(*AnonymousCaller)(nil),                                 // 326: common.AnonymousCaller
+	(*SystemCaller)(nil),                                    // 327: common.SystemCaller
+	(*AuthDisabledCaller)(nil),                              // 328: common.AuthDisabledCaller
+	(*CallerSnapshot)(nil),                                  // 329: common.CallerSnapshot
+	(*S3StorageConfig)(nil),                                 // 330: common.S3StorageConfig
+	(*AzureStorageConfig)(nil),                              // 331: common.AzureStorageConfig
+	(*BackupStorage)(nil),                                   // 332: common.BackupStorage
+	(*ReadOptions)(nil),                                     // 333: common.ReadOptions
+	(*ListOptions)(nil),                                     // 334: common.ListOptions
+	(*CapabilityState)(nil),                                 // 335: common.CapabilityState
+	(*CapabilityActivation)(nil),                            // 336: common.CapabilityActivation
+	(*AccountMetadataUpdated)(nil),                          // 337: common.AccountMetadataUpdated
+	nil,                                                     // 338: common.MetadataMap.ValuesEntry
+	nil,                                                     // 339: common.Transaction.MetadataEntry
+	nil,                                                     // 340: common.Script.VarsEntry
+	nil,                                                     // 341: common.PostCommitVolumes.VolumesByAccountEntry
+	nil,                                                     // 342: common.Account.MetadataEntry
+	nil,                                                     // 343: common.MetadataSchema.AccountFieldsEntry
+	nil,                                                     // 344: common.MetadataSchema.TransactionFieldsEntry
+	nil,                                                     // 345: common.MetadataSchema.LedgerFieldsEntry
+	nil,                                                     // 346: common.SavedLedgerMetadataLog.MetadataEntry
+	nil,                                                     // 347: common.CreatedLedgerLog.AccountTypesEntry
+	nil,                                                     // 348: common.CreatedLedgerLog.MetadataEntry
+	nil,                                                     // 349: common.CreatedTransaction.AccountMetadataEntry
+	nil,                                                     // 350: common.SavedMetadata.MetadataEntry
+	nil,                                                     // 351: common.LedgerInfo.AccountTypesEntry
+	nil,                                                     // 352: common.LedgerInfo.MetadataEntry
+	nil,                                                     // 353: common.SaveMetadataCommand.MetadataEntry
+	nil,                                                     // 354: common.TransactionState.MetadataEntry
+	nil,                                                     // 355: common.AccountType.SegmentTypesEntry
+	nil,                                                     // 356: common.AccountMetadataUpdated.AccountMetadataEntry
+	(*signaturepb.SignedLog)(nil),                           // 357: signature.SignedLog
+	(signaturepb.Algorithm)(0),                              // 358: signature.Algorithm
+	(*descriptorpb.MethodOptions)(nil),                      // 359: google.protobuf.MethodOptions
+	(*descriptorpb.MessageOptions)(nil),                     // 360: google.protobuf.MessageOptions
+	(*descriptorpb.FileOptions)(nil),                        // 361: google.protobuf.FileOptions
+	(*descriptorpb.FieldOptions)(nil),                       // 362: google.protobuf.FieldOptions
 }
 var file_common_proto_depIdxs = []int32{
 	0,   // 0: common.MethodAuthPolicy.fixed_scope:type_name -> common.AuthScope
 	1,   // 1: common.MethodAuthPolicy.dynamic_resolver:type_name -> common.DynamicAuthResolver
 	19,  // 2: common.MetadataValue.null_value:type_name -> common.NullValue
-	337, // 3: common.MetadataMap.values:type_name -> common.MetadataMap.ValuesEntry
+	338, // 3: common.MetadataMap.values:type_name -> common.MetadataMap.ValuesEntry
 	23,  // 4: common.Posting.amount:type_name -> common.Uint256
 	24,  // 5: common.Transaction.postings:type_name -> common.Posting
-	338, // 6: common.Transaction.metadata:type_name -> common.Transaction.MetadataEntry
+	339, // 6: common.Transaction.metadata:type_name -> common.Transaction.MetadataEntry
 	18,  // 7: common.Transaction.timestamp:type_name -> common.Timestamp
 	18,  // 8: common.Transaction.inserted_at:type_name -> common.Timestamp
 	18,  // 9: common.Transaction.updated_at:type_name -> common.Timestamp
 	18,  // 10: common.Transaction.reverted_at:type_name -> common.Timestamp
 	33,  // 11: common.Transaction.post_commit_volumes:type_name -> common.PostCommitVolumes
-	339, // 12: common.Script.vars:type_name -> common.Script.VarsEntry
+	340, // 12: common.Script.vars:type_name -> common.Script.VarsEntry
 	27,  // 13: common.SignedBigInt.magnitude:type_name -> common.BigUint
 	27,  // 14: common.Volumes.input:type_name -> common.BigUint
 	27,  // 15: common.Volumes.output:type_name -> common.BigUint
@@ -25072,18 +25184,18 @@ var file_common_proto_depIdxs = []int32{
 	28,  // 18: common.VolumesWithBalance.balance:type_name -> common.SignedBigInt
 	32,  // 19: common.VolumesByAssets.volumes:type_name -> common.VolumeEntry
 	29,  // 20: common.VolumeEntry.volumes:type_name -> common.Volumes
-	340, // 21: common.PostCommitVolumes.volumes_by_account:type_name -> common.PostCommitVolumes.VolumesByAccountEntry
+	341, // 21: common.PostCommitVolumes.volumes_by_account:type_name -> common.PostCommitVolumes.VolumesByAccountEntry
 	30,  // 22: common.AccountVolume.volumes:type_name -> common.VolumesWithBalance
-	341, // 23: common.Account.metadata:type_name -> common.Account.MetadataEntry
+	342, // 23: common.Account.metadata:type_name -> common.Account.MetadataEntry
 	18,  // 24: common.Account.first_usage:type_name -> common.Timestamp
 	18,  // 25: common.Account.insertion_date:type_name -> common.Timestamp
 	18,  // 26: common.Account.updated_at:type_name -> common.Timestamp
 	34,  // 27: common.Account.volumes:type_name -> common.AccountVolume
 	36,  // 28: common.Target.account:type_name -> common.TargetAccount
 	3,   // 29: common.MetadataFieldSchema.type:type_name -> common.MetadataType
-	342, // 30: common.MetadataSchema.account_fields:type_name -> common.MetadataSchema.AccountFieldsEntry
-	343, // 31: common.MetadataSchema.transaction_fields:type_name -> common.MetadataSchema.TransactionFieldsEntry
-	344, // 32: common.MetadataSchema.ledger_fields:type_name -> common.MetadataSchema.LedgerFieldsEntry
+	343, // 30: common.MetadataSchema.account_fields:type_name -> common.MetadataSchema.AccountFieldsEntry
+	344, // 31: common.MetadataSchema.transaction_fields:type_name -> common.MetadataSchema.TransactionFieldsEntry
+	345, // 32: common.MetadataSchema.ledger_fields:type_name -> common.MetadataSchema.LedgerFieldsEntry
 	2,   // 33: common.SetMetadataFieldTypeCommand.target_type:type_name -> common.TargetType
 	3,   // 34: common.SetMetadataFieldTypeCommand.type:type_name -> common.MetadataType
 	2,   // 35: common.MetadataIndexID.target:type_name -> common.TargetType
@@ -25095,7 +25207,7 @@ var file_common_proto_depIdxs = []int32{
 	42,  // 41: common.Index.id:type_name -> common.IndexID
 	18,  // 42: common.Index.created_at:type_name -> common.Timestamp
 	46,  // 43: common.Log.payload:type_name -> common.LogPayload
-	356, // 44: common.Log.response_signature:type_name -> signature.SignedLog
+	357, // 44: common.Log.response_signature:type_name -> signature.SignedLog
 	81,  // 45: common.LogPayload.create_ledger:type_name -> common.CreatedLedgerLog
 	82,  // 46: common.LogPayload.delete_ledger:type_name -> common.DeletedLedgerLog
 	83,  // 47: common.LogPayload.apply:type_name -> common.ApplyLedgerLog
@@ -25118,8 +25230,8 @@ var file_common_proto_depIdxs = []int32{
 	63,  // 64: common.LogPayload.deleted_ledger_metadata:type_name -> common.DeletedLedgerMetadataLog
 	242, // 65: common.LogPayload.create_bucket_index:type_name -> common.CreatedIndexLog
 	243, // 66: common.LogPayload.drop_bucket_index:type_name -> common.DroppedIndexLog
-	357, // 67: common.RegisteredSigningKeyLog.algorithm:type_name -> signature.Algorithm
-	357, // 68: common.SigningKey.algorithm:type_name -> signature.Algorithm
+	358, // 67: common.RegisteredSigningKeyLog.algorithm:type_name -> signature.Algorithm
+	358, // 68: common.SigningKey.algorithm:type_name -> signature.Algorithm
 	72,  // 69: common.AddedEventsSinkLog.config:type_name -> common.SinkConfig
 	55,  // 70: common.ClusterConfig.bloom_volumes:type_name -> common.BloomTypeConfig
 	55,  // 71: common.ClusterConfig.bloom_metadata:type_name -> common.BloomTypeConfig
@@ -25148,12 +25260,12 @@ var file_common_proto_depIdxs = []int32{
 	55,  // 94: common.ClusterPolicy.bloom_ledger_metadata:type_name -> common.BloomTypeConfig
 	55,  // 95: common.ClusterPolicy.bloom_prepared_queries:type_name -> common.BloomTypeConfig
 	55,  // 96: common.ClusterPolicy.bloom_indexes:type_name -> common.BloomTypeConfig
-	316, // 97: common.CreatedPreparedQueryLog.query:type_name -> common.PreparedQuery
+	317, // 97: common.CreatedPreparedQueryLog.query:type_name -> common.PreparedQuery
 	294, // 98: common.UpdatedPreparedQueryLog.previous_filter:type_name -> common.QueryFilter
 	294, // 99: common.UpdatedPreparedQueryLog.new_filter:type_name -> common.QueryFilter
 	15,  // 100: common.UpdatedPreparedQueryLog.previous_target:type_name -> common.QueryTarget
 	15,  // 101: common.UpdatedPreparedQueryLog.new_target:type_name -> common.QueryTarget
-	345, // 102: common.SavedLedgerMetadataLog.metadata:type_name -> common.SavedLedgerMetadataLog.MetadataEntry
+	346, // 102: common.SavedLedgerMetadataLog.metadata:type_name -> common.SavedLedgerMetadataLog.MetadataEntry
 	18,  // 103: common.NumscriptInfo.created_at:type_name -> common.Timestamp
 	64,  // 104: common.SavedNumscriptLog.info:type_name -> common.NumscriptInfo
 	18,  // 105: common.NumscriptVersionEntry.created_at:type_name -> common.Timestamp
@@ -25172,9 +25284,9 @@ var file_common_proto_depIdxs = []int32{
 	39,  // 118: common.CreatedLedgerLog.metadata_schema:type_name -> common.MetadataSchema
 	9,   // 119: common.CreatedLedgerLog.mode:type_name -> common.LedgerMode
 	251, // 120: common.CreatedLedgerLog.mirror_source:type_name -> common.MirrorSourceConfig
-	346, // 121: common.CreatedLedgerLog.account_types:type_name -> common.CreatedLedgerLog.AccountTypesEntry
+	347, // 121: common.CreatedLedgerLog.account_types:type_name -> common.CreatedLedgerLog.AccountTypesEntry
 	12,  // 122: common.CreatedLedgerLog.default_enforcement_mode:type_name -> common.ChartEnforcementMode
-	347, // 123: common.CreatedLedgerLog.metadata:type_name -> common.CreatedLedgerLog.MetadataEntry
+	348, // 123: common.CreatedLedgerLog.metadata:type_name -> common.CreatedLedgerLog.MetadataEntry
 	18,  // 124: common.DeletedLedgerLog.deleted_at:type_name -> common.Timestamp
 	84,  // 125: common.ApplyLedgerLog.log:type_name -> common.LedgerLog
 	85,  // 126: common.LedgerLog.data:type_name -> common.LedgerLogPayload
@@ -25192,7 +25304,7 @@ var file_common_proto_depIdxs = []int32{
 	292, // 138: common.LedgerLogPayload.removed_account_type:type_name -> common.RemovedAccountTypeLog
 	293, // 139: common.LedgerLogPayload.updated_default_enforcement_mode:type_name -> common.UpdatedDefaultEnforcementModeLog
 	241, // 140: common.LedgerLogPayload.order_skipped:type_name -> common.OrderSkippedLog
-	336, // 141: common.LedgerLogPayload.account_metadata_updated:type_name -> common.AccountMetadataUpdated
+	337, // 141: common.LedgerLogPayload.account_metadata_updated:type_name -> common.AccountMetadataUpdated
 	87,  // 142: common.FailureDetails.account_address_empty:type_name -> common.AccountAddressEmptyDetails
 	88,  // 143: common.FailureDetails.account_address_empty_segment:type_name -> common.AccountAddressEmptySegmentDetails
 	89,  // 144: common.FailureDetails.account_address_invalid_char:type_name -> common.AccountAddressInvalidCharDetails
@@ -25352,10 +25464,10 @@ var file_common_proto_depIdxs = []int32{
 	3,   // 298: common.CreatedIndexLog.bound_type:type_name -> common.MetadataType
 	42,  // 299: common.DroppedIndexLog.id:type_name -> common.IndexID
 	25,  // 300: common.CreatedTransaction.transaction:type_name -> common.Transaction
-	348, // 301: common.CreatedTransaction.account_metadata:type_name -> common.CreatedTransaction.AccountMetadataEntry
+	349, // 301: common.CreatedTransaction.account_metadata:type_name -> common.CreatedTransaction.AccountMetadataEntry
 	25,  // 302: common.RevertedTransaction.revert_transaction:type_name -> common.Transaction
 	37,  // 303: common.SavedMetadata.target:type_name -> common.Target
-	349, // 304: common.SavedMetadata.metadata:type_name -> common.SavedMetadata.MetadataEntry
+	350, // 304: common.SavedMetadata.metadata:type_name -> common.SavedMetadata.MetadataEntry
 	37,  // 305: common.DeletedMetadata.target:type_name -> common.Target
 	2,   // 306: common.SetMetadataFieldTypeLog.target_type:type_name -> common.TargetType
 	3,   // 307: common.SetMetadataFieldTypeLog.type:type_name -> common.MetadataType
@@ -25406,13 +25518,13 @@ var file_common_proto_depIdxs = []int32{
 	9,   // 352: common.LedgerInfo.mode:type_name -> common.LedgerMode
 	251, // 353: common.LedgerInfo.mirror_source:type_name -> common.MirrorSourceConfig
 	277, // 354: common.LedgerInfo.mirror_sync_progress:type_name -> common.MirrorSyncProgress
-	350, // 355: common.LedgerInfo.account_types:type_name -> common.LedgerInfo.AccountTypesEntry
+	351, // 355: common.LedgerInfo.account_types:type_name -> common.LedgerInfo.AccountTypesEntry
 	12,  // 356: common.LedgerInfo.default_enforcement_mode:type_name -> common.ChartEnforcementMode
-	351, // 357: common.LedgerInfo.metadata:type_name -> common.LedgerInfo.MetadataEntry
+	352, // 357: common.LedgerInfo.metadata:type_name -> common.LedgerInfo.MetadataEntry
 	37,  // 358: common.SaveMetadataCommand.target:type_name -> common.Target
-	352, // 359: common.SaveMetadataCommand.metadata:type_name -> common.SaveMetadataCommand.MetadataEntry
+	353, // 359: common.SaveMetadataCommand.metadata:type_name -> common.SaveMetadataCommand.MetadataEntry
 	37,  // 360: common.DeleteMetadataCommand.target:type_name -> common.Target
-	353, // 361: common.TransactionState.metadata:type_name -> common.TransactionState.MetadataEntry
+	354, // 361: common.TransactionState.metadata:type_name -> common.TransactionState.MetadataEntry
 	18,  // 362: common.TransactionState.timestamp:type_name -> common.Timestamp
 	24,  // 363: common.TransactionState.postings:type_name -> common.Posting
 	18,  // 364: common.TransactionState.reverted_at:type_name -> common.Timestamp
@@ -25422,101 +25534,102 @@ var file_common_proto_depIdxs = []int32{
 	287, // 368: common.SegmentType.uuid:type_name -> common.UUIDConstraint
 	288, // 369: common.SegmentType.uint64:type_name -> common.Uint64Constraint
 	289, // 370: common.SegmentType.bytes:type_name -> common.BytesConstraint
-	354, // 371: common.AccountType.segment_types:type_name -> common.AccountType.SegmentTypesEntry
+	355, // 371: common.AccountType.segment_types:type_name -> common.AccountType.SegmentTypesEntry
 	290, // 372: common.AddedAccountTypeLog.account_type:type_name -> common.AccountType
 	12,  // 373: common.UpdatedDefaultEnforcementModeLog.enforcement_mode:type_name -> common.ChartEnforcementMode
-	309, // 374: common.QueryFilter.field:type_name -> common.FieldCondition
-	315, // 375: common.QueryFilter.address:type_name -> common.AddressMatch
-	305, // 376: common.QueryFilter.and:type_name -> common.AndFilter
-	306, // 377: common.QueryFilter.or:type_name -> common.OrFilter
-	307, // 378: common.QueryFilter.not:type_name -> common.NotFilter
-	295, // 379: common.QueryFilter.reference:type_name -> common.ReferenceCondition
-	300, // 380: common.QueryFilter.builtin_uint:type_name -> common.BuiltinUintCondition
-	298, // 381: common.QueryFilter.ledger:type_name -> common.LedgerCondition
-	299, // 382: common.QueryFilter.log_id:type_name -> common.LogIdCondition
-	301, // 383: common.QueryFilter.log_builtin_uint:type_name -> common.LogBuiltinUintCondition
-	302, // 384: common.QueryFilter.account_has_asset:type_name -> common.AccountHasAssetCondition
-	296, // 385: common.QueryFilter.reverted:type_name -> common.RevertedCondition
-	297, // 386: common.QueryFilter.audit:type_name -> common.AuditCondition
-	303, // 387: common.QueryFilter.account_balance:type_name -> common.AccountBalanceCondition
-	310, // 388: common.ReferenceCondition.cond:type_name -> common.StringCondition
-	13,  // 389: common.AuditCondition.field:type_name -> common.AuditField
-	310, // 390: common.AuditCondition.string_cond:type_name -> common.StringCondition
-	312, // 391: common.AuditCondition.uint_cond:type_name -> common.UintCondition
-	310, // 392: common.LedgerCondition.cond:type_name -> common.StringCondition
-	312, // 393: common.LogIdCondition.cond:type_name -> common.UintCondition
-	4,   // 394: common.BuiltinUintCondition.field:type_name -> common.TransactionBuiltinIndex
-	312, // 395: common.BuiltinUintCondition.cond:type_name -> common.UintCondition
-	6,   // 396: common.LogBuiltinUintCondition.field:type_name -> common.LogBuiltinIndex
-	312, // 397: common.LogBuiltinUintCondition.cond:type_name -> common.UintCondition
-	304, // 398: common.AccountBalanceCondition.cond:type_name -> common.BigIntCondition
-	294, // 399: common.AndFilter.filters:type_name -> common.QueryFilter
-	294, // 400: common.OrFilter.filters:type_name -> common.QueryFilter
-	294, // 401: common.NotFilter.filter:type_name -> common.QueryFilter
-	308, // 402: common.FieldCondition.field:type_name -> common.FieldRef
-	310, // 403: common.FieldCondition.string_cond:type_name -> common.StringCondition
-	311, // 404: common.FieldCondition.int_cond:type_name -> common.IntCondition
-	312, // 405: common.FieldCondition.uint_cond:type_name -> common.UintCondition
-	313, // 406: common.FieldCondition.bool_cond:type_name -> common.BoolCondition
-	314, // 407: common.FieldCondition.exists_cond:type_name -> common.ExistsCondition
-	14,  // 408: common.AddressMatch.role:type_name -> common.AddressRole
-	294, // 409: common.PreparedQuery.filter:type_name -> common.QueryFilter
-	15,  // 410: common.PreparedQuery.target:type_name -> common.QueryTarget
-	27,  // 411: common.AggregatedVolume.input:type_name -> common.BigUint
-	27,  // 412: common.AggregatedVolume.output:type_name -> common.BigUint
-	317, // 413: common.AggregateResult.volumes:type_name -> common.AggregatedVolume
-	319, // 414: common.AggregateResult.groups:type_name -> common.GroupedAggregateResult
-	317, // 415: common.GroupedAggregateResult.volumes:type_name -> common.AggregatedVolume
-	35,  // 416: common.PreparedQueryCursor.account_data:type_name -> common.Account
-	25,  // 417: common.PreparedQueryCursor.transaction_data:type_name -> common.Transaction
-	45,  // 418: common.PreparedQueryCursor.log_data:type_name -> common.Log
-	323, // 419: common.AuthenticatedCaller.identity:type_name -> common.CallerIdentity
-	324, // 420: common.CallerSnapshot.authenticated:type_name -> common.AuthenticatedCaller
-	325, // 421: common.CallerSnapshot.anonymous:type_name -> common.AnonymousCaller
-	326, // 422: common.CallerSnapshot.system:type_name -> common.SystemCaller
-	327, // 423: common.CallerSnapshot.auth_disabled:type_name -> common.AuthDisabledCaller
-	329, // 424: common.BackupStorage.s3:type_name -> common.S3StorageConfig
-	330, // 425: common.BackupStorage.azure:type_name -> common.AzureStorageConfig
-	332, // 426: common.ListOptions.read:type_name -> common.ReadOptions
-	294, // 427: common.ListOptions.filter:type_name -> common.QueryFilter
-	335, // 428: common.CapabilityState.activations:type_name -> common.CapabilityActivation
-	355, // 429: common.AccountMetadataUpdated.account_metadata:type_name -> common.AccountMetadataUpdated.AccountMetadataEntry
-	20,  // 430: common.MetadataMap.ValuesEntry.value:type_name -> common.MetadataValue
-	20,  // 431: common.Transaction.MetadataEntry.value:type_name -> common.MetadataValue
-	31,  // 432: common.PostCommitVolumes.VolumesByAccountEntry.value:type_name -> common.VolumesByAssets
-	20,  // 433: common.Account.MetadataEntry.value:type_name -> common.MetadataValue
-	38,  // 434: common.MetadataSchema.AccountFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	38,  // 435: common.MetadataSchema.TransactionFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	38,  // 436: common.MetadataSchema.LedgerFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	20,  // 437: common.SavedLedgerMetadataLog.MetadataEntry.value:type_name -> common.MetadataValue
-	290, // 438: common.CreatedLedgerLog.AccountTypesEntry.value:type_name -> common.AccountType
-	20,  // 439: common.CreatedLedgerLog.MetadataEntry.value:type_name -> common.MetadataValue
-	21,  // 440: common.CreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	20,  // 441: common.SavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
-	290, // 442: common.LedgerInfo.AccountTypesEntry.value:type_name -> common.AccountType
-	20,  // 443: common.LedgerInfo.MetadataEntry.value:type_name -> common.MetadataValue
-	20,  // 444: common.SaveMetadataCommand.MetadataEntry.value:type_name -> common.MetadataValue
-	20,  // 445: common.TransactionState.MetadataEntry.value:type_name -> common.MetadataValue
-	286, // 446: common.AccountType.SegmentTypesEntry.value:type_name -> common.SegmentType
-	21,  // 447: common.AccountMetadataUpdated.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	358, // 448: common.auth_policy:extendee -> google.protobuf.MethodOptions
-	359, // 449: common.ledger_json:extendee -> google.protobuf.MessageOptions
-	360, // 450: common.ledger_json_default:extendee -> google.protobuf.FileOptions
-	359, // 451: common.ledger_json_manual:extendee -> google.protobuf.MessageOptions
-	361, // 452: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
-	361, // 453: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
-	361, // 454: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
-	361, // 455: common.sensitive:extendee -> google.protobuf.FieldOptions
-	361, // 456: common.sensitive_url:extendee -> google.protobuf.FieldOptions
-	361, // 457: common.failure_reason:extendee -> google.protobuf.FieldOptions
-	17,  // 458: common.auth_policy:type_name -> common.MethodAuthPolicy
-	15,  // 459: common.allowed_query_targets:type_name -> common.QueryTarget
-	11,  // 460: common.failure_reason:type_name -> common.ErrorReason
-	461, // [461:461] is the sub-list for method output_type
-	461, // [461:461] is the sub-list for method input_type
-	458, // [458:461] is the sub-list for extension type_name
-	448, // [448:458] is the sub-list for extension extendee
-	0,   // [0:448] is the sub-list for field type_name
+	310, // 374: common.QueryFilter.field:type_name -> common.FieldCondition
+	316, // 375: common.QueryFilter.address:type_name -> common.AddressMatch
+	306, // 376: common.QueryFilter.and:type_name -> common.AndFilter
+	307, // 377: common.QueryFilter.or:type_name -> common.OrFilter
+	308, // 378: common.QueryFilter.not:type_name -> common.NotFilter
+	296, // 379: common.QueryFilter.reference:type_name -> common.ReferenceCondition
+	301, // 380: common.QueryFilter.builtin_uint:type_name -> common.BuiltinUintCondition
+	299, // 381: common.QueryFilter.ledger:type_name -> common.LedgerCondition
+	300, // 382: common.QueryFilter.log_id:type_name -> common.LogIdCondition
+	302, // 383: common.QueryFilter.log_builtin_uint:type_name -> common.LogBuiltinUintCondition
+	303, // 384: common.QueryFilter.account_has_asset:type_name -> common.AccountHasAssetCondition
+	297, // 385: common.QueryFilter.reverted:type_name -> common.RevertedCondition
+	298, // 386: common.QueryFilter.audit:type_name -> common.AuditCondition
+	304, // 387: common.QueryFilter.account_balance:type_name -> common.AccountBalanceCondition
+	295, // 388: common.QueryFilter.ledger_name:type_name -> common.LedgerNameCondition
+	311, // 389: common.ReferenceCondition.cond:type_name -> common.StringCondition
+	13,  // 390: common.AuditCondition.field:type_name -> common.AuditField
+	311, // 391: common.AuditCondition.string_cond:type_name -> common.StringCondition
+	313, // 392: common.AuditCondition.uint_cond:type_name -> common.UintCondition
+	311, // 393: common.LedgerCondition.cond:type_name -> common.StringCondition
+	313, // 394: common.LogIdCondition.cond:type_name -> common.UintCondition
+	4,   // 395: common.BuiltinUintCondition.field:type_name -> common.TransactionBuiltinIndex
+	313, // 396: common.BuiltinUintCondition.cond:type_name -> common.UintCondition
+	6,   // 397: common.LogBuiltinUintCondition.field:type_name -> common.LogBuiltinIndex
+	313, // 398: common.LogBuiltinUintCondition.cond:type_name -> common.UintCondition
+	305, // 399: common.AccountBalanceCondition.cond:type_name -> common.BigIntCondition
+	294, // 400: common.AndFilter.filters:type_name -> common.QueryFilter
+	294, // 401: common.OrFilter.filters:type_name -> common.QueryFilter
+	294, // 402: common.NotFilter.filter:type_name -> common.QueryFilter
+	309, // 403: common.FieldCondition.field:type_name -> common.FieldRef
+	311, // 404: common.FieldCondition.string_cond:type_name -> common.StringCondition
+	312, // 405: common.FieldCondition.int_cond:type_name -> common.IntCondition
+	313, // 406: common.FieldCondition.uint_cond:type_name -> common.UintCondition
+	314, // 407: common.FieldCondition.bool_cond:type_name -> common.BoolCondition
+	315, // 408: common.FieldCondition.exists_cond:type_name -> common.ExistsCondition
+	14,  // 409: common.AddressMatch.role:type_name -> common.AddressRole
+	294, // 410: common.PreparedQuery.filter:type_name -> common.QueryFilter
+	15,  // 411: common.PreparedQuery.target:type_name -> common.QueryTarget
+	27,  // 412: common.AggregatedVolume.input:type_name -> common.BigUint
+	27,  // 413: common.AggregatedVolume.output:type_name -> common.BigUint
+	318, // 414: common.AggregateResult.volumes:type_name -> common.AggregatedVolume
+	320, // 415: common.AggregateResult.groups:type_name -> common.GroupedAggregateResult
+	318, // 416: common.GroupedAggregateResult.volumes:type_name -> common.AggregatedVolume
+	35,  // 417: common.PreparedQueryCursor.account_data:type_name -> common.Account
+	25,  // 418: common.PreparedQueryCursor.transaction_data:type_name -> common.Transaction
+	45,  // 419: common.PreparedQueryCursor.log_data:type_name -> common.Log
+	324, // 420: common.AuthenticatedCaller.identity:type_name -> common.CallerIdentity
+	325, // 421: common.CallerSnapshot.authenticated:type_name -> common.AuthenticatedCaller
+	326, // 422: common.CallerSnapshot.anonymous:type_name -> common.AnonymousCaller
+	327, // 423: common.CallerSnapshot.system:type_name -> common.SystemCaller
+	328, // 424: common.CallerSnapshot.auth_disabled:type_name -> common.AuthDisabledCaller
+	330, // 425: common.BackupStorage.s3:type_name -> common.S3StorageConfig
+	331, // 426: common.BackupStorage.azure:type_name -> common.AzureStorageConfig
+	333, // 427: common.ListOptions.read:type_name -> common.ReadOptions
+	294, // 428: common.ListOptions.filter:type_name -> common.QueryFilter
+	336, // 429: common.CapabilityState.activations:type_name -> common.CapabilityActivation
+	356, // 430: common.AccountMetadataUpdated.account_metadata:type_name -> common.AccountMetadataUpdated.AccountMetadataEntry
+	20,  // 431: common.MetadataMap.ValuesEntry.value:type_name -> common.MetadataValue
+	20,  // 432: common.Transaction.MetadataEntry.value:type_name -> common.MetadataValue
+	31,  // 433: common.PostCommitVolumes.VolumesByAccountEntry.value:type_name -> common.VolumesByAssets
+	20,  // 434: common.Account.MetadataEntry.value:type_name -> common.MetadataValue
+	38,  // 435: common.MetadataSchema.AccountFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	38,  // 436: common.MetadataSchema.TransactionFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	38,  // 437: common.MetadataSchema.LedgerFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	20,  // 438: common.SavedLedgerMetadataLog.MetadataEntry.value:type_name -> common.MetadataValue
+	290, // 439: common.CreatedLedgerLog.AccountTypesEntry.value:type_name -> common.AccountType
+	20,  // 440: common.CreatedLedgerLog.MetadataEntry.value:type_name -> common.MetadataValue
+	21,  // 441: common.CreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	20,  // 442: common.SavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
+	290, // 443: common.LedgerInfo.AccountTypesEntry.value:type_name -> common.AccountType
+	20,  // 444: common.LedgerInfo.MetadataEntry.value:type_name -> common.MetadataValue
+	20,  // 445: common.SaveMetadataCommand.MetadataEntry.value:type_name -> common.MetadataValue
+	20,  // 446: common.TransactionState.MetadataEntry.value:type_name -> common.MetadataValue
+	286, // 447: common.AccountType.SegmentTypesEntry.value:type_name -> common.SegmentType
+	21,  // 448: common.AccountMetadataUpdated.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	359, // 449: common.auth_policy:extendee -> google.protobuf.MethodOptions
+	360, // 450: common.ledger_json:extendee -> google.protobuf.MessageOptions
+	361, // 451: common.ledger_json_default:extendee -> google.protobuf.FileOptions
+	360, // 452: common.ledger_json_manual:extendee -> google.protobuf.MessageOptions
+	362, // 453: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
+	362, // 454: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
+	362, // 455: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
+	362, // 456: common.sensitive:extendee -> google.protobuf.FieldOptions
+	362, // 457: common.sensitive_url:extendee -> google.protobuf.FieldOptions
+	362, // 458: common.failure_reason:extendee -> google.protobuf.FieldOptions
+	17,  // 459: common.auth_policy:type_name -> common.MethodAuthPolicy
+	15,  // 460: common.allowed_query_targets:type_name -> common.QueryTarget
+	11,  // 461: common.failure_reason:type_name -> common.ErrorReason
+	462, // [462:462] is the sub-list for method output_type
+	462, // [462:462] is the sub-list for method input_type
+	459, // [459:462] is the sub-list for extension type_name
+	449, // [449:459] is the sub-list for extension extendee
+	0,   // [0:449] is the sub-list for field type_name
 }
 
 func init() { file_common_proto_init() }
@@ -25925,47 +26038,52 @@ func file_common_proto_init() {
 		(*QueryFilter_Reverted)(nil),
 		(*QueryFilter_Audit)(nil),
 		(*QueryFilter_AccountBalance)(nil),
+		(*QueryFilter_LedgerName)(nil),
 	}
-	file_common_proto_msgTypes[280].OneofWrappers = []any{
+	file_common_proto_msgTypes[278].OneofWrappers = []any{
+		(*LedgerNameCondition_Exact)(nil),
+		(*LedgerNameCondition_Contains)(nil),
+	}
+	file_common_proto_msgTypes[281].OneofWrappers = []any{
 		(*AuditCondition_StringCond)(nil),
 		(*AuditCondition_UintCond)(nil),
 		(*AuditCondition_StringPrefix)(nil),
 	}
-	file_common_proto_msgTypes[287].OneofWrappers = []any{}
-	file_common_proto_msgTypes[292].OneofWrappers = []any{
+	file_common_proto_msgTypes[288].OneofWrappers = []any{}
+	file_common_proto_msgTypes[293].OneofWrappers = []any{
 		(*FieldCondition_StringCond)(nil),
 		(*FieldCondition_IntCond)(nil),
 		(*FieldCondition_UintCond)(nil),
 		(*FieldCondition_BoolCond)(nil),
 		(*FieldCondition_ExistsCond)(nil),
 	}
-	file_common_proto_msgTypes[293].OneofWrappers = []any{
+	file_common_proto_msgTypes[294].OneofWrappers = []any{
 		(*StringCondition_Hardcoded)(nil),
 		(*StringCondition_Param)(nil),
 	}
-	file_common_proto_msgTypes[294].OneofWrappers = []any{}
 	file_common_proto_msgTypes[295].OneofWrappers = []any{}
-	file_common_proto_msgTypes[296].OneofWrappers = []any{
+	file_common_proto_msgTypes[296].OneofWrappers = []any{}
+	file_common_proto_msgTypes[297].OneofWrappers = []any{
 		(*BoolCondition_Hardcoded)(nil),
 		(*BoolCondition_Param)(nil),
 	}
-	file_common_proto_msgTypes[298].OneofWrappers = []any{
+	file_common_proto_msgTypes[299].OneofWrappers = []any{
 		(*AddressMatch_HardcodedPrefix)(nil),
 		(*AddressMatch_HardcodedExact)(nil),
 		(*AddressMatch_ParamPrefix)(nil),
 		(*AddressMatch_ParamExact)(nil),
 	}
-	file_common_proto_msgTypes[306].OneofWrappers = []any{
+	file_common_proto_msgTypes[307].OneofWrappers = []any{
 		(*CallerIdentity_Issuer)(nil),
 		(*CallerIdentity_KeyId)(nil),
 	}
-	file_common_proto_msgTypes[311].OneofWrappers = []any{
+	file_common_proto_msgTypes[312].OneofWrappers = []any{
 		(*CallerSnapshot_Authenticated)(nil),
 		(*CallerSnapshot_Anonymous)(nil),
 		(*CallerSnapshot_System)(nil),
 		(*CallerSnapshot_AuthDisabled)(nil),
 	}
-	file_common_proto_msgTypes[314].OneofWrappers = []any{
+	file_common_proto_msgTypes[315].OneofWrappers = []any{
 		(*BackupStorage_S3)(nil),
 		(*BackupStorage_Azure)(nil),
 	}
@@ -25975,7 +26093,7 @@ func file_common_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_common_proto_rawDesc), len(file_common_proto_rawDesc)),
 			NumEnums:      17,
-			NumMessages:   339,
+			NumMessages:   340,
 			NumExtensions: 10,
 			NumServices:   0,
 		},

@@ -166,8 +166,13 @@ func NewDefaultController(
 	}
 }
 
-// ListLedgers returns a cursor over all active (non-deleted) ledgers.
-func (ctrl *DefaultController) ListLedgers(ctx context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+// ListLedgers returns active (non-deleted) ledgers matching the optional filter.
+func (ctrl *DefaultController) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+	predicate, err := query.CompileLedgerFilter(filter)
+	if err != nil {
+		return nil, err
+	}
+
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -179,19 +184,8 @@ func (ctrl *DefaultController) ListLedgers(ctx context.Context) (cursor.Cursor[*
 
 		return nil, err
 	}
-	// Filter out soft-deleted ledgers, enrich with metadata, close handle when cursor closes
-	filtered := cursor.NewFilteredCursor(c, func(ledger *commonpb.LedgerInfo) bool {
-		if ledger.GetDeletedAt() != nil {
-			return false
-		}
 
-		// Best-effort enrichment — metadata is decorative, not critical for listing
-		_ = query.EnrichLedgerMetadata(handle, ctrl.attrs, ledger)
-
-		return true
-	})
-
-	return &ledgerInfoCursor{Cursor: cursor.NewClosingCursor(filtered, handle), ctx: ctx, handle: handle, attrs: ctrl.attrs}, nil
+	return &ledgerInfoCursor{Cursor: cursor.NewClosingCursor(c, handle), ctx: ctx, handle: handle, attrs: ctrl.attrs, predicate: predicate, filtered: filter != nil}, nil
 }
 
 // WithStores returns a shallow copy of the controller whose reads are served

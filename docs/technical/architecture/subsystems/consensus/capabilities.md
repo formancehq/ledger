@@ -763,3 +763,15 @@ request contexts, and a read still requires the quorum
 certificate and local applied-index barrier. Committed entries, their
 encoding, and FSM apply semantics are identical across binaries with either
 schedule. The scheduling change requires no capability declaration.
+
+## Ledger list filtering
+
+The additive `QueryTarget.LEDGERS` value and `QueryFilter.ledger_name` arm are
+interpreted only by ledger-list read requests. Ledger metadata selection reads
+the existing main-store snapshot; it creates no projection or index. Prepared
+queries continue to accept only accounts, transactions, and logs, so these
+new ledger predicates cannot enter a committed prepared-query order. Existing
+order encodings, FSM validation/apply results, audit bytes and persisted state
+are unchanged. No capability ID or activation is needed. Upgrade serving
+members before clients use the new read filters; see
+[ledger list filter rollout](../../../../ops/upgrades.md#ledger-list-filters).

@@ -395,7 +395,12 @@ Manage ledgers in the cluster.
 
 #### ledgers list
 
-List all ledgers in the cluster.
+List active ledgers in the cluster. Use `--filter` to select ledger names and
+metadata before pagination, for example when finding customer ledgers in a
+particular environment. The command accepts the same textual and JSON forms as
+the [ledger list filter contract](../technical/architecture/subsystems/read-path/query-filter.md#8-ledger-list-filters).
+See `ledgerctl ledgers list --help` for syntax and examples. Keep the same filter
+when resuming a page walk with `--cursor`.
 
 **Aliases:** `ls`, `l`
 

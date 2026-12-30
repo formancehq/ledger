@@ -240,7 +240,8 @@ func ValidatePreparedQueryName(name string) SerializableError {
 // implement (CompileAuditFilter) and is additionally not covered by the public
 // target JSON mapping — so a prepared query stored on AUDIT would fail later at
 // execute/marshal time. Enforced at write time (admission + FSM) across gRPC and
-// HTTP so a persisted prepared query is always executable.
+// HTTP so a persisted prepared query is always executable. LEDGERS likewise
+// uses its separate snapshot predicate path and cannot back a prepared query.
 func IsPreparedQueryExecutableTarget(target commonpb.QueryTarget) bool {
 	switch target {
 	case commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
@@ -319,7 +320,48 @@ func validateFilterForTarget(f *commonpb.QueryFilter, target commonpb.QueryTarge
 		}
 	}
 
-	return ValidateFilterLeaf(f)
+	if err := ValidateFilterLeaf(f); err != nil {
+		return err
+	}
+	if target == commonpb.QueryTarget_QUERY_TARGET_LEDGERS && f.GetField() != nil {
+		return validateLedgerMetadataFilter(f.GetField())
+	}
+
+	return nil
+}
+
+// Ledger listing compares stored typed values directly, without parameters or
+// a secondary index. Reject malformed operands before any rows are examined.
+func validateLedgerMetadataFilter(field *commonpb.FieldCondition) Describable {
+	if field.GetField().GetMetadata() == "" {
+		return filterShapeError("metadata key is required")
+	}
+	switch condition := field.GetCondition().(type) {
+	case *commonpb.FieldCondition_StringCond:
+		if _, ok := condition.StringCond.GetValue().(*commonpb.StringCondition_Hardcoded); !ok {
+			return filterShapeError("ledger filters require literal values")
+		}
+	case *commonpb.FieldCondition_BoolCond:
+		if _, ok := condition.BoolCond.GetValue().(*commonpb.BoolCondition_Hardcoded); !ok {
+			return filterShapeError("ledger filters require literal values")
+		}
+	case *commonpb.FieldCondition_IntCond:
+		c := condition.IntCond
+		if c == nil || c.GetParamMin() != "" || c.GetParamMax() != "" || (c.Min == nil && c.Max == nil) {
+			return filterShapeError("ledger numeric filters require literal bounds")
+		}
+	case *commonpb.FieldCondition_UintCond:
+		c := condition.UintCond
+		if c == nil || c.GetParamMin() != "" || c.GetParamMax() != "" || (c.Min == nil && c.Max == nil) {
+			return filterShapeError("ledger numeric filters require literal bounds")
+		}
+	case *commonpb.FieldCondition_ExistsCond:
+		if condition.ExistsCond == nil {
+			return filterShapeError("metadata exists condition is required")
+		}
+	}
+
+	return nil
 }
 
 // ValidateFilterLeaf rejects a leaf condition whose shape no schema, parameter
@@ -330,6 +372,10 @@ func validateFilterForTarget(f *commonpb.QueryFilter, target commonpb.QueryTarge
 // stored prepared query never fails on its own shape. Combinators pass.
 func ValidateFilterLeaf(f *commonpb.QueryFilter) Describable {
 	switch v := f.GetFilter().(type) {
+	case *commonpb.QueryFilter_LedgerName:
+		if v.LedgerName.GetMatch() == nil {
+			return filterShapeError("name condition has no match")
+		}
 	case *commonpb.QueryFilter_Field:
 		return validateFieldConditionShape(v.Field)
 	case *commonpb.QueryFilter_Address:

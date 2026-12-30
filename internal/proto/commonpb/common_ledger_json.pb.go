@@ -461,6 +461,8 @@ func (x *UpdatedPreparedQueryLog) MarshalJSON() ([]byte, error) {
 				return "QUERY_TARGET_LOGS"
 			case QueryTarget_QUERY_TARGET_AUDIT:
 				return "QUERY_TARGET_AUDIT"
+			case QueryTarget_QUERY_TARGET_LEDGERS:
+				return "QUERY_TARGET_LEDGERS"
 			default:
 				return int32(*x.PreviousTarget)
 			}
@@ -478,6 +480,8 @@ func (x *UpdatedPreparedQueryLog) MarshalJSON() ([]byte, error) {
 				return "QUERY_TARGET_LOGS"
 			case QueryTarget_QUERY_TARGET_AUDIT:
 				return "QUERY_TARGET_AUDIT"
+			case QueryTarget_QUERY_TARGET_LEDGERS:
+				return "QUERY_TARGET_LEDGERS"
 			default:
 				return int32(*x.NewTarget)
 			}

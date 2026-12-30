@@ -2392,7 +2392,8 @@ extend google.protobuf.FieldOptions {
 message QueryFilter {
   oneof filter {
     // Metadata field conditions ($match/$gt/$exists on metadata[<key>]) are
-    // valid on ACCOUNTS and TRANSACTIONS, which have a populated metadata index.
+    // valid on ACCOUNTS and TRANSACTIONS through their metadata indexes and
+    // on LEDGERS through its main-snapshot predicate scan.
     // LOGS is deliberately excluded: there is no log-metadata index — the index
     // builder never populates the NamespaceLog metadata keyspace that
     // compileFieldCondition scans — so a metadata filter on LOGS would return
@@ -2402,7 +2403,8 @@ message QueryFilter {
     // separate feature (out of scope for EN-1503, tracked separately).
     FieldCondition field = 1 [
       (allowed_query_targets) = QUERY_TARGET_ACCOUNTS,
-      (allowed_query_targets) = QUERY_TARGET_TRANSACTIONS
+      (allowed_query_targets) = QUERY_TARGET_TRANSACTIONS,
+      (allowed_query_targets) = QUERY_TARGET_LEDGERS
     ];
     // Address matches resolve to account addresses (ACCOUNTS) or to the
     // account→transaction index (TRANSACTIONS). There is no account→log
@@ -2421,18 +2423,21 @@ message QueryFilter {
       (allowed_query_targets) = QUERY_TARGET_ACCOUNTS,
       (allowed_query_targets) = QUERY_TARGET_TRANSACTIONS,
       (allowed_query_targets) = QUERY_TARGET_LOGS,
-      (allowed_query_targets) = QUERY_TARGET_AUDIT
+      (allowed_query_targets) = QUERY_TARGET_AUDIT,
+      (allowed_query_targets) = QUERY_TARGET_LEDGERS
     ];
     OrFilter or = 4 [
       (allowed_query_targets) = QUERY_TARGET_ACCOUNTS,
       (allowed_query_targets) = QUERY_TARGET_TRANSACTIONS,
       (allowed_query_targets) = QUERY_TARGET_LOGS,
-      (allowed_query_targets) = QUERY_TARGET_AUDIT
+      (allowed_query_targets) = QUERY_TARGET_AUDIT,
+      (allowed_query_targets) = QUERY_TARGET_LEDGERS
     ];
     NotFilter not = 5 [
       (allowed_query_targets) = QUERY_TARGET_ACCOUNTS,
       (allowed_query_targets) = QUERY_TARGET_TRANSACTIONS,
-      (allowed_query_targets) = QUERY_TARGET_LOGS
+      (allowed_query_targets) = QUERY_TARGET_LOGS,
+      (allowed_query_targets) = QUERY_TARGET_LEDGERS
     ];
     // Reference matches read the transaction reference index and yield
     // transaction-keyed entities: meaningful only on the transactions target.
@@ -2474,6 +2479,16 @@ message QueryFilter {
       (allowed_query_targets) = QUERY_TARGET_AUDIT
     ];
     AccountBalanceCondition account_balance = 14 [(allowed_query_targets) = QUERY_TARGET_ACCOUNTS];
+    LedgerNameCondition ledger_name = 15 [(allowed_query_targets) = QUERY_TARGET_LEDGERS];
+  }
+}
+
+// LedgerNameCondition selects ledger names with case-sensitive literal matching.
+// Contains treats SQL wildcard characters as ordinary characters.
+message LedgerNameCondition {
+  oneof match {
+    string exact = 1;
+    string contains = 2;
   }
 }
 
@@ -2600,7 +2615,7 @@ message NotFilter {
 
 // FieldRef identifies the metadata key for a condition.
 // The execution context (QueryTarget) determines whether this refers to
-// account or transaction metadata.
+// account, transaction, or ledger metadata.
 message FieldRef {
   string metadata = 1;
 }
@@ -2683,6 +2698,7 @@ enum QueryTarget {
   // the textual DSL these are the bare audit fields (outcome, ledger, seq, …)
   // resolved against QUERY_TARGET_AUDIT (EN-1549).
   QUERY_TARGET_AUDIT = 3;
+  QUERY_TARGET_LEDGERS = 4;
 }
 
 enum QueryMode {

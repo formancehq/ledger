@@ -15,7 +15,12 @@ func (s *Server) handleListAllLedgers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cursor, err := s.backend.ListLedgers(r.Context())
+	filter, ok := parseListFilter(w, r, commonpb.QueryTarget_QUERY_TARGET_LEDGERS)
+	if !ok {
+		return
+	}
+
+	cursor, err := s.backend.ListLedgers(r.Context(), filter)
 	if err != nil {
 		handleError(w, r, err)
 

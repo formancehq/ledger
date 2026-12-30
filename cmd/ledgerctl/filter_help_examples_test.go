@@ -51,6 +51,7 @@ func TestFilterHelpExamplesAreValid(t *testing.T) {
 	}
 
 	parsers := map[string]filterHelpParser{
+		"ledgerctl ledgers list":               buildQueryFilterFor(commonpb.QueryTarget_QUERY_TARGET_LEDGERS),
 		"ledgerctl transactions list":          buildQueryFilterFor(commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS),
 		"ledgerctl accounts list":              buildQueryFilterFor(commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS),
 		"ledgerctl accounts aggregate-volumes": buildQueryFilterFor(commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS),

@@ -148,7 +148,7 @@ func (g *BucketGrpcClient) ListLogs(ctx context.Context, ledgerName string, afte
 	return NewUpstreamPeekCursor(ctx, stream), nil
 }
 
-func (g *BucketGrpcClient) ListLedgers(ctx context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+func (g *BucketGrpcClient) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 	// Drain every leader page via x-next-cursor. The Controller.ListLedgers
 	// interface does not propagate the caller's cursor to the leader, so a
 	// trailer-peek shim would only ever see the first leader page and the
@@ -161,7 +161,7 @@ func (g *BucketGrpcClient) ListLedgers(ctx context.Context) (cursor.Cursor[*comm
 
 	for {
 		stream, err := g.client.ListLedgers(ctx, &servicepb.ListLedgersRequest{
-			Options: &commonpb.ListOptions{Cursor: nextCur},
+			Options: &commonpb.ListOptions{Cursor: nextCur, Filter: filter},
 		})
 		if err != nil {
 			return nil, err

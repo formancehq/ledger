@@ -133,26 +133,33 @@ func TestConditionValidityMatchesExpectedMatrix(t *testing.T) {
 		txs      bool
 		logs     bool
 		audit    bool
+		ledgers  bool
 	}
 
-	// accounts / transactions / logs / audit
+	// accounts / transactions / logs / audit / ledgers
 	want := []row{
-		{ConditionKindField, true, true, false, false},            // metadata: accounts/tx only — no log-metadata index exists, so NOT on LOGS
-		{ConditionKindAddress, true, true, false, false},          // no account→log translation → not on LOGS
-		{ConditionKindAnd, true, true, true, true},                // and: every compiler, incl. audit
-		{ConditionKindOr, true, true, true, true},                 // or:  every compiler, incl. audit
-		{ConditionKindNot, true, true, true, false},               // not: query.Compile yes; CompileAuditFilter rejects it
-		{ConditionKindReference, false, true, false, false},       // tx reference index → TX only
-		{ConditionKindBuiltinUint, false, true, false, false},     // id/timestamp/insertedAt/revertedAt → TX only
-		{ConditionKindLedger, false, false, true, false},          // log-only
-		{ConditionKindLogId, false, false, true, false},           // log-only
-		{ConditionKindLogBuiltinUint, false, false, true, false},  // date → log-only
-		{ConditionKindAccountHasAsset, true, false, false, false}, // accounts only
-		{ConditionKindReverted, false, true, false, false},        // reversion bitset → TX only
-		{ConditionKindAudit, false, false, false, true},           // audit-only (compiled by CompileAuditFilter)
+		{ConditionKindField, true, true, false, false, true},             // metadata: indexed accounts/tx and primary-snapshot ledgers; no log metadata
+		{ConditionKindAddress, true, true, false, false, false},          // no account→log translation → not on LOGS
+		{ConditionKindAnd, true, true, true, true, true},                 // and: every compiler, incl. audit
+		{ConditionKindOr, true, true, true, true, true},                  // or:  every compiler, incl. audit
+		{ConditionKindNot, true, true, true, false, true},                // not: query.Compile yes; CompileAuditFilter rejects it
+		{ConditionKindReference, false, true, false, false, false},       // tx reference index → TX only
+		{ConditionKindBuiltinUint, false, true, false, false, false},     // id/timestamp/insertedAt/revertedAt → TX only
+		{ConditionKindLedger, false, false, true, false, false},          // log-only
+		{ConditionKindLogId, false, false, true, false, false},           // log-only
+		{ConditionKindLogBuiltinUint, false, false, true, false, false},  // date → log-only
+		{ConditionKindAccountHasAsset, true, false, false, false, false}, // accounts only
+		{ConditionKindReverted, false, true, false, false, false},        // reversion bitset → TX only
+		{ConditionKindAudit, false, false, false, true, false},           // audit-only (compiled by CompileAuditFilter)
 	}
 
+	want = append(want,
+		row{ConditionKindAccountBalance, true, false, false, false, false},
+		row{ConditionKindLedgerName, false, false, false, false, true},
+	)
+	require.Len(t, want, len(allConditionKinds), "expected matrix must cover every condition kind")
 	for _, r := range want {
+		require.Equalf(t, r.ledgers, ConditionValidForTarget(QueryTarget_QUERY_TARGET_LEDGERS, r.kind), "%s on ledgers", r.kind)
 		require.Equalf(t, r.accounts, ConditionValidForTarget(QueryTarget_QUERY_TARGET_ACCOUNTS, r.kind),
 			"%s on accounts", r.kind)
 		require.Equalf(t, r.txs, ConditionValidForTarget(QueryTarget_QUERY_TARGET_TRANSACTIONS, r.kind),

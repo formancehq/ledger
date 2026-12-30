@@ -210,7 +210,11 @@ credentials. See [LedgerInfo read contract](ledger-info.md).
 
 ### ListLedgers
 
-Streams all ledgers in the cluster.
+Streams active ledgers in the cluster, optionally selected with
+`ListLedgersRequest.options.filter`. The structured protobuf filter supports
+ledger-name exact/contains predicates, typed metadata, and boolean composition
+before name pagination. See [ledger list filters](../read-path/query-filter.md#8-ledger-list-filters)
+for the common HTTP/gRPC semantics and rollout requirements.
 
 ```go
 stream, err := client.ListLedgers(ctx, &servicepb.ListLedgersRequest{})

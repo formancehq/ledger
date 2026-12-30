@@ -187,8 +187,10 @@ not rewrite the stored values.
 
 ### Query compilation
 
-Metadata filters require both a declared schema field and a registered, locally
-ready index. The compiler resolves the local `CurrentVersion` and validates the
+Account and transaction metadata filters require both a declared schema field
+and a registered, locally ready index. Ledger-list filters instead compare raw
+stored types from one main-store snapshot without a declaration or index; see
+[ledger list filters](query-filter.md#8-ledger-list-filters). The compiler resolves the local `CurrentVersion` and validates the
 condition against that version's bound type, not blindly against the newest
 schema declaration. During a rewrite, old-type queries therefore continue to
 scan the complete old keyspace. The new type becomes visible atomically with

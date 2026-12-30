@@ -1255,6 +1255,11 @@ GET /v3/?pageSize=100
 ```
 
 Paged by name, ascending unless `reverse=true` (see [Paged list](#paged-list)).
+The optional dual-format `filter` selects active ledgers by name and typed
+metadata before pagination. Use `name contains "customer"` or
+`{"$contains":{"name":"customer"}}` for literal substring search. See the
+[ledger list filter contract](../read-path/query-filter.md#8-ledger-list-filters)
+for supported operators, missing/null semantics, and continuation requirements.
 
 **Response**:
 ```json

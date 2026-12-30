@@ -1549,3 +1549,14 @@ workers continue to consume their original bytes. Public reads fully mask legacy
 PostgreSQL keyword DSNs. During a rolling upgrade an older leader can still
 admit a non-URL input; FSM application is unchanged on all voters. Service
 protocol revision 40 remains unchanged and no state migration is required.
+
+## Ledger list filters
+
+Ledger listing now accepts name and typed metadata filters over HTTP and gRPC.
+Existing unfiltered calls retain their behavior. Upgrade all serving members
+before enabling filters in clients: older HTTP servers reject `filter`, and
+older gRPC servers reject `options.filter`. New protobuf clients are needed to
+construct name predicates. The service protocol revision remains 40; this
+addition requires no persisted-state migration or storage reset. See
+[ledger list filters](../technical/architecture/subsystems/read-path/query-filter.md#8-ledger-list-filters)
+for syntax and v2 partial-name search migration.

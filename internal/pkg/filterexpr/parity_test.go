@@ -1,6 +1,7 @@
 package filterexpr
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,6 +29,14 @@ func TestDualFormatFieldParity(t *testing.T) {
 		textual string
 		json    string
 	}{
+		// Ledger names use literal exact and substring matches in both forms.
+		{commonpb.QueryTarget_QUERY_TARGET_LEDGERS, `name == "customer-ledger"`, `{"$match":{"name":"customer-ledger"}}`},
+		{commonpb.QueryTarget_QUERY_TARGET_LEDGERS, `name contains "customer"`, `{"$contains":{"name":"customer"}}`},
+		{commonpb.QueryTarget_QUERY_TARGET_LEDGERS, `name == "true"`, `{"$match":{"name":"true"}}`},
+		{commonpb.QueryTarget_QUERY_TARGET_LEDGERS, `name contains ""`, `{"$contains":{"name":""}}`},
+		{commonpb.QueryTarget_QUERY_TARGET_LEDGERS, `metadata[enabled] == true`, `{"$match":{"metadata[enabled]":true}}`},
+		{commonpb.QueryTarget_QUERY_TARGET_LEDGERS, `metadata[count] between 2 and 5`, `{"$and":[{"$gte":{"metadata[count]":2}},{"$lte":{"metadata[count]":5}}]}`},
+		{commonpb.QueryTarget_QUERY_TARGET_LEDGERS, `name contains "customer" and metadata[environment] == "production"`, `{"$and":[{"$contains":{"name":"customer"}},{"$match":{"metadata[environment]":"production"}}]}`},
 		// Accounts: exact signed balances, with independent color selection.
 		{commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, `balance[USD/2] != 0`, `{"$or":[{"$lt":{"balance[USD/2]":"0"}},{"$gt":{"balance[USD/2]":"0"}}]}`},
 		{commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, `balance[USD/2,BLUE] >= $minimum`, `{"$gte":{"balance[USD/2,BLUE]":{"$param":"minimum"}}}`},
@@ -93,6 +102,13 @@ func TestDualFormatFieldParity(t *testing.T) {
 			fromJSON, err := DecodeDualFormat([]byte(tc.json), tc.target)
 			require.NoError(t, err, "JSON form must decode and pass the target gate")
 
+			if tc.target == commonpb.QueryTarget_QUERY_TARGET_LEDGERS {
+				encoded, err := json.Marshal(fromText)
+				require.NoError(t, err)
+				decoded, err := DecodeDualFormat(encoded, tc.target)
+				require.NoError(t, err)
+				require.True(t, proto.Equal(fromText, decoded), "JSON round-trip changed ledger filter")
+			}
 			require.True(t, proto.Equal(fromText, fromJSON),
 				"both forms must decode to the same proto\n textual: %v\n json:    %v", fromText, fromJSON)
 

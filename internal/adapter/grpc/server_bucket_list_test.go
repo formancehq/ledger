@@ -50,7 +50,7 @@ func TestListLedgers(t *testing.T) {
 		t.Parallel()
 
 		impl, mockCtrl := newListHandlerHarness(t)
-		mockCtrl.EXPECT().ListLedgers(gomock.Any()).Return(
+		mockCtrl.EXPECT().ListLedgers(gomock.Any(), nil).Return(
 			page(&commonpb.LedgerInfo{Name: "a"}, &commonpb.LedgerInfo{Name: "b"}, &commonpb.LedgerInfo{Name: "c"}, &commonpb.LedgerInfo{Name: "d"}),
 			nil,
 		)
@@ -67,7 +67,7 @@ func TestListLedgers(t *testing.T) {
 		t.Parallel()
 
 		impl, mockCtrl := newListHandlerHarness(t)
-		mockCtrl.EXPECT().ListLedgers(gomock.Any()).Return(
+		mockCtrl.EXPECT().ListLedgers(gomock.Any(), nil).Return(
 			page(&commonpb.LedgerInfo{Name: "a"}, &commonpb.LedgerInfo{Name: "b"}, &commonpb.LedgerInfo{Name: "c"}),
 			nil,
 		)
@@ -84,7 +84,7 @@ func TestListLedgers(t *testing.T) {
 
 		impl, mockCtrl := newListHandlerHarness(t)
 		boom := errors.New("ctrl blew up")
-		mockCtrl.EXPECT().ListLedgers(gomock.Any()).Return(nil, boom)
+		mockCtrl.EXPECT().ListLedgers(gomock.Any(), nil).Return(nil, boom)
 
 		stream := newFakeServerStream[commonpb.LedgerInfo](t)
 		err := impl.ListLedgers(&servicepb.ListLedgersRequest{}, stream)

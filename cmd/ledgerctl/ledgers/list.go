@@ -15,10 +15,21 @@ import (
 // NewListCommand creates the ledgers list command.
 func NewListCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:               "list",
-		Aliases:           cmdutil.ListAliases,
-		Short:             "List all ledgers",
-		Long:              "List all ledgers in the cluster via gRPC streaming. Ledgers are bounded per cluster; --page-size and --cursor give finer-grained server-side pagination when needed.",
+		Use:     "list",
+		Aliases: cmdutil.ListAliases,
+		Short:   "List all ledgers",
+		Long: `List ledgers in the cluster via gRPC streaming.
+
+Use --filter to select ledgers by name and typed metadata. Filters accept the
+textual grammar or structured JSON DSL. Name matching is case-sensitive and
+literal. Ledgers are bounded per cluster; --page-size and --cursor give
+finer-grained server-side pagination when needed. Keep the same --filter when
+resuming with a cursor.
+
+Examples:
+  ledgerctl ledgers list --filter 'name contains "customer"'
+  ledgerctl ledgers list --filter 'name == "main" and metadata[environment] == "production"'
+  ledgerctl ledgers list --filter '{"$match":{"metadata[environment]":"production"}}'`,
 		RunE:              runList,
 		Args:              cobra.ExactArgs(0),
 		ValidArgsFunction: cobra.NoFileCompletions,
@@ -29,6 +40,9 @@ func NewListCommand() *cobra.Command {
 		// max page (100) so `ledgers list` keeps showing everything by default.
 		DefaultPageSize: 100,
 		SupportsReverse: true,
+	})
+	cmdutil.AddFilterFlags(cmd, cmdutil.FilterOptions{
+		FilterHelp: `Filter by name or metadata using textual grammar ('name contains "customer"') or JSON DSL ('{"$match":{"name":"main"}}')`,
 	})
 	cmdutil.AddConsistencyFlags(cmd)
 	cmdutil.AddOutputFlags(cmd)
@@ -49,7 +63,13 @@ func runList(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	pgn := cmdutil.GetPaginationFlags(cmd)
+	flt := cmdutil.GetFilterFlags(cmd)
 	cns := cmdutil.GetConsistencyFlags(cmd)
+
+	filter, err := cmdutil.BuildQueryFilter(flt.Expr, flt.Prefix, commonpb.QueryTarget_QUERY_TARGET_LEDGERS)
+	if err != nil {
+		return err
+	}
 
 	spinner := cmdutil.StartSpinner("Fetching ledgers...")
 
@@ -58,7 +78,7 @@ func runList(cmd *cobra.Command, _ []string) error {
 		page.Cursor = cur
 
 		stream, err := client.ListLedgers(ctx, &servicepb.ListLedgersRequest{
-			Options: cmdutil.BuildListOptions(page, cns, nil),
+			Options: cmdutil.BuildListOptions(page, cns, filter),
 		})
 		if err != nil {
 			return nil, nil, cmdutil.FormatGRPCError("failed to list ledgers", err)

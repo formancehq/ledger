@@ -10,8 +10,9 @@ adding a runner, framework or product test suite.
 
 ## Comparison preconditions and production anchors
 
-Record ledger, target, predicate, bound parameters, mode, effective ordering,
-page window, projection options, primary horizon and served index version/type
+Record bucket/ledger scope, target, predicate, bound parameters, mode, effective
+ordering, page window, projection options, primary horizon and, where an index
+is used, served version/type
 before comparing results. Freeze writes and index transitions or use an
 established frozen snapshot pair. Two separately opened live requests are not
 proof of the same state. ACCOUNTS folded membership has documented cross-store
@@ -40,9 +41,10 @@ fixed-state traversal after canonical typed input. Performance alone remains
 excluded, but enforcing the established result-size policy is a correctness
 requirement.
 
-Metadata filtering requires a declared field and a registered locally ready
-index. There is no general index-free metadata filter plan. An independent
-scan/evaluator is an **oracle**, not a promised server fallback. LOGS also uses
+ACCOUNTS and TRANSACTIONS metadata filtering requires a declared field and a
+registered locally ready index. LEDGERS has a separate supported primary-store
+scan described below; it does not add a fallback for indexed entity queries.
+An independent scan/evaluator is an **oracle**, not a promised server fallback. LOGS also uses
 the read projection for its universe. Compare index/no-index server strategies
 only when current call paths actually support both logical forms. Unavailable
 indexes, invalid targets and incompatible modes belong in the acceptance matrix,
@@ -215,3 +217,34 @@ product audit or dynamic query campaign.
 ## Account balance filters
 
 Balance evidence must include metadata-only, balance-only and combined predicates; exact signed values beyond int64; retained zero and absent cells; default and explicit colors; forward/reverse pages and exact independently expected account identities. Candidate selection must work without a primary-store reader. See `internal/query/compile_balance_test.go` and `internal/application/ctrl/account_balance_filter_test.go`.
+
+## Ledger list selection
+
+`CompileLedgerFilter` in `internal/query/ledger_filter.go` validates canonical
+LEDGERS predicates. `ledger_info_cursor.go` applies the compiled predicate to
+active ledger rows and raw metadata before transport pagination. This supported
+primary-snapshot scan needs no metadata declaration or secondary index and
+performs no schema coercion. Name exact and contains operations use literal,
+case-sensitive strings, including `%`, `_` and `:`; an empty substring matches
+all active names. Parameters and conditions for other targets are refused.
+See [the filter contract](../architecture/subsystems/read-path/query-filter.md#8-ledger-list-filters).
+
+Build an independently enumerated nonempty universe containing active and deleted
+ledgers with matching and nonmatching names and metadata. Cross stored string,
+boolean, signed, unsigned and datetime values, missing keys, explicit null,
+empty value objects, false, zero and empty strings. Check exact numeric
+boundaries without narrowing, existence with and without `includeNull`, nested
+AND/OR/NOT and direct-protobuf empty combinators. Derive expected identities
+without production predicate or numeric-resolution helpers. NOT complements
+against all active ledgers, including missing-key witnesses.
+
+The fixtures in `server_bucket_ledger_filter_test.go` and
+`handlers_list_all_ledgers_filter_test.go` are evidence leads, not proof of the
+whole matrix. Drive the actual listing controller and cursor, then compare
+forward/backward pages and complete traversal with independently sorted and
+sliced expected matches. Filtering after page selection must fail the oracle. Transport parsing,
+wire tokens and trailers remain API-boundary evidence; selecting metadata and
+mirror progress from the same owned snapshot, read failures and temporal routing
+remain read-consistency evidence. No snapshot is retained across live page
+requests, and LEDGERS is not a prepared-query target. These are future audit
+evidence requirements; contract maintenance launches no audit or dynamic probes.

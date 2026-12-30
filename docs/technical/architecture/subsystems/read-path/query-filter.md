@@ -39,6 +39,7 @@ account, transaction, or log is now on the canonical surface.
 
 | Endpoint | Canonical `filter` | Typed coercion | Pagination | Endpoint/output options | Status |
 |----------|---|---|---|---|---|
+| `GET /v3/` | filter (LEDGERS) | — | `pageSize`, `cursor`, `reverse` | — | canonical |
 | `GET /v3/{ledger}/accounts` | filter (ACCOUNTS) | — | `after`(addr), `pageSize`, `reverse` | — | canonical |
 | `GET /v3/{ledger}/transactions` | filter (TRANSACTIONS) | `startDate`,`endDate` | `after`(txID), `pageSize`, `reverse` | — | canonical |
 | `GET /v3/{ledger}/logs` | filter (LOGS) | `startDate`,`endDate` | `after`(logID), `pageSize`, `reverse` | — | canonical |
@@ -84,7 +85,8 @@ back to that proto. A new filter field must be added to both decoders, to
 
 | Field | Target | Textual | Structured JSON |
 |---|---|---|---|
-| `metadata[<key>]` | accounts, transactions | `metadata[k] == v`, `>`, `between`, `exists`, `in` | `$match`, `$gt`…, `$exists` |
+| `metadata[<key>]` | accounts, transactions, ledgers | `metadata[k] == v`, `>`, `between`, `exists`, `in` | `$match`, `$gt`…, `$exists` |
+| `name` | ledgers | `name == "customer"`, `name contains "customer"` | `{"$match":{"name":"customer"}}`, `{"$contains":{"name":"customer"}}` |
 | `address` / `source` / `destination` | accounts, transactions | `==`, `^=`, `in` | `$match` (trailing `:` = prefix) |
 | `has asset` | accounts | `has asset USD/2` | `{"$exists":{"asset":"USD/2"}}` |
 | `balance[<asset>]`, `balance[<asset>,<color>]` | accounts | `==`, `!=`, `>`, `>=`, `<`, `<=`, `between` | `$match`, `$gt`, `$gte`, `$lt`, `$lte`; nonzero uses `$or` |
@@ -252,3 +254,72 @@ asset and color. An absent cell does not match `== 0` or `!= 0`. A zero-valued
 retained cell matches `== 0`. Boolean NOT complements the result against the
 account universe, so `not (balance[USD/2] == 0)` includes accounts without that
 cell. Bounds and membership resolve at the request's pinned index horizon.
+
+## 8. Ledger list filters
+
+`GET /v3/` and gRPC `ListLedgers.options.filter` select active ledgers before
+name ordering and pagination. HTTP accepts both representations through the
+shared decoder and target-validation gate; gRPC accepts the same structured
+`QueryFilter` protobuf. Only `name`, `metadata[<key>]`, and boolean composition
+are supported on the `LEDGERS` target. This target is not a prepared-query target.
+
+Name equality uses textual `name == "customer-ledger"` or structured
+`{"$match":{"name":"customer-ledger"}}`. Partial matching uses textual
+`name contains "customer"` or structured
+`{"$contains":{"name":"customer"}}`. Both are case-sensitive literal string
+operations; `%`, `_`, and `:` have no wildcard or prefix meaning. An empty
+substring matches every active name. Other name operators and non-string or
+parameter operands are rejected. `$contains` applies only to ledger names.
+
+For example, before URL encoding:
+
+```text
+name contains "customer" and metadata[environment] == "production"
+```
+
+```json
+{"$and":[{"$contains":{"name":"customer"}},{"$match":{"metadata[environment]":"production"}}]}
+```
+
+Ledger metadata has no secondary index and no shared schema across ledgers.
+Selection compares raw stored types from the listing's main-store snapshot,
+without declarations or coercion. Strings and booleans require the same stored
+type: `"true"` does not match `true`, and `"42"` does not match integer `42`.
+Numeric bounds compare signed integers, unsigned integers, and datetime
+microseconds without overflow. Textual numeric equality/between and JSON
+`$gte`/`$lte` pairs express closed ranges; JSON metadata `$match` accepts strings
+and booleans. Use signed 64-bit literal numeric bounds in both HTTP forms.
+Direct protobuf unsigned bounds can cover the full uint64 domain. Literal
+bounds on a different nonnumeric type simply do not match. Parameters are
+unsupported because a ledger list has no binding context.
+
+`metadata[key] exists` / `{"$exists":{"metadata":"key"}}` selects a present,
+non-null, typed value. Missing keys, explicit `NullValue`, and empty value
+objects do not match. A protobuf `ExistsCondition.include_null` additionally
+includes explicit nulls. Boolean `not` complements against all active ledgers,
+including those with missing keys; numeric inequality in text is expressed by
+that shared complement. AND/OR follow the shared combinator rules, including
+the direct-protobuf empty-combinator semantics described above.
+
+Filtering and enrichment use the same main snapshot. A filtered read propagates
+metadata-read failures instead of returning a successful incomplete selection.
+There is no index build or projection wait. The scan costs O(L × (M + C)) for L
+examined ledgers, M metadata entries per ledger and C filter nodes; compilation
+retains O(C) predicates. HTTP retains the existing materialized name sort;
+gRPC stops after the page/lookahead unless reverse traversal requires collection.
+The existing listing scan and snapshot lifetime remain the resource boundary.
+Cancellation is checked between candidate rows. Revisit this scan strategy if
+ledger count or per-ledger metadata makes it insufficient for the workload.
+
+Without a filter, the existing name order and deleted-ledger exclusion remain.
+Resend the same `filter` and `reverse` with each `next`/`previous` token. Tokens
+encode position and direction only; they do not carry the filter or retain a
+snapshot between requests. Read consistency and checkpoint semantics are
+unchanged.
+
+This is additive for existing clients. Upgrade every serving member before
+using the new filter: older HTTP members reject the query parameter, older gRPC
+members reject `options.filter`, and older clients do not know the new name arm.
+No state migration, storage reset, or protocol-revision change is required.
+For v2 SQL `$like` migration, use a literal substring with `$contains`; v2
+wildcard patterns are not interpreted as v3 patterns.

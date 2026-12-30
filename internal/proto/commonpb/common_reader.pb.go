@@ -23755,6 +23755,7 @@ type QueryFilterReader interface {
 	GetReverted() RevertedConditionReader
 	GetAudit() AuditConditionReader
 	GetAccountBalance() AccountBalanceConditionReader
+	GetLedgerName() LedgerNameConditionReader
 	WhichFilter() QueryFilter_FilterReaderCase
 	Mutate() *QueryFilter
 }
@@ -23873,6 +23874,14 @@ func (r *queryFilterReadonly) GetAccountBalance() AccountBalanceConditionReader 
 	return v.AccountBalance.AsReader()
 }
 
+func (r *queryFilterReadonly) GetLedgerName() LedgerNameConditionReader {
+	v, ok := (*QueryFilter)(r).GetFilter().(*QueryFilter_LedgerName)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.LedgerName.AsReader()
+}
+
 // QueryFilter_FilterReaderCase identifies a selected oneof arm by its protobuf field number.
 type QueryFilter_FilterReaderCase int32
 
@@ -23892,6 +23901,7 @@ const (
 	QueryFilter_FilterReaderCase_Reverted        QueryFilter_FilterReaderCase = 12
 	QueryFilter_FilterReaderCase_Audit           QueryFilter_FilterReaderCase = 13
 	QueryFilter_FilterReaderCase_AccountBalance  QueryFilter_FilterReaderCase = 14
+	QueryFilter_FilterReaderCase_LedgerName      QueryFilter_FilterReaderCase = 15
 )
 
 func (r *queryFilterReadonly) WhichFilter() QueryFilter_FilterReaderCase {
@@ -23924,6 +23934,8 @@ func (r *queryFilterReadonly) WhichFilter() QueryFilter_FilterReaderCase {
 		return QueryFilter_FilterReaderCase_Audit
 	case *QueryFilter_AccountBalance:
 		return QueryFilter_FilterReaderCase_AccountBalance
+	case *QueryFilter_LedgerName:
+		return QueryFilter_FilterReaderCase_LedgerName
 	default:
 		return QueryFilter_FilterReaderCase_Unset
 	}
@@ -23981,6 +23993,107 @@ func (l queryFilterListReadonly) Range(yield func(int, QueryFilterReader) bool) 
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewQueryFilterListReader(s []*QueryFilter) QueryFilterListReader {
 	return queryFilterListReadonly(s)
+}
+
+// LedgerNameConditionReader provides read-only access to LedgerNameCondition.
+// Call Mutate() to obtain a mutable clone.
+type LedgerNameConditionReader interface {
+	GetExact() string
+	GetContains() string
+	WhichMatch() LedgerNameCondition_MatchReaderCase
+	Mutate() *LedgerNameCondition
+}
+
+type ledgerNameConditionReadonly LedgerNameCondition
+
+func (r *ledgerNameConditionReadonly) GetExact() string {
+	v, ok := (*LedgerNameCondition)(r).GetMatch().(*LedgerNameCondition_Exact)
+	if !ok || v == nil {
+		return (*LedgerNameCondition)(nil).GetExact()
+	}
+	return v.Exact
+}
+
+func (r *ledgerNameConditionReadonly) GetContains() string {
+	v, ok := (*LedgerNameCondition)(r).GetMatch().(*LedgerNameCondition_Contains)
+	if !ok || v == nil {
+		return (*LedgerNameCondition)(nil).GetContains()
+	}
+	return v.Contains
+}
+
+// LedgerNameCondition_MatchReaderCase identifies a selected oneof arm by its protobuf field number.
+type LedgerNameCondition_MatchReaderCase int32
+
+const (
+	LedgerNameCondition_MatchReaderCase_Unset    LedgerNameCondition_MatchReaderCase = 0
+	LedgerNameCondition_MatchReaderCase_Exact    LedgerNameCondition_MatchReaderCase = 1
+	LedgerNameCondition_MatchReaderCase_Contains LedgerNameCondition_MatchReaderCase = 2
+)
+
+func (r *ledgerNameConditionReadonly) WhichMatch() LedgerNameCondition_MatchReaderCase {
+	switch (*LedgerNameCondition)(r).GetMatch().(type) {
+	case *LedgerNameCondition_Exact:
+		return LedgerNameCondition_MatchReaderCase_Exact
+	case *LedgerNameCondition_Contains:
+		return LedgerNameCondition_MatchReaderCase_Contains
+	default:
+		return LedgerNameCondition_MatchReaderCase_Unset
+	}
+}
+
+func (r *ledgerNameConditionReadonly) Mutate() *LedgerNameCondition {
+	return (*LedgerNameCondition)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this LedgerNameCondition.
+func (m *LedgerNameCondition) AsReader() LedgerNameConditionReader {
+	if m == nil {
+		return nil
+	}
+	return (*ledgerNameConditionReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this LedgerNameCondition.
+func (m *LedgerNameCondition) Mutate() *LedgerNameCondition {
+	return m.CloneVT()
+}
+
+// LedgerNameConditionListReader provides read-only iteration over []*LedgerNameCondition.
+type LedgerNameConditionListReader interface {
+	Len() int
+	Get(i int) LedgerNameConditionReader
+	Range(yield func(int, LedgerNameConditionReader) bool)
+}
+
+type ledgerNameConditionListReadonly []*LedgerNameCondition
+
+func (l ledgerNameConditionListReadonly) Len() int { return len(l) }
+
+func (l ledgerNameConditionListReadonly) Get(i int) LedgerNameConditionReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l ledgerNameConditionListReadonly) Range(yield func(int, LedgerNameConditionReader) bool) {
+	for i, v := range l {
+		var r LedgerNameConditionReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewLedgerNameConditionListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewLedgerNameConditionListReader(s []*LedgerNameCondition) LedgerNameConditionListReader {
+	return ledgerNameConditionListReadonly(s)
 }
 
 // ReferenceConditionReader provides read-only access to ReferenceCondition.

@@ -202,13 +202,13 @@ func (b *RoutedController) GetLedgerByName(ctx context.Context, name string) (*c
 	return c.GetLedgerByName(ctx, name)
 }
 
-func (b *RoutedController) ListLedgers(ctx context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+func (b *RoutedController) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 	c, _, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.ListLedgers(ctx)
+	return c.ListLedgers(ctx, filter)
 }
 
 func (b *RoutedController) GetTransaction(ctx context.Context, ledgerName string, transactionID uint64) (*commonpb.Transaction, error) {

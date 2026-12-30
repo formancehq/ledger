@@ -339,3 +339,23 @@ require idle traffic. `TestBalanceBackfillPromotesInReplaySchedulerPass` require
 promotion, durable replay-cursor removal and nonempty expected balance rows.
 Moving the promotion check before replay must fail this oracle even though the
 replay cursors catch up on every pass.
+
+## Filtered ledger metadata snapshot
+
+Filtered `ListLedgers` makes metadata part of selection rather than decorative
+enrichment. `ledger_info_cursor.go` must evaluate it through the same owned
+main-store handle as ledger rows and mirror progress, including checkpoint
+reads. A metadata-read failure on this path is a terminal cursor error; it
+cannot silently omit a candidate or return a successful incomplete result.
+This primary-only scan adds no read-index dependency and retains the existing
+default/stale/checkpoint routing. See
+[ledger list filters](../architecture/subsystems/read-path/query-filter.md#8-ledger-list-filters).
+
+Open a nonempty filtered listing, then mutate metadata and mirror progress
+after snapshot acquisition. Later candidates must retain the opening values.
+Repeat through a frozen checkpoint, and inject metadata-read failure after a
+valid candidate to verify terminal error and owned-handle release. Record the
+routing mode, main horizon and stores actually consulted. Predicate truth,
+active-ledger membership and pagination at that fixed state belong to
+query-semantic-equivalence; transport parsing and representation belong to
+api-boundary-contracts. These are proposed audit checks, not executed probes.
