@@ -85,6 +85,8 @@ func serverIndexLabel(leaf *commonpb.QueryFilter, target commonpb.QueryTarget) s
 		return fmt.Sprintf("metadata[%q] on %s", x.Field.GetField().GetMetadata(), commonpb.TargetHumanName(target))
 	case *commonpb.QueryFilter_AccountHasAsset:
 		return "has asset"
+	case *commonpb.QueryFilter_AccountBalance:
+		return "balance"
 	case *commonpb.QueryFilter_Reference:
 		return "reference"
 	case *commonpb.QueryFilter_Address:

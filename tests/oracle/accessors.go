@@ -2,6 +2,7 @@ package oracle
 
 import (
 	"iter"
+	"math/big"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -175,6 +176,22 @@ func (s LedgerState) AssetHolders(base string, precision uint32) []string {
 	}
 
 	return out
+}
+
+// CellBalance returns the signed balance (input - output) of address's volume
+// cell for (base, precision, color), and whether that cell exists. An empty
+// color is the default color; colors are never summed.
+func (s LedgerState) CellBalance(address, base string, precision uint32, color string) (*big.Int, bool) {
+	for k, v := range s.volumes.From(VolumeKey{Address: address}) {
+		if k.Address != address {
+			break
+		}
+		if k.Color == color && assetIs(k.Asset, base, precision) {
+			return v.Balance(), true
+		}
+	}
+
+	return nil, false
 }
 
 func assetIs(asset, base string, precision uint32) bool {

@@ -290,6 +290,10 @@ func runExecutePreparedQuery(src *generation.Source, ctx context.Context, client
 	if call.errKind == pqErrNone && !preparedLinksLegal("", false, cursor) {
 		return
 	}
+	if call.errKind == pqErrNone && complete && len(cursor.GetAccountData()) > 0 && filterHasBalanceParam(snapshot.GetFilter()) {
+		// Coverage: a bound resolved from a parameter selected verified accounts.
+		assert.Reachable("singleton_driver_model: parameterized balance bound served a verified prepared page", internal.Details{"ledger": ledger})
+	}
 
 	// One follow-on page, driven by the server's own cursor: the model's
 	// after-key is the last row of the page just validated, so the opaque

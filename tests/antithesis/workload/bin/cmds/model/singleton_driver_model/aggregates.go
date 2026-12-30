@@ -37,7 +37,7 @@ func runAggregateQuery(src *generation.Source, ctx context.Context, client servi
 	var filter *commonpb.QueryFilter
 	switch {
 	case oneIn(src, 3):
-		filter = genAccountFilterIndexed(src, sampleFieldSeeds(state.Ledger(ledger), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS), 0)
+		filter = genAccountFilterIndexed(src, accountFilterSeedsOf(src, state.Ledger(ledger)), 0)
 	case oneIn(src, 2):
 		filter = genAccountFilterFree(src, 0)
 	}
