@@ -342,6 +342,9 @@ func runWorker(
 			var bulk oracle.Bulk
 			if percentChance(src, 10) {
 				bulk = generateCheckpointBulk(src, state)
+				if oneIn(src, 2) {
+					bulk = mixCheckpointBulk(src, bulk, generateBulk(src, state, ledgers, c.nextLedgerName(), c.liveTarget))
+				}
 			} else {
 				bulk = generateBulk(src, state, ledgers, c.nextLedgerName(), c.liveTarget)
 			}

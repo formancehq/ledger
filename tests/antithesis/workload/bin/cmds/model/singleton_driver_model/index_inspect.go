@@ -32,6 +32,9 @@ import (
 // declared type, which the model does not reproduce; the counters need no
 // ordering, so they are exact.
 func runInspectIndex(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
+	c.mu.Lock()
+	checkpoint, state := c.pickReadCheckpoint(src)
+	c.mu.Unlock()
 	ledger, absent := pickLedgerReadTarget(src, c.ledgerNamesSnapshot(), 2)
 
 	target := commonpb.TargetType_TARGET_TYPE_ACCOUNT
@@ -40,7 +43,7 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 		target, queryTarget = commonpb.TargetType_TARGET_TYPE_TRANSACTION, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS
 	}
 
-	key, declared := c.pickInspectKey(src, ledger, queryTarget)
+	key, declared := pickInspectKey(src, state.Ledger(ledger), queryTarget)
 	if key == "" {
 		return
 	}
@@ -57,15 +60,6 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 	requestedPageSize, pageSize := queryPageSize(src)
 	noteClampedPageSize(requestedPageSize, pageSize)
 
-	// A frozen checkpoint answers from its own index snapshot; a checkpoint the
-	// fleet has since dropped answers NotFound.
-	var checkpointID uint64
-	if oneIn(src, 4) {
-		c.mu.Lock()
-		checkpointID, _, _ = c.pickCheckpointReadTarget(src)
-		c.mu.Unlock()
-	}
-
 	c.mu.Lock()
 	readID := c.registerRead()
 	c.mu.Unlock()
@@ -81,21 +75,15 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 		MetadataKey:  key,
 		Mode:         mode,
 		PageSize:     modelWireSize(requestedPageSize),
-		CheckpointId: checkpointID,
+		CheckpointId: checkpoint,
 	}
 
 	res, err := client.InspectIndex(readCtx, request)
 
-	maxTicket := responseFrontier()
+	at := readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}
 
 	if err != nil {
-		if internal.IsTransient(err) && !isIndexNotReady(err) || isShutdownError(err) {
-			return
-		}
-
-		if checkpointID != 0 && checkpointNotFound(err) {
-			// A checkpoint the fleet dropped cannot answer; the live path's own
-			// checks cover everything this read would have proved.
+		if internal.IsTransient(err) && !isIndexNotReady(err) || isShutdownError(err) || c.checkpointAbsent(at, err) {
 			return
 		}
 
@@ -107,7 +95,7 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 				return
 			}
 
-			c.validateLedgerNotFound(maxTicket, ledger, "InspectIndex")
+			c.validateLedgerNotFound(at, ledger, "InspectIndex")
 
 			return
 		}
@@ -120,11 +108,12 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 		}
 
 		assert.Unreachable("singleton_driver_model: InspectIndex returned unexpected error", internal.Details{
-			"ledger": ledger,
-			"key":    key,
-			"target": target.String(),
-			"mode":   mode.String(),
-			"error":  err.Error(),
+			"ledger":     ledger,
+			"key":        key,
+			"target":     target.String(),
+			"mode":       mode.String(),
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
@@ -137,12 +126,19 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 	}
 
 	details := internal.Details{
-		"ledger":   ledger,
-		"key":      key,
-		"target":   target.String(),
-		"mode":     mode.String(),
-		"declared": declared.String(),
-		"pageSize": pageSize,
+		"ledger":     ledger,
+		"key":        key,
+		"target":     target.String(),
+		"mode":       mode.String(),
+		"declared":   declared.String(),
+		"pageSize":   pageSize,
+		"checkpoint": checkpoint,
+	}
+
+	if !c.checkpointServed(at) {
+		assert.Unreachable("singleton_driver_model: index inspection served a checkpoint no candidate created", details)
+
+		return
 	}
 
 	if why := cmp.Or(inspectPageViolation(res, mode, pageSize), inspectPreviousViolation(res, false)); why != "" {
@@ -152,8 +148,8 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 		return
 	}
 
-	if mode == servicepb.InspectIndexMode_INSPECT_INDEX_MODE_SUMMARY && checkpointID == 0 {
-		if !c.validateInspectSummary(maxTicket, ledger, queryTarget, key, declared, res.GetSummary(), details) {
+	if mode == servicepb.InspectIndexMode_INSPECT_INDEX_MODE_SUMMARY {
+		if !c.validateInspectSummary(at, ledger, queryTarget, key, declared, res.GetSummary(), details) {
 			return
 		}
 	}
@@ -161,9 +157,9 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 	// Coverage: an inspection answered and held its page contract.
 	assert.Reachable("singleton_driver_model: index inspection validated", internal.Details{"mode": mode.String()})
 
-	if checkpointID != 0 {
+	if checkpoint != 0 {
 		// Coverage: the inspection answered from a frozen checkpoint's index.
-		assert.Reachable("singleton_driver_model: index inspection served from a checkpoint", internal.Details{"checkpoint": checkpointID})
+		assert.Reachable("singleton_driver_model: index inspection served from a checkpoint", internal.Details{"checkpoint": checkpoint})
 	}
 
 	c.resumeInspectIndex(readCtx, client, request, res, mode, pageSize, details)
@@ -171,15 +167,11 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 
 // pickInspectKey chooses a declared metadata key of the target, or — one read
 // in five — one the ledger never declared, whose index the registry does not
-// hold. Acquires c.mu.
-func (c *Checker) pickInspectKey(src *generation.Source, ledger string, target commonpb.QueryTarget) (key string, declared commonpb.MetadataType) {
+// hold.
+func pickInspectKey(src *generation.Source, ls oracle.LedgerState, target commonpb.QueryTarget) (key string, declared commonpb.MetadataType) {
 	if oneIn(src, 5) {
 		return "undeclared-" + metaKey(src), commonpb.MetadataType_METADATA_TYPE_STRING
 	}
-
-	c.mu.Lock()
-	ls := c.modelState.Ledger(ledger)
-	c.mu.Unlock()
 
 	var keys []string
 	types := map[string]commonpb.MetadataType{}
@@ -330,7 +322,9 @@ func (c *Checker) resumeInspectIndex(
 
 	request.Cursor = next
 
+	responseFrontier := c.beginResponseFrontier()
 	res, err := client.InspectIndex(ctx, request)
+	at := readAt{maxTicket: responseFrontier(), checkpoint: request.GetCheckpointId()}
 	if err != nil {
 		if internal.IsTransient(err) || isShutdownError(err) || isIndexNotReady(err) ||
 			isIndexNotFound(err) || status.Code(err) == codes.NotFound {
@@ -339,6 +333,13 @@ func (c *Checker) resumeInspectIndex(
 
 		details["cursor"], details["error"] = next, err.Error()
 		assert.Unreachable("singleton_driver_model: resumed index inspection returned unexpected error", details)
+
+		return
+	}
+
+	if !c.checkpointServed(at) {
+		details["cursor"] = next
+		assert.Unreachable("singleton_driver_model: resumed index inspection served a checkpoint no candidate created", details)
 
 		return
 	}
@@ -422,7 +423,7 @@ func modelInspectCounts(ls oracle.LedgerState, target commonpb.QueryTarget, key 
 // still serve the version it replaced, so the counters are read against the old
 // declared type for as long as that window is open and are not judged.
 func (c *Checker) validateInspectSummary(
-	maxTicket uint64,
+	at readAt,
 	ledger string,
 	target commonpb.QueryTarget,
 	key string,
@@ -445,7 +446,7 @@ func (c *Checker) validateInspectSummary(
 	canonical := metadataCanonical(target, key)
 
 	compared := false
-	if c.matchesModel(maxTicket, "INSPECTSUMMARY", func(base oracle.GlobalState) bool {
+	if c.matchesRead(at, "INSPECTSUMMARY", func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return false
@@ -479,6 +480,7 @@ func (c *Checker) validateInspectSummary(
 		})
 
 		if served.cardinality > 0 {
+			noteFrozenRead(at)
 			assert.Reachable("singleton_driver_model: index inspection summary matched a populated index", internal.Details{
 				"cardinality": served.cardinality,
 				"withKey":     served.entitiesWithKey,

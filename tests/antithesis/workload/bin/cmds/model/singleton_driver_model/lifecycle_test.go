@@ -73,7 +73,7 @@ func TestUnobservedMirrorPromotionRejectionExplainsAudit(t *testing.T) {
 		reason: domain.ErrReasonMirrorNotCaughtUp, details: canonicalFailureDetails(details),
 	}
 	require.Empty(t, c.validateAuditEntry(0, entry).finding)
-	require.Empty(t, c.validateAuditPage(0, c.auditLearnSeq, []auditEntry{entry}, false, nil, 5, 0, "").finding)
+	require.Empty(t, c.validateAuditPage(readAt{}, c.auditLearnSeq, []auditEntry{entry}, false, nil, 5, 0, "").finding)
 }
 
 func (immediateApplyClient) Apply(context.Context, *servicepb.ApplyRequest, ...grpc.CallOption) (*servicepb.ApplyResponse, error) {

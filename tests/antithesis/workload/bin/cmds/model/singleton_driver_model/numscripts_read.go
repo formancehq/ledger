@@ -20,10 +20,14 @@ import (
 )
 
 // The numscript library reads. Each is held to the library of some candidate
-// base, so a save racing the read is explained by the base it landed in.
+// base, so a save racing the read is explained by the base it landed in. Every
+// read but the usage counter can target a query checkpoint.
 
 func runNumscriptRead(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
-	ledger, _ := pickLedgerReadTarget(src, c.liveLedgerNamesSnapshot(), 5)
+	c.mu.Lock()
+	checkpoint, state := c.pickReadCheckpoint(src)
+	c.mu.Unlock()
+	ledger, _ := pickLedgerReadTarget(src, liveLedgerNames(state, c.ledgerNamesSnapshot()), 5)
 	name := generation.Choice(src, numscriptNames)
 	if oneIn(src, 16) {
 		name = "absent"
@@ -41,39 +45,39 @@ func runNumscriptRead(src *generation.Source, ctx context.Context, client servic
 	switch generation.Choice(src, indexPool(4)) {
 	case 0:
 		selector := generation.Choice(src, []string{"", "latest", "1", "1.1", "0.2", "1.0.0", "01.0.0", "01", "1.01", "9.9.9", "x"})
-		info, err := client.GetNumscript(readCtx, &servicepb.GetNumscriptRequest{Ledger: ledger, Name: name, Version: selector})
-		c.validateGetNumscript(responseFrontier(), ledger, name, selector, info, err)
+		info, err := client.GetNumscript(readCtx, &servicepb.GetNumscriptRequest{Ledger: ledger, Name: name, Version: selector, Read: &commonpb.ReadOptions{CheckpointId: checkpoint}})
+		c.validateGetNumscript(readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}, ledger, name, selector, info, err)
 	case 1:
-		stream, err := client.ListNumscripts(readCtx, &servicepb.ListNumscriptsRequest{Ledger: ledger})
+		stream, err := client.ListNumscripts(readCtx, &servicepb.ListNumscriptsRequest{Ledger: ledger, Options: &commonpb.ListOptions{Read: &commonpb.ReadOptions{CheckpointId: checkpoint}}})
 
 		var served []*commonpb.NumscriptInfo
 		if err == nil {
 			served, err = drainStream(stream)
 		}
 
-		c.validateListNumscripts(responseFrontier(), ledger, served, err)
+		c.validateListNumscripts(readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}, ledger, served, err)
 	case 2:
-		resp, err := client.ListNumscriptVersions(readCtx, &servicepb.ListNumscriptVersionsRequest{Ledger: ledger, Name: name})
-		c.validateListNumscriptVersions(responseFrontier(), ledger, name, resp, err)
+		resp, err := client.ListNumscriptVersions(readCtx, &servicepb.ListNumscriptVersionsRequest{Ledger: ledger, Name: name, Read: &commonpb.ReadOptions{CheckpointId: checkpoint}})
+		c.validateListNumscriptVersions(readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}, ledger, name, resp, err)
 	default:
 		usage, err := client.GetTemplateUsage(readCtx, &servicepb.GetTemplateUsageRequest{Ledger: ledger, Name: name})
-		c.validateTemplateUsage(responseFrontier(), ledger, name, usage, err)
+		c.validateTemplateUsage(readAt{maxTicket: responseFrontier()}, ledger, name, usage, err)
 	}
 }
 
 // numscriptReadError settles a failed library read: transient and shutdown
 // errors carry nothing, NotFound is legal iff some base explains it, anything
 // else is a finding. handled is false when there was no error.
-func (c *Checker) numscriptReadError(maxTicket uint64, ledger, operation string, err error, notFound func(base oracle.GlobalState) bool) (handled bool) {
+func (c *Checker) numscriptReadError(at readAt, ledger, operation string, err error, notFound func(base oracle.GlobalState) bool) (handled bool) {
 	if err == nil {
 		return false
 	}
 
-	if internal.IsTransient(err) || isShutdownError(err) {
+	if internal.IsTransient(err) || isShutdownError(err) || c.checkpointAbsent(at, err) {
 		return true
 	}
 
-	if status.Code(err) == codes.NotFound && c.matchesModel(maxTicket, operation+" NOT_FOUND", func(base oracle.GlobalState) bool {
+	if status.Code(err) == codes.NotFound && c.matchesRead(at, operation+" NOT_FOUND", func(base oracle.GlobalState) bool {
 		if lc, exists := base.Lifecycle(ledger); !exists || lc.Deleted {
 			return true
 		}
@@ -84,16 +88,17 @@ func (c *Checker) numscriptReadError(maxTicket uint64, ledger, operation string,
 	}
 
 	assert.Unreachable("singleton_driver_model: numscript library read error outside model", internal.Details{
-		"ledger":    ledger,
-		"operation": operation,
-		"error":     err.Error(),
+		"ledger":     ledger,
+		"operation":  operation,
+		"checkpoint": at.checkpoint,
+		"error":      err.Error(),
 	})
 
 	return true
 }
 
-func (c *Checker) validateGetNumscript(maxTicket uint64, ledger, name, selector string, info *commonpb.NumscriptInfo, err error) {
-	if c.numscriptReadError(maxTicket, ledger, "GetNumscript", err, func(base oracle.GlobalState) bool {
+func (c *Checker) validateGetNumscript(at readAt, ledger, name, selector string, info *commonpb.NumscriptInfo, err error) {
+	if c.numscriptReadError(at, ledger, "GetNumscript", err, func(base oracle.GlobalState) bool {
 		_, _, ok := base.Ledger(ledger).NumscriptSelect(name, selector)
 
 		return !ok
@@ -101,7 +106,7 @@ func (c *Checker) validateGetNumscript(maxTicket uint64, ledger, name, selector 
 		return
 	}
 
-	if c.matchesModel(maxTicket, "GETNUMSCRIPT", func(base oracle.GlobalState) bool {
+	if c.matchesReadRows(at, "GETNUMSCRIPT", 1, func(base oracle.GlobalState) bool {
 		if lc, exists := base.Lifecycle(ledger); !exists || lc.Deleted {
 			return false
 		}
@@ -119,19 +124,20 @@ func (c *Checker) validateGetNumscript(maxTicket uint64, ledger, name, selector 
 	}
 
 	assert.Unreachable("singleton_driver_model: numscript read outside model", internal.Details{
-		"ledger":   ledger,
-		"name":     name,
-		"selector": selector,
-		"served":   info.GetVersion(),
+		"checkpoint": at.checkpoint,
+		"ledger":     ledger,
+		"name":       name,
+		"selector":   selector,
+		"served":     info.GetVersion(),
 	})
 }
 
-func (c *Checker) validateListNumscripts(maxTicket uint64, ledger string, served []*commonpb.NumscriptInfo, err error) {
-	if c.numscriptReadError(maxTicket, ledger, "ListNumscripts", err, nil) {
+func (c *Checker) validateListNumscripts(at readAt, ledger string, served []*commonpb.NumscriptInfo, err error) {
+	if c.numscriptReadError(at, ledger, "ListNumscripts", err, nil) {
 		return
 	}
 
-	if c.matchesModel(maxTicket, "LISTNUMSCRIPTS", func(base oracle.GlobalState) bool {
+	if c.matchesReadRows(at, "LISTNUMSCRIPTS", len(served), func(base oracle.GlobalState) bool {
 		if lc, exists := base.Lifecycle(ledger); !exists || lc.Deleted {
 			return false
 		}
@@ -146,8 +152,9 @@ func (c *Checker) validateListNumscripts(maxTicket uint64, ledger string, served
 	}
 
 	assert.Unreachable("singleton_driver_model: numscript listing outside model", internal.Details{
-		"ledger": ledger,
-		"rows":   len(served),
+		"checkpoint": at.checkpoint,
+		"ledger":     ledger,
+		"rows":       len(served),
 	})
 }
 
@@ -185,8 +192,8 @@ func latestListingMatches(ls oracle.LedgerState, ledger string, served []*common
 	return true
 }
 
-func (c *Checker) validateListNumscriptVersions(maxTicket uint64, ledger, name string, resp *servicepb.ListNumscriptVersionsResponse, err error) {
-	if c.numscriptReadError(maxTicket, ledger, "ListNumscriptVersions", err, nil) {
+func (c *Checker) validateListNumscriptVersions(at readAt, ledger, name string, resp *servicepb.ListNumscriptVersionsResponse, err error) {
+	if c.numscriptReadError(at, ledger, "ListNumscriptVersions", err, nil) {
 		return
 	}
 
@@ -203,7 +210,7 @@ func (c *Checker) validateListNumscriptVersions(maxTicket uint64, ledger, name s
 		descriptions = append(descriptions, v.GetDescription())
 	}
 
-	if served != nil && c.matchesModel(maxTicket, "NUMSCRIPTVERSIONS", func(base oracle.GlobalState) bool {
+	if served != nil && c.matchesReadRows(at, "NUMSCRIPTVERSIONS", len(served), func(base oracle.GlobalState) bool {
 		if lc, exists := base.Lifecycle(ledger); !exists || lc.Deleted {
 			return false
 		}
@@ -226,6 +233,7 @@ func (c *Checker) validateListNumscriptVersions(maxTicket uint64, ledger, name s
 	}
 
 	assert.Unreachable("singleton_driver_model: numscript version history outside model", internal.Details{
+		"checkpoint":   at.checkpoint,
 		"ledger":       ledger,
 		"name":         name,
 		"latest":       resp.GetLatestVersion(),
@@ -250,12 +258,12 @@ func versionsHighestFirst(ls oracle.LedgerState, name string) []string {
 // counter is folded from the audit chain asynchronously, so any prefix of it is
 // legal, but never more than the creates that ran the template. last_used is
 // the greatest timestamp within that prefix.
-func (c *Checker) validateTemplateUsage(maxTicket uint64, ledger, name string, usage *commonpb.TemplateUsage, err error) {
-	if c.numscriptReadError(maxTicket, ledger, "GetTemplateUsage", err, nil) {
+func (c *Checker) validateTemplateUsage(at readAt, ledger, name string, usage *commonpb.TemplateUsage, err error) {
+	if c.numscriptReadError(at, ledger, "GetTemplateUsage", err, nil) {
 		return
 	}
 
-	if c.matchesModel(maxTicket, "TEMPLATEUSAGE", func(base oracle.GlobalState) bool {
+	if c.matchesRead(at, "TEMPLATEUSAGE", func(base oracle.GlobalState) bool {
 		if lc, exists := base.Lifecycle(ledger); !exists || lc.Deleted {
 			return false
 		}

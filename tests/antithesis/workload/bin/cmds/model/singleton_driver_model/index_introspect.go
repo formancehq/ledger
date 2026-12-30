@@ -119,7 +119,7 @@ func runIndexList(src *generation.Source, ctx context.Context, client servicepb.
 				return
 			}
 
-			c.validateLedgerNotFound(maxTicket, ledger, "ListIndexes")
+			c.validateLedgerNotFound(readAt{maxTicket: maxTicket}, ledger, "ListIndexes")
 
 			return
 		}

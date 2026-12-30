@@ -194,7 +194,8 @@ func (r *revertEffect) Postings() []*commonpb.Posting { return r.postings }
 // supplied) values are never overwritten — reads validate those directly. The
 // values come from the commit response's logs; they are deterministic FSM
 // outputs, so folding them in keeps the model exact and lets later reads and
-// filter windows check them for equality instead of skipping.
+// filter windows check them for equality instead of skipping. The checkpoint
+// the transaction's bulk created, if any, learns the same dates.
 //
 // Mutation safety: the record is replaced through the persistent list (whose
 // fingerprint the replacement keeps current), and the rebound ledger lands in
@@ -203,61 +204,93 @@ func (r *revertEffect) Postings() []*commonpb.Posting { return r.postings }
 // critical section that advanced it — forks copied earlier hold their own
 // persistent values and are unaffected.
 func (g *GlobalState) LearnTxStamps(ledger string, id uint64, timestamp, insertedAt, revertedAt *commonpb.Timestamp) {
+	g.learnTxStamps(ledger, id, timestamp, insertedAt, revertedAt)
+	g.updateNewestCheckpointState(func(state *GlobalState) bool {
+		return state.learnTxStamps(ledger, id, timestamp, insertedAt, revertedAt)
+	})
+}
+
+func (g *GlobalState) learnTxStamps(ledger string, id uint64, timestamp, insertedAt, revertedAt *commonpb.Timestamp) bool {
 	ls, ok := g.ledgers[ledger]
 	if !ok || id == 0 || id > uint64(ls.txs.Len()) {
-		return
+		return false
 	}
 
 	rec := *ls.txs.Get(int(id - 1))
-	if rec.timestamp == nil {
-		rec.timestamp = timestamp
+	changed := false
+	if rec.timestamp == nil && timestamp != nil {
+		rec.timestamp, changed = timestamp, true
 	}
-	if rec.insertedAt == nil {
-		rec.insertedAt = insertedAt
+	if rec.insertedAt == nil && insertedAt != nil {
+		rec.insertedAt, changed = insertedAt, true
 	}
-	if rec.revertedAt == nil && rec.reverted {
-		rec.revertedAt = revertedAt
+	if rec.revertedAt == nil && rec.reverted && revertedAt != nil {
+		rec.revertedAt, changed = revertedAt, true
+	}
+	if !changed {
+		return false
 	}
 
 	ls.txs = ls.txs.Set(int(id-1), &rec)
 	*g = g.clone()
 	g.ledgers[ledger] = ls
+
+	return true
 }
 
 // LearnLogDate fills in a log's server-assigned date, the one field of the
 // stream the model cannot derive. The id is not learned: it is derived from
 // the stream's density, so a server that assigned a different one must be
-// caught, not copied.
+// caught, not copied. The checkpoint the log's bulk created, if any, learns
+// the same date.
 func (g *GlobalState) LearnLogDate(ledger string, id uint64, date *commonpb.Timestamp) {
+	g.learnLogDate(ledger, id, date)
+	g.updateNewestCheckpointState(func(state *GlobalState) bool {
+		return state.learnLogDate(ledger, id, date)
+	})
+}
+
+func (g *GlobalState) learnLogDate(ledger string, id uint64, date *commonpb.Timestamp) bool {
 	ls, ok := g.ledgers[ledger]
-	if !ok || id == 0 || id > uint64(ls.logs.Len()) {
-		return
+	if !ok || id == 0 || id > uint64(ls.logs.Len()) || date == nil {
+		return false
 	}
 
 	rec := *ls.logs.Get(int(id - 1))
-	if rec.date == nil {
-		rec.date = date
+	if rec.date != nil {
+		return false
 	}
+	rec.date = date
 
 	ls.logs = ls.logs.Set(int(id-1), &rec)
 	*g = g.clone()
 	g.ledgers[ledger] = ls
+
+	return true
 }
 
 // LearnLogSequence fills in a log's global sequence, the second field of the
 // stream the model cannot derive: it counts every ledger's logs and the
 // technical entries among them. Fill-once, like the date. Learning a sequence
 // also files the row in the global log stream (Log), which is what GetLog by
-// sequence reads and what survives the ledger's deletion.
+// sequence reads and what survives the ledger's deletion. The checkpoint the
+// log's bulk created, if any, learns the same sequence.
 func (g *GlobalState) LearnLogSequence(ledger string, id, sequence uint64) {
+	g.learnLogSequence(ledger, id, sequence)
+	g.updateNewestCheckpointState(func(state *GlobalState) bool {
+		return state.learnLogSequence(ledger, id, sequence)
+	})
+}
+
+func (g *GlobalState) learnLogSequence(ledger string, id, sequence uint64) bool {
 	ls, ok := g.ledgers[ledger]
 	if !ok || id == 0 || id > uint64(ls.logs.Len()) || sequence == 0 {
-		return
+		return false
 	}
 
 	rec := *ls.logs.Get(int(id - 1))
 	if rec.sequence != 0 {
-		return
+		return false
 	}
 
 	rec.sequence = sequence
@@ -271,6 +304,8 @@ func (g *GlobalState) LearnLogSequence(ledger string, id, sequence uint64) {
 	*g = g.clone()
 	g.ledgers[ledger] = ls
 	g.logs = g.logs.Set(sequence, &globalLog{ledger: ledger, id: id, rec: &rec, tx: tx})
+
+	return true
 }
 
 // GlobalLogRow is one entry of the global log stream as the model holds it:

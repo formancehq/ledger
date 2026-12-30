@@ -538,13 +538,18 @@ func logWindow(ls oracle.LedgerState, ledger string, filter *commonpb.QueryFilte
 	return window
 }
 
-// runLogQuery drives one ListLogs page and checks it against the model.
+// runLogQuery drives one ListLogs page, live or at a query checkpoint, and
+// checks it against the model.
 func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
-	ledger, _ := pickLedgerReadTarget(src, c.liveLedgerNamesSnapshot(), 0)
+	c.mu.Lock()
+	checkpoint, state := c.pickReadCheckpoint(src)
+	c.mu.Unlock()
+	ledger, _ := pickLedgerReadTarget(src, liveLedgerNames(state, c.ledgerNamesSnapshot()), 0)
+	ls := state.Ledger(ledger)
 
 	var filter *commonpb.QueryFilter
 	if !oneIn(src, 4) {
-		filter = genLogFilter(src, ledger, c.modelLogDateSample(ledger), 0)
+		filter = genLogFilter(src, ledger, logDateSample(ls), 0)
 	}
 	filter = rollFilterShape(src, filter)
 
@@ -570,7 +575,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 		// the resume lands inside the range rather than always in its first
 		// page: a few below the model's head, and occasionally far past it so
 		// the empty tail is exercised too. One in four pages back from it.
-		afterSeq = c.rollLogResumeID(src, ledger)
+		afterSeq = rollLogResumeID(src, ls)
 		back = oneIn(src, 4)
 		cursor = pagecursor.Cursor{Key: strconv.FormatUint(afterSeq, 10), Back: back}.Encode()
 	case oneIn(src, 16):
@@ -594,6 +599,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 	stream, err := client.ListLogs(readCtx, &servicepb.ListLogsRequest{
 		Ledger: ledger,
 		Options: &commonpb.ListOptions{
+			Read:     &commonpb.ReadOptions{CheckpointId: checkpoint},
 			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   cursor,
 			Reverse:  reverse,
@@ -616,9 +622,11 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 		nextRaw, previous = nextTokenOf(stream), previousTokenOf(stream)
 	}
 
-	maxTicket := responseFrontier()
+	at := readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}
 	if status.Code(err) == codes.NotFound {
-		c.validateLedgerNotFound(maxTicket, ledger, "ListLogs")
+		if !c.checkpointAbsent(at, err) {
+			c.validateLedgerNotFound(at, ledger, "ListLogs")
+		}
 
 		return
 	}
@@ -628,7 +636,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 		refused = rejectedFilter{}
 	}
 	if err != nil && (!internal.IsTransient(err) || isIndexNotReady(err)) && !isShutdownError(err) &&
-		c.handleRejectedFilterError(maxTicket, refused, commonpb.QueryTarget_QUERY_TARGET_LOGS, ledger, filter, err) {
+		c.handleRejectedFilterError(at, refused, commonpb.QueryTarget_QUERY_TARGET_LOGS, ledger, filter, err) {
 		return
 	}
 
@@ -643,9 +651,10 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 		}
 
 		assert.Unreachable("singleton_driver_model: ListLogs returned unexpected error", internal.Details{
-			"ledger": ledger,
-			"filter": describeFilter(filter),
-			"error":  err.Error(),
+			"ledger":     ledger,
+			"filter":     describeFilter(filter),
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
@@ -696,7 +705,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 		// A back page is the window after the cursor read the other way,
 		// served in query order; its previous link plays the next link's part.
 		slices.Reverse(logs)
-		c.validateLogQuery(ctx, client, maxTicket, ledger, filter, afterSeq, !reverse, pageSize, logs, previousCursorKey(previous), neededLogIndexes(filter), errKind, err)
+		c.validateLogQuery(ctx, client, at, ledger, filter, afterSeq, !reverse, pageSize, logs, previousCursorKey(previous), neededLogIndexes(filter), errKind, err)
 		if err == nil {
 			emitCoverage(true, coverageBackPageMessage, internal.Details{"ledger": ledger})
 		}
@@ -704,7 +713,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 		return
 	}
 
-	c.validateLogQuery(ctx, client, maxTicket, ledger, filter, afterSeq, reverse, pageSize, logs, next, neededLogIndexes(filter), errKind, err)
+	c.validateLogQuery(ctx, client, at, ledger, filter, afterSeq, reverse, pageSize, logs, next, neededLogIndexes(filter), errKind, err)
 }
 
 // classifyLogQueryError maps a ListLogs outcome to its class. ok=false means
@@ -744,7 +753,7 @@ func serverLogIDs(logs []*commonpb.Log) []uint64 {
 //   - a not-ready refusal is legal iff some needed index is not active on the
 //     base — so a refusal of a filter needing no index is a finding, and so is
 //     a page served for an index no base holds.
-func (c *Checker) validateLogQuery(ctx context.Context, client servicepb.BucketServiceClient, maxTicket uint64, ledger string, filter *commonpb.QueryFilter, afterSeq uint64, reverse bool, pageSize int, serverLogs []*commonpb.Log, next string, needed map[string]struct{}, errKind indexedErrKind, err error) {
+func (c *Checker) validateLogQuery(ctx context.Context, client servicepb.BucketServiceClient, at readAt, ledger string, filter *commonpb.QueryFilter, afterSeq uint64, reverse bool, pageSize int, serverLogs []*commonpb.Log, next string, needed map[string]struct{}, errKind indexedErrKind, err error) {
 	page := serverLogRows(serverLogs)
 	ids := serverLogIDs(serverLogs)
 
@@ -780,7 +789,7 @@ func (c *Checker) validateLogQuery(ctx context.Context, client servicepb.BucketS
 		}
 	}
 
-	matched := c.matchesModel(maxTicket, "LOGQUERY", func(base oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "LOGQUERY", len(page), func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return false
@@ -810,6 +819,7 @@ func (c *Checker) validateLogQuery(ctx context.Context, client servicepb.BucketS
 	serverKinds, kindsErr := recheckLogKinds(ctx, client, ledger)
 
 	details := internal.Details{
+		"checkpoint":  at.checkpoint,
 		"ledger":      ledger,
 		"filter":      describeFilter(filter),
 		"nextCursor":  next,
@@ -888,15 +898,6 @@ func (c *Checker) describeLogDates(ledger string) string {
 	}
 
 	return strings.Join(parts, ",")
-}
-
-// modelLogDateSample returns the dates the committed model has learned for this
-// ledger's logs, the scale genLogDateCond draws its bounds from. Acquires c.mu.
-func (c *Checker) modelLogDateSample(ledger string) []uint64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return logDateSample(c.modelState.Ledger(ledger))
 }
 
 // logDateSample lists the dates ls's logs carry, the pool log-date bounds are
@@ -1007,11 +1008,9 @@ func diagnosticDetail(value string, err error) string {
 // rollLogResumeID picks a ledger-local log id to resume a ListLogs page at.
 // Mostly just inside the ledger's committed head so the skip lands in the middle
 // of the range; one roll in eight lands past everything it holds, which must
-// serve an empty page rather than wrap. Acquires c.mu.
-func (c *Checker) rollLogResumeID(src *generation.Source, ledger string) uint64 {
-	c.mu.Lock()
-	rows := c.modelState.Ledger(ledger).LogRows()
-	c.mu.Unlock()
+// serve an empty page rather than wrap.
+func rollLogResumeID(src *generation.Source, ls oracle.LedgerState) uint64 {
+	rows := ls.LogRows()
 
 	var head uint64
 	for _, row := range rows {

@@ -60,7 +60,7 @@ func runListPreparedQueries(src *generation.Source, ctx context.Context, client 
 			return
 		}
 		if status.Code(err) == codes.NotFound {
-			c.validateLedgerNotFound(maxTicket, ledger, "ListPreparedQueries")
+			c.validateLedgerNotFound(readAt{maxTicket: maxTicket}, ledger, "ListPreparedQueries")
 
 			return
 		}

@@ -19,11 +19,15 @@ import (
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/generation"
 )
 
-// runLedgersList checks ListLedgers against the model: a linearizable listing
-// serves exactly the live fleet's ordered window for the page it was asked for,
-// and each entry is the whole LedgerInfo some candidate base holds — the same
-// comparison GetLedger is held to, over the whole page at once.
+// runLedgersList checks ListLedgers against the model: a linearizable listing,
+// live or at a query checkpoint, serves exactly the live fleet's ordered window
+// for the page it was asked for, and each entry is the whole LedgerInfo some
+// candidate base holds — the same comparison GetLedger is held to, over the
+// whole page at once.
 func runLedgersList(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
+	c.mu.Lock()
+	checkpoint, _ := c.pickReadCheckpoint(src)
+	c.mu.Unlock()
 	requestedPageSize, pageSize := queryPageSize(src)
 	noteClampedPageSize(requestedPageSize, pageSize)
 	reverse := generation.Choice(src, []uint8{0, 1}) == 1
@@ -62,6 +66,7 @@ func runLedgersList(src *generation.Source, ctx context.Context, client servicep
 
 	stream, err := client.ListLedgers(readCtx, &servicepb.ListLedgersRequest{
 		Options: &commonpb.ListOptions{
+			Read:     &commonpb.ReadOptions{CheckpointId: checkpoint},
 			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   pageToken(cursor),
 			Reverse:  reverse,
@@ -84,12 +89,13 @@ func runLedgersList(src *generation.Source, ctx context.Context, client servicep
 
 	// High-water at the read's response: only bulks dispatched by now could be
 	// reflected in what the server returned.
-	maxTicket := c.ticketSeq.Load()
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: checkpoint}
 
 	if err != nil && (internal.IsTransient(err) || isShutdownError(err)) {
 		return
 	}
 
+	// The filter is refused before the checkpoint is opened.
 	if filtered {
 		handleLedgerListFilterOutcome(err, infos)
 
@@ -97,8 +103,12 @@ func runLedgersList(src *generation.Source, ctx context.Context, client servicep
 	}
 
 	if err != nil {
+		if c.checkpointAbsent(at, err) {
+			return
+		}
 		assert.Unreachable("singleton_driver_model: ListLedgers returned unexpected error", internal.Details{
-			"error": err.Error(),
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
@@ -148,13 +158,14 @@ func runLedgersList(src *generation.Source, ctx context.Context, client servicep
 
 	// One base must explain the window and every row at once; the window-only
 	// search below only picks which finding to report.
-	pageMatches := c.matchesModel(maxTicket, "LEDGERLIST", func(base oracle.GlobalState) bool {
+	pageMatches := c.matchesReadRows(at, "LEDGERLIST", len(names), func(base oracle.GlobalState) bool {
 		return ledgerListingMatches(base, names, served, cursor, pageSize, reverse, next)
 	})
 
-	if !pageMatches && !c.matchesModel(maxTicket, "LEDGERWINDOW", windowMatches) {
+	if !pageMatches && !c.matchesRead(at, "LEDGERWINDOW", windowMatches) {
 		committed, _ := ledgerWindow(c.modelLiveLedgers(), cursor, pageSize, reverse)
 		assert.Unreachable("singleton_driver_model: ledger listing is not the fleet's window", internal.Details{
+			"checkpoint": checkpoint,
 			"served":     strings.Join(names, ","),
 			"want":       strings.Join(committed, ","),
 			"cursor":     cursor,
@@ -167,7 +178,7 @@ func runLedgersList(src *generation.Source, ctx context.Context, client servicep
 	}
 
 	if !pageMatches {
-		details := internal.Details{"listed": len(served)}
+		details := internal.Details{"listed": len(served), "checkpoint": checkpoint}
 		for name, info := range served {
 			details["serverMeta:"+name] = renderMetaMap(info.GetMetadata())
 			details["modelMeta:"+name] = c.modelLedgerMetaDump(name)

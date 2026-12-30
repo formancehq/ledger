@@ -56,16 +56,21 @@ func pickLogSequence(src *generation.Source, state oracle.GlobalState) (target c
 	return known[src.Intn(len(known))], true, true
 }
 
-// runGetLog reads one log by global sequence and checks it against the model's
-// own record of that log, field by field, the way a ListLogs page is checked.
+// runGetLog reads one log by global sequence, live or at a query checkpoint,
+// and checks it against the model's own record of that log, field by field,
+// the way a ListLogs page is checked.
 //
 // A log is immutable once committed and history is permanent in the main store, so a
 // learned sequence must resolve to the same log on every base; NotFound on one
 // is a lost log rather than staleness. The reverse direction is checked too: a
-// sequence past every one handed out must resolve to nothing.
+// sequence past every one handed out must resolve to nothing, and so must a
+// live log past a checkpoint's frozen stream.
 func runGetLog(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
 	c.mu.Lock()
-	state := c.modelState
+	checkpoint, state := c.pickReadCheckpoint(src)
+	if checkpoint != 0 && oneIn(src, 2) {
+		state = c.modelState
+	}
 	readID := c.registerRead()
 	c.mu.Unlock()
 	defer c.finishRead(readID)
@@ -81,36 +86,44 @@ func runGetLog(src *generation.Source, ctx context.Context, client servicepb.Buc
 
 	readCtx := metadata.AppendToOutgoingContext(ctx, "x-consistency", "linearizable")
 
-	log, err := client.GetLog(readCtx, &servicepb.GetLogRequest{Sequence: target.sequence})
+	log, err := client.GetLog(readCtx, &servicepb.GetLogRequest{Sequence: target.sequence, CheckpointId: checkpoint})
 
 	// High-water at the read's response: only bulks dispatched by now could be
 	// reflected in what the server returned.
-	maxTicket := c.ticketSeq.Load()
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: checkpoint}
 
 	if err != nil {
-		if internal.IsTransient(err) || isShutdownError(err) {
+		if internal.IsTransient(err) || isShutdownError(err) || c.checkpointAbsent(at, err) {
 			return
 		}
 
 		if status.Code(err) != codes.NotFound {
 			assert.Unreachable("singleton_driver_model: GetLog returned unexpected error", internal.Details{
-				"sequence": target.sequence,
-				"learned":  learned,
-				"error":    err.Error(),
+				"sequence":   target.sequence,
+				"learned":    learned,
+				"checkpoint": checkpoint,
+				"error":      err.Error(),
 			})
 
 			return
 		}
 
-		if !learned {
-			// Coverage: a sequence nothing was assigned resolves to nothing.
-			assert.Reachable("singleton_driver_model: GetLog on an unassigned sequence returned NotFound", internal.Details{"sequence": target.sequence})
+		if c.matchesRead(at, "GETLOG-NOTFOUND", func(base oracle.GlobalState) bool {
+			_, held := base.Log(target.sequence)
+
+			return !held
+		}) {
+			if !learned {
+				// Coverage: a sequence nothing was assigned resolves to nothing.
+				assert.Reachable("singleton_driver_model: GetLog on an unassigned sequence returned NotFound", internal.Details{"sequence": target.sequence})
+			}
 
 			return
 		}
 
 		assert.Unreachable("singleton_driver_model: GetLog lost a committed log", internal.Details{
 			"sequence":   target.sequence,
+			"checkpoint": checkpoint,
 			"wantLedger": target.ledger,
 			"wantLogID":  target.id,
 		})
@@ -118,42 +131,41 @@ func runGetLog(src *generation.Source, ctx context.Context, client servicepb.Buc
 		return
 	}
 
-	if !learned {
-		assert.Unreachable("singleton_driver_model: GetLog served an unassigned sequence", internal.Details{
-			"sequence":     target.sequence,
-			"maxLearned":   target.sequence - unassignedSeqSlack,
-			"servedLedger": log.GetPayload().GetApply().GetLedgerName(),
-			"servedLogID":  log.GetPayload().GetApply().GetLog().GetId(),
-		})
-
-		return
-	}
-
 	got := serverLogRows([]*commonpb.Log{log})[0]
 
-	if !c.matchesModel(maxTicket, "GETLOG", func(base oracle.GlobalState) bool {
+	if c.matchesReadRows(at, "GETLOG", 1, func(base oracle.GlobalState) bool {
 		return committedLogMatches(base, target, got)
 	}) {
-		assert.Unreachable("singleton_driver_model: GetLog answered with another log", internal.Details{
-			"sequence":     target.sequence,
-			"wantLedger":   target.ledger,
-			"wantLogID":    target.id,
-			"servedLedger": got.ledger,
-			"servedLogID":  got.id,
-			"servedSeq":    got.sequence,
-			"servedRow":    describeServerLogRows([]serverLogRow{got}),
-			"modelRow":     c.describeCommittedLog(target),
+		// Coverage: a log read back by its global sequence matched the model's
+		// record of it.
+		assert.Reachable("singleton_driver_model: GetLog validated", internal.Details{
+			"ledger": target.ledger,
+			"kind":   got.kind,
 		})
 
 		return
 	}
 
-	// Coverage: a log read back by its global sequence matched the model's
-	// record of it.
-	assert.Reachable("singleton_driver_model: GetLog validated", internal.Details{
-		"ledger": target.ledger,
-		"kind":   got.kind,
-	})
+	details := internal.Details{
+		"sequence":     target.sequence,
+		"checkpoint":   checkpoint,
+		"wantLedger":   target.ledger,
+		"wantLogID":    target.id,
+		"servedLedger": got.ledger,
+		"servedLogID":  got.id,
+		"servedSeq":    got.sequence,
+		"servedRow":    describeServerLogRows([]serverLogRow{got}),
+		"modelRow":     c.describeCommittedLog(target),
+	}
+
+	switch {
+	case !learned:
+		assert.Unreachable("singleton_driver_model: GetLog served an unassigned sequence", details)
+	case checkpoint != 0:
+		assert.Unreachable("singleton_driver_model: checkpoint GetLog served a log outside its frozen stream", details)
+	default:
+		assert.Unreachable("singleton_driver_model: GetLog answered with another log", details)
+	}
 }
 
 // committedLogMatches reports whether got is the log the base's global stream

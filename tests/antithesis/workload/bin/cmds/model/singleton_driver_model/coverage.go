@@ -106,7 +106,8 @@ func queryCoverageMessages() []string {
 func checkpointCoverageMessages() []string {
 	return []string{checkpointCreateCoverage, checkpointDeleteCoverage, checkpointReadCoverage,
 		checkpointDeletedReadCoverage, checkpointListCoverage, checkpointLimitCoverage,
-		checkpointScheduleSetCoverage, checkpointScheduleDeleteCoverage, checkpointScheduleReadCoverage}
+		checkpointScheduleSetCoverage, checkpointScheduleDeleteCoverage, checkpointScheduleReadCoverage,
+		checkpointMixedCreateCoverage, checkpointMisplacedCoverage}
 }
 
 func coverageMessages() []string {
@@ -231,6 +232,8 @@ const (
 	checkpointScheduleSetCoverage    = coveragePrefix + "checkpoint schedule set matched the oracle"
 	checkpointScheduleDeleteCoverage = coveragePrefix + "checkpoint schedule deletion matched the oracle"
 	checkpointScheduleReadCoverage   = coveragePrefix + "checkpoint schedule read matched the oracle"
+	checkpointMixedCreateCoverage    = coveragePrefix + "checkpoint creation after ordinary orders matched the oracle"
+	checkpointMisplacedCoverage      = coveragePrefix + "misplaced checkpoint creation refused by admission"
 )
 
 func noteCheckpointCoverage(message string) {

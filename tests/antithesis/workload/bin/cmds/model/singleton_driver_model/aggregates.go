@@ -22,19 +22,22 @@ import (
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/generation"
 )
 
-// runAggregateQuery issues a linearizable AggregateVolumes over an index-free
-// filter (or the whole ledger) and checks the per-bucket sums against the
-// model's candidate bases. A bucket is one (asset, color); the request may
+// runAggregateQuery issues a linearizable AggregateVolumes, live or at a query
+// checkpoint, over a filter (or the whole ledger) and checks the per-bucket
+// sums against the model's candidate bases. A bucket is one (asset, color); the request may
 // collapse colors into the uncolored bucket and merge an asset's precisions
 // under the highest one seen, and the model folds the same way. Grouping by
 // prefix stays off.
 func runAggregateQuery(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
+	c.mu.Lock()
+	checkpoint, state := c.pickReadCheckpoint(src)
+	c.mu.Unlock()
 	ledger, absent := pickLedgerReadTarget(src, c.ledgerNamesSnapshot(), 2)
 
 	var filter *commonpb.QueryFilter
 	switch {
 	case oneIn(src, 3):
-		filter = genAccountFilterIndexed(src, c.sampleAccountFieldSeeds(ledger), 0)
+		filter = genAccountFilterIndexed(src, sampleFieldSeeds(state.Ledger(ledger), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS), 0)
 	case oneIn(src, 2):
 		filter = genAccountFilterFree(src, 0)
 	}
@@ -66,14 +69,15 @@ func runAggregateQuery(src *generation.Source, ctx context.Context, client servi
 		CollapseColors:  opts.collapseColors,
 		UseMaxPrecision: opts.useMaxPrecision,
 		GroupByPrefixes: opts.groupByPrefixes,
+		CheckpointId:    checkpoint,
 	})
 
 	// High-water at the read's response: only bulks dispatched by now could be
 	// reflected in what the server returned.
-	maxTicket := c.ticketSeq.Load()
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: checkpoint}
 
 	if err != nil {
-		if internal.IsTransient(err) && !isIndexNotReady(err) || isShutdownError(err) {
+		if internal.IsTransient(err) && !isIndexNotReady(err) || isShutdownError(err) || c.checkpointAbsent(at, err) {
 			return
 		}
 
@@ -86,26 +90,27 @@ func runAggregateQuery(src *generation.Source, ctx context.Context, client servi
 				return
 			}
 
-			c.validateLedgerNotFound(maxTicket, ledger, "AggregateVolumes")
+			c.validateLedgerNotFound(at, ledger, "AggregateVolumes")
 
 			return
 		}
 
-		if c.handleRejectedFilterError(maxTicket, refused, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, ledger, filter, err) {
+		if c.handleRejectedFilterError(at, refused, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, ledger, filter, err) {
 			return
 		}
 
 		if len(needed) > 0 {
-			c.validateAggregate(maxTicket, ledger, filter, opts, needed, nil, err)
+			c.validateAggregate(at, ledger, filter, opts, needed, nil, err)
 
 			return
 		}
 
 		assert.Unreachable("singleton_driver_model: AggregateVolumes returned unexpected error", internal.Details{
-			"ledger": ledger,
-			"absent": absent,
-			"filter": describeFilter(filter),
-			"error":  err.Error(),
+			"ledger":     ledger,
+			"absent":     absent,
+			"filter":     describeFilter(filter),
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
@@ -121,7 +126,7 @@ func runAggregateQuery(src *generation.Source, ctx context.Context, client servi
 		return
 	}
 
-	c.validateAggregate(maxTicket, ledger, filter, opts, needed, res, nil)
+	c.validateAggregate(at, ledger, filter, opts, needed, res, nil)
 }
 
 // genGroupPrefixes rolls the account prefixes an aggregate groups by, with
@@ -410,7 +415,7 @@ func renderAgg(m map[assetColor]*aggPair) string {
 // candidate base holds every index the filter reads and its fold under the
 // request's options equals the server's, bucket for bucket — or, when an index
 // is not ready on that base, iff the server refused the read.
-func (c *Checker) validateAggregate(maxTicket uint64, ledger string, filter *commonpb.QueryFilter, opts aggOptions, needed map[string]struct{}, res *commonpb.AggregateResult, err error) {
+func (c *Checker) validateAggregate(at readAt, ledger string, filter *commonpb.QueryFilter, opts aggOptions, needed map[string]struct{}, res *commonpb.AggregateResult, err error) {
 	errKind, classified := classifyIndexedQueryError(err)
 	if !classified {
 		assert.Unreachable("singleton_driver_model: aggregate returned unexpected error", internal.Details{
@@ -460,7 +465,7 @@ func (c *Checker) validateAggregate(maxTicket uint64, ledger string, filter *com
 	}
 
 	rejectedIndex := rejectedIndexLabel(err)
-	matched := c.matchesModel(maxTicket, "AGG", func(base oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "AGG", len(serverFlat)+len(serverGroups), func(base oracle.GlobalState) bool {
 		return indexedQueryOutcomeLegal(base.Ledger(ledger), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, filter, needed, errKind, rejectedIndex, func(ls oracle.LedgerState) bool {
 			if grouped {
 				return aggGroupsEqual(modelAggregateGroups(ls, filter, opts), serverGroups)

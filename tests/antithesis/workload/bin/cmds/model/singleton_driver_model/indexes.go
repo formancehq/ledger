@@ -245,7 +245,7 @@ func hasAssetPrecisionOverflow(f *commonpb.QueryFilter) bool {
 // Any other error code is a finding. So is a result set no base can produce
 // (spurious rows without the index) and a rejection when every base has the index
 // active (ready everywhere, yet rejected).
-func (c *Checker) validateAssetAccountQuery(maxTicket uint64, ledger string, filter *commonpb.QueryFilter, cursor string, pageSize int, reverse bool, serverAccts []*commonpb.Account, next string, err error) {
+func (c *Checker) validateAssetAccountQuery(at readAt, ledger string, filter *commonpb.QueryFilter, cursor string, pageSize int, reverse bool, serverAccts []*commonpb.Account, next string, err error) {
 	if err != nil && !isIndexNotFound(err) && !isIndexNotReady(err) {
 		assert.Unreachable("singleton_driver_model: asset-index account query returned unexpected error", internal.Details{
 			"ledger": ledger,
@@ -268,7 +268,7 @@ func (c *Checker) validateAssetAccountQuery(maxTicket uint64, ledger string, fil
 
 	gotResults := err == nil
 
-	matched := c.matchesModel(maxTicket, "AQUERY-IDX", func(cand oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "AQUERY-IDX", len(serverAccts), func(cand oracle.GlobalState) bool {
 		ls, live := liveLedgerState(cand, ledger)
 		if !live {
 			return false
@@ -332,7 +332,7 @@ func (c *Checker) validateAssetAccountQuery(maxTicket uint64, ledger string, fil
 		"reverse":    reverse,
 		"modelIdx":   indexStateLabel(exists, active),
 		"modelAddrs": strings.Join(modelWindow, ","),
-		"bases": c.describeCandidateVerdicts(maxTicket, ledger, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, filter, map[string]struct{}{assetIndexCanonical: {}}, func(ls oracle.LedgerState) []string {
+		"bases": c.describeCandidateVerdicts(at, ledger, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, filter, map[string]struct{}{assetIndexCanonical: {}}, func(ls oracle.LedgerState) []string {
 			return assetWindow(ls, base, precision, cursor, pageSize, reverse)
 		}),
 	}
@@ -343,12 +343,12 @@ func (c *Checker) validateAssetAccountQuery(maxTicket uint64, ledger string, fil
 		}
 		details["rows"] = len(serverAccts)
 		details["serverAddrs"] = strings.Join(serverAddrs, ",")
-		details["contentDiag"] = c.assetContentDiags(maxTicket, ledger, base, precision, cursor, pageSize, reverse, serverAccts)
+		details["contentDiag"] = c.assetContentDiags(at, ledger, base, precision, cursor, pageSize, reverse, serverAccts)
 	} else {
 		details["error"] = err.Error()
 	}
 
-	details["foldDiag"] = c.foldDiag(maxTicket)
+	details["foldDiag"] = c.foldDiag(at.maxTicket)
 
 	assert.Unreachable("singleton_driver_model: asset-index account query outside model", details)
 }
@@ -413,13 +413,13 @@ func describeAccountContentDiff(ls oracle.LedgerState, addr string, serverAcct *
 // equals the server page address-for-address, the distinct first content
 // divergences (capped) — pinpointing WHICH row and field failed a page whose
 // membership was explainable. Empty when no base reproduces the addresses. Acquires c.mu.
-func (c *Checker) assetContentDiags(maxTicket uint64, ledger, assetBase string, precision uint32, cursor string, pageSize int, reverse bool, serverAccts []*commonpb.Account) string {
+func (c *Checker) assetContentDiags(at readAt, ledger, assetBase string, precision uint32, cursor string, pageSize int, reverse bool, serverAccts []*commonpb.Account) string {
 	var diags []string
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.candidateBases(maxTicket, func(cand oracle.GlobalState) bool {
+	c.readStates(at, func(cand oracle.GlobalState) bool {
 		ls := cand.Ledger(ledger)
 
 		w := assetWindow(ls, assetBase, precision, cursor, pageSize, reverse)
@@ -919,7 +919,7 @@ func reconcileIndexes(ctx context.Context, c *Checker, conns internal.PerNodeCon
 //
 // Any other error code is a finding, as are rows without every needed index and
 // a rejection when every needed index is active on every base.
-func (c *Checker) validateIndexedTransactionQuery(maxTicket uint64, ledger string, filter *commonpb.QueryFilter, needed map[string]struct{}, afterID uint64, pageSize int, reverse bool, serverTxs []*commonpb.Transaction, next string, err error) {
+func (c *Checker) validateIndexedTransactionQuery(at readAt, ledger string, filter *commonpb.QueryFilter, needed map[string]struct{}, afterID uint64, pageSize int, reverse bool, serverTxs []*commonpb.Transaction, next string, err error) {
 	errKind, ok := classifyIndexedQueryError(err)
 	if !ok {
 		assert.Unreachable("singleton_driver_model: indexed transaction query returned unexpected error", internal.Details{
@@ -932,7 +932,7 @@ func (c *Checker) validateIndexedTransactionQuery(maxTicket uint64, ledger strin
 	}
 
 	rejectedIndex := rejectedIndexLabel(err)
-	matched := c.matchesModel(maxTicket, "TXQUERY-IDX", func(cand oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "TXQUERY-IDX", len(serverTxs), func(cand oracle.GlobalState) bool {
 		ls, live := liveLedgerState(cand, ledger)
 		if !live {
 			return false
@@ -976,7 +976,7 @@ func (c *Checker) validateIndexedTransactionQuery(maxTicket uint64, ledger strin
 		"reverse":  reverse,
 		"modelIdx": strings.Join(idxStates, " "),
 		"modelIds": joinUint64(modelWindow),
-		"bases": c.describeCandidateVerdicts(maxTicket, ledger, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS, filter, needed, func(ls oracle.LedgerState) []string {
+		"bases": c.describeCandidateVerdicts(at, ledger, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS, filter, needed, func(ls oracle.LedgerState) []string {
 			ids := transactionWindow(ls, filter, afterID, pageSize, reverse)
 			out := make([]string, len(ids))
 			for i, id := range ids {
@@ -1024,7 +1024,7 @@ func (c *Checker) validateIndexedTransactionQuery(maxTicket uint64, ledger strin
 // was never enumerated). Deduped on the rendered verdict, because enumeration
 // order front-loads near-identical bases and a first-N cap would hide the
 // interesting ones. Acquires c.mu.
-func (c *Checker) describeCandidateVerdicts(maxTicket uint64, ledger string, target commonpb.QueryTarget, filter *commonpb.QueryFilter, needed map[string]struct{}, window func(oracle.LedgerState) []string) string {
+func (c *Checker) describeCandidateVerdicts(at readAt, ledger string, target commonpb.QueryTarget, filter *commonpb.QueryFilter, needed map[string]struct{}, window func(oracle.LedgerState) []string) string {
 	const maxDistinct = 8
 
 	c.mu.Lock()
@@ -1047,7 +1047,7 @@ func (c *Checker) describeCandidateVerdicts(maxTicket uint64, ledger string, tar
 
 	seen := map[string]bool{}
 	n := 0
-	c.candidateBases(maxTicket, func(cand oracle.GlobalState) bool {
+	c.readStates(at, func(cand oracle.GlobalState) bool {
 		n++
 
 		ls := cand.Ledger(ledger)
@@ -1301,7 +1301,7 @@ func classifyIndexedQueryError(err error) (indexedErrKind, bool) {
 // validateIndexedAccountQuery is the accounts twin of
 // validateIndexedTransactionQuery: same needed-set lifecycle gating, with the
 // ordered account window (accountWindow + accountMatches) as the result check.
-func (c *Checker) validateIndexedAccountQuery(maxTicket uint64, ledger string, filter *commonpb.QueryFilter, needed map[string]struct{}, cursor string, pageSize int, reverse bool, serverAccts []*commonpb.Account, next string, err error) {
+func (c *Checker) validateIndexedAccountQuery(at readAt, ledger string, filter *commonpb.QueryFilter, needed map[string]struct{}, cursor string, pageSize int, reverse bool, serverAccts []*commonpb.Account, next string, err error) {
 	errKind, ok := classifyIndexedQueryError(err)
 	if !ok {
 		assert.Unreachable("singleton_driver_model: indexed account query returned unexpected error", internal.Details{
@@ -1314,7 +1314,7 @@ func (c *Checker) validateIndexedAccountQuery(maxTicket uint64, ledger string, f
 	}
 
 	rejectedIndex := rejectedIndexLabel(err)
-	matched := c.matchesModel(maxTicket, "AQUERY-IDX", func(cand oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "AQUERY-IDX", len(serverAccts), func(cand oracle.GlobalState) bool {
 		ls, live := liveLedgerState(cand, ledger)
 		if !live {
 			return false
@@ -1362,7 +1362,7 @@ func (c *Checker) validateIndexedAccountQuery(maxTicket uint64, ledger string, f
 		"reverse":    reverse,
 		"modelIdx":   strings.Join(idxStates, " "),
 		"modelAddrs": strings.Join(modelWindow, ","),
-		"bases": c.describeCandidateVerdicts(maxTicket, ledger, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, filter, needed, func(ls oracle.LedgerState) []string {
+		"bases": c.describeCandidateVerdicts(at, ledger, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, filter, needed, func(ls oracle.LedgerState) []string {
 			return accountWindow(ls, filter, cursor, pageSize, reverse)
 		}),
 	}
