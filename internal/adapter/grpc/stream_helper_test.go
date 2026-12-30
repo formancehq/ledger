@@ -71,19 +71,6 @@ func newFakeServerStream[Res any](t *testing.T) *fakeServerStream[Res] {
 	return f
 }
 
-// next and previous return the page tokens the helper wrote, decoded.
-func (f *fakeServerStream[Res]) next(t *testing.T) (pagecursor.Cursor, bool) {
-	t.Helper()
-
-	return trailerToken(t, f.trailer, NextCursorTrailerKey)
-}
-
-func (f *fakeServerStream[Res]) previous(t *testing.T) (pagecursor.Cursor, bool) {
-	t.Helper()
-
-	return trailerToken(t, f.trailer, PreviousCursorTrailerKey)
-}
-
 // trailerCursor returns the key of the next-page token the helper wrote, or
 // "" when it wrote none.
 func (f *fakeServerStream[Res]) trailerCursor() string {
@@ -98,22 +85,6 @@ func (f *fakeServerStream[Res]) trailerCursor() string {
 	}
 
 	return c.Key
-}
-
-func trailerToken(t *testing.T, md metadata.MD, key string) (pagecursor.Cursor, bool) {
-	t.Helper()
-
-	v := md.Get(key)
-	if len(v) == 0 {
-		return pagecursor.Cursor{}, false
-	}
-
-	require.Len(t, v, 1)
-
-	c, err := pagecursor.Decode(v[0])
-	require.NoError(t, err)
-
-	return c, true
 }
 
 func (f *fakeServerStream[Res]) sentNames() []string {

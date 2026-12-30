@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,9 +21,11 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	ledgergrpc "github.com/formancehq/ledger/v3/internal/adapter/grpc"
 	"github.com/formancehq/ledger/v3/internal/application/ctrl/ctrlmock"
+	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
@@ -33,11 +36,7 @@ func TestNumscriptIsListedBeyondDefaultPage(t *testing.T) {
 
 	controller := ctrlmock.NewMockController(gomock.NewController(t))
 	scripts := numscriptNames(105)
-	controller.EXPECT().ListNumscripts(gomock.Any(), "default").DoAndReturn(
-		func(context.Context, string) ([]*commonpb.NumscriptInfo, error) {
-			return append([]*commonpb.NumscriptInfo(nil), scripts...), nil
-		},
-	).AnyTimes()
+	controller.EXPECT().ListNumscripts(gomock.Any(), defaultLedger).DoAndReturn(serveNumscripts(scripts)).AnyTimes()
 
 	client := dialNumscriptServer(t, numscriptServer(controller))
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -107,11 +106,7 @@ func TestNumscriptIsListedPagination(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			controller := ctrlmock.NewMockController(gomock.NewController(t))
-			controller.EXPECT().ListNumscripts(gomock.Any(), "default").DoAndReturn(
-				func(context.Context, string) ([]*commonpb.NumscriptInfo, error) {
-					return numscriptNames(test.count), nil
-				},
-			).Times(test.pages)
+			controller.EXPECT().ListNumscripts(gomock.Any(), defaultLedger).DoAndReturn(serveNumscripts(numscriptNames(test.count))).Times(test.pages)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			found, err := numscriptIsListed(ctx, dialNumscriptServer(t, numscriptServer(controller)), "default", test.target)
@@ -138,9 +133,9 @@ func TestNumscriptIsListedErrors(t *testing.T) {
 			controller := ctrlmock.NewMockController(gomock.NewController(t))
 			calls := make([]any, 0, test.page)
 			if test.page == 2 {
-				calls = append(calls, controller.EXPECT().ListNumscripts(gomock.Any(), "default").Return(numscriptNames(105), nil))
+				calls = append(calls, controller.EXPECT().ListNumscripts(gomock.Any(), defaultLedger).DoAndReturn(serveNumscripts(numscriptNames(105))))
 			}
-			calls = append(calls, controller.EXPECT().ListNumscripts(gomock.Any(), "default").Return(nil, status.Error(codes.InvalidArgument, "injected list failure")))
+			calls = append(calls, controller.EXPECT().ListNumscripts(gomock.Any(), defaultLedger).Return(nil, status.Error(codes.InvalidArgument, "injected list failure")))
 			gomock.InOrder(calls...)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -155,7 +150,7 @@ func TestNumscriptIsListedErrors(t *testing.T) {
 func TestNumscriptIsListedReceiveErrorAfterMatch(t *testing.T) {
 	t.Parallel()
 	controller := ctrlmock.NewMockController(gomock.NewController(t))
-	controller.EXPECT().ListNumscripts(gomock.Any(), "default").Return(numscriptNames(105), nil).Times(2)
+	controller.EXPECT().ListNumscripts(gomock.Any(), defaultLedger).DoAndReturn(serveNumscripts(numscriptNames(105))).Times(2)
 	client := dialNumscriptServer(t, numscriptServer(controller), grpc.StreamInterceptor(
 		func(srv any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			return handler(srv, &failingNumscriptStream{ServerStream: stream})
@@ -198,11 +193,27 @@ func TestNumscriptIsListedCanceled(t *testing.T) {
 func numscriptNames(count int) []*commonpb.NumscriptInfo {
 	scripts := make([]*commonpb.NumscriptInfo, count)
 	for i := range scripts {
-		// Return unsorted data so the production handler also exercises sorting.
-		scripts[i] = &commonpb.NumscriptInfo{Name: fmt.Sprintf("lifecycle-%03d", count-i), Version: "1.0.0"}
+		scripts[i] = &commonpb.NumscriptInfo{Name: fmt.Sprintf("lifecycle-%03d", i+1), Version: "1.0.0"}
 	}
 
 	return scripts
+}
+
+// defaultLedger matches a ListNumscripts request for the "default" ledger.
+var defaultLedger = gomock.Cond(func(req *servicepb.ListNumscriptsRequest) bool {
+	return req.GetLedger() == "default"
+})
+
+// serveNumscripts pages scripts, sorted by name, as the default controller does.
+func serveNumscripts(scripts []*commonpb.NumscriptInfo) func(context.Context, *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error) {
+	return func(_ context.Context, req *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error) {
+		page, err := query.ParsePageRequest(req.GetOptions())
+		if err != nil {
+			return nil, err
+		}
+
+		return query.PaginateSorted(cursor.NewSliceCursor(slices.Clone(scripts)), page, (*commonpb.NumscriptInfo).GetName)
+	}
 }
 
 func numscriptServer(controller *ctrlmock.MockController) servicepb.BucketServiceServer {
