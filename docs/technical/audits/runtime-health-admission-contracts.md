@@ -27,6 +27,13 @@ Follow extra callees only to complete this chain and load their owning contract.
 
 ## Current anchors and limits
 
+`internal/bootstrap/module.go` owns the Fx composition. Follow `module_api.go`
+for admission and HTTP/backend construction, `module_background.go` for disk
+sampling, health-checker and service-gRPC health construction/lifecycle, and
+`module_consensus.go` for Raft health registration and leadership notifications
+to the health checker. The separate files retain the same gates and probe
+contracts below.
+
 | Signal / surface | Current anchor and evidence boundary |
 | --- | --- |
 | WAL/data pressure | `diskusage.Collector.collect`, `VolumeSample.Usable`, `HealthChecker.check`, `Thresholds.NextDiskBlocked`; CLI Server Health Check Flags. Fractions measure filesystem usage including reserved space, not just Ledger directory bytes. Hysteresis uses fresh, valid samples, with block equality and strict below-resume release. |

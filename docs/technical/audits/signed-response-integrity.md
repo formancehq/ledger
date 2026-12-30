@@ -7,6 +7,11 @@ commit and a registered response path.
 
 ## Evidence contract
 
+Bootstrap composes the response signer in `internal/bootstrap/module.go`.
+Follow `module_api.go: provideBucketService` for its injection into the service
+that decorates returned logs. Both files are scope anchors for the same signing
+path; the provider extraction does not change the signing or verification rules.
+
 Trace `server_bucket.go` response decoration, `ResponseSigner.SignLog`, the
 `SignedLog` envelope, Discovery's `response_signing_keys` entries, the
 request's response-algorithm selector, and the actual `ledgerctl`

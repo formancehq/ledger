@@ -10,6 +10,7 @@
     "internal/adapter/http/atomic_apply_response_test.go",
     "internal/adapter/http/handlers_atomic_apply_test.go",
     "internal/bootstrap/module.go",
+    "internal/bootstrap/module_api.go",
     "cmd/ledgerctl/cmdutil/signing.go",
     "cmd/ledgerctl/cmdutil/signing_response_test.go",
     "cmd/ledgerctl/transactions/**",

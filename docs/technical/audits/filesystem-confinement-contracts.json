@@ -15,6 +15,8 @@
     "internal/infra/backup/storage.go",
     "internal/pkg/tarutil/**",
     "internal/bootstrap/module.go",
+    "internal/bootstrap/module_api.go",
+    "internal/bootstrap/module_consensus.go",
     "internal/bootstrap/module_restore.go",
     "misc/proto/snapshot.proto",
     "misc/proto/restore.proto"
