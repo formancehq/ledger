@@ -181,16 +181,17 @@ func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb
 		return
 	}
 
-	if ttl, known := c.idempotencyTTL(ctx, client); known {
-		for _, e := range entries {
-			if why := auditExpiryViolation(e, ttl); why != "" {
-				details["entry"], details["why"] = describeAuditEntry(e), why
-				assert.Unreachable("singleton_driver_model: audit entry idempotency expiry is not its TTL", details)
+	c.mu.Lock()
+	for _, e := range entries {
+		if why := c.auditExpiryViolation(e); why != "" {
+			c.mu.Unlock()
+			details["entry"], details["why"] = describeAuditEntry(e), why
+			assert.Unreachable("singleton_driver_model: audit entry idempotency expiry is not its TTL", details)
 
-				return
-			}
+			return
 		}
 	}
+	c.mu.Unlock()
 
 	if entry, why, checked := c.auditIdempotencyViolation(entries); why != "" {
 		details["entry"], details["why"] = entry, why
@@ -1061,47 +1062,6 @@ func (c *Checker) auditIdempotencyViolation(entries []auditEntry) (entry, why st
 	return "", "", checked
 }
 
-// auditExpiryViolation holds a keyed entry's expires_at to the policy: its own
-// timestamp plus the TTL, saturating, or zero when keys never expire. An entry
-// without a key carries no expiry.
-func auditExpiryViolation(e auditEntry, ttl uint64) string {
-	want := uint64(0)
-	if e.idemKey != "" && ttl != 0 {
-		want = e.timestamp + ttl
-		if want < e.timestamp {
-			want = math.MaxUint64
-		}
-	}
-
-	if e.idemExpiry != want {
-		return fmt.Sprintf("expires_at %d, want %d (timestamp %d, ttl %d)", e.idemExpiry, want, e.timestamp, ttl)
-	}
-
-	return ""
-}
-
-// idempotencyTTL learns the cluster policy's idempotency TTL once, from
-// Discovery. known is false until a Discovery call has answered.
-func (c *Checker) idempotencyTTL(ctx context.Context, client servicepb.BucketServiceClient) (ttl uint64, known bool) {
-	c.mu.Lock()
-	ttl, known = c.idemTTL, c.idemTTLKnown
-	c.mu.Unlock()
-	if known {
-		return ttl, true
-	}
-
-	resp, err := client.Discovery(ctx, &servicepb.DiscoveryRequest{})
-	if err != nil || resp.GetClusterPolicy() == nil {
-		return 0, false
-	}
-
-	c.mu.Lock()
-	c.idemTTL, c.idemTTLKnown = resp.GetClusterPolicy().GetIdempotencyTtlMicros(), true
-	c.mu.Unlock()
-
-	return resp.GetClusterPolicy().GetIdempotencyTtlMicros(), true
-}
-
 // firstNonZero is the smallest non-zero sequence a committed bulk was assigned,
 // which is where its audit entry's log range starts.
 func firstNonZero(seqs []uint64) uint64 {
@@ -1442,16 +1402,17 @@ func runAuditEntryRead(src *generation.Source, ctx context.Context, client servi
 		return
 	}
 
-	if ttl, known := c.idempotencyTTL(ctx, client); known {
-		if why := auditExpiryViolation(e, ttl); why != "" {
-			assert.Unreachable("singleton_driver_model: audit entry idempotency expiry is not its TTL", internal.Details{
-				"sequence": seq,
-				"entry":    describeAuditEntry(e),
-				"why":      why,
-			})
+	c.mu.Lock()
+	why := c.auditExpiryViolation(e)
+	c.mu.Unlock()
+	if why != "" {
+		assert.Unreachable("singleton_driver_model: audit entry idempotency expiry is not its TTL", internal.Details{
+			"sequence": seq,
+			"entry":    describeAuditEntry(e),
+			"why":      why,
+		})
 
-			return
-		}
+		return
 	}
 
 	if verdict := c.validateAuditEntry(maxTicket, e); verdict.finding != "" {

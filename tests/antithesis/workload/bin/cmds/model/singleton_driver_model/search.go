@@ -8,11 +8,11 @@ import (
 )
 
 // Candidate enumeration is exponential in independently committable in-flight
-// bulks. Workers are capped two below this limit so the separately dispatched
-// maintenance recovery and one coalesced ambiguous maintenance enable can both
-// be represented without making a read or failure validation effectively
-// non-terminating while it holds c.mu.
-const maxCandidateInflight = 8
+// bulks. Workers are capped three below this limit so the separately dispatched
+// maintenance recovery, one coalesced ambiguous maintenance enable and one
+// pending policy change can all be represented without making a read or
+// failure validation effectively non-terminating while it holds c.mu.
+const maxCandidateInflight = 9
 
 // candidateBases enumerates the distinct committed states the server could be in
 // relative to a not-yet-linearized observation (a failure or a read): modelState
@@ -88,11 +88,16 @@ func (c *Checker) walk(maxTicket uint64, admitted *oracle.Bulk, visit func(oracl
 		pending = append(pending, candidateBulk{ticket: pe.obs.ticket, bulk: pe.obs.bulk})
 	}
 
-	inflight := make([]candidateBulk, 0, len(c.inflight))
+	inflight := make([]candidateBulk, 0, len(c.inflight)+1)
 	for t, b := range c.inflight {
 		if t <= maxTicket {
 			inflight = append(inflight, candidateBulk{ticket: t, bulk: b})
 		}
+	}
+	// A pending policy change commits at an unknown point like any in-flight
+	// bulk, never before it was requested.
+	if p := c.pendingPolicy; p != nil && p.ticket <= maxTicket {
+		inflight = append(inflight, candidateBulk{ticket: p.ticket, bulk: p.bulk()})
 	}
 	if len(inflight) > maxCandidateInflight {
 		panic("candidate search exceeded its bounded in-flight set")

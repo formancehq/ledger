@@ -689,7 +689,7 @@ Common tunables (full list in the script header):
 | `RESTART_INTERVAL` / `DEAD_TIME` | Cluster restart cadence and the mean time a killed node stays down. |
 | `COMPACTION_MARGIN` | Raft entries between snapshots; low values force snapshot recovery. |
 | `RESTORE_INTERVAL` | Seconds between backup/restore cycles with `--restore`. |
-| `BLOOM_INTERVAL` | Seconds between Bloom policy changes (default 60); `0` disables them. |
+| `POLICY_INTERVAL` | Seconds between cluster policy changes (default 60); `0` disables them. |
 
 #### Coverage probes
 
@@ -762,29 +762,65 @@ server's durable commit point and is written after checkpoint publication; when
 the marker is absent, including after a restart that forgot in-memory staging
 state, the sidecar tears the attempt down and retries the complete restore.
 
-#### Bloom policy changes
+#### Cluster policy changes
 
 The driver also asks its orchestrator, over a second rendezvous
-(`MODEL_BLOOM_REQ` / `MODEL_BLOOM_RESP`, cadence `MODEL_BLOOM_INTERVAL`, lease
-`MODEL_BLOOM_TIMEOUT`), to change one Bloom filter setting: enable, resize or
-disable the volumes, metadata, references or transactions filter. The
-orchestrator applies it with the next cluster policy revision and restarts
-every node onto it, so the leader commits the new policy and every node
-rebuilds its filters while the driver keeps writing. A rebuild that loses an
-account write still awaiting commit then surfaces as a volume or metadata read
-the oracle refutes. The driver does not quiesce for this cycle.
+(`MODEL_POLICY_REQ` / `MODEL_POLICY_RESP`, cadence `MODEL_POLICY_INTERVAL`,
+lease `MODEL_POLICY_TIMEOUT`), to change one cluster policy setting at a
+revision the driver chooses. The request line is
+`policy <revision> <setting> <values...>`, where the setting is one of:
+
+- `bloom-<filter> <expectedKeys> <fpRate>` for any of the twelve Bloom
+  filters, by flag name (`volumes`, `sink-configs`, ...); zero expected keys
+  disables the filter;
+- `idempotency-ttl <duration>`, never a TTL the policy already had, and never
+  under 24h, because the oracle never expires an idempotency key;
+- `query-checkpoint-limit <n>`;
+- `metadata-limits <entries> <keyBytes> <valueBytes> <entityBytes> <commandBytes>`,
+  each ceiling either its default or a value tight enough to refuse some of the
+  generated metadata;
+- `rotation-threshold <n>`, `hash-algorithm <blake3|xxh3>` and
+  `backup-history-limit <n>`, each always moved off its current value.
+
+The orchestrator restarts every node onto the new setting, so the leader
+commits the new policy while the driver keeps writing. The driver does not
+quiesce for this cycle. A Bloom change rebuilds the filters and a rotation
+threshold change resets the cache; an entry either one loses while the driver
+still depends on it surfaces as a read the oracle refutes. The oracle does not
+model the rotation threshold, hash algorithm or backup history limit, so a
+change to one only has to commit.
+
+The oracle holds the committed policy as state, and the checkpoint and
+metadata ceilings it predicts come from it. A requested change is pending from
+just before the request is sent until the driver can place it in the commit
+order. The proposal carries no log sequence, so its place is deduced:
+
+- reads and failures may fold the pending change in at any point, like an
+  in-flight bulk;
+- before a success drains, the driver applies it under both policies; when
+  only the new policy explains it, the change committed first;
+- once Discovery reports the revision, every operation dispatched afterwards
+  follows the change, and the change is applied once nothing dispatched
+  earlier is outstanding.
+
+The orchestrator rolls one change at a time and the driver keeps at most one
+pending. A failed cycle stays pending, because the nodes may already run the
+new setting.
+
+Audit entries are held to the TTL history: each keyed entry's `expires_at`
+minus its timestamp must be a TTL the policy held, and entries stamped under
+one TTL all precede those stamped under any later one.
 
 `run_model_test.sh` starts its nodes with the Antithesis cluster's filters and
-restarts them one at a time with the new flags. On Antithesis the
-`restore-orchestrator` sidecar patches `spec.bloom` and
-`spec.clusterPolicyRevision` on the Cluster, waits for the operator's rolling
-restart, and re-captures the spec a later restore re-creates the Cluster from.
-It serves both rendezvous from one loop, so a Bloom change never overlaps a
-restore. After an `ok <revision>` answer the driver waits for Discovery to
-report that revision: the
-`singleton_driver_model: coverage a bloom policy change was committed` probe
-proves the path ran, and a committed revision with other settings is an
-Unreachable finding.
+the server's other defaults, and restarts them one at a time with the new
+flags. On Antithesis the `restore-orchestrator` sidecar patches the matching
+`Cluster` fields and `spec.clusterPolicyRevision`, waits for the operator's
+rolling restart, and re-captures the spec a later restore re-creates the
+Cluster from. It serves both rendezvous from one loop, so a policy change never
+overlaps a restore. The driver then waits for Discovery to report the
+revision: the `singleton_driver_model: coverage a cluster policy change was
+committed` probe proves the path ran, and a committed revision with other
+settings is an Unreachable finding.
 
 #### Maintaining the model
 

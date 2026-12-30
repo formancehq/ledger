@@ -161,16 +161,17 @@ requires observing `NotFound` from a checkpoint every candidate base has
 deleted. The existing transient-error contract covers replicas whose checkpoint
 is not materialized yet.
 
-`MODEL_QUERY_CHECKPOINT_LIMIT` defaults to 10 and must match the server's
-`--query-checkpoint-limit`. Creation deliberately attempts to exceed the cap and
-requires `CHECKPOINT_LIMIT_REACHED`. Frozen states share structure with the
-live state, so the oracle keeps every created checkpoint's. Schedule
-set/get/delete rotates among several non-firing expressions so reads verify the
-stored value without introducing scheduler-generated writes into the model
-timeline. Restore cycles retain the frozen oracle states, but audit rebuild
-cannot reconstruct their physical checkpoint files. Those IDs therefore remain
-retryably unavailable until the workload deletes them; newly created
-checkpoints resume frozen-read coverage afterward.
+The checkpoint cap is the committed cluster policy's `query_checkpoint_limit`,
+read from Discovery at startup and changed by the policy cycle. Creation
+deliberately attempts to exceed the cap and requires `CHECKPOINT_LIMIT_REACHED`.
+Frozen states share structure with the live state, so the oracle keeps every
+created checkpoint's. Schedule set/get/delete rotates among several non-firing
+expressions so reads verify the stored value without introducing
+scheduler-generated writes into the model timeline. Restore cycles retain the
+frozen oracle states, but audit rebuild cannot reconstruct their physical
+checkpoint files. Those IDs therefore remain retryably unavailable until the
+workload deletes them; newly created checkpoints resume frozen-read coverage
+afterward.
 
 Coverage properties are registered before workers start for lifecycle commits,
 creations after ordinary orders, misplaced-creation refusals, cap rejection,

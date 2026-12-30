@@ -66,7 +66,7 @@ func executeContentRejection(req *servicepb.Request) *rejection {
 // execution with neither is empty, and a metadata-only commit takes no
 // reference. The addresses then pass the same address and chart checks as a
 // transaction's account metadata.
-func (s *LedgerState) applyMetadataOnly(ct *servicepb.CreateTransactionPayload, product scriptProduct) OrderResult {
+func (s *LedgerState) applyMetadataOnly(ct *servicepb.CreateTransactionPayload, product scriptProduct, budget *commandBudget) OrderResult {
 	hasTxMeta := len(product.txMeta) > 0 || len(ct.GetMetadata()) > 0
 	hasAccountMeta := slices.ContainsFunc(slices.Collect(maps.Values(product.accountMeta)), func(values map[string]*commonpb.MetadataValue) bool {
 		return len(values) > 0
@@ -82,9 +82,14 @@ func (s *LedgerState) applyMetadataOnly(ct *servicepb.CreateTransactionPayload, 
 	}
 
 	_, accountMetadata := mergeScriptMetadata(ct, product)
+	commitBudget, r := budget.transactionRejection(ct, nil, accountMetadata, true)
+	if r != nil {
+		return r.order()
+	}
 	if r := s.accountMetadataAddressRejection(accountMetadata); r != nil {
 		return r.order()
 	}
+	commitBudget()
 
 	for account, mm := range accountMetadata {
 		for key, val := range mm.GetValues() {

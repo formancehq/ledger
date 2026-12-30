@@ -176,7 +176,11 @@ func main() {
 	}
 
 	checker := NewChecker(names, schemas)
-	checker.modelState = checker.modelState.WithQueryCheckpointLimit(modelCount(envInt("MODEL_QUERY_CHECKPOINT_LIMIT", defaultModelCheckpointLimit)))
+	policy, ok := discoverPolicy(ctx, client)
+	if !ok {
+		return
+	}
+	checker.seedPolicy(policy)
 	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
 	checkpointNodes, _ := internal.DialPerNode(dialCtx)
 	cancelDial()
@@ -229,11 +233,11 @@ func main() {
 		})
 		log.Printf("restore cycle enabled (interval ~%s)", restoreInterval())
 	}
-	if trigger := selectBloomTrigger(); trigger != nil {
+	if trigger := selectPolicyTrigger(); trigger != nil {
 		restore.Go(func() {
-			runBloomCycle(ctx, client, trigger, bloomInterval())
+			runPolicyCycle(ctx, client, checker, trigger, policyInterval())
 		})
-		log.Printf("bloom cycle enabled (interval ~%s)", bloomInterval())
+		log.Printf("policy cycle enabled (interval ~%s)", policyInterval())
 	}
 
 	// Index readiness poller: reconciles each created index's active flag against
@@ -245,7 +249,7 @@ func main() {
 		runIndexReadinessPoller(ctx, checker, checkpointNodes, indexPollInterval)
 	})
 
-	// Workers stop on ctx.Done. Wait for the restore and Bloom cycles and the poller before
+	// Workers stop on ctx.Done. Wait for the restore and policy cycles and the poller before
 	// closing the processor's channel, so nothing touches the checker during
 	// teardown.
 	workers.Wait()

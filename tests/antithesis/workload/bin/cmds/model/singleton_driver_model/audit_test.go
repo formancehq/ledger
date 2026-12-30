@@ -573,10 +573,31 @@ func TestAuditEntryMatchesMixedOrInOnePass(t *testing.T) {
 func TestAuditExpiryViolation(t *testing.T) {
 	t.Parallel()
 
+	c := &Checker{ttlEpochs: newTTLEpochs(50)}
 	keyed := auditEntry{idemKey: "k", timestamp: 100}
-	require.Empty(t, auditExpiryViolation(auditEntry{idemKey: "k", timestamp: 100, idemExpiry: 150}, 50))
-	require.NotEmpty(t, auditExpiryViolation(keyed, 50), "a keyed entry carries its expiry")
-	require.Empty(t, auditExpiryViolation(keyed, 0), "no TTL means never")
-	require.NotEmpty(t, auditExpiryViolation(auditEntry{timestamp: 100, idemExpiry: 150}, 50), "no key, no expiry")
-	require.Empty(t, auditExpiryViolation(auditEntry{idemKey: "k", timestamp: math.MaxUint64 - 1, idemExpiry: math.MaxUint64}, 50), "saturates")
+	require.Empty(t, c.auditExpiryViolation(auditEntry{idemKey: "k", seq: 1, timestamp: 100, idemExpiry: 150}))
+	require.NotEmpty(t, c.auditExpiryViolation(auditEntry{idemKey: "k", seq: 2, timestamp: 100, idemExpiry: 160}), "another TTL")
+	require.NotEmpty(t, c.auditExpiryViolation(keyed), "a keyed entry carries its expiry")
+	require.NotEmpty(t, c.auditExpiryViolation(auditEntry{timestamp: 100, idemExpiry: 150}), "no key, no expiry")
+	require.Empty(t, c.auditExpiryViolation(auditEntry{timestamp: 100}))
+
+	never := &Checker{ttlEpochs: newTTLEpochs(0)}
+	require.Empty(t, never.auditExpiryViolation(keyed), "no TTL means never")
+}
+
+func TestTTLEpochsOrder(t *testing.T) {
+	t.Parallel()
+
+	epochs := newTTLEpochs(10)
+	epochs.add(20)
+	epochs.add(30)
+
+	require.Empty(t, epochs.observe(5, 10))
+	require.Empty(t, epochs.observe(9, 30), "a requested TTL may never commit")
+	require.Empty(t, epochs.observe(3, 10))
+	require.NotEmpty(t, epochs.observe(10, 20), "after a later epoch's entry")
+	require.NotEmpty(t, epochs.observe(4, 20), "before an earlier epoch's entry")
+	require.Empty(t, epochs.observe(6, 20))
+	require.NotEmpty(t, epochs.observe(8, 10), "the policy never returns to an earlier epoch")
+	require.NotEmpty(t, epochs.observe(11, 40), "no policy had that TTL")
 }

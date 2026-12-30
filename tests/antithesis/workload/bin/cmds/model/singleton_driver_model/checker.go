@@ -123,10 +123,6 @@ type Checker struct {
 	// by mu.
 	accountDates map[accountRef]*lifetimeDates
 
-	// idemTTL is the cluster policy's idempotency TTL, learned from Discovery.
-	idemTTL      uint64
-	idemTTLKnown bool
-
 	// retypeObs tracks each open retype window's per-node closure progress —
 	// see retypeObservation. Keyed by retypeObsKey. Guarded by mu.
 	retypeObs map[string]*retypeObservation
@@ -171,6 +167,16 @@ type Checker struct {
 	// recovery read to that write.
 	maintenanceRecoveryTicket uint64
 	recoveries                sync.WaitGroup
+
+	// pendingPolicy is the requested cluster policy change the model has not
+	// placed yet; configuredPolicy is the policy the nodes' settings describe,
+	// pending change included, and configuredTechnical the unmodeled settings
+	// they carry; ttlEpochs is the idempotency TTL history audit expiries are
+	// held to. Guarded by mu.
+	pendingPolicy       *pendingPolicy
+	configuredPolicy    oracle.ClusterPolicy
+	configuredTechnical technicalSettings
+	ttlEpochs           ttlEpochs
 }
 
 // One worker → processor message. observeTicket is the ticket high-water mark

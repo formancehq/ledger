@@ -576,10 +576,13 @@ type GlobalState struct {
 	// its creation log: the global sequence its frozen state ends at.
 	checkpointSequences Map[uint64, uint64]
 	nextCheckpointID    uint64
-	checkpointLimit     uint64
 	checkpointSchedule  string
-	lifecycle           Map[string, LedgerLifecycle]
-	maintenance         bool
+	// policy is the committed cluster policy: a SetClusterPolicy proposal
+	// (Bulk.Policy) replaces it, and the checkpoint and metadata ceilings
+	// Apply enforces come from it.
+	policy      ClusterPolicy
+	lifecycle   Map[string, LedgerLifecycle]
+	maintenance bool
 	// idempotency freezes the committed outcome of every keyed bulk, so a later
 	// bulk carrying the same key replays it (Apply). It spans ledgers because a
 	// bulk's key covers the whole atomic batch, whatever ledgers it touched.
@@ -711,7 +714,7 @@ func (g GlobalState) Fingerprint() Digest {
 	t.digest(g.checkpoints.Fingerprint())
 	t.digest(g.checkpointStates.Fingerprint())
 	t.digest(g.checkpointSequences.Fingerprint())
-	t.u64(g.nextCheckpointID, g.checkpointLimit)
+	t.u64(g.nextCheckpointID)
 	t.str(g.checkpointSchedule)
 
 	maintenance := newTerm("maintenance")
@@ -720,7 +723,7 @@ func (g GlobalState) Fingerprint() Digest {
 		maintenance.u64(1)
 	}
 
-	return d.add(g.idempotency.Fingerprint()).add(g.lifecycle.Fingerprint()).add(g.logs.Fingerprint()).add(t.sum()).add(maintenance.sum())
+	return d.add(g.idempotency.Fingerprint()).add(g.lifecycle.Fingerprint()).add(g.logs.Fingerprint()).add(t.sum()).add(maintenance.sum()).add(policyTerm(g.policy))
 }
 
 // OrderResult is the predicted outcome of one request in a bulk. PCV holds the
@@ -900,7 +903,7 @@ func (g GlobalState) SeedInitialSchema(reqs []*servicepb.Request) GlobalState {
 			ls = NewLedgerState()
 		}
 
-		ls.applyOne(req, map[VolumeKey]bool{}, uint64(ls.txs.Len()))
+		ls.applyOne(req, map[VolumeKey]bool{}, uint64(ls.txs.Len()), &commandBudget{})
 		next.ledgers[name] = ls
 	}
 
@@ -908,6 +911,10 @@ func (g GlobalState) SeedInitialSchema(reqs []*servicepb.Request) GlobalState {
 }
 
 func (g GlobalState) Apply(bulk Bulk) ApplyResult {
+	if bulk.Policy != nil {
+		return g.applyPolicy(*bulk.Policy)
+	}
+
 	return g.ApplyAdmitted(bulk, g.Admit(bulk))
 }
 
@@ -915,6 +922,10 @@ func (g GlobalState) Apply(bulk Bulk) ApplyResult {
 // earlier state of the same history: the FSM sees every commit the admitting
 // node saw, plus whatever landed in between.
 func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
+	if bulk.Policy != nil {
+		return g.applyPolicy(*bulk.Policy)
+	}
+
 	// The cluster-wide maintenance interceptor rejects non-toggle bulks before
 	// request conversion and structural validation. This ordering matters for a
 	// malformed request observed while maintenance is enabled: the service
@@ -975,6 +986,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 	next := g.clone()
 	orders := make([]OrderResult, 0, len(bulk.Requests))
+	budget := newCommandBudget(g.policy.Metadata, bulk.Requests)
 	touched := map[string]map[VolumeKey]bool{}
 	retired := map[string]struct{}{}
 
@@ -1004,7 +1016,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			continue
 		}
 		name := LedgerOf(req)
-		if oc, handled := next.applyLifecycle(req); handled {
+		if oc, handled := next.applyLifecycle(req, budget); handled {
 			orders = append(orders, oc)
 			if !oc.OK {
 				return ApplyResult{Reason: oc.Reason, Details: oc.Details, State: g, Orders: orders}
@@ -1074,7 +1086,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		} else {
 			// A forwarded create whose reference is taken fails on it here,
 			// before its script, and is skipped below.
-			oc = ls.applyOne(req, orderCells, batchInitialTxCount[name])
+			oc = ls.applyOne(req, orderCells, batchInitialTxCount[name], budget)
 		}
 		if !oc.OK && slices.Contains(req.GetApply().GetSkippableReasons(), domain.ReasonCode(oc.Reason)) {
 			ls = beforeOrder
@@ -1442,7 +1454,7 @@ func sortedVolumeKeys[V any](cells map[VolumeKey]V) []VolumeKey {
 
 // applyOne mutates the (already-forked) working state for one request and
 // returns its predicted outcome, recording touched volume cells.
-func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]bool, batchInitialTxCount uint64) OrderResult {
+func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]bool, batchInitialTxCount uint64, budget *commandBudget) OrderResult {
 	req = chartRequest(req)
 	switch r := req.GetType().(type) {
 	case *servicepb.Request_SetDefaultEnforcementMode:
@@ -1488,16 +1500,16 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 		return OrderResult{OK: true}
 
 	case *servicepb.Request_SaveLedgerMetadata:
-		return s.applySaveLedgerMetadata(r.SaveLedgerMetadata)
+		return s.applySaveLedgerMetadata(r.SaveLedgerMetadata, budget)
 
 	case *servicepb.Request_DeleteLedgerMetadata:
-		return s.applyDeleteLedgerMetadata(r.DeleteLedgerMetadata)
+		return s.applyDeleteLedgerMetadata(r.DeleteLedgerMetadata, budget)
 
 	case *servicepb.Request_SetMetadataFieldType:
-		return s.applySetMetadataFieldType(r.SetMetadataFieldType)
+		return s.applySetMetadataFieldType(r.SetMetadataFieldType, budget)
 
 	case *servicepb.Request_RemoveMetadataFieldType:
-		return s.applyRemoveMetadataFieldType(r.RemoveMetadataFieldType)
+		return s.applyRemoveMetadataFieldType(r.RemoveMetadataFieldType, budget)
 
 	case *servicepb.Request_CreateIndex:
 		return s.applyCreateIndex(r.CreateIndex)
@@ -1524,15 +1536,15 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 
 			return OrderResult{OK: true}
 		case *servicepb.LedgerAction_CreateTransaction:
-			return s.applyTransaction(r.Apply.GetLedger(), a.CreateTransaction, touched, false)
+			return s.applyTransaction(r.Apply.GetLedger(), a.CreateTransaction, touched, false, budget)
 		case *servicepb.LedgerAction_ExecuteNumscript:
-			return s.applyTransaction(r.Apply.GetLedger(), CreateOf(req), touched, true)
+			return s.applyTransaction(r.Apply.GetLedger(), CreateOf(req), touched, true, budget)
 		case *servicepb.LedgerAction_AddMetadata:
-			return s.applyAddMetadata(a.AddMetadata)
+			return s.applyAddMetadata(a.AddMetadata, budget)
 		case *servicepb.LedgerAction_DeleteMetadata:
-			return s.applyDeleteMetadata(a.DeleteMetadata)
+			return s.applyDeleteMetadata(a.DeleteMetadata, budget)
 		case *servicepb.LedgerAction_RevertTransaction:
-			return s.applyRevert(a.RevertTransaction, touched, batchInitialTxCount)
+			return s.applyRevert(a.RevertTransaction, touched, batchInitialTxCount, budget)
 		default:
 			// The generator emits only the actions above; any other is unmodeled
 			// — fail loudly, the generator and model must stay in lockstep.
@@ -1558,7 +1570,7 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 //
 // execute marks an ExecuteNumscript, whose posting-less script may commit
 // account metadata alone (applyMetadataOnly).
-func (s *LedgerState) applyTransaction(ledger string, ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool, execute bool) OrderResult {
+func (s *LedgerState) applyTransaction(ledger string, ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool, execute bool, budget *commandBudget) OrderResult {
 	// A reference must be unique; the FSM checks this first, before producing
 	// postings or enforcing the chart, so a duplicate wins over any floor/chart
 	// issue the same transaction might also have.
@@ -1583,7 +1595,7 @@ func (s *LedgerState) applyTransaction(ledger string, ct *servicepb.CreateTransa
 
 		if len(product.postings) == 0 {
 			if execute {
-				return s.applyMetadataOnly(ct, product)
+				return s.applyMetadataOnly(ct, product, budget)
 			}
 
 			return refuse("EMPTY_TRANSACTION", nil).order()
@@ -1607,9 +1619,15 @@ func (s *LedgerState) applyTransaction(ledger string, ct *servicepb.CreateTransa
 		return r.order()
 	}
 
+	commitBudget, r := budget.transactionRejection(ct, metadata, accountMetadata, false)
+	if r != nil {
+		return r.order()
+	}
+
 	if r := s.accountMetadataAddressRejection(accountMetadata); r != nil {
 		return r.order()
 	}
+	commitBudget()
 	for account, mm := range accountMetadata {
 		for key, val := range mm.GetValues() {
 			s.setAccountMeta(MetaKey{Address: account, Key: key}, val)
@@ -1672,6 +1690,7 @@ func (s *LedgerState) applyRevert(
 	rt *servicepb.RevertTransactionPayload,
 	touched map[VolumeKey]bool,
 	batchInitialTxCount uint64,
+	budget *commandBudget,
 ) OrderResult {
 	id := rt.GetTransactionId()
 	if id == 0 || id > uint64(s.txs.Len()) {
@@ -1692,6 +1711,12 @@ func (s *LedgerState) applyRevert(
 	// fixture cannot make them disagree.
 	if orig.reverted {
 		return refuse("TRANSACTION_ALREADY_REVERTED", map[string]string{"transactionId": strconv.FormatUint(id, 10)}).order()
+	}
+
+	// Caller metadata is bounded before the target observation, as in
+	// processRevertTransaction.
+	if r := budget.mapRejection(rt.GetMetadata()); r != nil {
+		return r.order()
 	}
 
 	if id > batchInitialTxCount {
@@ -1873,7 +1898,12 @@ func (s *LedgerState) recordIndexedAddrs(firstNew uint64) {
 
 // applyAddMetadata predicts a SaveMetadata, dispatching on the target. Metadata
 // lives outside the volume table but participates in account lifetime cleanup.
-func (s *LedgerState) applyAddMetadata(cmd *commonpb.SaveMetadataCommand) OrderResult {
+func (s *LedgerState) applyAddMetadata(cmd *commonpb.SaveMetadataCommand, budget *commandBudget) OrderResult {
+	// The ceilings bind before the chart and the transaction lookup.
+	if r := budget.mapRejection(cmd.GetMetadata()); r != nil {
+		return r.order()
+	}
+
 	switch t := cmd.GetTarget().GetTarget().(type) {
 	case *commonpb.Target_Account:
 		return s.applyAddAccountMetadata(t.Account.GetAddr(), cmd.GetMetadata())
@@ -1930,7 +1960,13 @@ func (s *LedgerState) applyAddTxMetadata(id uint64, md map[string]*commonpb.Meta
 // applyDeleteMetadata predicts a DeleteMetadata, dispatching on the target.
 // Deleting a key the entity doesn't carry rejects with METADATA_NOT_FOUND; an
 // unknown transaction id rejects with TRANSACTION_NOT_FOUND.
-func (s *LedgerState) applyDeleteMetadata(cmd *commonpb.DeleteMetadataCommand) OrderResult {
+func (s *LedgerState) applyDeleteMetadata(cmd *commonpb.DeleteMetadataCommand, budget *commandBudget) OrderResult {
+	// The key ceiling binds before the lookups, so a skippable
+	// METADATA_NOT_FOUND cannot hide it.
+	if r := budget.keyRejection(cmd.GetKey()); r != nil {
+		return r.order()
+	}
+
 	switch t := cmd.GetTarget().GetTarget().(type) {
 	case *commonpb.Target_Account:
 		mk := MetaKey{Address: t.Account.GetAddr(), Key: cmd.GetKey()}
@@ -1972,7 +2008,11 @@ func (s *LedgerState) applyDeleteMetadata(cmd *commonpb.DeleteMetadataCommand) O
 // applySaveLedgerMetadata predicts a SaveLedgerMetadata: a last-writer-wins set of
 // each key into the ledger's own metadata. Ledger metadata is keyed only by key
 // (no account), so there is no chart enforcement.
-func (s *LedgerState) applySaveLedgerMetadata(req *servicepb.SaveLedgerMetadataRequest) OrderResult {
+func (s *LedgerState) applySaveLedgerMetadata(req *servicepb.SaveLedgerMetadataRequest, budget *commandBudget) OrderResult {
+	if r := budget.mapRejection(req.GetMetadata()); r != nil {
+		return r.order()
+	}
+
 	saved := make(map[string]*commonpb.MetadataValue, len(req.GetMetadata()))
 
 	for key, val := range req.GetMetadata() {
@@ -1985,8 +2025,11 @@ func (s *LedgerState) applySaveLedgerMetadata(req *servicepb.SaveLedgerMetadataR
 
 // applyDeleteLedgerMetadata predicts a DeleteLedgerMetadata: deleting a key the
 // ledger doesn't carry rejects the bulk with METADATA_NOT_FOUND.
-func (s *LedgerState) applyDeleteLedgerMetadata(req *servicepb.DeleteLedgerMetadataRequest) OrderResult {
+func (s *LedgerState) applyDeleteLedgerMetadata(req *servicepb.DeleteLedgerMetadataRequest, budget *commandBudget) OrderResult {
 	key := req.GetKey()
+	if r := budget.keyRejection(key); r != nil {
+		return r.order()
+	}
 	if !s.ledgerMeta.Has(key) {
 		return metadataNotFound(req.GetLedger(), key).order()
 	}
@@ -2214,7 +2257,11 @@ func (s *LedgerState) applyDropIndex(req *servicepb.DropIndexRequest) OrderResul
 // and never rewrites stored values. The declared type is applied at read time, so
 // a value survives any retype chain losslessly (a STRING "01" retyped INT64 then
 // back to STRING still reads "01"). Always succeeds.
-func (s *LedgerState) applySetMetadataFieldType(req *servicepb.SetMetadataFieldTypeRequest) OrderResult {
+func (s *LedgerState) applySetMetadataFieldType(req *servicepb.SetMetadataFieldTypeRequest, budget *commandBudget) OrderResult {
+	if r := budget.keyRejection(req.GetKey()); r != nil {
+		return r.order()
+	}
+
 	// A retype of an indexed key opens a serving window: the index keeps
 	// answering under the type it was built with until the background rewrite
 	// switches, so both types stay legal until the driver observes the switch
@@ -2261,7 +2308,11 @@ func (s *LedgerState) applySetMetadataFieldType(req *servicepb.SetMetadataFieldT
 // A metadata index on the removed field cannot outlive its declaration — the
 // server drops it in the same order (the RemovedMetadataFieldType log carries
 // the DroppedIndex), so the model removes it too.
-func (s *LedgerState) applyRemoveMetadataFieldType(req *servicepb.RemoveMetadataFieldTypeRequest) OrderResult {
+func (s *LedgerState) applyRemoveMetadataFieldType(req *servicepb.RemoveMetadataFieldTypeRequest, budget *commandBudget) OrderResult {
+	if r := budget.keyRejection(req.GetKey()); r != nil {
+		return r.order()
+	}
+
 	switch req.GetTargetType() {
 	case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
 		s.accountFieldTypes = s.accountFieldTypes.Delete(req.GetKey())
@@ -2354,13 +2405,13 @@ func (g *GlobalState) updateNewestCheckpointState(update func(*GlobalState) bool
 // WithQueryCheckpointLimit configures the replicated policy used by Apply.
 // Zero means no cap, matching the unconfigured FSM policy.
 func (g GlobalState) WithQueryCheckpointLimit(limit uint64) GlobalState {
-	g.checkpointLimit = limit
+	g.policy.QueryCheckpointLimit = limit
 
 	return g
 }
 
 // QueryCheckpointLimit returns the model's configured live checkpoint cap.
-func (g GlobalState) QueryCheckpointLimit() uint64 { return g.checkpointLimit }
+func (g GlobalState) QueryCheckpointLimit() uint64 { return g.policy.QueryCheckpointLimit }
 
 // NextQueryCheckpointID returns the ID the next successful create will assign.
 func (g GlobalState) NextQueryCheckpointID() uint64 { return g.nextCheckpointID }
@@ -2433,8 +2484,8 @@ func (g GlobalState) QueryCheckpointSchedule() string { return g.checkpointSched
 func (g *GlobalState) applyCheckpoint(req *servicepb.Request) (OrderResult, bool) {
 	switch r := req.GetType().(type) {
 	case *servicepb.Request_CreateQueryCheckpoint:
-		if g.checkpointLimit != 0 && uint64(g.checkpoints.Len()) >= g.checkpointLimit {
-			return refuse("CHECKPOINT_LIMIT_REACHED", map[string]string{"limit": strconv.FormatUint(g.checkpointLimit, 10)}).order(), true
+		if limit := g.policy.QueryCheckpointLimit; limit != 0 && uint64(g.checkpoints.Len()) >= limit {
+			return refuse("CHECKPOINT_LIMIT_REACHED", map[string]string{"limit": strconv.FormatUint(limit, 10)}).order(), true
 		}
 		id := g.nextCheckpointID
 		g.nextCheckpointID++
@@ -2506,7 +2557,7 @@ func allMaintenanceRequests(requests []*servicepb.Request) bool {
 	return true
 }
 
-func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool) {
+func (g *GlobalState) applyLifecycle(req *servicepb.Request, budget *commandBudget) (OrderResult, bool) {
 	switch r := req.GetType().(type) {
 	case *servicepb.Request_SetMaintenanceMode:
 		g.maintenance = r.SetMaintenanceMode.GetEnabled()
@@ -2523,6 +2574,9 @@ func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool)
 		}
 		if _, exists := g.ledgers[name]; exists {
 			return refuse("LEDGER_ALREADY_EXISTS", map[string]string{"name": name}).order(), true
+		}
+		if r := budget.mapRejection(r.CreateLedger.GetMetadata()); r != nil {
+			return r.order(), true
 		}
 		ls := NewLedgerState()
 		ls.defaultEnforcementMode = r.CreateLedger.GetDefaultEnforcementMode()
@@ -2549,7 +2603,7 @@ func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool)
 			ls.types = ls.types.Set(key, typeStateOf(key, at))
 		}
 		for _, field := range r.CreateLedger.GetInitialSchema() {
-			ls.applySetMetadataFieldType(&servicepb.SetMetadataFieldTypeRequest{Ledger: name, TargetType: field.GetTargetType(), Key: field.GetKey(), Type: field.GetType()})
+			ls.applySetMetadataFieldType(&servicepb.SetMetadataFieldTypeRequest{Ledger: name, TargetType: field.GetTargetType(), Key: field.GetKey(), Type: field.GetType()}, &commandBudget{})
 		}
 		for key, value := range r.CreateLedger.GetMetadata() {
 			ls.ledgerMeta = ls.ledgerMeta.Set(key, value.CloneVT())
