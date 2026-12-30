@@ -778,13 +778,17 @@ revision the driver chooses. The request line is
 - `query-checkpoint-limit <n>`;
 - `metadata-limits <entries> <keyBytes> <valueBytes> <entityBytes> <commandBytes>`,
   each ceiling either its default or a value tight enough to refuse some of the
-  generated metadata.
+  generated metadata;
+- `rotation-threshold <n>`, `hash-algorithm <blake3|xxh3>` and
+  `backup-history-limit <n>`, each always moved off its current value.
 
 The orchestrator restarts every node onto the new setting, so the leader
 commits the new policy while the driver keeps writing. The driver does not
-quiesce for this cycle. A Bloom change rebuilds the filters, and a rebuild that
-loses an account write still awaiting commit surfaces as a read the oracle
-refutes.
+quiesce for this cycle. A Bloom change rebuilds the filters and a rotation
+threshold change resets the cache; an entry either one loses while the driver
+still depends on it surfaces as a read the oracle refutes. The oracle does not
+model the rotation threshold, hash algorithm or backup history limit, so a
+change to one only has to commit.
 
 The oracle holds the committed policy as state, and the checkpoint and
 metadata ceilings it predicts come from it. A requested change is pending from

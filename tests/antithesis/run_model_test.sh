@@ -174,6 +174,9 @@ BLOOM_KEYS_volumes=1000000 BLOOM_KEYS_metadata=1000000 BLOOM_KEYS_references=100
 POLICY_IDEMPOTENCY_TTL=""
 POLICY_QUERY_CHECKPOINT_LIMIT=""
 POLICY_METADATA_LIMITS=()
+POLICY_ROTATION_THRESHOLD=""
+POLICY_HASH_ALGORITHM=""
+POLICY_BACKUP_HISTORY_LIMIT=""
 
 # --- Restore cycle (single-node, --restore) -------------------------------
 RESTORE_REQ="$WORKDIR/restore.req"
@@ -328,6 +331,18 @@ apply_policy_setting() {
 			[ "$#" -eq 5 ] || return 1
 			POLICY_METADATA_LIMITS=( "$@" )
 			;;
+		rotation-threshold)
+			[ "$#" -eq 1 ] || return 1
+			POLICY_ROTATION_THRESHOLD="$1"
+			;;
+		hash-algorithm)
+			[ "$#" -eq 1 ] || return 1
+			POLICY_HASH_ALGORITHM="$1"
+			;;
+		backup-history-limit)
+			[ "$#" -eq 1 ] || return 1
+			POLICY_BACKUP_HISTORY_LIMIT="$1"
+			;;
 		*) return 1 ;;
 	esac
 }
@@ -394,6 +409,9 @@ start_node() {
 		--metadata-max-entries "${POLICY_METADATA_LIMITS[0]}" --metadata-max-key-bytes "${POLICY_METADATA_LIMITS[1]}"
 		--metadata-max-value-bytes "${POLICY_METADATA_LIMITS[2]}" --metadata-max-entity-bytes "${POLICY_METADATA_LIMITS[3]}"
 		--metadata-max-command-bytes "${POLICY_METADATA_LIMITS[4]}" )
+	[ -n "$POLICY_ROTATION_THRESHOLD" ] && flags+=( --cache-rotation-threshold "$POLICY_ROTATION_THRESHOLD" )
+	[ -n "$POLICY_HASH_ALGORITHM" ] && flags+=( --hash-algorithm "$POLICY_HASH_ALGORITHM" )
+	[ -n "$POLICY_BACKUP_HISTORY_LIMIT" ] && flags+=( --backup-history-limit "$POLICY_BACKUP_HISTORY_LIMIT" )
 	case "$mode" in
 		bootstrap) flags+=( --bootstrap ) ;;
 		join)      flags+=( --join "127.0.0.1:${RAFT_PORTS[0]}" ) ;;

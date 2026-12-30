@@ -39,20 +39,24 @@ func TestGenPolicyChange(t *testing.T) {
 	current := oracle.ClusterPolicy{Revision: 4, QueryCheckpointLimit: 10, Metadata: oracle.MetadataLimits{
 		MaxEntries: 128, MaxKeyBytes: 256, MaxValueBytes: 16 << 10, MaxEntityBytes: 64 << 10, MaxCommandBytes: 1 << 20,
 	}}
+	tech := technicalSettings{rotationThreshold: 50, hashAlgorithm: commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3, backupHistoryLimit: 100}
 	used := []uint64{24 * microsPerHour}
 	settings := map[string]bool{}
 
 	hegel.Test(t, func(ht *hegel.T) {
 		src := generation.NewSource(ht)
 		for range 2000 {
-			checkGeneratedChange(t, genPolicyChange(src, current, used), used, settings)
+			checkGeneratedChange(t, genPolicyChange(src, current, tech, used), tech, used, settings)
 		}
 	}, hegel.WithTestCases(1), hegel.WithDatabase(""), hegel.WithBackend(hegel.BackendURandom))
 
-	require.Equal(t, map[string]bool{"bloom": true, "idempotency": true, "query": true, "metadata": true}, settings)
+	require.Equal(t, map[string]bool{
+		"bloom": true, "idempotency": true, "query": true, "metadata": true,
+		"rotation": true, "hash": true, "backup": true,
+	}, settings)
 }
 
-func checkGeneratedChange(t *testing.T, change policyChange, used []uint64, settings map[string]bool) {
+func checkGeneratedChange(t *testing.T, change policyChange, tech technicalSettings, used []uint64, settings map[string]bool) {
 	t.Helper()
 	{
 		settings[strings.Split(change.setting, "-")[0]] = true
@@ -68,6 +72,22 @@ func checkGeneratedChange(t *testing.T, change policyChange, used []uint64, sett
 		if change.setting == "idempotency-ttl" {
 			require.False(t, slices.Contains(used, change.ttl), "a TTL is never reused")
 			require.True(t, change.matches(&commonpb.ClusterPolicy{IdempotencyTtlMicros: change.ttl}))
+		}
+		switch change.setting {
+		case "rotation-threshold":
+			require.NotEqual(t, tech.rotationThreshold, change.technical.rotationThreshold)
+			require.True(t, change.matches(&commonpb.ClusterPolicy{RotationThreshold: change.technical.rotationThreshold}))
+			require.False(t, change.matches(&commonpb.ClusterPolicy{RotationThreshold: tech.rotationThreshold}))
+		case "hash-algorithm":
+			require.Equal(t, []string{"xxh3"}, change.args)
+			require.True(t, change.matches(&commonpb.ClusterPolicy{HashAlgorithm: commonpb.HashAlgorithm_HASH_ALGORITHM_XXH3}))
+			require.False(t, change.matches(&commonpb.ClusterPolicy{HashAlgorithm: tech.hashAlgorithm}))
+		case "backup-history-limit":
+			require.NotEqual(t, tech.backupHistoryLimit, change.technical.backupHistoryLimit)
+			require.True(t, change.matches(&commonpb.ClusterPolicy{BackupHistoryLimit: change.technical.backupHistoryLimit}))
+			require.False(t, change.matches(&commonpb.ClusterPolicy{BackupHistoryLimit: tech.backupHistoryLimit}))
+		default:
+			require.Equal(t, tech, change.technical, "only a technical change moves a technical setting")
 		}
 		if change.setting == "metadata-limits" || change.setting == "query-checkpoint-limit" {
 			committed := &commonpb.ClusterPolicy{

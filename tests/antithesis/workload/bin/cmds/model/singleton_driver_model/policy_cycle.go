@@ -27,7 +27,8 @@ import (
 // from the moment it is requested until the model can place it in the commit
 // order (see pendingPolicy). A Bloom change only rebuilds filters, so a
 // rebuild that loses an account still awaiting commit surfaces as a read the
-// model refutes. The orchestrator is run_model_test.sh locally and the
+// model refutes; a rotation threshold change resets the cache, so an entry the
+// reset loses surfaces the same way. The orchestrator is run_model_test.sh locally and the
 // restore-orchestrator sidecar on Antithesis, over their own rendezvous files.
 
 const (
@@ -56,13 +57,40 @@ var (
 	metadataEntityCeilings  = []uint64{6, 12, 24}
 	metadataCommandCeilings = []uint64{12, 32, 96}
 	checkpointLimits        = []uint64{1, 2, 3, 5, 10, 20}
+	rotationThresholds      = []uint64{25, 50, 100, 400, 1000}
+	backupHistoryLimits     = []uint64{1, 2, 5, 100}
 )
+
+// technicalSettings are the policy settings the oracle does not model: a
+// change to one only has to commit, and the driver's ordinary checks catch
+// what it disturbs.
+type technicalSettings struct {
+	rotationThreshold  uint64
+	hashAlgorithm      commonpb.HashAlgorithm
+	backupHistoryLimit uint64
+}
+
+func technicalOf(p *commonpb.ClusterPolicy) technicalSettings {
+	return technicalSettings{
+		rotationThreshold:  p.GetRotationThreshold(),
+		hashAlgorithm:      p.GetHashAlgorithm(),
+		backupHistoryLimit: p.GetBackupHistoryLimit(),
+	}
+}
+
+// hashAlgorithmFlags are the --hash-algorithm values, by policy enum.
+var hashAlgorithmFlags = map[commonpb.HashAlgorithm]string{
+	commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3: "blake3",
+	commonpb.HashAlgorithm_HASH_ALGORITHM_XXH3:   "xxh3",
+}
 
 // policyChange is one requested setting, with the modeled policy it commits.
 type policyChange struct {
 	setting string
 	args    []string
 	policy  oracle.ClusterPolicy
+	// technical is the nodes' unmodeled settings once the change is rolled.
+	technical technicalSettings
 	// ttl is the idempotency TTL in microseconds an idempotency-ttl change
 	// sets.
 	ttl     uint64
@@ -74,15 +102,16 @@ func (p policyChange) request() string {
 	return strings.Join(append([]string{"policy", strconv.FormatUint(p.policy.Revision, 10), p.setting}, p.args...), " ")
 }
 
-// genPolicyChange picks a setting to change on top of current. usedTTLs holds
-// every TTL the policy has had: a change never reuses one, so the TTL an audit
-// entry carries names the policy that stamped it.
-func genPolicyChange(src *generation.Source, current oracle.ClusterPolicy, usedTTLs []uint64) policyChange {
+// genPolicyChange picks a setting to change on top of current and tech.
+// usedTTLs holds every TTL the policy has had: a change never reuses one, so
+// the TTL an audit entry carries names the policy that stamped it. A technical
+// setting always moves to a value other than its current one.
+func genPolicyChange(src *generation.Source, current oracle.ClusterPolicy, tech technicalSettings, usedTTLs []uint64) policyChange {
 	next := current
 	next.Revision++
-	change := policyChange{policy: next}
+	change := policyChange{policy: next, technical: tech}
 
-	switch generation.Choice(src, []uint8{0, 0, 0, 1, 2, 3}) {
+	switch generation.Choice(src, []uint8{0, 0, 0, 1, 2, 3, 4, 5, 6}) {
 	case 0:
 		category := generation.Choice(src, bloomCategories)
 		keys := generation.Choice(src, []uint64{0, 500_000, 1_000_000, 2_000_000})
@@ -106,6 +135,27 @@ func genPolicyChange(src *generation.Source, current oracle.ClusterPolicy, usedT
 		next.QueryCheckpointLimit = generation.Choice(src, checkpointLimits)
 		change.setting = "query-checkpoint-limit"
 		change.args = []string{strconv.FormatUint(next.QueryCheckpointLimit, 10)}
+	case 4:
+		threshold := generation.Choice(src, slices.DeleteFunc(slices.Clone(rotationThresholds), func(v uint64) bool { return v == tech.rotationThreshold }))
+		change.technical.rotationThreshold = threshold
+		change.setting = "rotation-threshold"
+		change.args = []string{strconv.FormatUint(threshold, 10)}
+		change.matches = func(p *commonpb.ClusterPolicy) bool { return p.GetRotationThreshold() == threshold }
+	case 5:
+		algorithm := commonpb.HashAlgorithm_HASH_ALGORITHM_XXH3
+		if tech.hashAlgorithm == algorithm {
+			algorithm = commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3
+		}
+		change.technical.hashAlgorithm = algorithm
+		change.setting = "hash-algorithm"
+		change.args = []string{hashAlgorithmFlags[algorithm]}
+		change.matches = func(p *commonpb.ClusterPolicy) bool { return p.GetHashAlgorithm() == algorithm }
+	case 6:
+		limit := generation.Choice(src, slices.DeleteFunc(slices.Clone(backupHistoryLimits), func(v uint64) bool { return v == tech.backupHistoryLimit }))
+		change.technical.backupHistoryLimit = limit
+		change.setting = "backup-history-limit"
+		change.args = []string{strconv.FormatUint(limit, 10)}
+		change.matches = func(p *commonpb.ClusterPolicy) bool { return p.GetBackupHistoryLimit() == limit }
 	default:
 		next.Metadata = genMetadataLimits(src)
 		m := next.Metadata
@@ -231,8 +281,9 @@ func (c *Checker) requestPolicyChange(src *generation.Source) (policyChange, boo
 		return policyChange{}, false
 	}
 
-	change := genPolicyChange(src, c.configuredPolicy, c.ttlEpochs.ttls)
+	change := genPolicyChange(src, c.configuredPolicy, c.configuredTechnical, c.ttlEpochs.ttls)
 	c.configuredPolicy = change.policy
+	c.configuredTechnical = change.technical
 	if change.setting == "idempotency-ttl" {
 		c.ttlEpochs.add(change.ttl)
 	}
@@ -396,6 +447,7 @@ func (c *Checker) seedPolicy(policy *commonpb.ClusterPolicy) {
 
 	c.modelState = c.modelState.WithPolicy(oracle.PolicyOf(policy))
 	c.configuredPolicy = oracle.PolicyOf(policy)
+	c.configuredTechnical = technicalOf(policy)
 	c.ttlEpochs = newTTLEpochs(policy.GetIdempotencyTtlMicros())
 }
 

@@ -362,6 +362,18 @@ policy_patch() {
 				'{spec: {clusterPolicyRevision: $v, metadataMaxEntries: $e, metadataMaxKeyBytes: $k,
 				         metadataMaxValueBytes: $l, metadataMaxEntityBytes: $n, metadataMaxCommandBytes: $c}}'
 			;;
+		rotation-threshold)
+			[ "$#" -eq 1 ] || return 1
+			jq -nc --argjson v "$revision" --argjson n "$1" '{spec: {clusterPolicyRevision: $v, cache: {rotationThreshold: $n}}}'
+			;;
+		hash-algorithm)
+			[ "$#" -eq 1 ] || return 1
+			jq -nc --argjson v "$revision" --arg a "$1" '{spec: {clusterPolicyRevision: $v, hashAlgorithm: $a}}'
+			;;
+		backup-history-limit)
+			[ "$#" -eq 1 ] || return 1
+			jq -nc --argjson v "$revision" --argjson n "$1" '{spec: {clusterPolicyRevision: $v, backupHistoryLimit: $n}}'
+			;;
 		*) return 1 ;;
 	esac
 }

@@ -175,11 +175,13 @@ type Checker struct {
 
 	// pendingPolicy is the requested cluster policy change the model has not
 	// placed yet; configuredPolicy is the policy the nodes' settings describe,
-	// pending change included; ttlEpochs is the idempotency TTL history audit
-	// expiries are held to. Guarded by mu.
-	pendingPolicy    *pendingPolicy
-	configuredPolicy oracle.ClusterPolicy
-	ttlEpochs        ttlEpochs
+	// pending change included, and configuredTechnical the unmodeled settings
+	// they carry; ttlEpochs is the idempotency TTL history audit expiries are
+	// held to. Guarded by mu.
+	pendingPolicy       *pendingPolicy
+	configuredPolicy    oracle.ClusterPolicy
+	configuredTechnical technicalSettings
+	ttlEpochs           ttlEpochs
 }
 
 // One worker → processor message. observeTicket is the ticket high-water mark
