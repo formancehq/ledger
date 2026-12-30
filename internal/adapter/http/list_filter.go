@@ -20,13 +20,8 @@ import (
 // accepted with garbage semantics. On error it writes the response and returns
 // ok=false; the caller must return immediately.
 //
-// Both comparisons, >= startDate and < endDate, use the first stored
-// microsecond at or after the requested instant. Flooring a fractional bound
-// would include one extra microsecond for startDate, or exclude one for endDate.
-// The convenience parameters accept only RFC3339, not raw microseconds.
-//
-// Shared by handleListTransactions and handleListLedgerLogs so both list
-// endpoints validate startDate/endDate identically (EN-1542).
+// Fractional microseconds are rounded up to the first representable instant
+// at or after the requested timestamp.
 func parseFilterDateMicros(w http.ResponseWriter, param, raw string) (uint64, bool) {
 	parsed, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
@@ -64,6 +59,14 @@ func parseFilterDateMicros(w http.ResponseWriter, param, raw string) (uint64, bo
 // parseListDateRange parses the optional inclusive startDate and exclusive
 // endDate bounds. No bounds yields nil; invalid dates write a response and
 // return ok=false, so the caller must return immediately.
+//
+// Both comparisons, >= startDate and < endDate, use the first stored
+// microsecond at or after the requested instant. Flooring a fractional bound
+// would include one extra microsecond for startDate, or exclude one for endDate.
+// The convenience parameters accept only RFC3339, not raw microseconds.
+//
+// Shared by handleListTransactions and handleListLedgerLogs so both list
+// endpoints validate startDate/endDate identically.
 func parseListDateRange(w http.ResponseWriter, r *http.Request) (*commonpb.UintCondition, bool) {
 	values := r.URL.Query()
 	condition := &commonpb.UintCondition{}
