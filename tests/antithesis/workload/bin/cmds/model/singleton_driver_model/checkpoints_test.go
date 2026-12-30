@@ -9,12 +9,16 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"hegel.dev/go/hegel"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/tests/oracle"
+	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
+
+	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/generation"
 )
 
 func TestApplyModelRequestFoldsCommittedCheckpointAfterKeyedReplay(t *testing.T) {
@@ -35,7 +39,8 @@ func TestApplyModelRequestFoldsCommittedCheckpointAfterKeyedReplay(t *testing.T)
 	ticket := c.registerInflight(bulk)
 	c.handleObservation(observation{ticket: ticket, bulk: bulk, resp: response, observeTicket: ticket})
 	require.Empty(t, c.pending)
-	require.Contains(t, c.checkpoints, uint64(1))
+	_, frozen := c.modelState.QueryCheckpointState(1)
+	require.True(t, frozen)
 	require.Equal(t, uint64(2), c.modelState.NextQueryCheckpointID())
 }
 
@@ -136,13 +141,17 @@ func TestCheckpointCapturesCommitOrderInsteadOfResponseOrder(t *testing.T) {
 	third := c.registerInflight(after)
 	c.handleObservation(observation{ticket: third, bulk: after, resp: afterResponse, observeTicket: third})
 	c.handleObservation(observation{ticket: second, bulk: create, resp: &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: 11, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: 1, MaxSequence: 10, AppliedIndex: 11, CreatedAt: &commonpb.Timestamp{Data: 1}}}}}}}, observeTicket: third})
-	require.Empty(t, c.checkpoints, "an observed but undrained creation cannot be read")
+	_, drained := c.modelState.QueryCheckpointState(1)
+	require.False(t, drained, "an observed but undrained creation is not committed state yet")
 	c.handleObservation(observation{ticket: first, bulk: before, resp: beforeResponse, observeTicket: third})
-	require.Len(t, c.checkpoints, 1)
-	require.Equal(t, uint64(10), c.checkpoints[1].maxSequence)
-	require.True(t, ledgerMetaMatches(c.checkpoints[1].state.Ledger("L"), checkpointMetadata("before")))
+	frozen, drained := c.modelState.QueryCheckpointState(1)
+	require.True(t, drained)
+	maxSequence, learned := c.modelState.QueryCheckpointMaxSequence(1)
+	require.True(t, learned)
+	require.Equal(t, uint64(10), maxSequence)
+	require.True(t, ledgerMetaMatches(frozen.Ledger("L"), checkpointMetadata("before")))
 	require.True(t, ledgerMetaMatches(c.modelState.Ledger("L"), checkpointMetadata("after")))
-	require.False(t, ledgerMetaMatches(c.checkpoints[1].state.Ledger("L"), checkpointMetadata("after")))
+	require.False(t, ledgerMetaMatches(frozen.Ledger("L"), checkpointMetadata("after")))
 }
 
 func TestCheckpointCreateDrainsAfterEarlierInflightFailure(t *testing.T) {
@@ -167,34 +176,14 @@ func TestCheckpointCreateDrainsAfterEarlierInflightFailure(t *testing.T) {
 	})
 
 	require.Empty(t, c.pending)
-	require.Len(t, c.checkpoints, 1)
+	_, frozen := c.modelState.QueryCheckpointState(1)
+	require.True(t, frozen)
 	require.Equal(t, uint64(2), c.modelState.NextQueryCheckpointID())
 	select {
 	case <-processed:
 	default:
 		t.Fatal("the create worker was not released after the failed request stopped gating its observation")
 	}
-}
-
-func TestPredictedCheckpointMatchesCreationPredecessor(t *testing.T) {
-	t.Parallel()
-	c := NewChecker([]string{"L"}, nil)
-	before, beforeResponse := checkpointMetadataWrite("before", 10)
-	c.validateBulkSuccess(before, beforeResponse)
-	create := bulkOf(&servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}}})
-	createTicket := c.registerInflight(create)
-	after, _ := checkpointMetadataWrite("after", 12)
-	c.registerInflight(after)
-
-	c.mu.Lock()
-	require.True(t, c.checkpointCreationMatches(c.ticketSeq.Load(), 1, func(state oracle.GlobalState) bool {
-		return ledgerMetaMatches(state.Ledger("L"), checkpointMetadata("before"))
-	}))
-	require.False(t, c.checkpointCreationMatches(c.ticketSeq.Load(), 1, func(state oracle.GlobalState) bool {
-		return ledgerMetaMatches(state.Ledger("L"), checkpointMetadata("impossible"))
-	}))
-	c.mu.Unlock()
-	require.Equal(t, uint64(1), createTicket)
 }
 
 func TestPredictedCheckpointRejectsTombstonedLedger(t *testing.T) {
@@ -205,7 +194,7 @@ func TestPredictedCheckpointRejectsTombstonedLedger(t *testing.T) {
 		DeleteLedger: &servicepb.DeleteLedgerRequest{Name: "L"},
 	}}))
 	require.True(t, deleted.OK)
-	require.False(t, predictedCheckpointLedgerMatches(deleted.State, "L", &commonpb.LedgerInfo{}))
+	require.False(t, ledgerInfoMatches(deleted.State, &commonpb.LedgerInfo{Name: "L"}))
 }
 
 func checkpointMetadata(value string) map[string]*commonpb.MetadataValue {
@@ -216,22 +205,6 @@ func checkpointMetadataWrite(value string, sequence uint64) (oracleBulk oracle.B
 	md := checkpointMetadata(value)
 
 	return bulkOf(&servicepb.Request{Type: &servicepb.Request_SaveLedgerMetadata{SaveLedgerMetadata: &servicepb.SaveLedgerMetadataRequest{Ledger: "L", Metadata: md}}}), &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: sequence, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SavedLedgerMetadata{SavedLedgerMetadata: &commonpb.SavedLedgerMetadataLog{Ledger: "L", Metadata: md}}}}}}
-}
-
-func TestCheckpointDeletionRetainsFrozenSnapshotWithoutChangingReaders(t *testing.T) {
-	t.Parallel()
-	c := NewChecker([]string{"L"}, nil)
-	write, response := checkpointMetadataWrite("frozen", 10)
-	c.validateBulkSuccess(write, response)
-	create := bulkOf(&servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}}})
-	c.validateBulkSuccess(create, checkpointCreateResponse(11, 1))
-	frozen := c.checkpoints[1]
-	del := bulkOf(&servicepb.Request{Type: &servicepb.Request_DeleteQueryCheckpoint{DeleteQueryCheckpoint: &servicepb.DeleteQueryCheckpointRequest{CheckpointId: 1}}})
-	c.validateBulkSuccess(del, &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: 12, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeletedQueryCheckpoint{DeletedQueryCheckpoint: &commonpb.DeletedQueryCheckpointLog{CheckpointId: 1}}}}}})
-	require.Empty(t, c.checkpoints)
-	require.Equal(t, []uint64{1}, c.deletedCheckpoints)
-	require.True(t, ledgerMetaMatches(c.deletedCheckpointSnapshots[1].state.Ledger("L"), checkpointMetadata("frozen")))
-	require.True(t, ledgerMetaMatches(frozen.state.Ledger("L"), checkpointMetadata("frozen")), "a read already in flight retains its frozen value")
 }
 
 func TestCheckpointReplayMustPreserveIdentityAndFrontier(t *testing.T) {
@@ -254,18 +227,55 @@ func checkpointCreateResponse(sequence, id uint64) *servicepb.ApplyResponse {
 	return &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: sequence, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: id, MaxSequence: sequence - 1, AppliedIndex: sequence, CreatedAt: &commonpb.Timestamp{Data: 1}}}}}}}
 }
 
-func TestDeletedCheckpointSnapshotsHaveBoundedRetention(t *testing.T) {
+// A creation mostly lands last, the one place admission accepts it, but every
+// other position and a second creation stay reachable.
+func TestMixCheckpointBulkPlacesCreationEverywhere(t *testing.T) {
 	t.Parallel()
-	c := NewChecker([]string{"L"}, nil)
-	create := bulkOf(&servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}}})
-	for id := uint64(1); id <= deletedCheckpointHistoryCap+1; id++ {
-		c.validateBulkSuccess(create, checkpointCreateResponse(id*2, id))
-		del := bulkOf(&servicepb.Request{Type: &servicepb.Request_DeleteQueryCheckpoint{DeleteQueryCheckpoint: &servicepb.DeleteQueryCheckpointRequest{CheckpointId: id}}})
-		c.validateBulkSuccess(del, &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: id*2 + 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeletedQueryCheckpoint{DeletedQueryCheckpoint: &commonpb.DeletedQueryCheckpointLog{CheckpointId: id}}}}}})
-	}
-	require.Len(t, c.deletedCheckpointSnapshots, deletedCheckpointHistoryCap)
-	require.Len(t, c.deletedCheckpoints, deletedCheckpointHistoryCap)
-	require.NotContains(t, c.deletedCheckpointSnapshots, uint64(1))
-	require.NotContains(t, c.deletedCheckpoints, uint64(1))
-	require.Contains(t, c.deletedCheckpointSnapshots, uint64(deletedCheckpointHistoryCap+1))
+	hegel.Test(t, func(ht *hegel.T) {
+		src := generation.NewSource(ht)
+		ordinary := bulkOf(oracletest.TxReqL("L", "world", "a", "USD", 1), oracletest.TxReqL("L", "world", "b", "USD", 1))
+
+		const draws = 5000
+
+		positions := map[int]int{}
+		doubled := 0
+		for range draws {
+			mixed := mixCheckpointBulk(src, createCheckpointBulk(), ordinary)
+			creations := 0
+			for i, req := range mixed.Requests {
+				if req.GetCreateQueryCheckpoint() != nil {
+					creations++
+					if creations == 1 {
+						positions[i-len(mixed.Requests)+1]++
+					}
+				}
+			}
+			if creations > 1 {
+				doubled++
+			}
+		}
+
+		require.Greater(t, positions[0], draws*7/10, "the first creation is mostly last")
+		require.NotZero(t, positions[-1], "a creation before the last order is reachable")
+		require.NotZero(t, positions[-2], "a creation before every order is reachable")
+		require.NotZero(t, doubled, "a second creation is reachable")
+	}, hegel.WithTestCases(1), hegel.WithDatabase(""), hegel.WithBackend(hegel.BackendURandom))
+}
+
+func TestCheckpointCreatePlacement(t *testing.T) {
+	t.Parallel()
+	tx := oracletest.TxReqL("L", "world", "a", "USD", 1)
+	create := createCheckpointBulk().Requests[0]
+
+	require.True(t, isCheckpointCreate(bulkOf(tx, create)))
+	require.False(t, isCheckpointCreate(bulkOf(create, tx)), "admission refuses it, so no ID is assigned")
+	require.False(t, isCheckpointCreate(bulkOf(create, create)))
+	require.False(t, isCheckpointCreate(bulkOf(tx)))
+
+	misplaced := status.Error(codes.InvalidArgument, "invalid argument")
+	require.True(t, rejectionServed(misplaced, oracle.ReasonCheckpointOrderNotLast))
+	require.False(t, rejectionServed(status.Error(codes.FailedPrecondition, "x"), oracle.ReasonCheckpointOrderNotLast))
+	reasoned, err := status.New(codes.InvalidArgument, "x").WithDetails(&errdetails.ErrorInfo{Reason: domain.ErrReasonValidation})
+	require.NoError(t, err)
+	require.False(t, rejectionServed(reasoned.Err(), oracle.ReasonCheckpointOrderNotLast), "a typed validation rejection is another refusal")
 }

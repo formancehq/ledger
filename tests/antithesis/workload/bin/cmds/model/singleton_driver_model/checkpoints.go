@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/tests/oracle"
@@ -10,23 +12,14 @@ import (
 
 // The model template owns its cluster's checkpoint timeline. This must match
 // the server's query-checkpoint-limit configuration (10 by default).
-const (
-	defaultModelCheckpointLimit = 10
-	deletedCheckpointHistoryCap = 10
-)
+const defaultModelCheckpointLimit = 10
 
 // A 100-year interval exercises configuration without introducing scheduler
 // writes outside the model driver's observed Apply stream during a test run.
 var modelCheckpointCrons = []string{"@every 876000h", "@every 900000h", "@every 950000h"}
 
-type checkpointSnapshot struct {
-	state       oracle.GlobalState
-	maxSequence uint64
-}
-
-// generateCheckpointBulk emits singleton bulks so a checkpoint's max_sequence
-// is the predecessor of its creation log. Ordinary workers continue writing
-// while the checkpoint Apply is in flight.
+// generateCheckpointBulk emits one checkpoint lifecycle request. Ordinary
+// workers continue writing while the checkpoint Apply is in flight.
 func generateCheckpointBulk(src *generation.Source, state oracle.GlobalState) oracle.Bulk {
 	ids := state.QueryCheckpointIDs()
 	var req *servicepb.Request
@@ -51,6 +44,28 @@ func generateCheckpointBulk(src *generation.Source, state oracle.GlobalState) or
 	}
 
 	return oracle.Bulk{Requests: []*servicepb.Request{req}}
+}
+
+// mixCheckpointBulk places the checkpoint requests among an ordinary bulk's
+// orders. A creation lands last four times in five, the only place admission
+// accepts it; anywhere else, or doubled, the whole bulk must be refused.
+func mixCheckpointBulk(src *generation.Source, checkpoint, ordinary oracle.Bulk) oracle.Bulk {
+	reqs := slices.Clone(ordinary.Requests)
+	place := func(req *servicepb.Request) {
+		at := len(reqs)
+		if req.GetCreateQueryCheckpoint() == nil || !percentChance(src, 80) {
+			at = src.Intn(len(reqs) + 1)
+		}
+		reqs = slices.Insert(reqs, at, req)
+	}
+	for _, req := range checkpoint.Requests {
+		place(req)
+	}
+	if oneIn(src, 10) {
+		place(&servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}}})
+	}
+
+	return oracle.Bulk{Requests: reqs}
 }
 
 // checkpointOrdersMatch checks the independent lifecycle prediction against
@@ -91,36 +106,22 @@ func checkpointOrdersMatch(bulk oracle.Bulk, orders []oracle.OrderResult, logs [
 	return true
 }
 
-// recordCheckpoints runs only after a validated commit advances modelState.
-// Creates are singleton bulks, so the post-state has precisely the business
-// contents at max_sequence. Readers hold a value copy even after deletion. A
-// bounded history also retains known snapshots for later reads on replicas
-// that have not removed the files.
+// recordCheckpoints runs only after a validated commit advances modelState:
+// it teaches the oracle each created checkpoint's max_sequence and credits the
+// lifecycle coverage. The oracle froze the checkpoint's state when it applied
+// the creation. Caller holds c.mu.
 func (c *Checker) recordCheckpoints(logs []*commonpb.Log) {
 	for _, log := range logs {
 		payload := log.GetPayload()
 		switch {
 		case payload.GetCreatedQueryCheckpoint() != nil:
 			cp := payload.GetCreatedQueryCheckpoint()
-			c.checkpoints[cp.GetCheckpointId()] = checkpointSnapshot{state: c.modelState, maxSequence: cp.GetMaxSequence()}
+			c.modelState.LearnQueryCheckpointSequence(cp.GetCheckpointId(), cp.GetMaxSequence())
 			noteCheckpointCoverage(checkpointCreateCoverage)
+			if len(logs) > 1 {
+				noteCheckpointCoverage(checkpointMixedCreateCoverage)
+			}
 		case payload.GetDeletedQueryCheckpoint() != nil:
-			id := payload.GetDeletedQueryCheckpoint().GetCheckpointId()
-			snapshot, known := c.checkpoints[id]
-			delete(c.checkpoints, id)
-			// Inherited checkpoints have no captured business state. Do not
-			// invent one for validating successful reads after deletion.
-			if !known {
-				noteCheckpointCoverage(checkpointDeleteCoverage)
-
-				continue
-			}
-			c.deletedCheckpointSnapshots[id] = snapshot
-			c.deletedCheckpoints = append(c.deletedCheckpoints, id)
-			if len(c.deletedCheckpoints) > deletedCheckpointHistoryCap {
-				delete(c.deletedCheckpointSnapshots, c.deletedCheckpoints[0])
-				c.deletedCheckpoints = c.deletedCheckpoints[1:]
-			}
 			noteCheckpointCoverage(checkpointDeleteCoverage)
 		case payload.GetSetQueryCheckpointSchedule() != nil:
 			noteCheckpointCoverage(checkpointScheduleSetCoverage)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,83 +13,145 @@ import (
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
 )
 
-func TestCheckpointReadsRejectLiveMutation(t *testing.T) {
+func createCheckpointBulk() oracle.Bulk {
+	return bulkOf(&servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}}})
+}
+
+func deleteCheckpointResponse(sequence, id uint64) (oracle.Bulk, *servicepb.ApplyResponse) {
+	return bulkOf(&servicepb.Request{Type: &servicepb.Request_DeleteQueryCheckpoint{DeleteQueryCheckpoint: &servicepb.DeleteQueryCheckpointRequest{CheckpointId: id}}}),
+		&servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: sequence, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeletedQueryCheckpoint{DeletedQueryCheckpoint: &commonpb.DeletedQueryCheckpointLog{CheckpointId: id}}}}}}
+}
+
+func ledgerMetaAt(c *Checker, at readAt, value string) bool {
+	return c.matchesRead(at, "TEST", func(state oracle.GlobalState) bool {
+		return ledgerMetaMatches(state.Ledger("L"), checkpointMetadata(value))
+	})
+}
+
+func TestCheckpointReadResolvesFrozenState(t *testing.T) {
 	t.Parallel()
-	frozen := buildGlobal(t, oracletest.TxReqL("L", "world", "acc:1", "USD", 5))
-	result := frozen.Apply(oracle.Bulk{Requests: []*servicepb.Request{oracletest.RevertReqL("L", 1, true)}})
+	c := NewChecker([]string{"L"}, nil)
+	before, beforeResponse := checkpointMetadataWrite("before", 10)
+	c.validateBulkSuccess(before, beforeResponse)
+	c.validateBulkSuccess(createCheckpointBulk(), checkpointCreateResponse(11, 1))
+	after, afterResponse := checkpointMetadataWrite("after", 12)
+	c.validateBulkSuccess(after, afterResponse)
+
+	require.True(t, ledgerMetaAt(c, readAt{checkpoint: 1}, "before"))
+	require.False(t, ledgerMetaAt(c, readAt{checkpoint: 1}, "after"), "a checkpoint never serves later business data")
+	require.True(t, ledgerMetaAt(c, readAt{}, "after"))
+	require.False(t, ledgerMetaAt(c, readAt{checkpoint: 2}, "before"), "a never-created checkpoint serves nothing")
+
+	notFound := status.Error(codes.NotFound, "query checkpoint not found")
+	require.False(t, c.checkpointAbsent(readAt{checkpoint: 1}, notFound), "a registered checkpoint cannot vanish")
+	require.True(t, c.checkpointAbsent(readAt{checkpoint: 2}, notFound))
+	require.False(t, c.checkpointAbsent(readAt{checkpoint: 2}, status.Error(codes.Internal, "I/O failure")), "absence does not excuse an unrelated error")
+	require.False(t, c.checkpointAbsent(readAt{}, notFound), "a live read targets no checkpoint")
+}
+
+func TestDeletedCheckpointServesFrozenStateOrNotFound(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	write, response := checkpointMetadataWrite("frozen", 10)
+	c.validateBulkSuccess(write, response)
+	c.validateBulkSuccess(createCheckpointBulk(), checkpointCreateResponse(11, 1))
+	c.validateBulkSuccess(deleteCheckpointResponse(12, 1))
+
+	require.True(t, ledgerMetaAt(c, readAt{checkpoint: 1}, "frozen"), "a replica may still serve the frozen checkpoint after deletion")
+	require.True(t, c.checkpointAbsent(readAt{checkpoint: 1}, status.Error(codes.NotFound, "deleted")))
+}
+
+func TestCheckpointReadOutlivesLaterLedgerDeletion(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	tx := oracle.Bulk{Requests: []*servicepb.Request{oracletest.TxReqL("L", "world", "acc:1", "USD", 5)}}
+	result := c.modelState.Apply(tx)
 	require.True(t, result.OK)
-	account := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{{Asset: "USD", Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal("5"), Output: commonpb.MustBigUintFromDecimal("0"), Balance: commonpb.MustSignedBigIntFromDecimal("5")}}}, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
-	require.True(t, checkpointAccountReadMatches(frozen, "L", "acc:1", account, true, false))
-	account.UpdatedAt = stamp(2)
-	account.Volumes[0].Volumes.Output = commonpb.MustBigUintFromDecimal("5")
-	account.Volumes[0].Volumes.Balance = commonpb.MustSignedBigIntFromDecimal("0")
-	require.True(t, checkpointAccountReadMatches(result.State, "L", "acc:1", account, true, false))
-	require.False(t, checkpointAccountReadMatches(frozen, "L", "acc:1", account, true, false))
-	require.True(t, checkpointTransactionReadMatches(frozen, "L", 1, serverTxFromRec(frozen.Ledger("L").Txs().Get(0)), true))
-	require.False(t, checkpointTransactionReadMatches(frozen, "L", 1, serverTxFromRec(result.State.Ledger("L").Txs().Get(0)), true))
-	require.False(t, checkpointTransactionReadMatches(frozen, "L", 1, nil, false))
-	require.True(t, checkpointTransactionReadMatches(frozen, "L", 2, nil, false))
-}
-
-func TestCheckpointMissingRequiresNotFoundStatus(t *testing.T) {
-	t.Parallel()
-	require.True(t, checkpointNotFound(status.Error(codes.NotFound, "query checkpoint 7 not found")))
-	require.False(t, checkpointNotFound(nil))
-	require.False(t, checkpointNotFound(errors.New("query checkpoint 7 not found")))
-	for _, code := range []codes.Code{codes.Internal, codes.FailedPrecondition, codes.Unavailable, codes.InvalidArgument} {
-		require.False(t, checkpointNotFound(status.Error(code, "query checkpoint 7 not found")))
-	}
-}
-
-func TestCheckpointMetadataOnlyAccountWithLaterVolume(t *testing.T) {
-	t.Parallel()
-	value := &commonpb.MetadataValue{Type: &commonpb.MetadataValue_StringValue{StringValue: "before"}}
-	frozen := buildGlobal(t, oracletest.TxReqL("L", "world", "z", "USD", 5), oracletest.AddAccountMetaReq("a", "phase", value))
-	account := &commonpb.Account{Address: "a", Metadata: map[string]*commonpb.MetadataValue{"phase": value}, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
-	require.True(t, checkpointAccountReadMatches(frozen, "L", "a", account, true, false))
-	require.False(t, checkpointAccountReadMatches(frozen, "L", "a", nil, false, false))
-}
-
-func TestCheckpointReadAcceptsEmptyAccountWithoutInventingState(t *testing.T) {
-	t.Parallel()
-	frozen := oracle.NewGlobalState()
-	require.True(t, checkpointAccountReadMatches(frozen, "L", "empty", &commonpb.Account{Address: "empty"}, true, false))
-	require.False(t, checkpointAccountReadMatches(frozen, "L", "empty", &commonpb.Account{Address: "empty", Metadata: checkpointMetadata("ghost")}, true, false))
-}
-
-func TestDeletedCheckpointReadAcceptsOnlyFrozenSuccessOrNotFound(t *testing.T) {
-	t.Parallel()
-	c := NewChecker([]string{"L"}, nil)
-	frozen := buildGlobal(t, oracletest.TxReqL("L", "world", "acc:1", "USD", 5))
-	c.modelState = frozen
-	create := bulkOf(&servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}}})
-	c.validateBulkSuccess(create, checkpointCreateResponse(11, 1))
-	require.False(t, c.checkpointReadOutcomeMatches(1, 0, false, status.Error(codes.NotFound, "missing live checkpoint")))
-	del := bulkOf(&servicepb.Request{Type: &servicepb.Request_DeleteQueryCheckpoint{DeleteQueryCheckpoint: &servicepb.DeleteQueryCheckpointRequest{CheckpointId: 1}}})
-	c.validateBulkSuccess(del, &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: 12, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeletedQueryCheckpoint{DeletedQueryCheckpoint: &commonpb.DeletedQueryCheckpointLog{CheckpointId: 1}}}}}})
-	frozen = c.deletedCheckpointSnapshots[1].state
-	account := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{{Asset: "USD", Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal("5"), Output: commonpb.MustBigUintFromDecimal("0"), Balance: commonpb.MustSignedBigIntFromDecimal("5")}}}, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
-	require.True(t, c.checkpointReadOutcomeMatches(1, 0, checkpointAccountReadMatches(frozen, "L", "acc:1", account, true, false), nil), "a replica may still serve the frozen checkpoint after deletion")
-	account.Volumes[0].Volumes.Input = commonpb.MustBigUintFromDecimal("9")
-	account.Volumes[0].Volumes.Balance = commonpb.MustSignedBigIntFromDecimal("9")
-	require.False(t, c.checkpointReadOutcomeMatches(1, 0, checkpointAccountReadMatches(frozen, "L", "acc:1", account, true, false), nil), "deletion must never permit newer business data")
-	require.True(t, c.checkpointReadOutcomeMatches(1, 0, false, status.Error(codes.NotFound, "deleted")))
-	require.False(t, c.checkpointReadOutcomeMatches(1, 0, true, status.Error(codes.Internal, "I/O failure")))
-}
-
-func TestLiveCheckpointTransactionAbsenceMatchesFrozenState(t *testing.T) {
-	t.Parallel()
-	c := NewChecker([]string{"L"}, nil)
-	c.modelState = buildGlobal(t, oracletest.TxReqL("L", "world", "acc:1", "USD", 5))
-	create := bulkOf(&servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}}})
-	c.validateBulkSuccess(create, checkpointCreateResponse(11, 1))
-	frozen := c.checkpoints[1].state
-	notFound := status.Error(codes.NotFound, "transaction not found")
-	require.True(t, c.checkpointReadOutcomeMatches(1, 0, checkpointTransactionReadMatches(frozen, "L", 2, nil, false), notFound), "NotFound also describes a transaction absent from a live frozen checkpoint")
-	require.False(t, c.checkpointReadOutcomeMatches(1, 0, checkpointTransactionReadMatches(frozen, "L", 1, nil, false), notFound), "a known frozen transaction cannot disappear while the checkpoint remains live")
+	c.modelState = result.State
+	c.validateBulkSuccess(createCheckpointBulk(), checkpointCreateResponse(11, 1))
 	deleted := c.modelState.Apply(bulkOf(&servicepb.Request{Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: "L"}}}))
 	require.True(t, deleted.OK)
 	c.modelState = deleted.State
-	require.False(t, c.checkpointReadOutcomeMatches(1, 0, checkpointTransactionReadMatches(frozen, "L", 1, nil, false), notFound), "deleting the live ledger cannot make a frozen transaction disappear")
-	require.False(t, c.checkpointReadOutcomeMatches(1, 0, checkpointTransactionReadMatches(frozen, "L", 2, nil, false), status.Error(codes.Internal, "I/O failure")), "absence does not excuse an unrelated error")
+
+	served := func(at readAt) bool {
+		return c.matchesRead(at, "TEST", func(state oracle.GlobalState) bool {
+			ls, live := liveLedgerState(state, "L")
+
+			return live && ls.Txs().Len() == 1
+		})
+	}
+	require.True(t, served(readAt{checkpoint: 1}), "the checkpoint froze the ledger before its deletion")
+	require.False(t, served(readAt{}))
+}
+
+func TestInflightCheckpointReadResolvesItsCapture(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	before, beforeResponse := checkpointMetadataWrite("before", 10)
+	c.validateBulkSuccess(before, beforeResponse)
+	c.registerInflight(createCheckpointBulk())
+	after, _ := checkpointMetadataWrite("after", 12)
+	c.registerInflight(after)
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}
+
+	require.True(t, ledgerMetaAt(c, at, "before"))
+	require.True(t, ledgerMetaAt(c, at, "after"), "the create may commit after the in-flight write")
+	require.False(t, ledgerMetaAt(c, at, "impossible"))
+	require.True(t, c.checkpointAbsent(at, status.Error(codes.NotFound, "not yet created")))
+}
+
+func TestCheckpointAuditStopsAtItsCreation(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	write, response := checkpointMetadataWrite("frozen", 10)
+	c.validateBulkSuccess(write, response)
+	c.validateBulkSuccess(createCheckpointBulk(), checkpointCreateResponse(11, 1))
+	c.validateBulkSuccess(deleteCheckpointResponse(12, 1))
+
+	creation := auditEntry{seq: 2, orderCount: 1, minLog: 11, maxLog: 11}
+	deletion := auditEntry{seq: 3, orderCount: 1, minLog: 12, maxLog: 12}
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}
+	require.Empty(t, c.validateAuditPage(at, c.auditLearnSeq, []auditEntry{creation}, true, nil, 5, 0, "").finding)
+	require.Equal(t, "checkpoint audit entry past its frozen horizon",
+		c.validateAuditPage(at, c.auditLearnSeq, []auditEntry{deletion, creation}, true, nil, 5, 0, "").finding)
+	require.Empty(t, c.validateAuditPage(readAt{maxTicket: at.maxTicket}, c.auditLearnSeq, []auditEntry{deletion, creation}, true, nil, 5, 0, "").finding,
+		"the live trail holds the later system entry")
+}
+
+func TestAuditPageForUncreatedCheckpoint(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	write, response := checkpointMetadataWrite("live", 10)
+	c.validateBulkSuccess(write, response)
+
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}
+	require.Equal(t, "audit page served for a checkpoint no candidate created",
+		c.validateAuditPage(at, c.auditLearnSeq, nil, true, nil, 5, 0, "").finding)
+
+	create := createCheckpointBulk()
+	c.registerInflight(create)
+	at.maxTicket = c.ticketSeq.Load()
+	require.Empty(t, c.validateAuditPage(at, c.auditLearnSeq, nil, true, nil, 5, 0, "").finding,
+		"a creation still in flight may already serve the checkpoint")
+}
+
+func TestMixedCheckpointCreationFreezesItsWholeBulk(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	before, beforeResponse := checkpointMetadataWrite("before", 10)
+	c.validateBulkSuccess(before, beforeResponse)
+	write, writeResponse := checkpointMetadataWrite("same bulk", 11)
+	mixed := bulkOf(write.Requests[0], createCheckpointBulk().Requests[0])
+	c.validateBulkSuccess(mixed, &servicepb.ApplyResponse{Logs: append(writeResponse.GetLogs(), checkpointCreateResponse(12, 1).GetLogs()...)})
+	after, afterResponse := checkpointMetadataWrite("after", 13)
+	c.validateBulkSuccess(after, afterResponse)
+
+	require.True(t, ledgerMetaAt(c, readAt{checkpoint: 1}, "same bulk"), "the creation captures the orders before it")
+	require.True(t, ledgerMetaAt(c, readAt{}, "after"))
+
+	entry := auditEntry{seq: 3, ledgers: []string{"L"}, orderCount: 2, minLog: 11, maxLog: 12}
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}
+	require.Empty(t, c.validateAuditPage(at, c.auditLearnSeq, []auditEntry{entry}, true, nil, 5, 0, "").finding,
+		"the creation's own entry names its ledger and ends one past max_sequence")
+	require.Empty(t, c.validateAuditPage(readAt{maxTicket: at.maxTicket}, c.auditLearnSeq, []auditEntry{entry}, false, nil, 1, 0, "3").finding)
 }

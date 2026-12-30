@@ -8,6 +8,8 @@ import (
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/holiman/uint256"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
@@ -573,7 +575,7 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 	c.admittedBases(maxTicket, failedBulk, func(base oracle.GlobalState, verdicts []oracle.Admission) bool {
 		for _, verdict := range verdicts {
 			res := base.ApplyAdmitted(failedBulk, verdict)
-			if !res.OK && internal.HasErrorReason(reqErr, res.Reason) && failureFactsMatch(reqErr, res.Details) {
+			if !res.OK && rejectionServed(reqErr, res.Reason) && failureFactsMatch(reqErr, res.Details) {
 				reason, details = res.Reason, res.Details
 				matched = true
 
@@ -599,7 +601,11 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 		}
 		invalidOptIn := reason == domain.ErrReasonValidation && bulkHasInvalidSkippableReason(failedBulk)
 		emitCoverage(invalidOptIn, invalidSkipCoverageMessage, nil)
-		c.recordRejection(failedBulk, reason, details)
+		// Admission refuses a misplaced creation before a proposal exists, so
+		// the audit trail never records it.
+		if reason != oracle.ReasonCheckpointOrderNotLast {
+			c.recordRejection(failedBulk, reason, details)
+		}
 		emitCoverage(details != nil, coverageFailureFactsMessage, internal.Details{"reason": reason})
 		// Coverage: each deliberately-triggered rejection branch must actually be
 		// exercised — if one stops firing, the generator has stopped emitting that
@@ -607,6 +613,8 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 		switch reason {
 		case domain.ErrReasonCheckpointLimitReached:
 			noteCheckpointCoverage(checkpointLimitCoverage)
+		case oracle.ReasonCheckpointOrderNotLast:
+			noteCheckpointCoverage(checkpointMisplacedCoverage)
 		case domain.ErrReasonInsufficientFunds:
 			assert.Reachable("singleton_driver_model: insufficient-funds rejection exercised", internal.Details{})
 		case domain.ErrReasonTransactionReferenceConflict:
@@ -659,6 +667,16 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 		"modelTypes":  modelTypes,
 		"buffered":    buffered,
 	})
+}
+
+// rejectionServed reports whether err is the rejection reason names. A
+// misplaced checkpoint creation is served as a bare InvalidArgument.
+func rejectionServed(err error, reason string) bool {
+	if reason == oracle.ReasonCheckpointOrderNotLast {
+		return status.Code(err) == codes.InvalidArgument && internal.ErrorReason(err) == ""
+	}
+
+	return internal.HasErrorReason(err, reason)
 }
 
 // failureFactsMatch reports whether a rejection's ErrorInfo metadata is the
@@ -734,9 +752,10 @@ func liveLedgerState(base oracle.GlobalState, ledger string) (oracle.LedgerState
 // on the SAME base — the read is one atomic snapshot.
 //
 // A served account also carries its lifetime's dates (accountDatesMatch); a
-// NotFound carries none to check.
-func (c *Checker) validateAccountRead(maxTicket uint64, ledger, addr, asset string, serverVols map[assetColor]oracle.VolumePair, wellFormed bool, serverMeta map[string]*commonpb.MetadataValue, found, collapsed bool, acct *commonpb.Account) {
-	if wellFormed && c.matchesModel(maxTicket, "READ", func(base oracle.GlobalState) bool {
+// NotFound carries none to check. Only live reads feed the cross-read date
+// history: a checkpoint can serve an earlier lifetime of the address.
+func (c *Checker) validateAccountRead(at readAt, ledger, addr, asset string, serverVols map[assetColor]oracle.VolumePair, wellFormed bool, serverMeta map[string]*commonpb.MetadataValue, found, collapsed bool, acct *commonpb.Account) {
+	if wellFormed && c.matchesRead(at, "READ", func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return !found
@@ -747,14 +766,15 @@ func (c *Checker) validateAccountRead(maxTicket uint64, ledger, addr, asset stri
 
 		return accountVolumesMatch(ls, addr, serverVols, collapsed) && metadataMatches(ls, addr, serverMeta)
 	}) {
-		if found {
-			c.observeAccountDates(maxTicket, ledger, acct)
+		if found && at.checkpoint == 0 {
+			c.observeAccountDates(at.maxTicket, ledger, acct)
 		}
 
 		return
 	}
 
 	assert.Unreachable("singleton_driver_model: account read outside model", internal.Details{
+		"checkpoint":  at.checkpoint,
 		"ledger":      ledger,
 		"address":     addr,
 		"asset":       asset,
@@ -834,40 +854,53 @@ func metadataMatches(ls oracle.LedgerState, addr string, serverMeta map[string]*
 }
 
 // validateLedgerRead checks one GetLedger snapshot against the model: legal iff
-// some candidate base holds both the server's chart (account types) and exactly
-// the server's ledger metadata and enforcement mode. All must hold on the SAME base — the read is one
-// atomic snapshot.
-func (c *Checker) validateLedgerRead(maxTicket uint64, ledger string, serverTypes map[string]*commonpb.AccountType, serverMeta map[string]*commonpb.MetadataValue, mode commonpb.ChartEnforcementMode) {
-	if c.matchesModel(maxTicket, "LEDGER", func(base oracle.GlobalState) bool {
-		lc, exists := base.Lifecycle(ledger)
-		if !exists || lc.Deleted {
-			return false
-		}
-		ls := base.Ledger(ledger)
+// some candidate base holds the whole LedgerInfo (see ledgerInfoMatches) — the
+// read is one atomic snapshot. The identity is pinned to what the ledger's
+// creation reported, as for a listing row.
+func (c *Checker) validateLedgerRead(at readAt, ledger string, info *commonpb.LedgerInfo) {
+	if violation := ledgerInfoStructureViolation(info); violation != "" {
+		assert.Unreachable("singleton_driver_model: served ledger is malformed", internal.Details{
+			"checkpoint": at.checkpoint,
+			"ledger":     ledger,
+			"violation":  violation,
+		})
 
-		return ledgerReadMatches(ls, serverTypes, serverMeta, mode)
+		return
+	}
+
+	if info.GetName() == ledger && c.matchesRead(at, "LEDGER", func(base oracle.GlobalState) bool {
+		return ledgerInfoMatches(base, info)
 	}) {
+		if diverged := c.ledgerIdentityViolation([]*commonpb.LedgerInfo{info}); diverged != "" {
+			assert.Unreachable("singleton_driver_model: served ledger identity is not the one creation reported", internal.Details{
+				"checkpoint": at.checkpoint,
+				"ledger":     diverged,
+				"servedId":   info.GetId(),
+				"createdAt":  info.GetCreatedAt().String(),
+			})
+		}
+
 		return
 	}
 
 	assert.Unreachable("singleton_driver_model: ledger read outside model", internal.Details{
-		"ledger":      ledger,
-		"serverTypes": len(serverTypes),
-		"serverMeta":  renderMetaMap(serverMeta),
-		"modelMeta":   c.modelLedgerMetaDump(ledger),
-		"serverChart": renderChart(serverTypes),
-		"modelChart":  c.modelChartDump(ledger),
+		"checkpoint":   at.checkpoint,
+		"ledger":       ledger,
+		"servedName":   info.GetName(),
+		"serverMeta":   renderMetaMap(info.GetMetadata()),
+		"modelMeta":    c.modelLedgerMetaDump(ledger),
+		"serverChart":  renderChart(info.GetAccountTypes()),
+		"modelChart":   c.modelChartDump(ledger),
+		"serverSchema": renderSchema(info.GetMetadataSchema()),
+		"modelSchema":  c.modelSchemaDump(ledger),
+		"serverMode":   info.GetMode().String(),
 	})
-}
-
-func ledgerReadMatches(ls oracle.LedgerState, types map[string]*commonpb.AccountType, meta map[string]*commonpb.MetadataValue, mode commonpb.ChartEnforcementMode) bool {
-	return chartMatches(ls, types) && ledgerMetaMatches(ls, meta) && ls.DefaultEnforcementMode() == mode
 }
 
 // validateLedgerNotFound accepts NotFound only when some legal serialization
 // has not created the ledger yet or has already deleted it.
-func (c *Checker) validateLedgerNotFound(maxTicket uint64, ledger, operation string) {
-	if c.matchesModel(maxTicket, operation+" NOT_FOUND", func(base oracle.GlobalState) bool {
+func (c *Checker) validateLedgerNotFound(at readAt, ledger, operation string) {
+	if c.matchesRead(at, operation+" NOT_FOUND", func(base oracle.GlobalState) bool {
 		lc, exists := base.Lifecycle(ledger)
 
 		return !exists || lc.Deleted
@@ -876,8 +909,9 @@ func (c *Checker) validateLedgerNotFound(maxTicket uint64, ledger, operation str
 	}
 
 	assert.Unreachable("singleton_driver_model: ledger-scoped read returned unexplained NotFound", internal.Details{
-		"ledger":    ledger,
-		"operation": operation,
+		"ledger":     ledger,
+		"operation":  operation,
+		"checkpoint": at.checkpoint,
 	})
 }
 
@@ -928,8 +962,8 @@ func ledgerMetaMatches(ls oracle.LedgerState, serverMeta map[string]*commonpb.Me
 // transaction metadata back (create/add/overwrite/delete/revert), so a divergent
 // stored projection with correct per-write echoes — the ledger-metadata
 // cross-routing bug class — is caught here for transactions.
-func (c *Checker) validateTransactionRead(maxTicket uint64, ledger string, id uint64, serverTx *commonpb.Transaction, found bool) {
-	if c.matchesModel(maxTicket, "TXREAD", func(base oracle.GlobalState) bool {
+func (c *Checker) validateTransactionRead(at readAt, ledger string, id uint64, serverTx *commonpb.Transaction, found bool) {
+	if c.matchesRead(at, "TXREAD", func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return !found
@@ -949,6 +983,7 @@ func (c *Checker) validateTransactionRead(maxTicket uint64, ledger string, id ui
 	}
 
 	assert.Unreachable("singleton_driver_model: transaction read outside model", internal.Details{
+		"checkpoint":    at.checkpoint,
 		"ledger":        ledger,
 		"id":            id,
 		"found":         found,

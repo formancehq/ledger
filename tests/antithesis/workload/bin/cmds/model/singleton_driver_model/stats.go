@@ -69,25 +69,27 @@ func modelUsage(ls oracle.LedgerState) statsUsage {
 // chain their projection has folded. The request carries no MinLogSequence, so
 // linearizable routing — a ReadIndex barrier plus WaitForApplied in
 // RoutedController.readCtrl — is what puts the boundary read at or beyond every
-// bulk the model has observed committed.
+// bulk the model has observed committed. A checkpoint read serves only the
+// boundaries: the usage store keeps no checkpointed projection.
 func runLedgerStats(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
-	ledger, absent := pickLedgerReadTarget(src, c.ledgerNamesSnapshot(), 2)
-
 	c.mu.Lock()
+	checkpoint, _ := c.pickReadCheckpoint(src)
 	readID := c.registerRead()
 	c.mu.Unlock()
 	defer c.finishRead(readID)
 
+	ledger, absent := pickLedgerReadTarget(src, c.ledgerNamesSnapshot(), 2)
+
 	readCtx := metadata.AppendToOutgoingContext(ctx, "x-consistency", "linearizable")
 
-	stats, err := client.GetLedgerStats(readCtx, &servicepb.GetLedgerStatsRequest{Ledger: ledger})
+	stats, err := client.GetLedgerStats(readCtx, &servicepb.GetLedgerStatsRequest{Ledger: ledger, CheckpointId: checkpoint})
 
 	// High-water at the read's response: only bulks dispatched by now could be
 	// reflected in what the server returned.
-	maxTicket := c.ticketSeq.Load()
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: checkpoint}
 
 	if err != nil {
-		if internal.IsTransient(err) || isShutdownError(err) {
+		if internal.IsTransient(err) || isShutdownError(err) || c.checkpointAbsent(at, err) {
 			return
 		}
 
@@ -99,15 +101,16 @@ func runLedgerStats(src *generation.Source, ctx context.Context, client servicep
 				return
 			}
 
-			c.validateLedgerNotFound(maxTicket, ledger, "GetLedgerStats")
+			c.validateLedgerNotFound(at, ledger, "GetLedgerStats")
 
 			return
 		}
 
 		assert.Unreachable("singleton_driver_model: GetLedgerStats returned unexpected error", internal.Details{
-			"ledger": ledger,
-			"absent": absent,
-			"error":  err.Error(),
+			"ledger":     ledger,
+			"absent":     absent,
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
@@ -116,12 +119,12 @@ func runLedgerStats(src *generation.Source, ctx context.Context, client servicep
 	if absent {
 		// No workload ledger is ever named absent-…, so stats for one describe a
 		// ledger the server holds but the model never created.
-		assert.Unreachable("singleton_driver_model: ledger stats served a ledger outside the fleet", internal.Details{"ledger": ledger})
+		assert.Unreachable("singleton_driver_model: ledger stats served a ledger outside the fleet", internal.Details{"ledger": ledger, "checkpoint": checkpoint})
 
 		return
 	}
 
-	c.validateLedgerStats(maxTicket, ledger, stats)
+	c.validateLedgerStats(at, ledger, stats)
 }
 
 // validateLedgerStats checks one stats snapshot against the model's candidate
@@ -129,25 +132,26 @@ func runLedgerStats(src *generation.Source, ctx context.Context, client servicep
 // read from separate stores at separate fold points — requiring one base to
 // explain both would reject a legal response the moment the usage projection
 // lags the boundary handle, which it does by design.
-func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *commonpb.LedgerStats) {
+func (c *Checker) validateLedgerStats(at readAt, ledger string, stats *commonpb.LedgerStats) {
 	txCount := stats.GetTransactionCount()
 	logCount := stats.GetLogCount()
 
 	// TransactionCount and LogCount are next_id-1 off one boundaries read, so the
 	// pair is exactly some base's — neither field can come from a different state
 	// than the other.
-	if !c.matchesModel(maxTicket, "STATSBOUNDS", func(base oracle.GlobalState) bool {
+	if !c.matchesRead(at, "STATSBOUNDS", func(base oracle.GlobalState) bool {
 		ls := base.Ledger(ledger)
 
 		return txCount == modelCount(ls.Txs().Len()) && logCount == uint64(len(ls.LogDates()))
 	}) {
 		assert.Unreachable("singleton_driver_model: ledger stats boundaries outside model", internal.Details{
+			"checkpoint":     at.checkpoint,
 			"ledger":         ledger,
 			"serverTxCount":  txCount,
 			"serverLogCount": logCount,
 			"modelTxCount":   c.modelTxCount(ledger),
 			"modelLogCount":  c.modelLogCount(ledger),
-			"foldDiag":       c.foldDiag(maxTicket),
+			"foldDiag":       c.foldDiag(at.maxTicket),
 		})
 
 		return
@@ -160,13 +164,28 @@ func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *co
 		numscripts: stats.GetNumscriptExecutionCount(),
 	}
 
+	if at.checkpoint != 0 {
+		if served != (statsUsage{}) {
+			assert.Unreachable("singleton_driver_model: checkpoint ledger stats served usage counters", internal.Details{
+				"checkpoint":       at.checkpoint,
+				"ledger":           ledger,
+				"serverPostings":   served.postings,
+				"serverReferences": served.references,
+				"serverReverts":    served.reverts,
+				"serverNumscripts": served.numscripts,
+			})
+		}
+
+		return
+	}
+
 	// The usagestore snapshot is taken after the boundary handle and its builder
 	// folds with no barrier, so which prefix it holds is unknown. Every counter
 	// here only grows along the chain, so the fully-folded value bounds it above —
 	// and a base satisfying the bound is exactly that, since the loosest bound any
 	// base offers is the fully-folded one. An over-count (a double-applied bulk)
 	// exceeds every base and is caught whatever the lag.
-	if !c.matchesModel(maxTicket, "STATSUSAGE", func(base oracle.GlobalState) bool {
+	if !c.matchesRead(at, "STATSUSAGE", func(base oracle.GlobalState) bool {
 		m := modelUsage(base.Ledger(ledger))
 
 		return served.postings <= m.postings &&
@@ -186,7 +205,7 @@ func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *co
 			"modelReferences":  modelMax.references,
 			"modelReverts":     modelMax.reverts,
 			"modelNumscripts":  modelMax.numscripts,
-			"foldDiag":         c.foldDiag(maxTicket),
+			"foldDiag":         c.foldDiag(at.maxTicket),
 		})
 
 		return

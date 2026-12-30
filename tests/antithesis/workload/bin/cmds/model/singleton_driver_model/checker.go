@@ -123,13 +123,9 @@ type Checker struct {
 	// by mu.
 	accountDates map[accountRef]*lifetimeDates
 
-	// Frozen business states are published only as their creation drains.
-	checkpoints map[uint64]checkpointSnapshot
 	// idemTTL is the cluster policy's idempotency TTL, learned from Discovery.
-	idemTTL                    uint64
-	idemTTLKnown               bool
-	deletedCheckpoints         []uint64
-	deletedCheckpointSnapshots map[uint64]checkpointSnapshot
+	idemTTL      uint64
+	idemTTLKnown bool
 
 	// retypeObs tracks each open retype window's per-node closure progress —
 	// see retypeObservation. Keyed by retypeObsKey. Guarded by mu.
@@ -189,8 +185,12 @@ type observation struct {
 	processed     chan struct{}
 }
 
+// isCheckpointCreate reports whether admission accepts bulk's checkpoint
+// creation, which then assigns the next checkpoint ID if the bulk commits.
 func isCheckpointCreate(bulk oracle.Bulk) bool {
-	return len(bulk.Requests) == 1 && bulk.Requests[0].GetCreateQueryCheckpoint() != nil
+	present, last := oracle.CheckpointCreationPlaced(bulk.Requests)
+
+	return present && last
 }
 
 // Buffered observation awaiting in-order replay. minSeq = the bulk's smallest
@@ -243,26 +243,24 @@ func NewChecker(ledgerNames []string, schemas map[string][]*commonpb.SetMetadata
 
 	prefix := strings.TrimSuffix(ledgerNames[0], "-0")
 	c := &Checker{
-		ledgerNames:                ledgerNames,
-		ledgerPrefix:               prefix,
-		liveTarget:                 len(ledgerNames),
-		inflight:                   map[uint64]oracle.Bulk{},
-		reads:                      map[uint64]struct{}{},
-		incoming:                   make(chan observation, incomingBuffer),
-		modelState:                 modelState,
-		checkpoints:                map[uint64]checkpointSnapshot{},
-		deletedCheckpointSnapshots: map[uint64]checkpointSnapshot{},
-		retypeObs:                  map[string]*retypeObservation{},
-		pendingDeleted:             map[string]struct{}{},
-		pendingPromoted:            map[string]struct{}{},
-		reservedLedgerCreates:      map[string]uint64{},
-		ledgerLogSeqs:              map[uint64]ledgerLogRecord{},
-		ledgerIdentities:           map[string]ledgerIdentity{},
-		knownAudit:                 map[uint64]knownAuditEntry{},
-		committedBulks:             map[uint64]committedBulk{},
-		committedLogs:              map[uint64]committedLog{},
-		rejections:                 map[rejectedBulk]struct{}{},
-		accountDates:               map[accountRef]*lifetimeDates{},
+		ledgerNames:           ledgerNames,
+		ledgerPrefix:          prefix,
+		liveTarget:            len(ledgerNames),
+		inflight:              map[uint64]oracle.Bulk{},
+		reads:                 map[uint64]struct{}{},
+		incoming:              make(chan observation, incomingBuffer),
+		modelState:            modelState,
+		retypeObs:             map[string]*retypeObservation{},
+		pendingDeleted:        map[string]struct{}{},
+		pendingPromoted:       map[string]struct{}{},
+		reservedLedgerCreates: map[string]uint64{},
+		ledgerLogSeqs:         map[uint64]ledgerLogRecord{},
+		ledgerIdentities:      map[string]ledgerIdentity{},
+		knownAudit:            map[uint64]knownAuditEntry{},
+		committedBulks:        map[uint64]committedBulk{},
+		committedLogs:         map[uint64]committedLog{},
+		rejections:            map[rejectedBulk]struct{}{},
+		accountDates:          map[accountRef]*lifetimeDates{},
 
 		indexCreateSeq:  map[string]map[string]uint64{},
 		indexPromotions: map[string]map[string]indexPromotion{},

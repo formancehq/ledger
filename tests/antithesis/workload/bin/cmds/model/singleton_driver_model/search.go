@@ -58,33 +58,6 @@ func (c *Checker) admittedBases(maxTicket uint64, bulk oracle.Bulk, visit func(o
 	c.walk(maxTicket, &bulk, visit, nil)
 }
 
-// checkpointCreationMatches checks a served predicted checkpoint against the
-// state immediately before the candidate create transition that assigned id.
-// Caller holds c.mu.
-func (c *Checker) checkpointCreationMatches(maxTicket, id uint64, match func(oracle.GlobalState) bool) bool {
-	if snapshot, ok := c.checkpoints[id]; ok && match(snapshot.state) {
-		return true
-	}
-	if snapshot, ok := c.deletedCheckpointSnapshots[id]; ok && match(snapshot.state) {
-		return true
-	}
-
-	matched := false
-	c.walkCandidateStates(maxTicket, func(oracle.GlobalState) bool { return matched }, func(before oracle.GlobalState, bulk oracle.Bulk, result oracle.ApplyResult) bool {
-		for i, request := range bulk.Requests {
-			if request.GetCreateQueryCheckpoint() != nil && i < len(result.Orders) && result.Orders[i].CheckpointID == id {
-				matched = match(before)
-
-				return matched
-			}
-		}
-
-		return false
-	})
-
-	return matched
-}
-
 // walkCandidateStates enumerates candidate states and optionally observes each
 // successful transition. Caller holds c.mu.
 func (c *Checker) walkCandidateStates(maxTicket uint64, visit func(oracle.GlobalState) bool, transition func(oracle.GlobalState, oracle.Bulk, oracle.ApplyResult) bool) {

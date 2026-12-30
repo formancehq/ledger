@@ -18,12 +18,12 @@ import (
 )
 
 // runRead picks a read target — usually a known account, sometimes one the model
-// holds no state for — issues a linearizable GetAccount, and validates the result
-// (the picked asset's volumes and the account's whole metadata map) against the
-// model (see validateAccountRead).
+// holds no state for — issues a linearizable GetAccount, live or at a query
+// checkpoint, and validates the result (the picked asset's volumes and the
+// account's whole metadata map) against the model (see validateAccountRead).
 func runRead(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
 	c.mu.Lock()
-	state := c.modelState
+	checkpoint, state := c.pickReadCheckpoint(src)
 	readID := c.registerRead()
 	c.mu.Unlock()
 	defer c.finishRead(readID)
@@ -62,33 +62,35 @@ func runRead(src *generation.Source, ctx context.Context, client servicepb.Bucke
 		Ledger:         ledger,
 		Address:        addr,
 		CollapseColors: collapsed,
+		CheckpointId:   checkpoint,
 	})
 	// High-water at the read's response: only bulks dispatched by now could be
 	// reflected in what the server returned. Captured before validation so later
 	// dispatches aren't folded into this read's candidate states.
-	maxTicket := responseFrontier()
+	at := readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}
 	if err != nil {
-		if internal.IsTransient(err) || isShutdownError(err) {
+		if internal.IsTransient(err) || isShutdownError(err) || c.checkpointAbsent(at, err) {
 			return
 		}
 		// NotFound = no entries server-side; validate as no volumes / no metadata.
 		if status.Code(err) == codes.NotFound {
-			c.validateAccountRead(maxTicket, ledger, addr, asset, nil, true, nil, false, collapsed, nil)
+			c.validateAccountRead(at, ledger, addr, asset, nil, true, nil, false, collapsed, nil)
 
 			return
 		}
 		assert.Unreachable("singleton_driver_model: GetAccount returned unexpected error", internal.Details{
-			"ledger":  ledger,
-			"address": addr,
-			"asset":   asset,
-			"error":   err.Error(),
+			"ledger":     ledger,
+			"address":    addr,
+			"asset":      asset,
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
 	}
 
 	gotVols, wellFormed := accountVolumeSet(acct)
-	c.validateAccountRead(maxTicket, ledger, addr, asset, gotVols, wellFormed, acct.GetMetadata(), true, collapsed, acct)
+	c.validateAccountRead(at, ledger, addr, asset, gotVols, wellFormed, acct.GetMetadata(), true, collapsed, acct)
 
 	if collapsed && len(gotVols) > 0 {
 		// Coverage: a colour-collapsed account read matched the folded model.
@@ -286,52 +288,54 @@ func pickLedgerReadTarget(src *generation.Source, ledgers []string, absentPct ui
 	return generation.Choice(src, ledgers), false
 }
 
-// runLedgerRead issues a linearizable GetLedger — usually on a fleet ledger,
-// sometimes on an absent one — and checks the result against the model: a fleet
-// ledger's whole snapshot (account types and ledger metadata, see
-// validateLedgerRead), or an absent ledger's mandatory NotFound.
+// runLedgerRead issues a linearizable GetLedger, live or at a query checkpoint —
+// usually on a fleet ledger, sometimes on an absent one — and checks the result
+// against the model: a fleet ledger's whole snapshot (account types and ledger
+// metadata, see validateLedgerRead), or an absent ledger's mandatory NotFound.
 func runLedgerRead(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
-	ledger, absent := pickLedgerReadTarget(src, c.liveLedgerNamesSnapshot(), 2)
-
 	c.mu.Lock()
+	checkpoint, state := c.pickReadCheckpoint(src)
 	readID := c.registerRead()
 	c.mu.Unlock()
 	defer c.finishRead(readID)
 
+	ledger, absent := pickLedgerReadTarget(src, liveLedgerNames(state, c.ledgerNamesSnapshot()), 2)
+
 	readCtx := metadata.AppendToOutgoingContext(ctx, "x-consistency", "linearizable")
 	responseFrontier := c.beginResponseFrontier()
-	info, err := client.GetLedger(readCtx, &servicepb.GetLedgerRequest{Ledger: ledger})
+	info, err := client.GetLedger(readCtx, &servicepb.GetLedgerRequest{Ledger: ledger, Read: &commonpb.ReadOptions{CheckpointId: checkpoint}})
 	// High-water at the read's response: only bulks dispatched by now could be
 	// reflected in what the server returned.
-	maxTicket := responseFrontier()
+	at := readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}
 	if err != nil {
-		if internal.IsTransient(err) || isShutdownError(err) {
+		if internal.IsTransient(err) || isShutdownError(err) || c.checkpointAbsent(at, err) {
 			return
 		}
 		if status.Code(err) == codes.NotFound {
 			if absent {
 				assert.Reachable("singleton_driver_model: GetLedger on an absent ledger returned NotFound", internal.Details{"ledger": ledger})
 			}
-			c.validateLedgerNotFound(maxTicket, ledger, "GetLedger")
+			c.validateLedgerNotFound(at, ledger, "GetLedger")
 
 			return
 		}
 		assert.Unreachable("singleton_driver_model: GetLedger returned unexpected error", internal.Details{
-			"ledger": ledger,
-			"absent": absent,
-			"error":  err.Error(),
+			"ledger":     ledger,
+			"absent":     absent,
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
 	}
 
 	if absent {
-		assert.Unreachable("singleton_driver_model: GetLedger served a ledger outside the fleet", internal.Details{"ledger": ledger})
+		assert.Unreachable("singleton_driver_model: GetLedger served a ledger outside the fleet", internal.Details{"ledger": ledger, "checkpoint": checkpoint})
 
 		return
 	}
 
-	c.validateLedgerRead(maxTicket, ledger, info.GetAccountTypes(), info.GetMetadata(), info.GetDefaultEnforcementMode())
+	c.validateLedgerRead(at, ledger, info)
 }
 
 // pickTransactionID picks a ledger and a transaction id to read back. Usually a
@@ -357,13 +361,13 @@ func pickTransactionID(src *generation.Source, g oracle.GlobalState, ledgers []s
 	return ledger, id, false, true
 }
 
-// runTransactionRead issues a linearizable GetTransaction on a probed id and
-// checks the observation — a returned transaction, or NotFound — against the
-// model (see validateTransactionRead). This is the only path that reads
-// accumulated transaction metadata back.
+// runTransactionRead issues a linearizable GetTransaction on a probed id, live or
+// at a query checkpoint, and checks the observation — a returned transaction, or
+// NotFound — against the model (see validateTransactionRead). This is the only
+// path that reads accumulated transaction metadata back.
 func runTransactionRead(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
 	c.mu.Lock()
-	state := c.modelState
+	checkpoint, state := c.pickReadCheckpoint(src)
 	readID := c.registerRead()
 	c.mu.Unlock()
 	defer c.finishRead(readID)
@@ -382,31 +386,32 @@ func runTransactionRead(src *generation.Source, ctx context.Context, client serv
 
 	readCtx := metadata.AppendToOutgoingContext(ctx, "x-consistency", "linearizable")
 	responseFrontier := c.beginResponseFrontier()
-	resp, err := client.GetTransaction(readCtx, &servicepb.GetTransactionRequest{Ledger: ledger, TransactionId: id})
+	resp, err := client.GetTransaction(readCtx, &servicepb.GetTransactionRequest{Ledger: ledger, TransactionId: id, CheckpointId: checkpoint})
 	// High-water at the read's response: only bulks dispatched by now could be
 	// reflected in what the server returned.
-	maxTicket := responseFrontier()
+	at := readAt{maxTicket: responseFrontier(), checkpoint: checkpoint}
 	if err != nil {
-		if internal.IsTransient(err) || isShutdownError(err) {
+		if internal.IsTransient(err) || isShutdownError(err) || c.checkpointAbsent(at, err) {
 			return
 		}
 		// NotFound is a legal outcome for an id not committed in the actual
 		// serialization — validate it like a returned transaction, not a finding.
 		if status.Code(err) == codes.NotFound {
-			c.validateTransactionRead(maxTicket, ledger, id, nil, false)
+			c.validateTransactionRead(at, ledger, id, nil, false)
 
 			return
 		}
 		assert.Unreachable("singleton_driver_model: GetTransaction returned unexpected error", internal.Details{
-			"ledger": ledger,
-			"id":     id,
-			"error":  err.Error(),
+			"ledger":     ledger,
+			"id":         id,
+			"checkpoint": checkpoint,
+			"error":      err.Error(),
 		})
 
 		return
 	}
 
-	c.validateTransactionRead(maxTicket, ledger, id, resp.GetTransaction(), true)
+	c.validateTransactionRead(at, ledger, id, resp.GetTransaction(), true)
 }
 
 // runSchemaRead issues a GetMetadataSchemaStatus and checks the declared metadata
@@ -435,7 +440,7 @@ func runSchemaRead(src *generation.Source, ctx context.Context, client servicepb
 			if absent {
 				assert.Reachable("singleton_driver_model: GetMetadataSchemaStatus on an absent ledger returned NotFound", internal.Details{"ledger": ledger})
 			}
-			c.validateLedgerNotFound(maxTicket, ledger, "GetMetadataSchemaStatus")
+			c.validateLedgerNotFound(readAt{maxTicket: maxTicket}, ledger, "GetMetadataSchemaStatus")
 
 			return
 		}
