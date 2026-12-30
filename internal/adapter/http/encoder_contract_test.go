@@ -1,12 +1,18 @@
 package http
 
 import (
+	"bytes"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
+	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -276,6 +282,225 @@ func TestProtojsonRoutes_TableIsComplete(t *testing.T) {
 		require.NotContains(t, string(contents), "MarshalProtoJSONNumbers")
 	}
 	require.Equal(t, jsonWriterFiles, actual)
+}
+
+// jsonOutputHelpers are the HTTP and CLI functions whose "data" parameter is
+// serialized into a public JSON (or JSON-derived YAML) document.
+var jsonOutputHelpers = map[string]bool{
+	"writeOK": true, "writeCreated": true, "writeMutationCreated": true,
+	"writeOKChecked": true, "writePageOK": true, "writeJSONResponse": true,
+	"EncodeStructured": true,
+}
+
+// TestJSONOutputTypes_ReachableMessagesHaveAPublicProjection discovers the
+// static types handed to the output helpers and walks everything reachable from
+// them. The walk stops at types owning their encoding; interface values other
+// than those written in a map literal are not resolved.
+//
+// Not parallel: it spawns the go tool.
+func TestJSONOutputTypes_ReachableMessagesHaveAPublicProjection(t *testing.T) {
+	const module = "github.com/formancehq/ledger/v3"
+
+	command := exec.CommandContext(t.Context(), "go", "list", "-export", "-deps", "-json=ImportPath,Export,Dir,GoFiles",
+		module+"/internal/adapter/http", module+"/cmd/ledgerctl/...")
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	output, err := command.Output()
+	require.NoError(t, err, stderr.String())
+
+	type listedPackage struct {
+		ImportPath string
+		Export     string
+		Dir        string
+		GoFiles    []string
+	}
+
+	exports := make(map[string]string)
+	var targets []listedPackage
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	for decoder.More() {
+		var pkg listedPackage
+		require.NoError(t, decoder.Decode(&pkg))
+		exports[pkg.ImportPath] = pkg.Export
+		if pkg.ImportPath == module+"/internal/adapter/http" || strings.HasPrefix(pkg.ImportPath, module+"/cmd/ledgerctl") {
+			targets = append(targets, pkg)
+		}
+	}
+
+	fset := token.NewFileSet()
+	imports := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		return os.Open(exports[path])
+	})
+
+	var violations []string
+	found := make(map[string]int)
+
+	for _, target := range targets {
+		var files []*ast.File
+		for _, name := range target.GoFiles {
+			file, err := parser.ParseFile(fset, filepath.Join(target.Dir, name), nil, 0)
+			require.NoError(t, err)
+			files = append(files, file)
+		}
+
+		info := &types.Info{
+			Types:     make(map[ast.Expr]types.TypeAndValue),
+			Uses:      make(map[*ast.Ident]types.Object),
+			Instances: make(map[*ast.Ident]types.Instance),
+		}
+		config := types.Config{Importer: imports}
+		_, err := config.Check(target.ImportPath, fset, files, info)
+		require.NoError(t, err)
+
+		// Generic pagers encode []*T: check every concrete instantiation.
+		for ident, instance := range info.Instances {
+			if ident.Name == "RunPager" {
+				items := types.NewSlice(types.NewPointer(instance.TypeArgs.At(0)))
+				checkJSONOutputType(items, fset.Position(ident.Pos()).String(), map[string]bool{}, &violations)
+				found["RunPager"]++
+			}
+		}
+
+		for _, file := range files {
+			ast.Inspect(file, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+
+				var ident *ast.Ident
+				switch fun := call.Fun.(type) {
+				case *ast.Ident:
+					ident = fun
+				case *ast.SelectorExpr:
+					ident = fun.Sel
+				default:
+					return true
+				}
+
+				function, ok := info.Uses[ident].(*types.Func)
+				if !ok || !jsonOutputHelpers[function.Name()] || function.Pkg() == nil || !strings.HasPrefix(function.Pkg().Path(), module+"/") {
+					return true
+				}
+
+				params := function.Signature().Params()
+				for i := range params.Len() {
+					if params.At(i).Name() != "data" {
+						continue
+					}
+
+					found[function.Name()]++
+					arguments := []ast.Expr{call.Args[i]}
+					if literal, ok := call.Args[i].(*ast.CompositeLit); ok {
+						for _, element := range literal.Elts {
+							if pair, ok := element.(*ast.KeyValueExpr); ok {
+								arguments = append(arguments, pair.Value)
+							}
+						}
+					}
+					for _, argument := range arguments {
+						checkJSONOutputType(info.Types[argument].Type, fset.Position(argument.Pos()).String(), map[string]bool{}, &violations)
+					}
+				}
+
+				return true
+			})
+		}
+	}
+
+	// Guard against a discovery that silently stops finding call sites.
+	for _, name := range []string{"writeOK", "writePageOK", "EncodeStructured", "RunPager"} {
+		require.Positive(t, found[name], "no %s call discovered", name)
+	}
+
+	// Negative witness: a nested message without a projection must be reported.
+	common, err := imports.Import(module + "/internal/proto/commonpb")
+	require.NoError(t, err)
+	schema := common.Scope().Lookup("MetadataSchema")
+	require.NotNil(t, schema)
+	witness := types.NewStruct([]*types.Var{
+		types.NewField(token.NoPos, common, "Schema", types.NewPointer(schema.Type()), false),
+	}, nil)
+	var witnessViolations []string
+	checkJSONOutputType(witness, "witness", map[string]bool{}, &witnessViolations)
+	require.NotEmpty(t, witnessViolations)
+
+	require.Empty(t, violations, "add a public projection for these messages:\n%s", strings.Join(violations, "\n"))
+}
+
+func checkJSONOutputType(typ types.Type, path string, seen map[string]bool, violations *[]string) {
+	switch typ := types.Unalias(typ).(type) {
+	case *types.Pointer:
+		checkJSONOutputType(typ.Elem(), path, seen, violations)
+	case *types.Slice:
+		checkJSONOutputType(typ.Elem(), path, seen, violations)
+	case *types.Array:
+		checkJSONOutputType(typ.Elem(), path, seen, violations)
+	case *types.Map:
+		checkJSONOutputType(typ.Elem(), path, seen, violations)
+	case *types.Struct:
+		for i := range typ.NumFields() {
+			field := typ.Field(i)
+			if (field.Exported() || field.Embedded()) && reflect.StructTag(typ.Tag(i)).Get("json") != "-" {
+				checkJSONOutputType(field.Type(), path+"."+field.Name(), seen, violations)
+			}
+		}
+	case *types.Named:
+		key := types.TypeString(typ, nil)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+
+		methods := types.NewMethodSet(types.NewPointer(typ))
+		has := func(name string) bool { return methods.Lookup(nil, name) != nil }
+		if has("MarshalJSON") || has("MarshalJSONTo") || has("MarshalText") {
+			return
+		}
+
+		message, isStruct := typ.Underlying().(*types.Struct)
+		if !has("ProtoReflect") || !isStruct {
+			checkJSONOutputType(typ.Underlying(), path, seen, violations)
+
+			return
+		}
+
+		for i := range message.NumFields() {
+			field := message.Field(i)
+			if !field.Exported() {
+				continue
+			}
+
+			tag := reflect.StructTag(message.Tag(i))
+			fieldPath := path + " -> " + key + "." + field.Name()
+			if _, oneof := tag.Lookup("protobuf_oneof"); oneof {
+				*violations = append(*violations, fieldPath+": oneof wrapper")
+
+				continue
+			}
+
+			var publicName string
+			for part := range strings.SplitSeq(tag.Get("protobuf"), ",") {
+				if name, ok := strings.CutPrefix(part, "name="); ok && publicName == "" {
+					publicName = name
+				}
+				if name, ok := strings.CutPrefix(part, "json="); ok {
+					publicName = name
+				}
+			}
+			if got, _, _ := strings.Cut(tag.Get("json"), ","); got != publicName {
+				*violations = append(*violations, fieldPath+": JSON name "+got+" instead of "+publicName)
+			}
+			if strings.Contains(tag.Get("protobuf"), "enum=") || strings.Contains(tag.Get("protobuf_val"), "enum=") {
+				*violations = append(*violations, fieldPath+": numeric enum")
+			}
+			if strings.HasSuffix(field.Type().String(), "[]byte") {
+				*violations = append(*violations, fieldPath+": base64 bytes")
+			}
+
+			checkJSONOutputType(field.Type(), fieldPath, seen, violations)
+		}
+	}
 }
 
 // calleeName renders a call's function as "name" or "pkg.name".
