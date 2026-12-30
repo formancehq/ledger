@@ -18,7 +18,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -961,7 +960,7 @@ func buildPodTemplate(ledger *ledgerv1alpha1.Cluster, specHash string, credentia
 	}
 
 	if ledger.Spec.TerminationGracePeriodSeconds != nil {
-		podSpec.TerminationGracePeriodSeconds = ptr.To(*ledger.Spec.TerminationGracePeriodSeconds)
+		podSpec.TerminationGracePeriodSeconds = new(*ledger.Spec.TerminationGracePeriodSeconds)
 	}
 
 	if ledger.Spec.PodSecurityContext != nil {
