@@ -76,17 +76,8 @@ wrapping the expected boundary to zero (EN-1860). The
 main-store checker scope as a rule — but that is not a claim they are
 integrity-safe: their contents are a current open integrity gap until per-replica
 detect/drop/rebuild is wired (`EN-1514` / `EN-1323`, not yet wired). Reverse-map (`0x03`) row presence and values are likewise outside the main-store checker scope; see [Audit-Bound vs Technical State](../../audit-vs-technical-state.md).
-Persisted projections that are genuinely not yet covered — prepared
-queries (`SubAttrPreparedQuery`, read by `ExecutePreparedQuery` to drive
-user-visible results and with no `compare*` pass), persisted bloom blocks on
-the restart path, and maintenance mode (`SubBucketMaintenanceMode`, read into
-shared state on recovery by `recovery.go` and consulted before a write is
-accepted, with no `compare*` pass) — are tracked integrity gaps, not approved
-exemptions. The signing projections (`SubBucketSigningKey`,
-`SubBucketSigningConfig`) are verified by
-`signingVerifier` (`internal/application/check/signing.go`) against the
-chain-bound signing orders; maintenance mode has the identical shape and gap but
-is deliberately deferred.
+The [coverage matrix](#coverage-matrix) is the single list of verified,
+missing and excluded prefixes. A `gap` entry is not an approved exemption.
 
 The ledger policy pass verifies canonical `SubAttrLedger` and global
 `SubBucketLedgerInfo` independently against the existing isolated FSM replay of
@@ -118,6 +109,67 @@ together while preserving the existing checker phases and diagnostics.
 The query-checkpoint pass compares live rows, the next checkpoint ID and the
 cron schedule with audited checkpoint and schedule logs. Deleted checkpoints
 leave the allocation high-water mark unchanged, so their IDs cannot be reused.
+
+## Coverage matrix
+
+`TestCheckerCoverageMatrix` renders this table from its registry in
+`internal/application/check/checker_bucket_index_test.go`. It fails on an
+unclassified prefix, a pass not reachable from `Check()`, or a stale table.
+Update the registry and this table together.
+
+<!-- checker-coverage:begin -->
+| Prefix | Status | Pass or justification |
+| --- | --- | --- |
+| `SubAttrVolume` | verified | `c.compareVolumes` |
+| `SubAttrMetadata` | verified | `c.compareMetadata` |
+| `SubAttrTransaction` | verified | `c.compareTransactions` |
+| `SubAttrLedger` | verified | `folds.ledgerPolicy.compare`: policy fields only; creation timestamp and ledger ID are not covered |
+| `SubAttrBoundary` | verified | `c.compareBoundaries`: requires a complete audit replay |
+| `SubAttrReference` | verified | `c.compareReferences` |
+| `SubAttrLedgerMetadata` | verified | `folds.ledgerMetadata.compare` |
+| `SubAttrSinkConfig` | gap | no checker pass |
+| `SubAttrNumscriptVersion` | verified | `state.numscripts.compare` |
+| `SubAttrNumscriptContent` | verified | `state.numscripts.compare` |
+| `SubAttrPreparedQuery` | gap | drives query results; no checker pass |
+| `SubAttrIndex` | verified | `c.compareIndexes`: registry presence and identity, not readstore contents |
+| `SubAttrAccountIncarnation` | verified | `incarnationprojection.Verify`: requires a complete audit replay |
+| `SubCacheGenMeta` | gap | persisted cache metadata; no checker pass |
+| `SubCacheMeta` | gap | persisted cache metadata; no checker pass |
+| `SubPLReversions` | verified | `c.compareReversions` |
+| `SubPLPreparedQuery` | excluded | reserved range, only cleared on ledger deletion |
+| `SubPLMirrorSourceHead` | gap | accepted gap in the operator-driven mirror promotion workflow |
+| `SubPLMirrorStatus` | gap | accepted gap in the operator-driven mirror promotion workflow |
+| `SubHistoryLog` | verified | `c.replayLogs` |
+| `SubHistoryAudit` | verified | `c.verifyAuditHashChain` |
+| `SubHistoryAuditItem` | verified | `c.verifyAuditItems` |
+| `SubIdempKeys` | verified | `c.compareIdempotencyOutcomes`: present outcomes only; eviction is not audited |
+| `SubIdempTimeIdx` | gap | eviction time index; no checker pass |
+| `SubBucketLedgerInfo` | verified | `folds.ledgerPolicy.compare`: policy fields only; creation timestamp and ledger ID are not covered |
+| `SubBucketSigningKey` | verified | `signing.compare` |
+| `SubBucketSigningConfig` | verified | `signing.compare` |
+| `SubBucketSinkCursor` | excluded | operational state of external event delivery |
+| `SubBucketSinkStatus` | excluded | operational state of external event delivery |
+| `SubBucketMaintenanceMode` | gap | gates write acceptance; no checker pass |
+| `SubBucketQueryCheckpoint` | verified | `c.compareQueryCheckpoints` |
+| `SubBucketNextQueryCheckpointID` | verified | `c.compareQueryCheckpointControls`: requires a complete audit replay |
+| `SubBucketQueryCheckpointSchedule` | verified | `c.compareQueryCheckpointControls`: requires a complete audit replay |
+| `SubBucketLastIdempotencyEvictionCutoff` | gap | preload skip hint; no checker pass |
+| `SubBucketAuditKey` | excluded | root of trust of the audit chain |
+| `SubGlobLastAppliedTimestamp` | gap | no checker pass |
+| `SubGlobEventsConfig` | excluded | legacy sink configuration kept for store diagnostics |
+| `SubGlobClusterConfig` | gap | selects the future audit hash algorithm; no checker pass |
+| `SubGlobNextLedgerID` | gap | no checker pass |
+| `SubGlobClusterPolicy` | excluded | operational quotas and TTL |
+| `SubGlobCapabilityState` | excluded | trusted deployment compatibility state |
+| `SubGlobLastAppliedIndex` | gap | no checker pass |
+| `SubGlobPersistedConfig` | gap | no checker pass |
+| `SubGlobBloom` | gap | blocks are trusted on the restart path; no checker pass |
+| `SubGlobBloomProjectionSeal` | gap | no checker pass |
+| `SubTransientBackupJob` | excluded | operational backup job state |
+| `SubTransientBackupJobHistory` | excluded | operational backup job state |
+| `SubTransientDrainState` | gap | shutdown barrier; no checker pass |
+| `SubTransientBackupPublishedDestination` | excluded | operational backup publication metadata |
+<!-- checker-coverage:end -->
 
 ## Related
 

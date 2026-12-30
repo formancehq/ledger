@@ -139,19 +139,18 @@ non-deterministic map marshaling). So a value that is corrupted or tampered
 *before* it is proposed takes effect on every node identically, and no cross-node
 comparison — logical or byte-wise — can catch it. Where the sections below
 describe a persisted main-store projection that the checker does not yet verify
-(prepared queries,
-persisted bloom blocks on the restart path, and maintenance mode
-`SubBucketMaintenanceMode`, read into shared state on recovery and consulted before
-a write is accepted), that is a tracked integrity gap, not an approved
-exemption. Such a governance projection must either be checker-verified against
+(listed as `gap` in the
+[checker coverage matrix](subsystems/checker/README.md#coverage-matrix)), that is
+a tracked integrity gap, not an approved exemption. Such a governance projection must either be checker-verified against
 the audited orders that recorded the intent, or read back from an audit-bound
 source before it is trusted (see the Governance-truth row above). The two signing
 projections were exactly that kind of gap and no longer are: `signingVerifier`
 (`internal/application/check/signing.go`) verifies `SubBucketSigningKey` and
 `SubBucketSigningConfig` against the chain-bound `RegisterSigningKey` /
 `RevokeSigningKey` / `SetSigningConfig` orders on every `Check()` run (EN-1515).
-Maintenance mode has the identical shape and is deliberately deferred, so it is
-the governance gap that remains.
+Maintenance mode has the identical shape and is deliberately deferred; the
+[checker coverage matrix](subsystems/checker/README.md#coverage-matrix) lists it
+with the other remaining gaps.
 
 The checker compares replayed business logs with their stored counterparts,
 including transaction `inserted_at` and `updated_at`. `auditComparableLog`
