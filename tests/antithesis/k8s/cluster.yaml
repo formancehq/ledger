@@ -53,10 +53,18 @@ spec:
     - storeCheck
     - bloom
 
+  # Shutdown under injected network faults can outlast the default stop
+  # budget. Lift the server deadline (TOTAL_STOP_TIMEOUT below) so a rolling
+  # restart's expected stop does not exit 1; a stop that hangs past this
+  # grace period is still SIGKILLed and surfaces as an unexpected exit.
+  terminationGracePeriodSeconds: 600
+
   # Extra env vars not yet in the CRD spec.
   extraEnv:
   - name: INSECURE
     value: "true"
+  - name: TOTAL_STOP_TIMEOUT
+    value: "0"
   # Chaos-tuned: 256 KiB spool segments (default 256 MiB) so rotation seals segments and Prune has work to do.
   - name: SPOOL_SEGMENT_MAX_BYTES
     value: "262144"
