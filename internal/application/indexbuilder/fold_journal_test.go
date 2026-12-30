@@ -109,14 +109,26 @@ func TestFoldAuditBatchCommitFailureRetriesWithoutPublishing(t *testing.T) {
 	b := newTestBuilderWithStore(t)
 	b.notifications = signal.NewNotifications()
 	b.batchSize = DefaultBatchSize
-	const ledger = "session-retry"
+	const (
+		ledger    = "session-retry"
+		activeKey = "status"
+	)
+	declareFieldType(t, b, ledger, activeKey, commonpb.MetadataType_METADATA_TYPE_STRING)
+	activeID := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, activeKey)
+	activeCanonical := indexes.Canonical(activeID)
 	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "role")
 	canonical := indexes.Canonical(id)
 	writeLogToFSM(t, b, &commonpb.Log{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
 		CreateLedger: &commonpb.CreatedLedgerLog{Name: ledger},
 	}}})
-	writeLogToFSM(t, b, ledgerPayloadLog(2, ledger, 1, &commonpb.LedgerLogPayload_OrderSkipped{OrderSkipped: &commonpb.OrderSkippedLog{}}, 20))
-	writeLogToFSM(t, b, ledgerPayloadLog(3, ledger, 2, &commonpb.LedgerLogPayload_CreateIndex{CreateIndex: &commonpb.CreatedIndexLog{Id: id}}, 30))
+	// Creating this index while the ledger is EMPTY makes it active before the
+	// metadata log, so both event zones must be dirty when the commit fails.
+	writeLogToFSM(t, b, ledgerPayloadLog(2, ledger, 1, &commonpb.LedgerLogPayload_CreateIndex{CreateIndex: &commonpb.CreatedIndexLog{Id: activeID}}, 20))
+	metadataLog := makeSavedAccountMetadataLog(3, ledger, "accounts:1", activeKey, "open")
+	metadataLog.GetPayload().GetApply().GetLog().Id = 2
+	writeLogToFSM(t, b, metadataLog)
+	writeLogToFSM(t, b, ledgerPayloadLog(4, ledger, 3, &commonpb.LedgerLogPayload_OrderSkipped{OrderSkipped: &commonpb.OrderSkippedLog{}}, 40))
+	writeLogToFSM(t, b, ledgerPayloadLog(5, ledger, 4, &commonpb.LedgerLogPayload_CreateIndex{CreateIndex: &commonpb.CreatedIndexLog{Id: id}}, 50))
 
 	writable := b.readStore
 	checkpoint := filepath.Join(t.TempDir(), "readindex")
@@ -132,17 +144,22 @@ func TestFoldAuditBatchCommitFailureRetriesWithoutPublishing(t *testing.T) {
 		return b.processLogs(context.Background(), 0, time.Time{})
 	}
 	cursor, err := run()
-	require.ErrorContains(t, err, "committing business projection through audit 3")
+	require.ErrorContains(t, err, "committing business projection through audit 5")
 	require.Zero(t, cursor)
 	require.Zero(t, b.lastAuditSequence.Load())
 	require.Zero(t, b.lastIndexedSeq.Load())
 	require.Zero(t, b.logsIndexed.Load())
-	require.Empty(t, b.eventGCWriteEpoch)
+	require.Zero(t, b.eventGCWriteEpoch[readstore.PrefixMetadataIndex], "failed commit must not advance the dirty metadata zone")
+	require.Zero(t, b.eventGCWriteEpoch[readstore.PrefixEntityExists], "failed commit must not advance the dirty exists zone")
 	require.Nil(t, b.fold)
 	require.Nil(t, b.wb.Batch())
 	require.NotContains(t, b.ledgerHistory, ledger)
 	require.NotContains(t, b.indexConfig, ledger)
 	require.Empty(t, b.backfillTasks)
+	require.False(t, liveMembership(t, b, ledger, activeKey, 1, "accounts:1", 5), "failed commit must leave no metadata event")
+	_, activeExists, err := readOnly.ReadIndexVersionState(ledger, activeCanonical)
+	require.NoError(t, err)
+	require.False(t, activeExists)
 	_, exists, err := readOnly.ReadIndexVersionState(ledger, canonical)
 	require.NoError(t, err)
 	require.False(t, exists)
@@ -154,15 +171,20 @@ func TestFoldAuditBatchCommitFailureRetriesWithoutPublishing(t *testing.T) {
 	cursor, err = run()
 	require.NoError(t, err)
 	require.Equal(t, 2, attempts)
-	require.Equal(t, uint64(3), cursor)
-	require.Equal(t, uint64(3), b.lastAuditSequence.Load())
-	require.Equal(t, uint64(3), b.lastIndexedSeq.Load())
+	require.Equal(t, uint64(5), cursor)
+	require.Equal(t, uint64(5), b.lastAuditSequence.Load())
+	require.Equal(t, uint64(5), b.lastIndexedSeq.Load())
+	require.Equal(t, uint64(1), b.eventGCWriteEpoch[readstore.PrefixMetadataIndex], "retry must advance the dirty metadata zone exactly once")
+	require.Equal(t, uint64(1), b.eventGCWriteEpoch[readstore.PrefixEntityExists], "retry must advance the dirty exists zone exactly once")
+	require.Zero(t, b.eventGCWriteEpoch[readstore.PrefixAccountByAsset], "unaffected zones must not advance")
+	require.True(t, liveMembership(t, b, ledger, activeKey, 1, "accounts:1", cursor))
+	require.Equal(t, uint32(1), mustReadVersionState(t, b, ledger, activeCanonical).CurrentVersion)
 	require.Equal(t, ledgerHistoryNonEmpty, b.ledgerHistory[ledger])
 	require.Len(t, b.backfillTasks, 1)
 	require.NotZero(t, mustReadVersionState(t, b, ledger, canonical).PendingVersion)
 	persistedCursor, err = writable.LastIndexedSequence()
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), persistedCursor)
+	require.Equal(t, uint64(5), persistedCursor)
 	require.Nil(t, b.fold)
 	require.Nil(t, b.wb.Batch())
 }

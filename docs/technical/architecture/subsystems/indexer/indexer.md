@@ -126,8 +126,12 @@ close. Close best-effort cancels a still-bound batch, marks the journal aborted
 **before** invoking undo actions in reverse order, then clears its overlay and
 undo list, clears the active fold and resets scratch state. The overlay remains
 readable during undo, while the aborted state prevents registering more undo
-actions. A failed `WriteBatch.Flush` has already detached its batch; close
-does not cancel it again. Failed or cancelled folds publish no committed history
+actions. A failed `WriteBatch.Flush` has already detached its session from the scratch
+batch, so close skips cancellation. On an underlying Pebble commit error,
+`dal.WriteSession.Commit` returns before closing and recycling the Pebble batch;
+that failed batch is not explicitly cancelled. Detaching scratch state does not
+close or recycle the underlying batch. This cleanup limitation predates the
+journal/session refactor. Failed or cancelled folds publish no committed history
 or GC epoch and leave their range eligible for retry. Closing a committed or
 already-aborted session performs no rollback.
 
