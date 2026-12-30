@@ -102,6 +102,27 @@ normal dependency release after Run exit; explicitly release skipped resources
 only after joining in the timeout fixture. Do not infer process survival or
 complete dependency cleanup from the hook's join guarantee.
 
+## Index fold session ownership
+
+The indexbuilder's `foldJournal` owns the current history overlay, reverse-order
+undo actions and terminal state; `foldSession` owns its batch binding and
+completion. `Builder` retains committed history and the configuration, versions,
+tasks, cursors and GC state. Trace `beginFold`, handler journal access, commit
+and deferred close against [the indexer sequence](../architecture/subsystems/indexer/indexer.md#fold-journal-and-session-ownership).
+
+Check rejected nested sessions, staged-history lookup, terminal-state guards,
+reverse undo order and marking the journal aborted before callbacks while
+retaining overlay reads until undo completes. Clear the active session after
+undo and overlay cleanup.
+A successful read-store batch commit must precede history publication and undo
+discard; a deferred close after success must do nothing. On failure, verify
+best-effort cancellation only while the batch remains bound, abort, scratch
+reset and the real retry's final rows/configuration/versions/tasks. Preserve
+rollback registration as a no-op outside a fold for backfills. The private
+session is a builder-goroutine owner, not a process-recovery token or new disk
+flush guarantee. Projection/cursor atomicity and GC-epoch evidence remain shared
+with `read-consistency-projections`; deduplicate by the correction required.
+
 ## Evidence required for a finding
 
 For each hypothesis, establish the following from the audited SHA:

@@ -121,14 +121,8 @@ func (b *Builder) foldAuditBatch(
 	watermark uint64,
 ) (uint64, error) {
 	batch := b.readStore.NewBatch()
-	b.initFoldBatch(batch)
-	defer func() {
-		if b.wb.Batch() != nil {
-			_ = batch.Cancel()
-		}
-		b.rollbackFoldBatch()
-		b.wb.Reset()
-	}()
+	fold := b.beginFold(batch)
+	defer fold.close()
 
 	lastAudit, lastLog := b.lastAuditSequence.Load(), watermark
 	registered := b.readStore.RegisteredAuditIndexes()
@@ -217,10 +211,9 @@ func (b *Builder) foldAuditBatch(
 			return watermark, err
 		}
 	}
-	if err := b.flushWriteBatch(); err != nil {
+	if err := fold.commit(); err != nil {
 		return watermark, fmt.Errorf("committing business projection through audit %d: %w", lastAudit, err)
 	}
-	b.commitFoldBatch()
 	b.lastAuditSequence.Store(lastAudit)
 	b.pendingCheckpointLog = pending
 	b.lastIndexedSeq.Store(lastLog)

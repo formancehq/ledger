@@ -96,13 +96,49 @@ behind the pending boundary. See [query checkpoints](../read-path/query-checkpoi
 advances their GC write epochs after a successful flush. Cancelled or failed
 batches leave those epochs unchanged.
 
-The tracker, index config, version cache, task lists, and expected ledger deletions mutate optimistically so
-later logs in the same fold see one coherent state. Their durable tracker,
-`IndexVersionState`, task cursor, and main-progress writes share that fold's
-Pebble batch. An undo journal is discarded only after commit; any handler,
-progress-write, or commit failure restores all builder-local mutations and the
-cancelled batch leaves durable state at the prior cursor. The next fold retries
-the exact log range.
+### Fold journal and session ownership
+
+`Builder` retains committed ledger history, index configuration, versions,
+tasks, cursors and GC state. A private `foldJournal` owns only one fold's
+history overlay, reverse-order undo actions and open/committed/aborted state.
+Handlers read staged history before committed history and journal optimistic
+configuration, version, task and expected-deletion mutations so later logs in
+the same fold see one coherent state. The tracker rows, version state, task
+cursors and projection progress share that fold's Pebble batch.
+
+`Builder.beginFold` binds a `foldSession` to that batch and the builder's scratch
+`WriteBatch`, installs the active fold used by handlers, and rejects nesting.
+Rollback registration outside an active fold remains a no-op for the existing
+backfill paths. The production audit fold defers `foldSession.close` and uses
+this completion order:
+
+1. `foldSession.commit` calls the existing `flushWriteBatch`: capture dirty event
+   zones, commit the read-store batch, then advance only those GC write epochs
+   after success.
+2. Publish the journal's staged history into the builder's committed history
+   and discard its undo actions. Clear the active fold and reset scratch state.
+3. The caller publishes audit/log cursors, pending-checkpoint state and metrics,
+   then notifies progress waiters in their existing order. Deferred close is now
+   a no-op.
+
+A handler, progress-write or commit error leaves the journal open for deferred
+close. Close best-effort cancels a still-bound batch, marks the journal aborted
+**before** invoking undo actions in reverse order, then clears its overlay and
+undo list, clears the active fold and resets scratch state. The overlay remains
+readable during undo, while the aborted state prevents registering more undo
+actions. A failed `WriteBatch.Flush` has already detached its session from the scratch
+batch, so close skips cancellation. On an underlying Pebble commit error,
+`dal.WriteSession.Commit` returns before closing and recycling the Pebble batch;
+that failed batch is not explicitly cancelled. Detaching scratch state does not
+close or recycle the underlying batch. This cleanup limitation predates the
+journal/session refactor. Failed or cancelled folds publish no committed history
+or GC epoch and leave their range eligible for retry. Closing a committed or
+already-aborted session performs no rollback.
+
+Here `WriteBatch.Flush` means the existing `NoSync` batch commit, not a Pebble
+flush to SSTs. The session adds no crash-durability guarantee; promotion and
+query-checkpoint flush gates remain separate. Journal/session state is private
+to the builder goroutine and is never persisted.
 
 ### Ledger-history classification and late indexes
 

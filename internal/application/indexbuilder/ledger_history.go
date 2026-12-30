@@ -30,12 +30,14 @@ type ledgerHistoryMutation struct {
 }
 
 func (b *Builder) historyStateFor(ledger string) (ledgerHistoryState, bool) {
-	if mutation, ok := b.historyOverlay[ledger]; ok {
-		if mutation.deleted {
-			return ledgerHistoryUnknown, false
-		}
+	if b.fold != nil {
+		if mutation, ok := b.fold.journal.lookupHistory(ledger); ok {
+			if mutation.deleted {
+				return ledgerHistoryUnknown, false
+			}
 
-		return mutation.state, true
+			return mutation.state, true
+		}
 	}
 
 	state, ok := b.ledgerHistory[ledger]
@@ -83,7 +85,7 @@ func (b *Builder) observeCreatedLedger(ledger string) error {
 		return fmt.Errorf("persisting EMPTY ledger history state for %q: %w", ledger, err)
 	}
 
-	b.historyOverlay[ledger] = ledgerHistoryMutation{state: ledgerHistoryEmpty}
+	b.stageHistory(ledger, ledgerHistoryMutation{state: ledgerHistoryEmpty})
 	if _, exists := b.indexConfig[ledger]; !exists {
 		b.indexConfig[ledger] = newLedgerIndexConfig()
 		b.recordFoldRollback(func() { delete(b.indexConfig, ledger) })
@@ -115,7 +117,7 @@ func (b *Builder) observeLedgerPayload(ledger string, payload *commonpb.LedgerLo
 	if err := b.wb.WriteLedgerHistoryState(b.kb, ledger, byte(ledgerHistoryNonEmpty)); err != nil {
 		return fmt.Errorf("persisting NON_EMPTY ledger history state for %q: %w", ledger, err)
 	}
-	b.historyOverlay[ledger] = ledgerHistoryMutation{state: ledgerHistoryNonEmpty}
+	b.stageHistory(ledger, ledgerHistoryMutation{state: ledgerHistoryNonEmpty})
 
 	return nil
 }
@@ -133,7 +135,7 @@ func (b *Builder) observeDeletedLedger(ledger string) error {
 	if err := b.wb.DeleteLedgerHistoryState(b.kb, ledger); err != nil {
 		return fmt.Errorf("deleting ledger history state for %q: %w", ledger, err)
 	}
-	b.historyOverlay[ledger] = ledgerHistoryMutation{deleted: true}
+	b.stageHistory(ledger, ledgerHistoryMutation{deleted: true})
 	b.dropLedgerBuilderState(ledger)
 
 	return nil
