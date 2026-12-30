@@ -124,6 +124,110 @@ func TestDualFormatFieldParity(t *testing.T) {
 	}
 }
 
+// TestQueryFilterVariantRoundTrip requires every QueryFilter oneof variant to
+// be listed here. Each listed filter must survive Format/Parse unchanged, and
+// must either survive the JSON codec unchanged or fail to encode with the
+// declared error.
+func TestQueryFilterVariantRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	const (
+		accountsTarget     = commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS
+		transactionsTarget = commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS
+		logsTarget         = commonpb.QueryTarget_QUERY_TARGET_LOGS
+		auditTarget        = commonpb.QueryTarget_QUERY_TARGET_AUDIT
+		ledgersTarget      = commonpb.QueryTarget_QUERY_TARGET_LEDGERS
+	)
+
+	cases := []struct {
+		variant string
+		target  commonpb.QueryTarget
+		text    string
+		// jsonError is the expected encoding error; empty means the filter must
+		// round-trip through JSON.
+		jsonError string
+	}{
+		{variant: "field", target: accountsTarget, text: `metadata[category] == premium`},
+		{variant: "address", target: accountsTarget, text: `address == "users:alice"`},
+		{variant: "address", target: accountsTarget, text: `address ^= "users"`, jsonError: "byte-level prefix"},
+		{variant: "and", target: accountsTarget, text: `metadata[a] == x and metadata[b] == y`},
+		{variant: "or", target: accountsTarget, text: `metadata[a] == x or metadata[b] == y`},
+		{variant: "not", target: accountsTarget, text: `not metadata[a] exists`},
+		{variant: "reference", target: transactionsTarget, text: `reference == "ref-1"`},
+		{variant: "builtin_uint", target: transactionsTarget, text: `id == $n`},
+		{variant: "ledger", target: logsTarget, text: `ledger == main`},
+		{variant: "log_id", target: logsTarget, text: `logId == 7`},
+		{variant: "log_builtin_uint", target: logsTarget, text: `date <= $to`},
+		{variant: "account_has_asset", target: accountsTarget, text: `has asset USD/2`},
+		{variant: "reverted", target: transactionsTarget, text: `reverted == true`},
+		{variant: "audit", target: auditTarget, text: `outcome == failure`, jsonError: "audit conditions have no target-independent JSON encoding"},
+		{variant: "account_balance", target: accountsTarget, text: `balance[USD/2,BLUE] >= $minimum`},
+		{variant: "ledger_name", target: ledgersTarget, text: `name == "customer-ledger"`},
+	}
+
+	oneof := (&commonpb.QueryFilter{}).ProtoReflect().Descriptor().Oneofs().ByName("filter")
+	require.NotNil(t, oneof)
+
+	covered := make(map[string]bool, len(cases))
+	for _, tc := range cases {
+		covered[tc.variant] = true
+	}
+
+	coveredNames := make([]string, 0, len(covered))
+	for name := range covered {
+		coveredNames = append(coveredNames, name)
+	}
+
+	declaredNames := make([]string, 0, oneof.Fields().Len())
+	for i := range oneof.Fields().Len() {
+		declaredNames = append(declaredNames, string(oneof.Fields().Get(i).Name()))
+	}
+
+	require.ElementsMatch(t, declaredNames, coveredNames, "every QueryFilter variant must have a round-trip case")
+
+	for _, tc := range cases {
+		t.Run(tc.variant+"/"+tc.text, func(t *testing.T) {
+			t.Parallel()
+
+			original, err := Parse(tc.text, tc.target)
+			require.NoError(t, err)
+
+			actual := original.ProtoReflect().WhichOneof(oneof)
+			require.NotNil(t, actual)
+			require.Equal(t, tc.variant, string(actual.Name()))
+
+			formatted := Format(original)
+			reparsed, err := Parse(formatted, tc.target)
+			require.NoError(t, err, "Format output %q must re-parse", formatted)
+			require.True(t, proto.Equal(original, reparsed), "text round-trip changed the filter: %q", formatted)
+
+			encoded, err := json.Marshal(original)
+			if tc.jsonError != "" {
+				require.ErrorContains(t, err, tc.jsonError)
+
+				return
+			}
+			require.NoError(t, err)
+
+			decoded, err := commonpb.DecodeQueryFilterJSON(encoded, tc.target)
+			require.NoError(t, err, "encoded as %s", encoded)
+			require.True(t, proto.Equal(original, decoded), "JSON round-trip changed the filter: %s", encoded)
+		})
+	}
+
+	t.Run("invalid parameter name is refused", func(t *testing.T) {
+		t.Parallel()
+
+		filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Reference{Reference: &commonpb.ReferenceCondition{
+			Cond: &commonpb.StringCondition{Value: &commonpb.StringCondition_Param{Param: "n or reverted == true"}},
+		}}}
+
+		formatted := Format(filter)
+		_, err := Parse(formatted, transactionsTarget)
+		require.Error(t, err, "Format output %q must not re-parse", formatted)
+	})
+}
+
 // TestParseIntrinsicFields_Shapes pins the proto each new bare intrinsic field
 // resolves to on a non-audit target.
 func TestParseIntrinsicFields_Shapes(t *testing.T) {
