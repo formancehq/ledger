@@ -5,8 +5,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -287,7 +285,7 @@ func TestCheckerNumscript_CoordinatedLogAndContentTamper(t *testing.T) {
 	require.Equal(t, `numscript "pay"@"1.0.0" for ledger "main": stored entry diverges from the audit-derived NumscriptInfo`, got[2].GetMessage())
 }
 
-func TestCompareNumscripts_ExplicitExpectations(t *testing.T) {
+func TestNumscriptProjection_ExplicitExpectations(t *testing.T) {
 	t.Parallel()
 
 	e := newTestEngine(t)
@@ -302,19 +300,21 @@ func TestCompareNumscripts_ExplicitExpectations(t *testing.T) {
 	// Explicit expectations are authoritative for this comparison interface;
 	// it must not reconstruct them from either the stored rows or the audit.
 	var got []*servicepb.CheckStoreError
-	checker := NewChecker(e.store, e.attrs, logging.Testing())
-	checker.compareNumscripts(reader,
-		map[domain.NumscriptEntryKey]*commonpb.NumscriptInfo{
+	projection := &numscriptProjection{
+		content: map[domain.NumscriptEntryKey]*commonpb.NumscriptInfo{
 			{LedgerName: "main", Name: "pay", Version: "1.0.0"}: logs[0].GetPayload().GetSavedNumscript().GetInfo(),
 		},
-		map[domain.NumscriptVersionKey]string{
+		latest: map[domain.NumscriptVersionKey]string{
 			{LedgerName: "main", Name: "pay"}: "1.0.0",
-		}, nil, func(event *servicepb.CheckStoreEvent) {
-			got = append(got, event.GetError())
-		})
+		},
+	}
+	projection.compare(reader, e.attrs, nil, func(event *servicepb.CheckStoreEvent) {
+		got = append(got, event.GetError())
+	})
 	require.Empty(t, got)
 
-	checker.compareNumscripts(reader, nil, nil, nil, func(event *servicepb.CheckStoreEvent) {
+	projection = &numscriptProjection{}
+	projection.compare(reader, e.attrs, nil, func(event *servicepb.CheckStoreEvent) {
 		got = append(got, event.GetError())
 	})
 	require.Len(t, got, 2)

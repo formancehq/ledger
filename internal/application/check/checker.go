@@ -29,7 +29,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/incarnationprojection"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -282,8 +281,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	// State tracked during log replay
 	var (
 		// Audit-derived set of live ledgers (CreateLedger seen, no later
-		// DeleteLedger). Verified against the stored LedgerInfo entries by
-		// compareLedgerPresence.
+		// DeleteLedger), used by log replay and ledger-scoped comparisons.
 		knownLedgers = make(map[string]struct{})
 		// Per-ledger reversion tracking using bitsets (1 bit per tx ID)
 		ledgerKnownTxIDs    = make(map[string]*bitset.Bitset)
@@ -295,8 +293,8 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		// can re-derive.
 		expectedIndexes = make(map[domain.IndexKey]*commonpb.Index)
 		// Ledgers that had a DeleteLedger log replayed in the verified
-		// range. Lets compareIndexes / compareNumscripts / compareMirrorV2LogID
-		// name the cause when a stored row survives a replayed deletion.
+		// range. Lets index, Numscript and mirror-position comparisons name
+		// the cause when a stored row survives a replayed deletion.
 		deletedInReplay = make(map[string]struct{})
 		numscripts      = newNumscriptProjection()
 
@@ -1144,19 +1142,6 @@ func (c *Checker) compareQueryCheckpoints(reader dal.PebbleReader, derived map[u
 	return nil
 }
 
-// compareNumscripts retains the comparison interface for callers supplying
-// explicit expectations. Check carries the composed owner through replay.
-func (c *Checker) compareNumscripts(
-	reader dal.PebbleReader,
-	expectedContent map[domain.NumscriptEntryKey]*commonpb.NumscriptInfo,
-	expectedLatest map[domain.NumscriptVersionKey]string,
-	deletedInReplay map[string]struct{},
-	callback func(*servicepb.CheckStoreEvent),
-) {
-	p := &numscriptProjection{content: expectedContent, latest: expectedLatest}
-	p.compare(reader, c.attrs, deletedInReplay, callback)
-}
-
 func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, replay *replayStore, callback func(*servicepb.CheckStoreEvent)) int {
 	errorCount := 0
 
@@ -1257,10 +1242,10 @@ func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, r
 			// corruption/tampering signal, not something to skip: silently
 			// continuing would let the malformed row escape verification entirely
 			// (invariant #7 — an impossible-by-design state must fail loudly). Emit
-			// a store error and move on; the key is unparseable, so there is no
+			// a store error and move on; the key cannot be parsed, so there is no
 			// (ledger, account, asset) to compute an expectation against.
 			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-				fmt.Sprintf("unparseable volume projection key %x: %v", key, err), 0, "", "", ""))
+				fmt.Sprintf("unparseable volume projection key %x: %v", key, err), 0, "", "", "")) // codespell:ignore unparseable
 
 			errorCount++
 
@@ -1449,7 +1434,7 @@ func (c *Checker) compareMetadata(ctx context.Context, reader dal.PebbleReader, 
 
 		if err := mk.Unmarshal([]byte(key)); err != nil {
 			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-				fmt.Sprintf("unparseable metadata projection key %x: %v", key, err), 0, "", "", ""))
+				fmt.Sprintf("unparseable metadata projection key %x: %v", key, err), 0, "", "", "")) // codespell:ignore unparseable
 
 			errorCount++
 
@@ -1606,7 +1591,7 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 
 		var tk domain.TransactionKey
 		if err := tk.Unmarshal([]byte(key)); err != nil {
-			emitErr(fmt.Sprintf("unparseable transaction projection key %x: %v", key, err))
+			emitErr(fmt.Sprintf("unparseable transaction projection key %x: %v", key, err)) // codespell:ignore unparseable
 
 			errorCount++
 
@@ -4206,179 +4191,6 @@ func logSequenceFromAuditEntry(entry *auditpb.AuditEntry) uint64 {
 	}
 
 	return 0
-}
-
-// compareSchema verifies each ledger's stored metadata schema
-// (LedgerInfo.MetadataSchema) against the field-type declarations re-derived
-// from the audit. The schema is a projection of CreateLedger.initial_schema +
-// SetMetadataFieldType / RemovedMetadataFieldType orders; a stored schema that
-// diverges from the replay is tampering or a restore-rebuild gap.
-func (c *Checker) compareSchema(ctx context.Context, reader dal.PebbleReader, expected map[string]*commonpb.MetadataSchema, callback func(*servicepb.CheckStoreEvent)) error {
-	ledgerCursor, err := query.ReadLedgers(ctx, reader)
-	if err != nil {
-		return fmt.Errorf("reading ledgers for schema verification: %w", err)
-	}
-
-	ledgers, err := cursor.Collect(ledgerCursor)
-	if err != nil {
-		return fmt.Errorf("collecting ledgers for schema verification: %w", err)
-	}
-
-	for _, info := range ledgers {
-		// A soft-deleted ledger's schema is no longer part of the live
-		// projection; its LedgerInfo is retained only as a tombstone.
-		if info.GetDeletedAt() != nil {
-			continue
-		}
-
-		name := info.GetName()
-		if !schemaEqual(expected[name], info.GetMetadataSchema()) {
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH,
-				fmt.Sprintf("ledger %q metadata schema diverges from the audit-derived declarations", name),
-				0, name, "", "",
-			))
-		}
-	}
-
-	return nil
-}
-
-// compareAccountTypes verifies each ledger's stored account types
-// (LedgerInfo.AccountTypes) against the set re-derived from the audit
-// (AddAccountType / RemoveAccountType). The logged AccountType is the exact
-// object stored on LedgerInfo (processAddAccountType), so a proto.Equal
-// divergence is tampering or a restore-rebuild gap.
-func (c *Checker) compareAccountTypes(ctx context.Context, reader dal.PebbleReader, expected map[string]map[string]*commonpb.AccountType, callback func(*servicepb.CheckStoreEvent)) error {
-	ledgerCursor, err := query.ReadLedgers(ctx, reader)
-	if err != nil {
-		return fmt.Errorf("reading ledgers for account-type verification: %w", err)
-	}
-
-	ledgers, err := cursor.Collect(ledgerCursor)
-	if err != nil {
-		return fmt.Errorf("collecting ledgers for account-type verification: %w", err)
-	}
-
-	for _, info := range ledgers {
-		if info.GetDeletedAt() != nil {
-			continue
-		}
-
-		name := info.GetName()
-		if !accountTypesEqual(expected[name], info.GetAccountTypes()) {
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH,
-				fmt.Sprintf("ledger %q account types diverge from the audit-derived declarations", name),
-				0, name, "", "",
-			))
-		}
-	}
-
-	return nil
-}
-
-// compareLedgerPresence verifies that the live ledger set in the store matches
-// the audit-derived one in both directions. compareSchema / compareAccountTypes
-// iterate the ledgers Pebble returns and skip tombstones, so neither a LedgerInfo
-// deleted outright / tampered to a tombstone (a ledger with only schema /
-// account-type declarations and no volumes leaves nothing else to compare) nor an
-// unaudited row injected into the store would surface — the projection passes see
-// nothing on one side. knownLedgers is the audit-derived set (replay), never
-// seeded from the live store, so both checks are honest. This is the
-// store-side counterpart of the replay's UNKNOWN_LEDGER gate.
-func (c *Checker) compareLedgerPresence(ctx context.Context, reader dal.PebbleReader, knownLedgers map[string]struct{}, callback func(*servicepb.CheckStoreEvent)) error {
-	ledgerCursor, err := query.ReadLedgers(ctx, reader)
-	if err != nil {
-		return fmt.Errorf("reading ledgers for presence verification: %w", err)
-	}
-
-	ledgers, err := cursor.Collect(ledgerCursor)
-	if err != nil {
-		return fmt.Errorf("collecting ledgers for presence verification: %w", err)
-	}
-
-	// Only a live LedgerInfo counts. A ledger the audit still counts live but
-	// whose stored entry is soft-deleted is tampering, and it cannot false-
-	// positive: a legitimately deleted ledger is absent from knownLedgers
-	// (DeleteLedger replay removes it).
-	live := make(map[string]struct{}, len(ledgers))
-	for _, info := range ledgers {
-		if info.GetDeletedAt() != nil {
-			continue
-		}
-
-		live[info.GetName()] = struct{}{}
-	}
-
-	// audit says live → the store must hold a live LedgerInfo.
-	for name := range knownLedgers {
-		if _, ok := live[name]; ok {
-			continue
-		}
-
-		callback(errorEvent(
-			servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MISSING_LEDGER,
-			fmt.Sprintf("ledger %q is live in the audit but its stored LedgerInfo is missing or soft-deleted", name),
-			0, name, "", "",
-		))
-	}
-
-	// store holds a live LedgerInfo → the audit must have created it.
-	for name := range live {
-		if _, ok := knownLedgers[name]; ok {
-			continue
-		}
-
-		callback(errorEvent(
-			servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_UNAUDITED_LEDGER,
-			fmt.Sprintf("ledger %q has a stored LedgerInfo with no CreateLedger in the audit", name),
-			0, name, "", "",
-		))
-	}
-
-	return nil
-}
-
-// accountTypesEqual compares two account-type sets by content, treating a nil
-// map and an empty one as equal.
-func accountTypesEqual(a, b map[string]*commonpb.AccountType) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	for k, av := range a {
-		bv, ok := b[k]
-		if !ok || !proto.Equal(av, bv) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// schemaEqual compares two metadata schemas by field-type content, treating a
-// nil schema and one with no fields as equal (nil vs empty maps must not read
-// as a divergence).
-func schemaEqual(a, b *commonpb.MetadataSchema) bool {
-	return fieldTypesEqual(a.GetAccountFields(), b.GetAccountFields()) &&
-		fieldTypesEqual(a.GetTransactionFields(), b.GetTransactionFields()) &&
-		fieldTypesEqual(a.GetLedgerFields(), b.GetLedgerFields())
-}
-
-func fieldTypesEqual(a, b map[string]*commonpb.MetadataFieldSchema) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	for k, av := range a {
-		bv, ok := b[k]
-		if !ok || av.GetType() != bv.GetType() {
-			return false
-		}
-	}
-
-	return true
 }
 
 func errorEvent(errorType servicepb.CheckStoreErrorType, message string, logSequence uint64, ledger, account, asset string) *servicepb.CheckStoreEvent {
