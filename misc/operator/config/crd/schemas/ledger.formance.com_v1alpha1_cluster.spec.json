@@ -3950,6 +3950,12 @@
       },
       "type": "object"
     },
+    "terminationGracePeriodSeconds": {
+      "description": "TerminationGracePeriodSeconds is the time Kubernetes waits after sending\nSIGTERM before it kills a ledger container. Keep it above the server's\n--total-stop-timeout. Kubernetes applies its default when omitted.",
+      "format": "int64",
+      "minimum": 0,
+      "type": "integer"
+    },
     "tls": {
       "additionalProperties": false,
       "description": "TLS configuration for gRPC connections.",

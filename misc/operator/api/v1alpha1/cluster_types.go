@@ -385,6 +385,13 @@ type ClusterSpec struct {
 	// +optional
 	TopologySpreadConstraints []corev1.TopologySpreadConstraint `json:"topologySpreadConstraints,omitempty"`
 
+	// TerminationGracePeriodSeconds is the time Kubernetes waits after sending
+	// SIGTERM before it kills a ledger container. Keep it above the server's
+	// --total-stop-timeout. Kubernetes applies its default when omitted.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
+
 	// NetworkPolicy configuration for ingress and egress restrictions. When
 	// enabled, public HTTP/gRPC ingress is limited to the declared service
 	// ports, while Raft and peer gRPC ingress is limited to Ledger Pods.

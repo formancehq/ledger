@@ -799,6 +799,23 @@ The operator adds no pod anti-affinity when `spec.podAntiAffinity` is omitted. E
 - Use `soft` (default) for development or clusters with limited nodes
 - Use `hard` for production clusters where each pod MUST run on a different node
 
+#### Pod Termination
+
+```yaml
+spec:
+  terminationGracePeriodSeconds: 60
+```
+
+`spec.terminationGracePeriodSeconds` sets the ledger Pods' termination grace
+period: the time Kubernetes waits after SIGTERM before it kills the container.
+When omitted, the operator leaves the Pod field unset and Kubernetes applies
+its default (30 seconds). Keep the value above the server's
+`--total-stop-timeout` (`TOTAL_STOP_TIMEOUT` through `spec.extraEnv`, default
+25 seconds) so the server's own deadline expires first; see
+[server termination](cli.md#server-termination). Changing the field updates
+the Pod template and rolls the StatefulSet. Existing Clusters that omit it
+keep their Pod template across an operator upgrade.
+
 #### Pod Disruption Budget
 
 The Cluster API has no `podDisruptionBudget` field, and this operator does not create one. Apply a separate Kubernetes `policy/v1` PodDisruptionBudget, using the Cluster's actual Pod selector. See the [three-voter example](deployment-profiles.md#kubernetes-operator-specifics).
