@@ -124,17 +124,21 @@ creation that is last freezes the state after its whole bulk.
 Checkpoints are ordinary oracle state. Applying a creation stores the state it
 freezes under the assigned ID; deletion unregisters the ID but keeps that
 state, because a replica that has not applied the deletion still serves it.
-Values the model learns after commit (transaction stamps, log dates and
-sequences, the checkpoint's own `max_sequence`) reach every frozen state that
-holds the same record. Every read surface that accepts a checkpoint draws its
-checkpoint ID like any other input, one read in four: registered, deleted and
-never-created IDs alike, with the rest of the request (filters, cursors, page
+Values the model learns at commit (transaction stamps, log dates and
+sequences) also reach the state frozen by a creation in the same bulk; every
+older checkpoint froze before the record existed. Every read surface that
+accepts a checkpoint draws its checkpoint ID like any other input, one read in
+four: registered, deleted and never-created IDs weighted 12:5:3, so deleted
+history does not crowd out registered checkpoints, with the rest of the request (filters, cursors, page
 sizes, targets) generated exactly as for a live read. The same checks then run
 against the state each candidate base resolves the ID to. `NotFound` is
-additionally explained by a candidate base that does not register the ID. A
+additionally explained by a candidate base that does not register the ID; a
+success needs a candidate base that created it. A
 ledger deleted after a checkpoint stays readable at it. Checkpoint stats serve
 boundaries only: every usage counter must be zero. A checkpoint's audit trail
-ends at its creation's own entry, whose last log is one past `max_sequence`. Index readiness frozen at a checkpoint is exact,
+ends at its creation's own entry, whose last log is one past `max_sequence`,
+so its unfiltered newest-first page starts there. The frozen-read coverage
+probe counts only matched responses that returned records. Index readiness frozen at a checkpoint is exact,
 so a filtered read gated on a checkpoint whose index was active when it froze
 is a finding. `GetTemplateUsage` and `GetAuditEntry` take no checkpoint.
 

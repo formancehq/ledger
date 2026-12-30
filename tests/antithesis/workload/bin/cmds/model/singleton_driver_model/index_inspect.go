@@ -135,6 +135,12 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 		"checkpoint": checkpoint,
 	}
 
+	if !c.checkpointServed(at) {
+		assert.Unreachable("singleton_driver_model: index inspection served a checkpoint no candidate created", details)
+
+		return
+	}
+
 	if why := cmp.Or(inspectPageViolation(res, mode, pageSize), inspectPreviousViolation(res, false)); why != "" {
 		details["why"] = why
 		assert.Unreachable("singleton_driver_model: index inspection violates its own contract", details)
@@ -316,7 +322,9 @@ func (c *Checker) resumeInspectIndex(
 
 	request.Cursor = next
 
+	responseFrontier := c.beginResponseFrontier()
 	res, err := client.InspectIndex(ctx, request)
+	at := readAt{maxTicket: responseFrontier(), checkpoint: request.GetCheckpointId()}
 	if err != nil {
 		if internal.IsTransient(err) || isShutdownError(err) || isIndexNotReady(err) ||
 			isIndexNotFound(err) || status.Code(err) == codes.NotFound {
@@ -325,6 +333,13 @@ func (c *Checker) resumeInspectIndex(
 
 		details["cursor"], details["error"] = next, err.Error()
 		assert.Unreachable("singleton_driver_model: resumed index inspection returned unexpected error", details)
+
+		return
+	}
+
+	if !c.checkpointServed(at) {
+		details["cursor"] = next
+		assert.Unreachable("singleton_driver_model: resumed index inspection served a checkpoint no candidate created", details)
 
 		return
 	}
@@ -465,6 +480,7 @@ func (c *Checker) validateInspectSummary(
 		})
 
 		if served.cardinality > 0 {
+			noteFrozenRead(at)
 			assert.Reachable("singleton_driver_model: index inspection summary matched a populated index", internal.Details{
 				"cardinality": served.cardinality,
 				"withKey":     served.entitiesWithKey,

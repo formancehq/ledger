@@ -465,7 +465,7 @@ func (c *Checker) validateAggregate(at readAt, ledger string, filter *commonpb.Q
 	}
 
 	rejectedIndex := rejectedIndexLabel(err)
-	matched := c.matchesRead(at, "AGG", func(base oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "AGG", len(serverFlat)+len(serverGroups), func(base oracle.GlobalState) bool {
 		return indexedQueryOutcomeLegal(base.Ledger(ledger), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, filter, needed, errKind, rejectedIndex, func(ls oracle.LedgerState) bool {
 			if grouped {
 				return aggGroupsEqual(modelAggregateGroups(ls, filter, opts), serverGroups)

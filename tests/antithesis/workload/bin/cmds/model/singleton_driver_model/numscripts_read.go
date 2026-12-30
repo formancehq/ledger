@@ -106,7 +106,7 @@ func (c *Checker) validateGetNumscript(at readAt, ledger, name, selector string,
 		return
 	}
 
-	if c.matchesRead(at, "GETNUMSCRIPT", func(base oracle.GlobalState) bool {
+	if c.matchesReadRows(at, "GETNUMSCRIPT", 1, func(base oracle.GlobalState) bool {
 		if lc, exists := base.Lifecycle(ledger); !exists || lc.Deleted {
 			return false
 		}
@@ -137,7 +137,7 @@ func (c *Checker) validateListNumscripts(at readAt, ledger string, served []*com
 		return
 	}
 
-	if c.matchesRead(at, "LISTNUMSCRIPTS", func(base oracle.GlobalState) bool {
+	if c.matchesReadRows(at, "LISTNUMSCRIPTS", len(served), func(base oracle.GlobalState) bool {
 		if lc, exists := base.Lifecycle(ledger); !exists || lc.Deleted {
 			return false
 		}
@@ -210,7 +210,7 @@ func (c *Checker) validateListNumscriptVersions(at readAt, ledger, name string, 
 		descriptions = append(descriptions, v.GetDescription())
 	}
 
-	if served != nil && c.matchesRead(at, "NUMSCRIPTVERSIONS", func(base oracle.GlobalState) bool {
+	if served != nil && c.matchesReadRows(at, "NUMSCRIPTVERSIONS", len(served), func(base oracle.GlobalState) bool {
 		if lc, exists := base.Lifecycle(ledger); !exists || lc.Deleted {
 			return false
 		}

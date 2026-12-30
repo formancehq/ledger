@@ -135,6 +135,38 @@ func TestAuditPageForUncreatedCheckpoint(t *testing.T) {
 		"a creation still in flight may already serve the checkpoint")
 }
 
+func TestAuditFirstPageStartsAtTheNewestEntry(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	write, response := checkpointMetadataWrite("frozen", 10)
+	c.validateBulkSuccess(write, response)
+	c.validateBulkSuccess(createCheckpointBulk(), checkpointCreateResponse(11, 1))
+
+	older := auditEntry{seq: 1, ledgers: []string{"L"}, orderCount: 1, minLog: 10, maxLog: 10}
+	creation := auditEntry{seq: 2, orderCount: 1, minLog: 11, maxLog: 11}
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}
+	require.Equal(t, "checkpoint audit page does not start at the creation",
+		c.validateAuditPage(at, c.auditLearnSeq, nil, true, nil, 5, 0, "").finding, "an existing checkpoint's trail is never empty")
+	require.Equal(t, "checkpoint audit page does not start at the creation",
+		c.validateAuditPage(at, c.auditLearnSeq, []auditEntry{older}, true, nil, 1, 0, "1").finding)
+	require.Empty(t, c.validateAuditPage(at, c.auditLearnSeq, []auditEntry{creation, older}, true, nil, 5, 0, "").finding)
+	require.Empty(t, c.validateAuditPage(at, c.auditLearnSeq, nil, true, nil, 5, 2, "").finding, "a resumed page says nothing about the newest entry")
+
+	live := readAt{maxTicket: at.maxTicket}
+	c.setupMaxSeq = 9
+	require.Equal(t, "audit trail served empty", c.validateAuditPage(live, c.auditLearnSeq, nil, true, nil, 5, 0, "").finding)
+}
+
+func TestCheckpointServedNeedsACreation(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	require.True(t, c.checkpointServed(readAt{maxTicket: c.ticketSeq.Load()}))
+	require.False(t, c.checkpointServed(readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}))
+
+	c.registerInflight(createCheckpointBulk())
+	require.True(t, c.checkpointServed(readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}), "an in-flight creation may already serve it")
+}
+
 func TestMixedCheckpointCreationFreezesItsWholeBulk(t *testing.T) {
 	t.Parallel()
 	c := NewChecker([]string{"L"}, nil)

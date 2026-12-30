@@ -158,7 +158,7 @@ func runLedgersList(src *generation.Source, ctx context.Context, client servicep
 
 	// One base must explain the window and every row at once; the window-only
 	// search below only picks which finding to report.
-	pageMatches := c.matchesRead(at, "LEDGERLIST", func(base oracle.GlobalState) bool {
+	pageMatches := c.matchesReadRows(at, "LEDGERLIST", len(names), func(base oracle.GlobalState) bool {
 		return ledgerListingMatches(base, names, served, cursor, pageSize, reverse, next)
 	})
 

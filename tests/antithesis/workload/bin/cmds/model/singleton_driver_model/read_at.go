@@ -51,9 +51,30 @@ func (c *Checker) checkpointCreated(at readAt) bool {
 	return created
 }
 
+// checkpointServed reports whether a successful read could have come from
+// the checkpoint it targeted: the live state, or a checkpoint some candidate
+// base created. Acquires c.mu.
+func (c *Checker) checkpointServed(at readAt) bool {
+	if at.checkpoint == 0 {
+		return true
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.checkpointCreated(at)
+}
+
 // matchesRead is matchesModel over the states a read resolves to. Acquires
 // c.mu.
 func (c *Checker) matchesRead(at readAt, label string, matcher func(oracle.GlobalState) bool) bool {
+	return c.matchesReadRows(at, label, 0, matcher)
+}
+
+// matchesReadRows is matchesRead for a response carrying rows records the
+// matcher compared; a match with at least one is a frozen read (noteFrozenRead).
+// Acquires c.mu.
+func (c *Checker) matchesReadRows(at readAt, label string, rows int, matcher func(oracle.GlobalState) bool) bool {
 	c.mu.Lock()
 	matched := false
 	c.readStates(at, func(state oracle.GlobalState) bool {
@@ -65,14 +86,31 @@ func (c *Checker) matchesRead(at readAt, label string, matcher func(oracle.Globa
 
 	if matched {
 		dbgf("%s OK", label)
-		if at.checkpoint != 0 {
-			noteCheckpointCoverage(checkpointReadCoverage)
+		if rows > 0 {
+			noteFrozenRead(at)
 		}
 	} else {
 		dbgf("%s FINDING", label)
 	}
 
 	return matched
+}
+
+// noteFrozenRead credits a checkpoint read whose returned records matched the
+// frozen state; negative outcomes and empty pages verify no data.
+func noteFrozenRead(at readAt) {
+	if at.checkpoint != 0 {
+		noteCheckpointCoverage(checkpointReadCoverage)
+	}
+}
+
+// boolRows counts the single record a point read returned when found.
+func boolRows(found bool) int {
+	if found {
+		return 1
+	}
+
+	return 0
 }
 
 // checkpointAbsent reports whether err is the NotFound of a checkpoint some
@@ -106,16 +144,35 @@ func (c *Checker) checkpointAbsent(at readAt, err error) bool {
 }
 
 // pickReadCheckpoint draws the checkpoint a read targets and the state to pick
-// its other inputs from. Nominally one read in four targets a checkpoint: any
-// ID up to the next unassigned one, so registered, deleted and never-created
-// checkpoints are all read. A known checkpoint's inputs come from its frozen
-// state, so the read mostly lands on data it holds. Caller holds c.mu.
+// its other inputs from. Nominally one read in four targets a checkpoint:
+// registered, deleted and never-created IDs are weighted apart (12:5:3), so a
+// long history of deleted checkpoints does not crowd out the registered ones.
+// An empty kind falls back to the never-created ID. A known checkpoint's inputs
+// come from its frozen state, so the read mostly lands on data it holds. Caller
+// holds c.mu.
 func (c *Checker) pickReadCheckpoint(src *generation.Source) (uint64, oracle.GlobalState) {
 	if !oneIn(src, 4) {
 		return 0, c.modelState
 	}
 
-	checkpoint := 1 + src.Uint64Range(0, c.modelState.NextQueryCheckpointID()-1)
+	next := c.modelState.NextQueryCheckpointID()
+	registered := c.modelState.QueryCheckpointIDs()
+	deleted := next - 1 - modelCount(len(registered))
+
+	checkpoint := next
+	switch kind := src.Intn(20); {
+	case kind < 12 && len(registered) > 0:
+		checkpoint = generation.Choice(src, registered)
+	case kind >= 12 && kind < 17 && deleted > 0:
+		// The rank-th deleted ID: skip the registered ones at or below it.
+		checkpoint = 1 + src.Uint64Range(0, deleted-1)
+		for _, live := range registered {
+			if live <= checkpoint {
+				checkpoint++
+			}
+		}
+	}
+
 	if frozen, ok := c.modelState.QueryCheckpointState(checkpoint); ok {
 		return checkpoint, frozen
 	}

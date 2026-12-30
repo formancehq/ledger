@@ -789,7 +789,7 @@ func (c *Checker) validateLogQuery(ctx context.Context, client servicepb.BucketS
 		}
 	}
 
-	matched := c.matchesRead(at, "LOGQUERY", func(base oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "LOGQUERY", len(page), func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return false

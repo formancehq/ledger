@@ -755,7 +755,7 @@ func liveLedgerState(base oracle.GlobalState, ledger string) (oracle.LedgerState
 // NotFound carries none to check. Only live reads feed the cross-read date
 // history: a checkpoint can serve an earlier lifetime of the address.
 func (c *Checker) validateAccountRead(at readAt, ledger, addr, asset string, serverVols map[assetColor]oracle.VolumePair, wellFormed bool, serverMeta map[string]*commonpb.MetadataValue, found, collapsed bool, acct *commonpb.Account) {
-	if wellFormed && c.matchesRead(at, "READ", func(base oracle.GlobalState) bool {
+	if wellFormed && c.matchesReadRows(at, "READ", boolRows(found), func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return !found
@@ -868,7 +868,7 @@ func (c *Checker) validateLedgerRead(at readAt, ledger string, info *commonpb.Le
 		return
 	}
 
-	if info.GetName() == ledger && c.matchesRead(at, "LEDGER", func(base oracle.GlobalState) bool {
+	if info.GetName() == ledger && c.matchesReadRows(at, "LEDGER", 1, func(base oracle.GlobalState) bool {
 		return ledgerInfoMatches(base, info)
 	}) {
 		if diverged := c.ledgerIdentityViolation([]*commonpb.LedgerInfo{info}); diverged != "" {
@@ -963,7 +963,7 @@ func ledgerMetaMatches(ls oracle.LedgerState, serverMeta map[string]*commonpb.Me
 // stored projection with correct per-write echoes — the ledger-metadata
 // cross-routing bug class — is caught here for transactions.
 func (c *Checker) validateTransactionRead(at readAt, ledger string, id uint64, serverTx *commonpb.Transaction, found bool) {
-	if c.matchesRead(at, "TXREAD", func(base oracle.GlobalState) bool {
+	if c.matchesReadRows(at, "TXREAD", boolRows(found), func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return !found

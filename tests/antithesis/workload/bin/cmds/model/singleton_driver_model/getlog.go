@@ -133,7 +133,7 @@ func runGetLog(src *generation.Source, ctx context.Context, client servicepb.Buc
 
 	got := serverLogRows([]*commonpb.Log{log})[0]
 
-	if c.matchesRead(at, "GETLOG", func(base oracle.GlobalState) bool {
+	if c.matchesReadRows(at, "GETLOG", 1, func(base oracle.GlobalState) bool {
 		return committedLogMatches(base, target, got)
 	}) {
 		// Coverage: a log read back by its global sequence matched the model's

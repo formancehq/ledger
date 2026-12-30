@@ -560,7 +560,7 @@ func drainStream[T any](stream grpc.ServerStreamingClient[T]) ([]*T, error) {
 // address AND its whole volumes/metadata snapshot matching on that same base,
 // and the resume token that base's own window implies rides with it.
 func (c *Checker) validateAccountQuery(at readAt, ledger string, filter *commonpb.QueryFilter, cursor string, pageSize int, reverse bool, serverAccts []*commonpb.Account, next string) {
-	if c.matchesRead(at, "AQUERY", func(base oracle.GlobalState) bool {
+	if c.matchesReadRows(at, "AQUERY", len(serverAccts), func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return false
@@ -645,7 +645,7 @@ func (c *Checker) modelAccountWindow(ledger string, filter *commonpb.QueryFilter
 // transactions position-for-position, each row matching the model record at its
 // id (see txRecordMatches) on that same base.
 func (c *Checker) validateTransactionQuery(at readAt, ledger string, filter *commonpb.QueryFilter, afterID uint64, pageSize int, reverse bool, serverTxs []*commonpb.Transaction, next string) {
-	if c.matchesRead(at, "TXQUERY", func(base oracle.GlobalState) bool {
+	if c.matchesReadRows(at, "TXQUERY", len(serverTxs), func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return false

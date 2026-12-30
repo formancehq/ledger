@@ -279,3 +279,52 @@ func TestCheckpointCreatePlacement(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, rejectionServed(reasoned.Err(), oracle.ReasonCheckpointOrderNotLast), "a typed validation rejection is another refusal")
 }
+
+// A long history of deleted checkpoints leaves registered ones the bulk of
+// checkpoint reads, with deleted and never-created IDs still drawn.
+func TestPickReadCheckpointWeighsKindsApart(t *testing.T) {
+	t.Parallel()
+	state := oracle.NewGlobalState()
+	for id := uint64(1); id <= 200; id++ {
+		state = state.Apply(createCheckpointBulk()).State
+		state = state.Apply(deleteCheckpointResponseBulk(id)).State
+	}
+	for range 3 {
+		state = state.Apply(createCheckpointBulk()).State
+	}
+	require.Len(t, state.QueryCheckpointIDs(), 3)
+
+	c := NewChecker([]string{"L"}, nil)
+	c.modelState = state
+	next := state.NextQueryCheckpointID()
+
+	hegel.Test(t, func(ht *hegel.T) {
+		src := generation.NewSource(ht)
+		kinds := map[string]int{}
+		for range 20000 {
+			checkpoint, _ := c.pickReadCheckpoint(src)
+			switch {
+			case checkpoint == 0:
+				kinds["live"]++
+			case checkpoint == next:
+				kinds["never created"]++
+			case state.QueryCheckpointExists(checkpoint):
+				kinds["registered"]++
+			default:
+				require.Less(t, checkpoint, next)
+				kinds["deleted"]++
+			}
+		}
+
+		picked := kinds["registered"] + kinds["deleted"] + kinds["never created"]
+		require.Greater(t, kinds["registered"], picked/2, "registered checkpoints stay the bulk of checkpoint reads")
+		require.Greater(t, kinds["deleted"], picked/8)
+		require.Greater(t, kinds["never created"], picked/16)
+	}, hegel.WithTestCases(1), hegel.WithDatabase(""), hegel.WithBackend(hegel.BackendURandom))
+}
+
+func deleteCheckpointResponseBulk(id uint64) oracle.Bulk {
+	bulk, _ := deleteCheckpointResponse(0, id)
+
+	return bulk
+}

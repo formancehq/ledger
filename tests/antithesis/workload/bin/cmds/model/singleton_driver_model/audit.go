@@ -413,6 +413,18 @@ func (c *Checker) validateAuditPage(at readAt, learnedBefore uint64, entries []a
 		}
 	}
 
+	// An unfiltered reverse FIRST page starts at the trail's newest entry: at a
+	// known horizon, the creation's own; live, never older than setup's, which
+	// committed before any read.
+	if reverse && afterSeq == 0 && filter == nil {
+		switch {
+		case bounded && (len(entries) == 0 || entries[0].failed || entries[0].maxLog != horizon+1):
+			return auditVerdict{finding: "checkpoint audit page does not start at the creation", why: "creation log is " + strconv.FormatUint(horizon+1, 10)}
+		case at.checkpoint == 0 && len(entries) == 0 && c.setupMaxSeq > 0:
+			return auditVerdict{finding: "audit trail served empty", why: "setup committed through " + strconv.FormatUint(c.setupMaxSeq, 10)}
+		}
+	}
+
 	// An unfiltered reverse FIRST page starts at the newest entry, so the newest
 	// committed bulk must be on it — unless a later rejection or an undrained bulk
 	// is the real tail. A resumed page starts below its cursor and says nothing

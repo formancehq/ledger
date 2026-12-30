@@ -268,7 +268,7 @@ func (c *Checker) validateAssetAccountQuery(at readAt, ledger string, filter *co
 
 	gotResults := err == nil
 
-	matched := c.matchesRead(at, "AQUERY-IDX", func(cand oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "AQUERY-IDX", len(serverAccts), func(cand oracle.GlobalState) bool {
 		ls, live := liveLedgerState(cand, ledger)
 		if !live {
 			return false
@@ -932,7 +932,7 @@ func (c *Checker) validateIndexedTransactionQuery(at readAt, ledger string, filt
 	}
 
 	rejectedIndex := rejectedIndexLabel(err)
-	matched := c.matchesRead(at, "TXQUERY-IDX", func(cand oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "TXQUERY-IDX", len(serverTxs), func(cand oracle.GlobalState) bool {
 		ls, live := liveLedgerState(cand, ledger)
 		if !live {
 			return false
@@ -1314,7 +1314,7 @@ func (c *Checker) validateIndexedAccountQuery(at readAt, ledger string, filter *
 	}
 
 	rejectedIndex := rejectedIndexLabel(err)
-	matched := c.matchesRead(at, "AQUERY-IDX", func(cand oracle.GlobalState) bool {
+	matched := c.matchesReadRows(at, "AQUERY-IDX", len(serverAccts), func(cand oracle.GlobalState) bool {
 		ls, live := liveLedgerState(cand, ledger)
 		if !live {
 			return false
