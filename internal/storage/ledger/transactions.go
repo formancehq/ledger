@@ -270,7 +270,13 @@ func (store *Store) DeleteTransactionMetadata(ctx context.Context, id uint64, ke
 	return tx, modified, err
 }
 
-func filterAccountAddressOnTransactions(address string, source, destination bool) string {
+// filterAccountAddressOnTransactions builds the predicate matching an account
+// address filter value against the transaction sources and/or destinations.
+//
+// The returned SQL text is entirely code-authored (`<column> @> ?`); the JSON
+// document built from the user-controlled address is returned in args and bound
+// by the query builder, so its content can never reach the SQL text.
+func filterAccountAddressOnTransactions(address string, source, destination bool) (string, []any) {
 	src := strings.Split(address, ":")
 
 	if isPartialAddress(address) {
@@ -295,14 +301,16 @@ func filterAccountAddressOnTransactions(address string, source, destination bool
 			panic(err)
 		}
 
-		escaped := escapeSQL(string(data))
+		args := make([]any, 0, 2)
 		if source {
-			parts = append(parts, fmt.Sprintf("sources_arrays @> '%s'", escaped))
+			parts = append(parts, "sources_arrays @> ?")
+			args = append(args, string(data))
 		}
 		if destination {
-			parts = append(parts, fmt.Sprintf("destinations_arrays @> '%s'", escaped))
+			parts = append(parts, "destinations_arrays @> ?")
+			args = append(args, string(data))
 		}
-		return strings.Join(parts, " or ")
+		return strings.Join(parts, " or "), args
 	}
 
 	data, err := json.Marshal([]string{address})
@@ -310,15 +318,17 @@ func filterAccountAddressOnTransactions(address string, source, destination bool
 		panic(err)
 	}
 
-	escaped := escapeSQL(string(data))
 	parts := make([]string, 0)
+	args := make([]any, 0, 2)
 	if source {
-		parts = append(parts, fmt.Sprintf("sources @> '%s'", escaped))
+		parts = append(parts, "sources @> ?")
+		args = append(args, string(data))
 	}
 	if destination {
-		parts = append(parts, fmt.Sprintf("destinations @> '%s'", escaped))
+		parts = append(parts, "destinations @> ?")
+		args = append(args, string(data))
 	}
-	return strings.Join(parts, " or ")
+	return strings.Join(parts, " or "), args
 }
 
 func assetAddressArray(v any) ([]string, error) {
