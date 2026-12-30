@@ -93,7 +93,7 @@ func genPolicyChange(src *generation.Source, current oracle.ClusterPolicy, usedT
 	case 1:
 		ttl := uint64(0)
 		for ttl == 0 || slices.Contains(usedTTLs, ttl) {
-			ttl = (24 + uint64(1+src.Int63n(24*365))) * microsPerHour
+			ttl = (24 + src.Uint64Range(1, 24*365)) * microsPerHour
 		}
 		if !slices.Contains(usedTTLs, 0) && generation.Choice(src, []uint8{0, 1, 2, 3, 4, 5, 6, 7}) == 0 {
 			ttl = 0

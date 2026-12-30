@@ -32,8 +32,8 @@ func saveAccountMetaReq(addr string, md map[string]*commonpb.MetadataValue) *ser
 
 func strMeta(kv ...string) map[string]*commonpb.MetadataValue {
 	m := map[string]*commonpb.MetadataValue{}
-	for i := 0; i < len(kv); i += 2 {
-		m[kv[i]] = commonpb.NewStringValue(kv[i+1])
+	for i := 1; i < len(kv); i += 2 {
+		m[kv[i-1]] = commonpb.NewStringValue(kv[i])
 	}
 
 	return m
