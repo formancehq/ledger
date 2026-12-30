@@ -31,32 +31,12 @@ func (s *Server) handleListLedgerLogs(w http.ResponseWriter, r *http.Request) {
 
 	var filters []*commonpb.QueryFilter
 
-	// Build date range filter from startDate/endDate query parameters (RFC3339).
-	dateCond := &commonpb.UintCondition{}
-	hasDateFilter := false
-
-	if sd := r.URL.Query().Get("startDate"); sd != "" {
-		v, ok := parseFilterDateMicros(w, "startDate", sd)
-		if !ok {
-			return
-		}
-
-		dateCond.Min = &v
-		hasDateFilter = true
+	dateCond, ok := parseListDateRange(w, r)
+	if !ok {
+		return
 	}
 
-	if ed := r.URL.Query().Get("endDate"); ed != "" {
-		v, ok := parseFilterDateMicros(w, "endDate", ed)
-		if !ok {
-			return
-		}
-
-		dateCond.Max = &v
-		dateCond.MaxExclusive = true
-		hasDateFilter = true
-	}
-
-	if hasDateFilter {
+	if dateCond != nil {
 		filters = append(filters, &commonpb.QueryFilter{
 			Filter: &commonpb.QueryFilter_LogBuiltinUint{
 				LogBuiltinUint: &commonpb.LogBuiltinUintCondition{
