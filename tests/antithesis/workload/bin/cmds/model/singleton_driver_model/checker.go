@@ -124,10 +124,7 @@ type Checker struct {
 	accountDates map[accountRef]*lifetimeDates
 
 	// Frozen business states are published only as their creation drains.
-	checkpoints map[uint64]checkpointSnapshot
-	// idemTTL is the cluster policy's idempotency TTL, learned from Discovery.
-	idemTTL                    uint64
-	idemTTLKnown               bool
+	checkpoints                map[uint64]checkpointSnapshot
 	deletedCheckpoints         []uint64
 	deletedCheckpointSnapshots map[uint64]checkpointSnapshot
 
@@ -175,6 +172,16 @@ type Checker struct {
 	// recovery read to that write.
 	maintenanceRecoveryTicket uint64
 	recoveries                sync.WaitGroup
+
+	// pendingPolicy is the requested cluster policy change the model has not
+	// placed yet; configuredPolicy is the policy the nodes' settings describe,
+	// pending change included, and configuredTechnical the unmodeled settings
+	// they carry; ttlEpochs is the idempotency TTL history audit expiries are
+	// held to. Guarded by mu.
+	pendingPolicy       *pendingPolicy
+	configuredPolicy    oracle.ClusterPolicy
+	configuredTechnical technicalSettings
+	ttlEpochs           ttlEpochs
 }
 
 // One worker → processor message. observeTicket is the ticket high-water mark

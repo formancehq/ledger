@@ -26,11 +26,10 @@
 #
 # Each cycle captures a complete checkpoint after the driver quiesces.
 #
-# It also services the driver's Bloom rendezvous (MODEL_BLOOM_REQ/RESP), when
-# set: one request names a Bloom filter setting, applied with the next
-# clusterPolicyRevision so the leader commits it and every node rebuilds its
-# filters while the driver keeps writing. Both rendezvous are served by one
-# loop, so a Bloom change never overlaps a restore.
+# It also services the driver's policy rendezvous (MODEL_POLICY_REQ/RESP), when
+# set: one request names a cluster policy setting and the revision to carry it,
+# so the leader commits it while the driver keeps writing. Both rendezvous are
+# served by one loop, so a policy change never overlaps a restore.
 set -uo pipefail
 
 NS="${NAMESPACE:-default}"
@@ -38,8 +37,8 @@ CLUSTER="${CLUSTER_NAME:-ledger}"
 REPLICAS="${CLUSTER_REPLICAS:-3}"
 REQ="${MODEL_RESTORE_REQ:?MODEL_RESTORE_REQ must be set}"
 RESP="${MODEL_RESTORE_RESP:?MODEL_RESTORE_RESP must be set}"
-BLOOM_REQ="${MODEL_BLOOM_REQ:-}"
-BLOOM_RESP="${MODEL_BLOOM_RESP:-}"
+POLICY_REQ="${MODEL_POLICY_REQ:-}"
+POLICY_RESP="${MODEL_POLICY_RESP:-}"
 
 STS="ledger-$CLUSTER"
 POD_PREFIX="ledger-$CLUSTER"
@@ -122,7 +121,7 @@ wait_pod_running() {
 }
 
 # capture_specs -- snapshots the live Cluster CR as the normal-mode spec and
-# derives the restore-mode variant. Runs at startup and after every Bloom
+# derives the restore-mode variant. Runs at startup and after every policy
 # change; the CR is deleted and re-created from these on every restore cycle.
 # The cached pair is replaced only once both specs are complete. It also
 # caches the backup credentials key, which never changes for a Cluster.
@@ -325,39 +324,90 @@ wait_sts_generation_above() {
 	return 1
 }
 
-# do_one_bloom CATEGORY EXPECTED_KEYS FP_RATE -- applies one Bloom setting with
-# the next clusterPolicyRevision, waits for the operator's rolling restart, and
-# re-captures the normal-mode spec so a later restore re-creates the Cluster
-# with it. Sets BLOOM_REVISION on success.
-do_one_bloom() {
-	local category="$1" keys="$2" rate="$3" current gen patch
-	current=$(k get cluster "$CLUSTER" -o jsonpath='{.spec.clusterPolicyRevision}') || return 1
-	BLOOM_REVISION=$(( ${current:-1} + 1 ))
-	gen=$(k get statefulset "$STS" -o jsonpath='{.metadata.generation}') || return 1
-	patch=$(jq -nc --arg c "$category" --argjson k "$keys" --arg r "$rate" --argjson v "$BLOOM_REVISION" \
-		'{spec: {clusterPolicyRevision: $v, bloom: {($c): {expectedKeys: $k, fpRate: $r}}}}') || return 1
-	SPECS_STALE=1
-	k patch cluster "$CLUSTER" --type merge -p "$patch" || { log "bloom: patch refused"; return 1; }
-	retry 10 capture_specs || { log "bloom: cannot re-capture the cluster spec"; return 1; }
-	SPECS_STALE=0
-	wait_sts_generation_above "$gen" || { log "bloom: operator never rolled the StatefulSet"; return 1; }
-	k rollout status "statefulset/$STS" --timeout=900s || { log "bloom: rolling restart did not finish"; return 1; }
+# bloom_field CATEGORY -- the spec.bloom field of a Bloom filter flag name.
+bloom_field() {
+	case "$1" in
+		volumes|metadata|references|ledgers|boundaries|transactions|indexes) printf '%s' "$1" ;;
+		sink-configs) printf sinkConfigs ;;
+		numscript-versions) printf numscriptVersions ;;
+		numscript-contents) printf numscriptContents ;;
+		ledger-metadata) printf ledgerMetadata ;;
+		prepared-queries) printf preparedQueries ;;
+		*) return 1 ;;
+	esac
 }
 
-# service_bloom_request handles one pending Bloom request, if any.
-service_bloom_request() {
-	[ -n "$BLOOM_REQ" ] && [ -n "$BLOOM_RESP" ] || return 1
-	mv "$BLOOM_REQ" "$BLOOM_REQ.claimed" 2>/dev/null || return 1
-	local kind category keys rate
-	read -r kind category keys rate < "$BLOOM_REQ.claimed"
-	rm -f "$BLOOM_REQ.claimed" "$BLOOM_RESP"
-	log "bloom change requested: $category expectedKeys=$keys fpRate=$rate"
-	if [ "$kind" != bloom ] || [ -z "$rate" ]; then
-		printf 'invariant: malformed bloom request\n' > "$BLOOM_RESP"
-	elif do_one_bloom "$category" "$keys" "$rate"; then
-		printf 'ok %s\n' "$BLOOM_REVISION" > "$BLOOM_RESP"
+# policy_patch REVISION SETTING VALUE... -- prints the Cluster merge patch that
+# sets one policy setting at REVISION, or fails on a malformed request.
+policy_patch() {
+	local revision="$1" setting="$2" field
+	shift 2
+	case "$setting" in
+		bloom-*)
+			[ "$#" -eq 2 ] && field=$(bloom_field "${setting#bloom-}") || return 1
+			jq -nc --argjson v "$revision" --arg c "$field" --argjson k "$1" --arg r "$2" \
+				'{spec: {clusterPolicyRevision: $v, bloom: {($c): {expectedKeys: $k, fpRate: $r}}}}'
+			;;
+		idempotency-ttl)
+			[ "$#" -eq 1 ] || return 1
+			jq -nc --argjson v "$revision" --arg d "$1" '{spec: {clusterPolicyRevision: $v, idempotencyTTL: $d}}'
+			;;
+		query-checkpoint-limit)
+			[ "$#" -eq 1 ] || return 1
+			jq -nc --argjson v "$revision" --argjson n "$1" '{spec: {clusterPolicyRevision: $v, queryCheckpointLimit: $n}}'
+			;;
+		metadata-limits)
+			[ "$#" -eq 5 ] || return 1
+			jq -nc --argjson v "$revision" --argjson e "$1" --argjson k "$2" --argjson l "$3" --argjson n "$4" --argjson c "$5" \
+				'{spec: {clusterPolicyRevision: $v, metadataMaxEntries: $e, metadataMaxKeyBytes: $k,
+				         metadataMaxValueBytes: $l, metadataMaxEntityBytes: $n, metadataMaxCommandBytes: $c}}'
+			;;
+		rotation-threshold)
+			[ "$#" -eq 1 ] || return 1
+			jq -nc --argjson v "$revision" --argjson n "$1" '{spec: {clusterPolicyRevision: $v, cache: {rotationThreshold: $n}}}'
+			;;
+		hash-algorithm)
+			[ "$#" -eq 1 ] || return 1
+			jq -nc --argjson v "$revision" --arg a "$1" '{spec: {clusterPolicyRevision: $v, hashAlgorithm: $a}}'
+			;;
+		backup-history-limit)
+			[ "$#" -eq 1 ] || return 1
+			jq -nc --argjson v "$revision" --argjson n "$1" '{spec: {clusterPolicyRevision: $v, backupHistoryLimit: $n}}'
+			;;
+		*) return 1 ;;
+	esac
+}
+
+# do_one_policy PATCH -- applies one policy patch, waits for the operator's
+# rolling restart, and re-captures the normal-mode spec so a later restore
+# re-creates the Cluster with it.
+do_one_policy() {
+	local patch="$1" gen
+	gen=$(k get statefulset "$STS" -o jsonpath='{.metadata.generation}') || return 1
+	SPECS_STALE=1
+	k patch cluster "$CLUSTER" --type merge -p "$patch" || { log "policy: patch refused"; return 1; }
+	retry 10 capture_specs || { log "policy: cannot re-capture the cluster spec"; return 1; }
+	SPECS_STALE=0
+	wait_sts_generation_above "$gen" || { log "policy: operator never rolled the StatefulSet"; return 1; }
+	k rollout status "statefulset/$STS" --timeout=900s || { log "policy: rolling restart did not finish"; return 1; }
+}
+
+# service_policy_request handles one pending policy request, if any.
+service_policy_request() {
+	[ -n "$POLICY_REQ" ] && [ -n "$POLICY_RESP" ] || return 1
+	mv "$POLICY_REQ" "$POLICY_REQ.claimed" 2>/dev/null || return 1
+	local kind revision setting values_line patch
+	local -a values=()
+	read -r kind revision setting values_line < "$POLICY_REQ.claimed"
+	read -r -a values <<< "${values_line:-}"
+	rm -f "$POLICY_REQ.claimed" "$POLICY_RESP"
+	log "policy change requested: revision $revision $setting ${values[*]}"
+	if [ "$kind" != policy ] || ! patch=$(policy_patch "$revision" "$setting" "${values[@]}"); then
+		printf 'invariant: malformed policy request\n' > "$POLICY_RESP"
+	elif do_one_policy "$patch"; then
+		printf 'ok\n' > "$POLICY_RESP"
 	else
-		printf 'err\n' > "$BLOOM_RESP"
+		printf 'err\n' > "$POLICY_RESP"
 	fi
 }
 
@@ -373,7 +423,7 @@ while true; do
 	# its own, so exactly one side wins — a request the driver has withdrawn
 	# (it is no longer quiesced) can never start a cycle here.
 	if ! mv "$REQ" "$REQ.claimed" 2>/dev/null; then
-		service_bloom_request || sleep 1
+		service_policy_request || sleep 1
 		continue
 	fi
 	rm -f "$REQ.claimed" "$RESP"

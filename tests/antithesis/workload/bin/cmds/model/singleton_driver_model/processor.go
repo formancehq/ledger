@@ -165,6 +165,8 @@ func (c *Checker) handleObservation(obs observation) {
 // once, reads in flight or not: the server had applied it before those reads
 // were issued, so they saw its result. Caller holds c.mu.
 func (c *Checker) tryDrain() {
+	defer c.settlePendingPolicy()
+
 	for len(c.pending) > 0 {
 		head := c.pending[0]
 		minTicket, empty := c.earliestOutstanding()
@@ -173,6 +175,7 @@ func (c *Checker) tryDrain() {
 		}
 
 		c.pending = c.pending[1:]
+		c.placePendingPolicy(head)
 		c.validateBulkSuccess(head.obs.bulk, head.obs.resp)
 		markModelOutcomeVerified()
 		markObservationProcessed(head.obs)

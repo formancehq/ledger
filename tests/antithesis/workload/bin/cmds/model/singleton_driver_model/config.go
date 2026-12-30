@@ -17,9 +17,9 @@ const (
 	defaultLedgers = 4
 	defaultWorkers = 6
 	// Leave candidate-search slots for the independently dispatched maintenance
-	// recovery and one retained ambiguous enable. The search is exponential in
-	// outstanding writes.
-	maxWorkers = maxCandidateInflight - 2
+	// recovery, one retained ambiguous enable and one pending policy change.
+	// The search is exponential in outstanding writes.
+	maxWorkers = maxCandidateInflight - 3
 )
 
 // --- Address space ------------------------------------------------------

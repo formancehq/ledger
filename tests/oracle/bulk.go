@@ -17,4 +17,9 @@ type Bulk struct {
 	// The driver supplies a fresh wire key for transport retries. Model the
 	// keyed admission path without retaining a result the driver never reuses.
 	HasEphemeralIdempotencyKey bool
+
+	// Policy, when set, makes the bulk a committed SetClusterPolicy proposal
+	// instead of an ApplyBatch: it carries no requests, allocates no log, and
+	// always applies (see ClusterPolicy for its revision rule).
+	Policy *ClusterPolicy
 }

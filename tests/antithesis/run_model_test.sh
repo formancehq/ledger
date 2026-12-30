@@ -34,8 +34,8 @@
 #   RESTART_INTERVAL  seconds to soak between restarts, N>1 only; 0 disables restarts (default: 15)
 #   RECOVER_TIMEOUT   seconds to wait for N-voter recovery after a restart, N>1 only (default: 90)
 #   RESTORE_INTERVAL  seconds between backup/restore cycles, --restore only (default: 45)
-#   BLOOM_INTERVAL    seconds between Bloom policy changes, each a rolling restart onto a new
-#                     Bloom setting and policy revision; 0 disables them (default: 60)
+#   POLICY_INTERVAL   seconds between cluster policy changes, each a rolling restart onto a new
+#                     setting and policy revision; 0 disables them (default: 60)
 #   DEAD_TIME             mean seconds a killed node stays down, drawn uniformly from
 #                         [DEAD_TIME/3, 2*DEAD_TIME-DEAD_TIME/3], N>1 only (default: 15)
 #   COMPACTION_MARGIN     raft log entries between snapshots; low forces snapshot recovery (default: 200)
@@ -99,7 +99,7 @@ fi
 
 RESTART_INTERVAL="${RESTART_INTERVAL:-15}"
 RECOVER_TIMEOUT="${RECOVER_TIMEOUT:-90}"
-BLOOM_INTERVAL="${BLOOM_INTERVAL:-60}"
+POLICY_INTERVAL="${POLICY_INTERVAL:-60}"
 # A killed node stays down DEAD_TIME seconds on average (N>1). Combined with a
 # low COMPACTION_MARGIN and a short MAINTENANCE_INTERVAL, the leader snapshots
 # and compacts its Raft log past the dead node's last index during a long
@@ -154,21 +154,29 @@ RECOVERY_FAILED=0
 DRIVER_EXITED_EARLY=0
 RESTORE_CYCLES=0
 RESTORE_FAILED_CYCLES=0
-BLOOM_CYCLES=0
-BLOOM_FAILED_CYCLES=0
+POLICY_CYCLES=0
+POLICY_FAILED_CYCLES=0
 
-# --- Bloom policy (every node's flags) --------------------------------------
-# The nodes start with the Antithesis cluster's filters. A Bloom request
-# changes one setting and bumps the revision, then restarts every node onto
-# them; the leader then commits the new policy and every node rebuilds.
-BLOOM_REQ="$WORKDIR/bloom.req"
-BLOOM_RESP="$WORKDIR/bloom.resp"
+# --- Cluster policy (every node's flags) ------------------------------------
+# The nodes start with the Antithesis cluster's filters and the server's other
+# defaults. A policy request sets one setting at the revision the driver chose,
+# then restarts every node onto them; the leader then commits the new policy.
+# An empty setting leaves the flag, and so the server default, out.
+POLICY_REQ="$WORKDIR/policy.req"
+POLICY_RESP="$WORKDIR/policy.resp"
 POLICY_REVISION=1
-BLOOM_CATEGORIES="volumes metadata references transactions"
-BLOOM_KEYS_volumes=1000000 BLOOM_RATE_volumes=0.01
-BLOOM_KEYS_metadata=1000000 BLOOM_RATE_metadata=0.01
-BLOOM_KEYS_references=1000000 BLOOM_RATE_references=0.01
-BLOOM_KEYS_transactions=0 BLOOM_RATE_transactions=0.01
+BLOOM_CATEGORIES="volumes metadata references ledgers boundaries transactions sink-configs numscript-versions numscript-contents ledger-metadata prepared-queries indexes"
+for category in $BLOOM_CATEGORIES; do
+	printf -v "BLOOM_KEYS_${category//-/_}" '%s' 0
+	printf -v "BLOOM_RATE_${category//-/_}" '%s' 0.01
+done
+BLOOM_KEYS_volumes=1000000 BLOOM_KEYS_metadata=1000000 BLOOM_KEYS_references=1000000
+POLICY_IDEMPOTENCY_TTL=""
+POLICY_QUERY_CHECKPOINT_LIMIT=""
+POLICY_METADATA_LIMITS=()
+POLICY_ROTATION_THRESHOLD=""
+POLICY_HASH_ALGORITHM=""
+POLICY_BACKUP_HISTORY_LIMIT=""
 
 # --- Restore cycle (single-node, --restore) -------------------------------
 RESTORE_REQ="$WORKDIR/restore.req"
@@ -298,26 +306,66 @@ service_restore_request() {
 	fi
 }
 
-# service_bloom_request handles one pending Bloom request, if any: it applies
-# the setting with the next policy revision and restarts every node onto it,
-# one at a time so a quorum stays up. Runs in the main shell for the same
-# reason as service_restore_request.
-service_bloom_request() {
-	[ "$BLOOM_INTERVAL" -gt 0 ] || return 0
-	mv "$BLOOM_REQ" "$BLOOM_REQ.claimed" 2>/dev/null || return 0
-	local kind category keys rate i log_offset ok=1
-	read -r kind category keys rate < "$BLOOM_REQ.claimed"
-	rm -f "$BLOOM_REQ.claimed" "$BLOOM_RESP"
-	case " $BLOOM_CATEGORIES " in *" $category "*) ;; *) kind="" ;; esac
-	if [ "$kind" != bloom ] || [ -z "$rate" ]; then
-		printf 'invariant: malformed bloom request\n' >"$BLOOM_RESP"
-		BLOOM_FAILED_CYCLES=$(( BLOOM_FAILED_CYCLES + 1 ))
+# apply_policy_setting SETTING VALUE... -- records one requested setting for
+# the next node start, or fails on a malformed request.
+apply_policy_setting() {
+	local setting="$1" category
+	shift
+	case "$setting" in
+		bloom-*)
+			category="${setting#bloom-}"
+			case " $BLOOM_CATEGORIES " in *" $category "*) ;; *) return 1 ;; esac
+			[ "$#" -eq 2 ] || return 1
+			printf -v "BLOOM_KEYS_${category//-/_}" '%s' "$1"
+			printf -v "BLOOM_RATE_${category//-/_}" '%s' "$2"
+			;;
+		idempotency-ttl)
+			[ "$#" -eq 1 ] || return 1
+			POLICY_IDEMPOTENCY_TTL="$1"
+			;;
+		query-checkpoint-limit)
+			[ "$#" -eq 1 ] || return 1
+			POLICY_QUERY_CHECKPOINT_LIMIT="$1"
+			;;
+		metadata-limits)
+			[ "$#" -eq 5 ] || return 1
+			POLICY_METADATA_LIMITS=( "$@" )
+			;;
+		rotation-threshold)
+			[ "$#" -eq 1 ] || return 1
+			POLICY_ROTATION_THRESHOLD="$1"
+			;;
+		hash-algorithm)
+			[ "$#" -eq 1 ] || return 1
+			POLICY_HASH_ALGORITHM="$1"
+			;;
+		backup-history-limit)
+			[ "$#" -eq 1 ] || return 1
+			POLICY_BACKUP_HISTORY_LIMIT="$1"
+			;;
+		*) return 1 ;;
+	esac
+}
+
+# service_policy_request handles one pending policy request, if any: it applies
+# the setting at the requested revision and restarts every node onto it, one at
+# a time so a quorum stays up. Runs in the main shell for the same reason as
+# service_restore_request.
+service_policy_request() {
+	[ "$POLICY_INTERVAL" -gt 0 ] || return 0
+	mv "$POLICY_REQ" "$POLICY_REQ.claimed" 2>/dev/null || return 0
+	local kind revision setting values_line i log_offset ok=1
+	local -a values=()
+	read -r kind revision setting values_line < "$POLICY_REQ.claimed"
+	read -r -a values <<< "${values_line:-}"
+	rm -f "$POLICY_REQ.claimed" "$POLICY_RESP"
+	if [ "$kind" != policy ] || ! [ "$revision" -gt "$POLICY_REVISION" ] 2>/dev/null || ! apply_policy_setting "$setting" "${values[@]}"; then
+		printf 'invariant: malformed policy request\n' >"$POLICY_RESP"
+		POLICY_FAILED_CYCLES=$(( POLICY_FAILED_CYCLES + 1 ))
 		return 0
 	fi
-	printf -v "BLOOM_KEYS_$category" '%s' "$keys"
-	printf -v "BLOOM_RATE_$category" '%s' "$rate"
-	POLICY_REVISION=$(( POLICY_REVISION + 1 ))
-	log "bloom: $category expectedKeys=$keys fpRate=$rate at revision $POLICY_REVISION; restarting every node"
+	POLICY_REVISION="$revision"
+	log "policy: $setting ${values[*]} at revision $POLICY_REVISION; restarting every node"
 	for (( i = 0; i < NODES; i++ )); do
 		log_offset=$(wc -c < "${SERVER_LOGS[$i]}" 2>/dev/null || echo 0)
 		kill -9 "${SERVER_PIDS[$i]}" 2>/dev/null; wait "${SERVER_PIDS[$i]}" 2>/dev/null; SERVER_PIDS[$i]=""
@@ -330,12 +378,12 @@ service_bloom_request() {
 		fi
 	done
 	if [ "$ok" = 1 ]; then
-		BLOOM_CYCLES=$(( BLOOM_CYCLES + 1 ))
-		printf 'ok %s\n' "$POLICY_REVISION" >"$BLOOM_RESP"
+		POLICY_CYCLES=$(( POLICY_CYCLES + 1 ))
+		printf 'ok\n' >"$POLICY_RESP"
 	else
-		log "bloom: the cluster did not come back after the restart"
-		BLOOM_FAILED_CYCLES=$(( BLOOM_FAILED_CYCLES + 1 ))
-		printf 'err\n' >"$BLOOM_RESP"
+		log "policy: the cluster did not come back after the restart"
+		POLICY_FAILED_CYCLES=$(( POLICY_FAILED_CYCLES + 1 ))
+		printf 'err\n' >"$POLICY_RESP"
 	fi
 }
 
@@ -355,13 +403,22 @@ fi
 start_node() {
 	local i="$1" mode="$2" category keys rate
 	local flags=( --cluster-policy-revision "$POLICY_REVISION" )
+	[ -n "$POLICY_IDEMPOTENCY_TTL" ] && flags+=( --idempotency-ttl "$POLICY_IDEMPOTENCY_TTL" )
+	[ -n "$POLICY_QUERY_CHECKPOINT_LIMIT" ] && flags+=( --query-checkpoint-limit "$POLICY_QUERY_CHECKPOINT_LIMIT" )
+	[ "${#POLICY_METADATA_LIMITS[@]}" -eq 5 ] && flags+=(
+		--metadata-max-entries "${POLICY_METADATA_LIMITS[0]}" --metadata-max-key-bytes "${POLICY_METADATA_LIMITS[1]}"
+		--metadata-max-value-bytes "${POLICY_METADATA_LIMITS[2]}" --metadata-max-entity-bytes "${POLICY_METADATA_LIMITS[3]}"
+		--metadata-max-command-bytes "${POLICY_METADATA_LIMITS[4]}" )
+	[ -n "$POLICY_ROTATION_THRESHOLD" ] && flags+=( --cache-rotation-threshold "$POLICY_ROTATION_THRESHOLD" )
+	[ -n "$POLICY_HASH_ALGORITHM" ] && flags+=( --hash-algorithm "$POLICY_HASH_ALGORITHM" )
+	[ -n "$POLICY_BACKUP_HISTORY_LIMIT" ] && flags+=( --backup-history-limit "$POLICY_BACKUP_HISTORY_LIMIT" )
 	case "$mode" in
 		bootstrap) flags+=( --bootstrap ) ;;
 		join)      flags+=( --join "127.0.0.1:${RAFT_PORTS[0]}" ) ;;
 		rejoin)    ;;
 	esac
 	for category in $BLOOM_CATEGORIES; do
-		keys="BLOOM_KEYS_$category"; rate="BLOOM_RATE_$category"
+		keys="BLOOM_KEYS_${category//-/_}"; rate="BLOOM_RATE_${category//-/_}"
 		[ "${!keys}" -gt 0 ] && flags+=( --bloom-"$category"-expected-keys "${!keys}" --bloom-"$category"-fp-rate "${!rate}" )
 	done
 	"$SERVER_BIN" run \
@@ -626,9 +683,9 @@ RESTORE_REQ_ENV="" RESTORE_RESP_ENV="" RESTORE_INTERVAL_ENV=""
 if [ "$RESTORE" = 1 ]; then
 	RESTORE_REQ_ENV="$RESTORE_REQ"; RESTORE_RESP_ENV="$RESTORE_RESP"; RESTORE_INTERVAL_ENV="$RESTORE_INTERVAL"
 fi
-BLOOM_REQ_ENV="" BLOOM_RESP_ENV="" BLOOM_INTERVAL_ENV=""
-if [ "$BLOOM_INTERVAL" -gt 0 ]; then
-	BLOOM_REQ_ENV="$BLOOM_REQ"; BLOOM_RESP_ENV="$BLOOM_RESP"; BLOOM_INTERVAL_ENV="$BLOOM_INTERVAL"
+POLICY_REQ_ENV="" POLICY_RESP_ENV="" POLICY_INTERVAL_ENV=""
+if [ "$POLICY_INTERVAL" -gt 0 ]; then
+	POLICY_REQ_ENV="$POLICY_REQ"; POLICY_RESP_ENV="$POLICY_RESP"; POLICY_INTERVAL_ENV="$POLICY_INTERVAL"
 fi
 # The supervisor records termination while the main shell may be blocked in a
 # restart/recovery cycle beyond the requested duration. Keep the real child PID
@@ -653,9 +710,9 @@ exec 5<> "$driver_pid_pipe" || exit 2
 	MODEL_RESTORE_REQ="$RESTORE_REQ_ENV" \
 	MODEL_RESTORE_RESP="$RESTORE_RESP_ENV" \
 	MODEL_RESTORE_INTERVAL="$RESTORE_INTERVAL_ENV" \
-	MODEL_BLOOM_REQ="$BLOOM_REQ_ENV" \
-	MODEL_BLOOM_RESP="$BLOOM_RESP_ENV" \
-	MODEL_BLOOM_INTERVAL="$BLOOM_INTERVAL_ENV" \
+	MODEL_POLICY_REQ="$POLICY_REQ_ENV" \
+	MODEL_POLICY_RESP="$POLICY_RESP_ENV" \
+	MODEL_POLICY_INTERVAL="$POLICY_INTERVAL_ENV" \
 		"$DRIVER_BIN" 5>&- > "$DRIVER_LOG" 2>&1 &
 	child=$!
 	printf '%s\n' "$child" >&5
@@ -714,7 +771,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 	fi
 
 	service_restore_request
-	service_bloom_request
+	service_policy_request
 	sleep 1
 done
 
@@ -751,7 +808,7 @@ echo "================= model test report ================="
 log "topology: $NODES node(s)"
 [ "$NODES" -gt 1 ] && log "restart cycles completed: $cycle"
 [ "$RESTORE" = 1 ] && log "restore cycles completed: $RESTORE_CYCLES ($RESTORE_FAILED_CYCLES failed)"
-[ "$BLOOM_INTERVAL" -gt 0 ] && log "bloom policy changes completed: $BLOOM_CYCLES ($BLOOM_FAILED_CYCLES failed)"
+[ "$POLICY_INTERVAL" -gt 0 ] && log "cluster policy changes completed: $POLICY_CYCLES ($POLICY_FAILED_CYCLES failed)"
 
 findings=0
 
