@@ -98,6 +98,63 @@ func TestCheckOperatorIntegrationRecipeRejectsWeakenedSuite(t *testing.T) {
 	}
 }
 
+func TestCheckWorkflowJustCommands(t *testing.T) {
+	t.Parallel()
+
+	const pulumi = `pulumi login "$PULUMI_BACKEND_URL" --non-interactive`
+	tests := map[string]struct {
+		workflow string
+		job      string
+		run      string
+		rejected bool
+	}{
+		"direct go test":         {"main.yml", "Tests-Scripts", "nix develop .#ci --command go test ./...", true},
+		"direct bash script":     {"main.yml", "Tests-Scripts", "nix develop .#ci --command bash scripts/other", true},
+		"nested go test":         {"main.yml", "Tests-Scripts", `nix develop .#ci --command bash -c "cd scripts && go test ./..."`, true},
+		"Just go test":           {"main.yml", "Tests-Scripts", "nix develop .#ci --command just test-scripts", false},
+		"Just script":            {"main.yml", "Tests-Scripts", "nix develop .#ci --command just ci-expire-caches", false},
+		"documented Pulumi":      {"perf.yml", "Submit", pulumi, false},
+		"Pulumi in another job":  {"perf.yml", "Build", pulumi, true},
+		"Pulumi in another file": {"main.yml", "Submit", pulumi, true},
+		"undocumented Pulumi":    {"perf.yml", "Submit", "pulumi destroy --yes", true},
+		"appended to exception":  {"perf.yml", "Submit", pulumi + " && go test ./...", true},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			source := "jobs:\n  " + test.job + ":\n    steps:\n      - run: |\n          " + test.run + "\n"
+			err := checkWorkflowJustCommands(test.workflow, []byte(source))
+			if !test.rejected {
+				require.NoError(t, err)
+
+				return
+			}
+			require.ErrorContains(t, err, test.workflow)
+			require.ErrorContains(t, err, "just")
+		})
+	}
+
+	t.Run("repository workflows", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkRepositoryWorkflows(filepath.Join("..", "..", ".github", "workflows")))
+	})
+
+	t.Run("bypasses in main workflow", func(t *testing.T) {
+		t.Parallel()
+
+		source, err := os.ReadFile(filepath.Join("..", "..", operatorTestsWorkflowPath))
+		require.NoError(t, err)
+		for _, bypass := range []string{"go test ./...", "bash scripts/other"} {
+			candidate := strings.Replace(string(source), "just test-scripts", bypass, 1)
+			require.NotEqual(t, string(source), candidate)
+			err := checkWorkflowJustCommands("main.yml", []byte(candidate))
+			require.ErrorContains(t, err, "main.yml")
+			require.ErrorContains(t, err, "just")
+		}
+	})
+}
+
 func TestCheckOperatorTestsRepositoryConfiguration(t *testing.T) {
 	t.Parallel()
 
