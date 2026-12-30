@@ -2334,13 +2334,15 @@ func (g GlobalState) capturedByCheckpoint() GlobalState {
 	return g
 }
 
-// updateCheckpointStates applies update to every frozen checkpoint state,
-// rebinding the ones it reports changed.
-func (g *GlobalState) updateCheckpointStates(update func(*GlobalState) bool) {
-	for id, state := range g.checkpointStates.All() {
-		if update(&state) {
-			g.checkpointStates = g.checkpointStates.Set(id, state)
-		}
+// updateNewestCheckpointState applies update to the newest checkpoint's frozen
+// state, rebinding it if update reports a change. Learning runs in the critical
+// section that applied the learned record's bulk, and a creation is its bulk's
+// last order, so only a checkpoint that bulk created can hold the record
+// unlearned: every older one was frozen before the record existed.
+func (g *GlobalState) updateNewestCheckpointState(update func(*GlobalState) bool) {
+	id := g.nextCheckpointID - 1
+	if state, ok := g.checkpointStates.Get(id); ok && update(&state) {
+		g.checkpointStates = g.checkpointStates.Set(id, state)
 	}
 }
 

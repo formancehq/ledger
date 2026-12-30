@@ -118,6 +118,23 @@ func TestCheckpointAuditStopsAtItsCreation(t *testing.T) {
 		"the live trail holds the later system entry")
 }
 
+func TestAuditPageForUncreatedCheckpoint(t *testing.T) {
+	t.Parallel()
+	c := NewChecker([]string{"L"}, nil)
+	write, response := checkpointMetadataWrite("live", 10)
+	c.validateBulkSuccess(write, response)
+
+	at := readAt{maxTicket: c.ticketSeq.Load(), checkpoint: 1}
+	require.Equal(t, "audit page served for a checkpoint no candidate created",
+		c.validateAuditPage(at, c.auditLearnSeq, nil, true, nil, 5, 0, "").finding)
+
+	create := createCheckpointBulk()
+	c.registerInflight(create)
+	at.maxTicket = c.ticketSeq.Load()
+	require.Empty(t, c.validateAuditPage(at, c.auditLearnSeq, nil, true, nil, 5, 0, "").finding,
+		"a creation still in flight may already serve the checkpoint")
+}
+
 func TestMixedCheckpointCreationFreezesItsWholeBulk(t *testing.T) {
 	t.Parallel()
 	c := NewChecker([]string{"L"}, nil)

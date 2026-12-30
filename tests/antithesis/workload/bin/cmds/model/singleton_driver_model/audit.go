@@ -297,7 +297,8 @@ type auditVerdict struct {
 // frontier is exact. A
 // rejection is recorded when its response is observed, which can come after
 // the creation drains, so rejections keep the live rule. Until the creation
-// drains the horizon is unknown and the live frontier rules apply.
+// drains the horizon is unknown and the live frontier rules apply, provided
+// some candidate created the checkpoint.
 // learnedBefore is c.auditLearnSeq when the read registered. Acquires c.mu.
 func (c *Checker) validateAuditPage(at readAt, learnedBefore uint64, entries []auditEntry, reverse bool, filter *commonpb.QueryFilter, pageSize int, afterSeq uint64, next string) auditVerdict {
 	c.mu.Lock()
@@ -314,6 +315,8 @@ func (c *Checker) validateAuditPage(at readAt, learnedBefore uint64, entries []a
 		if horizon, bounded = c.modelState.QueryCheckpointMaxSequence(at.checkpoint); bounded {
 			logs, committedMax = logsThrough(logs, horizon+1)
 			undrained = false
+		} else if !c.checkpointCreated(at) {
+			return auditVerdict{finding: "audit page served for a checkpoint no candidate created", why: "checkpoint " + strconv.FormatUint(at.checkpoint, 10)}
 		}
 	}
 	typed := auditFiltersOrderType(filter)

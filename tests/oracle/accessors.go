@@ -194,8 +194,8 @@ func (r *revertEffect) Postings() []*commonpb.Posting { return r.postings }
 // supplied) values are never overwritten — reads validate those directly. The
 // values come from the commit response's logs; they are deterministic FSM
 // outputs, so folding them in keeps the model exact and lets later reads and
-// filter windows check them for equality instead of skipping. Every checkpoint
-// state that holds the transaction learns the same dates.
+// filter windows check them for equality instead of skipping. The checkpoint
+// the transaction's bulk created, if any, learns the same dates.
 //
 // Mutation safety: the record is replaced through the persistent list (whose
 // fingerprint the replacement keeps current), and the rebound ledger lands in
@@ -205,7 +205,7 @@ func (r *revertEffect) Postings() []*commonpb.Posting { return r.postings }
 // persistent values and are unaffected.
 func (g *GlobalState) LearnTxStamps(ledger string, id uint64, timestamp, insertedAt, revertedAt *commonpb.Timestamp) {
 	g.learnTxStamps(ledger, id, timestamp, insertedAt, revertedAt)
-	g.updateCheckpointStates(func(state *GlobalState) bool {
+	g.updateNewestCheckpointState(func(state *GlobalState) bool {
 		return state.learnTxStamps(ledger, id, timestamp, insertedAt, revertedAt)
 	})
 }
@@ -241,11 +241,11 @@ func (g *GlobalState) learnTxStamps(ledger string, id uint64, timestamp, inserte
 // LearnLogDate fills in a log's server-assigned date, the one field of the
 // stream the model cannot derive. The id is not learned: it is derived from
 // the stream's density, so a server that assigned a different one must be
-// caught, not copied. Every checkpoint state that holds the log learns the
-// same date.
+// caught, not copied. The checkpoint the log's bulk created, if any, learns
+// the same date.
 func (g *GlobalState) LearnLogDate(ledger string, id uint64, date *commonpb.Timestamp) {
 	g.learnLogDate(ledger, id, date)
-	g.updateCheckpointStates(func(state *GlobalState) bool {
+	g.updateNewestCheckpointState(func(state *GlobalState) bool {
 		return state.learnLogDate(ledger, id, date)
 	})
 }
@@ -273,11 +273,11 @@ func (g *GlobalState) learnLogDate(ledger string, id uint64, date *commonpb.Time
 // stream the model cannot derive: it counts every ledger's logs and the
 // technical entries among them. Fill-once, like the date. Learning a sequence
 // also files the row in the global log stream (Log), which is what GetLog by
-// sequence reads and what survives the ledger's deletion. Every checkpoint
-// state that holds the log learns the same sequence.
+// sequence reads and what survives the ledger's deletion. The checkpoint the
+// log's bulk created, if any, learns the same sequence.
 func (g *GlobalState) LearnLogSequence(ledger string, id, sequence uint64) {
 	g.learnLogSequence(ledger, id, sequence)
-	g.updateCheckpointStates(func(state *GlobalState) bool {
+	g.updateNewestCheckpointState(func(state *GlobalState) bool {
 		return state.learnLogSequence(ledger, id, sequence)
 	})
 }

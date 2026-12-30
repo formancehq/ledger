@@ -38,6 +38,19 @@ func (c *Checker) readStates(at readAt, visit func(oracle.GlobalState) bool) {
 	})
 }
 
+// checkpointCreated reports whether some candidate base created the read's
+// checkpoint. Caller holds c.mu.
+func (c *Checker) checkpointCreated(at readAt) bool {
+	created := false
+	c.readStates(at, func(oracle.GlobalState) bool {
+		created = true
+
+		return true
+	})
+
+	return created
+}
+
 // matchesRead is matchesModel over the states a read resolves to. Acquires
 // c.mu.
 func (c *Checker) matchesRead(at readAt, label string, matcher func(oracle.GlobalState) bool) bool {

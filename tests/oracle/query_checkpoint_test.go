@@ -109,13 +109,6 @@ func TestGlobalState_QueryCheckpointStates(t *testing.T) {
 	_, ok = live.QueryCheckpointState(2)
 	require.False(t, ok)
 
-	stamp := &commonpb.Timestamp{Data: 42}
-	live.LearnTxStamps("L", 1, stamp, stamp, nil)
-	live.LearnTxStamps("L", 2, stamp, stamp, nil)
-	frozen, _ = live.QueryCheckpointState(1)
-	require.Equal(t, stamp, frozen.Ledger("L").Txs().Get(0).Timestamp(), "a stamp learned later reaches the checkpoint holding the transaction")
-	require.Equal(t, 1, frozen.Ledger("L").Txs().Len())
-
 	deleted := live.Apply(bulkOf(deleteCheckpointRequest(1)))
 	require.True(t, deleted.OK)
 	require.False(t, deleted.State.QueryCheckpointExists(1))
@@ -129,6 +122,39 @@ func TestGlobalState_QueryCheckpointStates(t *testing.T) {
 	createFirst := NewGlobalState().Apply(bulkOf(createCheckpointRequest())).State.Apply(bulkOf(oracletest.TxReqForce("world", "a", "USD", 1, true))).State
 	require.Equal(t, txFirst.Ledger("L").Fingerprint(), createFirst.Ledger("L").Fingerprint())
 	require.NotEqual(t, txFirst.Fingerprint(), createFirst.Fingerprint())
+}
+
+func TestGlobalState_CheckpointLearnsItsOwnBulk(t *testing.T) {
+	t.Parallel()
+	state := NewGlobalState()
+	for round := uint64(1); round <= 20; round++ {
+		res := state.Apply(bulkOf(oracletest.TxReqForce("world", "a", "USD", 1, true), createCheckpointRequest()))
+		require.True(t, res.OK)
+		state = res.State
+		stamp := &commonpb.Timestamp{Data: round}
+		state.LearnTxStamps("L", round, stamp, stamp, nil)
+
+		frozen, ok := state.QueryCheckpointState(round)
+		require.True(t, ok)
+		require.Equal(t, int(round), frozen.Ledger("L").Txs().Len())
+		for id := range round {
+			require.Equal(t, id+1, frozen.Ledger("L").Txs().Get(int(id)).Timestamp().GetData(),
+				"checkpoint %d holds the stamp of transaction %d", round, id+1)
+		}
+
+		deleted := state.Apply(bulkOf(deleteCheckpointRequest(round)))
+		require.True(t, deleted.OK)
+		state = deleted.State
+	}
+
+	stamp := &commonpb.Timestamp{Data: 99}
+	res := state.Apply(bulkOf(oracletest.TxReqForce("world", "a", "USD", 1, true)))
+	require.True(t, res.OK)
+	state = res.State
+	before, _ := state.QueryCheckpointState(20)
+	state.LearnTxStamps("L", 21, stamp, stamp, nil)
+	after, _ := state.QueryCheckpointState(20)
+	require.Equal(t, before.Fingerprint(), after.Fingerprint(), "a checkpoint frozen before the transaction does not learn it")
 }
 
 func TestGlobalState_CheckpointCreationPlacement(t *testing.T) {
