@@ -113,7 +113,7 @@ func TestDefaultControllerListLogsOmitsUnknownPayloadFieldsWithoutMutatingStore(
 	require.Contains(t, string(beforeBytes), canary)
 
 	ctrl := NewDefaultController(nil, store, logger, attributes.New(), rs, nil, noop.NewMeterProvider().Meter("test"), nil)
-	listed, err := ctrl.ListLogs(t.Context(), ledger, 0, 10, nil, false)
+	listed, err := ctrl.listLogs(t.Context(), ledger, 0, 10, nil, false)
 	require.NoError(t, err)
 	logs, err := cursor.Collect(listed)
 	require.NoError(t, err)
@@ -215,10 +215,10 @@ func TestListAuditEntriesProjectsSignedSecretsOnDirectAndIndexedCheckpointPaths(
 		list func() (cursor.Cursor[*auditpb.AuditEntryView], error)
 	}{
 		{name: "direct", list: func() (cursor.Cursor[*auditpb.AuditEntryView], error) {
-			return controller.ListAuditEntries(context.Background(), 10, 0, nil, false)
+			return controller.listAuditEntriesFrom(context.Background(), controller.store, controller.readStore, 10, 0, nil, false)
 		}},
 		{name: "indexed checkpoint", list: func() (cursor.Cursor[*auditpb.AuditEntryView], error) {
-			return controller.ListAuditEntriesFrom(context.Background(), controller.store, frozen, 10, 0, auditLedgerFilter("main"), false)
+			return controller.listAuditEntriesFrom(context.Background(), controller.store, frozen, 10, 0, auditLedgerFilter("main"), false)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

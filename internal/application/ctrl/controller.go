@@ -19,36 +19,38 @@ type GetAccountOptions struct {
 	CollapseColors bool
 }
 
+// Controller serves the node's API. List methods take the transport request
+// as-is and return the page it asks for, so a forwarding implementation
+// relays both unchanged.
+//
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source controller.go -destination controller_generated_test.go -package ctrl . Controller
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source controller.go -destination ctrlmock/controller_generated.go -package ctrlmock . Controller
 type Controller interface {
 	// Ledger management (read-only)
-	ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error)
+	ListLedgers(ctx context.Context, req *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error)
 	GetLedgerByName(ctx context.Context, name string) (*commonpb.LedgerInfo, error)
 
 	// Read operations
 	GetTransaction(ctx context.Context, ledgerName string, transactionID uint64) (*commonpb.Transaction, error)
-	ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error)
+	ListTransactions(ctx context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error)
 	GetAccount(ctx context.Context, ledgerName string, address string, opts GetAccountOptions) (*commonpb.Account, error)
-	ListAccounts(ctx context.Context, ledgerName string, pageSize uint32, afterAddress string, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Account], error)
+	ListAccounts(ctx context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error)
 
 	// Stats operations
 	GetLedgerStats(ctx context.Context, ledgerName string) (*commonpb.LedgerStats, error)
 
 	// Log operations
-	// ListLogs returns logs for a specific ledger, ordered by ledger-local log
-	// ID. afterSequence is the ledger-local log ID to start after; the filter
-	// may add further conditions (e.g. date ranges). Use a LogIdCondition in
-	// the filter for pagination.
-	ListLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error)
+	// ListLogs returns a page of a ledger's logs, keyed by ledger-local log ID;
+	// the filter may add further conditions (e.g. date ranges).
+	ListLogs(ctx context.Context, req *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error)
 	GetLog(ctx context.Context, sequence uint64) (*commonpb.Log, error)
 
 	// Audit operations
-	ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error)
+	ListAuditEntries(ctx context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error)
 	GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntryView, error)
 
 	// Signing key operations
-	ListSigningKeys(ctx context.Context) (cursor.Cursor[*commonpb.SigningKey], error)
+	ListSigningKeys(ctx context.Context, req *servicepb.ListSigningKeysRequest) (query.Page[*commonpb.SigningKey], error)
 	// GetSigningConfig reports whether unsigned write requests are rejected.
 	GetSigningConfig(ctx context.Context) (bool, error)
 
@@ -68,7 +70,7 @@ type Controller interface {
 
 	// Numscript library operations
 	GetNumscript(ctx context.Context, ledger, name string, version string) (*commonpb.NumscriptInfo, error)
-	ListNumscripts(ctx context.Context, ledger string) ([]*commonpb.NumscriptInfo, error)
+	ListNumscripts(ctx context.Context, req *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error)
 	ListNumscriptVersions(ctx context.Context, ledger, name string) (string, []*commonpb.NumscriptVersionEntry, error)
 
 	// GetTemplateUsage returns the invocation counter and last-used timestamp

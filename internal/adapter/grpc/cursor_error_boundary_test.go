@@ -32,7 +32,9 @@ func TestForwardedCursorPreservesCanceledLedgerStatus(t *testing.T) {
 		name string
 		new  func(context.Context, ggrpc.ServerStreamingClient[commonpb.Account]) cursor.Cursor[*commonpb.Account]
 	}{
-		{"upstream peek", NewUpstreamPeekCursor[commonpb.Account]},
+		{"forwarded page", func(ctx context.Context, c ggrpc.ServerStreamingClient[commonpb.Account]) cursor.Cursor[*commonpb.Account] {
+			return newForwardedPage(ctx, c)
+		}},
 		{"generic identity", NewGRPCIdentityCursor[commonpb.Account]},
 	}
 	for _, constructor := range constructors {

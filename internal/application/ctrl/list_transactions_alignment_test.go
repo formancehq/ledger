@@ -81,7 +81,7 @@ func TestListTransactions_AlignsComplementWithPrimaryHorizon(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 
-	unexpected, err := ctrl.ListTransactions(ctx, ledger, 100, nil, notTimestamp, false)
+	unexpected, err := ctrl.listTransactions(ctx, ledger, 100, nil, notTimestamp, false)
 	if unexpected != nil {
 		require.NoError(t, unexpected.Close())
 	}
@@ -99,7 +99,7 @@ func TestListTransactions_AlignsComplementWithPrimaryHorizon(t *testing.T) {
 	require.NoError(t, indexBatch.Commit())
 	rs.NotifyProgress()
 
-	txs, err := ctrl.ListTransactions(t.Context(), ledger, 100, nil, notTimestamp, false)
+	txs, err := ctrl.listTransactions(t.Context(), ledger, 100, nil, notTimestamp, false)
 	require.NoError(t, err)
 
 	got, err := cursor.Collect(txs)
@@ -122,7 +122,7 @@ func TestListTransactions_ZeroCursor(t *testing.T) {
 	controller := NewDefaultController(nil, store, logger, attrs, rs, nil, noop.NewMeterProvider().Meter("test"), nil)
 	collectIDs := func(after *uint64, pageSize uint32, reverse bool) []uint64 {
 		t.Helper()
-		page, err := controller.ListTransactions(t.Context(), ledger, pageSize, after, nil, reverse)
+		page, err := controller.listTransactions(t.Context(), ledger, pageSize, after, nil, reverse)
 		require.NoError(t, err)
 		rows, err := cursor.Collect(page)
 		require.NoError(t, err)

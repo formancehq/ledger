@@ -30,7 +30,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -524,27 +523,10 @@ func (impl *BucketServiceServerImpl) ListTransactions(req *servicepb.ListTransac
 	}
 
 	opts := req.GetOptions()
-	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
-	// Ask the controller for one extra item beyond pageSize so
-	// sendPagedToStream can peek-ahead and only emit x-next-cursor when
-	// another page actually exists.
-	fetchSize := pageSizePlusOne(pageSize)
-
-	page, err := query.DecodeCursor(opts.GetCursor())
-	if err != nil {
-		return err
-	}
-
-	afterTxID, err := query.CursorUint64(page)
-	if err != nil {
-		return err
-	}
-
-	reverse := page.ReadReverse(opts.GetReverse())
 
 	if impl.logger.Enabled(logging.TraceLevel) {
-		impl.logger.Tracef("ListTransactions request received for ledger %s (pageSize=%d, afterTxID=%d, back=%v, hasFilter=%v, reverse=%v)",
-			req.GetLedger(), pageSize, afterTxID, page.Back, opts.GetFilter() != nil, opts.GetReverse())
+		impl.logger.Tracef("ListTransactions request received for ledger %s (pageSize=%d, cursor=%q, hasFilter=%v, reverse=%v)",
+			req.GetLedger(), opts.GetPageSize(), opts.GetCursor(), opts.GetFilter() != nil, opts.GetReverse())
 	}
 
 	listingCtrl, cleanup, err := impl.readController(ctx, opts.GetRead().GetCheckpointId())
@@ -554,19 +536,14 @@ func (impl *BucketServiceServerImpl) ListTransactions(req *servicepb.ListTransac
 	defer cleanup()
 
 	profile.EnterExecute()
-	c, err := listingCtrl.ListTransactions(ctx, req.GetLedger(), fetchSize, transactionAfterID(page.Key, afterTxID), opts.GetFilter(), reverse)
+	page, err := listingCtrl.ListTransactions(ctx, req)
 	profile.LeaveExecute()
 
 	if err != nil {
 		return fmt.Errorf("listing transactions: %w", err)
 	}
 
-	return sendPagedToStream(ctx, c, stream, "transaction", pageSize, page, txCursorOf)
-}
-
-// txCursorOf returns a transaction's cursor key: its id in decimal.
-func txCursorOf(tx *commonpb.Transaction) string {
-	return strconv.FormatUint(tx.GetId(), 10)
+	return sendPageToStream(ctx, page, stream, "transaction")
 }
 
 func (impl *BucketServiceServerImpl) ListLedgers(req *servicepb.ListLedgersRequest, stream servicepb.BucketService_ListLedgersServer) error {
@@ -574,16 +551,13 @@ func (impl *BucketServiceServerImpl) ListLedgers(req *servicepb.ListLedgersReque
 	defer span.End()
 
 	opts := req.GetOptions()
-	read := opts.GetRead()
 
 	if err := ValidateListOptions(opts, ListOptionsSupport{Filter: true, Reverse: true, CheckpointID: true}); err != nil {
 		return err
 	}
 
-	// Decoded before any store is opened: a rejected token must not leave a
-	// read handle behind.
-	page, err := query.DecodeCursor(opts.GetCursor())
-	if err != nil {
+	// Validated before any checkpoint store is opened.
+	if _, err := query.DecodeCursor(opts.GetCursor()); err != nil {
 		return err
 	}
 
@@ -591,31 +565,18 @@ func (impl *BucketServiceServerImpl) ListLedgers(req *servicepb.ListLedgersReque
 		return err
 	}
 
-	listingCtrl, cleanup, err := impl.readController(ctx, read.GetCheckpointId())
+	listingCtrl, cleanup, err := impl.readController(ctx, opts.GetRead().GetCheckpointId())
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 
-	c, err := listingCtrl.ListLedgers(ctx, opts.GetFilter())
+	page, err := listingCtrl.ListLedgers(ctx, req)
 	if err != nil {
 		return fmt.Errorf("listing ledgers: %w", err)
 	}
 
-	reverse := page.ReadReverse(opts.GetReverse())
-	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
-
-	c, err = ApplyHandlerPagination(c, skipByStringKey(page.Key, reverse, ledgerCursorOf), reverse)
-	if err != nil {
-		return fmt.Errorf("paginating ledgers: %w", err)
-	}
-
-	return sendPagedToStream(ctx, c, ledgerInfoReadStream{BucketService_ListLedgersServer: stream, redactor: impl.redactor}, "ledger", pageSize, page, ledgerCursorOf)
-}
-
-// ledgerCursorOf returns a ledger's cursor key: its name.
-func ledgerCursorOf(l *commonpb.LedgerInfo) string {
-	return l.GetName()
+	return sendPageToStream(ctx, page, ledgerInfoReadStream{BucketService_ListLedgersServer: stream, redactor: impl.redactor}, "ledger")
 }
 
 func (impl *BucketServiceServerImpl) GetLedger(ctx context.Context, req *servicepb.GetLedgerRequest) (*commonpb.LedgerInfo, error) {
@@ -673,41 +634,27 @@ func (impl *BucketServiceServerImpl) ListAccounts(req *servicepb.ListAccountsReq
 	}
 
 	opts := req.GetOptions()
-	read := opts.GetRead()
-	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
 
-	c, cleanup, err := impl.readController(ctx, read.GetCheckpointId())
+	c, cleanup, err := impl.readController(ctx, opts.GetRead().GetCheckpointId())
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 
-	page, err := query.DecodeCursor(opts.GetCursor())
-	if err != nil {
-		return err
-	}
-
-	reverse := page.ReadReverse(opts.GetReverse())
-
 	if impl.logger.Enabled(logging.TraceLevel) {
-		impl.logger.Tracef("ListAccounts request received for ledger %s (pageSize=%d, after=%q, back=%v, hasFilter=%v, reverse=%v)",
-			req.GetLedger(), pageSize, page.Key, page.Back, opts.GetFilter() != nil, opts.GetReverse())
+		impl.logger.Tracef("ListAccounts request received for ledger %s (pageSize=%d, cursor=%q, hasFilter=%v, reverse=%v)",
+			req.GetLedger(), opts.GetPageSize(), opts.GetCursor(), opts.GetFilter() != nil, opts.GetReverse())
 	}
 
 	profile.EnterExecute()
-	cur, err := c.ListAccounts(ctx, req.GetLedger(), pageSizePlusOne(pageSize), page.Key, opts.GetFilter(), reverse)
+	page, err := c.ListAccounts(ctx, req)
 	profile.LeaveExecute()
 
 	if err != nil {
 		return fmt.Errorf("listing accounts: %w", err)
 	}
 
-	return sendPagedToStream(ctx, cur, stream, "account", pageSize, page, accountCursorOf)
-}
-
-// accountCursorOf returns an account's cursor key: its address.
-func accountCursorOf(a *commonpb.Account) string {
-	return a.GetAddress()
+	return sendPageToStream(ctx, page, stream, "account")
 }
 
 func (impl *BucketServiceServerImpl) GetPrimaryMetrics(ctx context.Context, req *servicepb.GetPrimaryMetricsRequest) (*servicepb.GetPrimaryMetricsResponse, error) {
@@ -829,21 +776,10 @@ func (impl *BucketServiceServerImpl) ListAuditEntries(req *servicepb.ListAuditEn
 		return err
 	}
 
-	page, err := query.DecodeCursor(opts.GetCursor())
-	if err != nil {
-		return err
-	}
-
-	afterSeq, err := query.CursorUint64(page)
-	if err != nil {
-		return err
-	}
-
-	reverse := page.ReadReverse(opts.GetReverse())
-	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
-	fetchSize := pageSizePlusOne(pageSize)
-
-	var c cursor.Cursor[*auditpb.AuditEntryView]
+	var (
+		page query.Page[*auditpb.AuditEntryView]
+		err  error
+	)
 
 	if cpID := opts.GetRead().GetCheckpointId(); cpID > 0 {
 		mainStore, readIdx, cleanup, openErr := impl.openCheckpointStores(ctx, cpID)
@@ -858,18 +794,16 @@ func (impl *BucketServiceServerImpl) ListAuditEntries(req *servicepb.ListAuditEn
 		// projection may already be ahead of the frozen main store, so the local
 		// controller also trims compiled candidates to the checkpoint's audit
 		// sequence.
-		c, err = impl.localCtrl.ListAuditEntriesFrom(ctx, mainStore, readIdx, fetchSize, afterSeq, opts.GetFilter(), reverse)
+		page, err = impl.localCtrl.ListAuditEntriesFrom(ctx, mainStore, readIdx, req)
 	} else {
-		c, err = impl.ctrl.ListAuditEntries(ctx, fetchSize, afterSeq, opts.GetFilter(), reverse)
+		page, err = impl.ctrl.ListAuditEntries(ctx, req)
 	}
 
 	if err != nil {
 		return fmt.Errorf("listing audit entries: %w", err)
 	}
 
-	return sendPagedToStream(ctx, c, stream, "audit entry", pageSize, page, func(e *auditpb.AuditEntryView) string {
-		return strconv.FormatUint(e.GetSequence(), 10)
-	})
+	return sendPageToStream(ctx, page, stream, "audit entry")
 }
 
 func (impl *BucketServiceServerImpl) GetLog(ctx context.Context, req *servicepb.GetLogRequest) (*commonpb.Log, error) {
@@ -887,13 +821,12 @@ func (impl *BucketServiceServerImpl) ListLogs(req *servicepb.ListLogsRequest, st
 	defer span.End()
 
 	opts := req.GetOptions()
-	read := opts.GetRead()
 
 	if err := ValidateListOptions(opts, ListOptionsSupport{Filter: true, Reverse: true, CheckpointID: true}); err != nil {
 		return err
 	}
 
-	c, cleanup, err := impl.readController(ctx, read.GetCheckpointId())
+	c, cleanup, err := impl.readController(ctx, opts.GetRead().GetCheckpointId())
 	if err != nil {
 		return err
 	}
@@ -903,43 +836,12 @@ func (impl *BucketServiceServerImpl) ListLogs(req *servicepb.ListLogsRequest, st
 		return domain.ErrLedgerNameRequired
 	}
 
-	page, err := query.DecodeCursor(opts.GetCursor())
-	if err != nil {
-		return err
-	}
-
-	afterSequence, err := query.CursorUint64(page)
-	if err != nil {
-		return err
-	}
-
-	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
-
-	cur, err := c.ListLogs(ctx, req.GetLedger(), afterSequence, pageSizePlusOne(pageSize), opts.GetFilter(), page.ReadReverse(opts.GetReverse()))
+	page, err := c.ListLogs(ctx, req)
 	if err != nil {
 		return fmt.Errorf("listing logs: %w", err)
 	}
 
-	// The cursor MUST be the ledger-local LedgerLog.Id — DefaultController.ListLogs
-	// seeks the compiled log iterator, keyed by ledger-local id, past
-	// afterSequence. Emitting the global raft sequence (Log.Sequence) would
-	// skip valid ledger logs on the next page as soon as the two diverge
-	// (after ledger creation or with >1 ledger).
-	//
-	// Defensive: if a non-apply payload ever reaches this path (today the
-	// ListLogs filter only yields Apply logs, but the proto leaves room for
-	// future payload kinds), GetApply() returns nil and Id defaults to 0 —
-	// which would publish a bogus key "0" and trap the client in an infinite
-	// resume loop. Return an empty key in that case so no link is published
-	// through that log.
-	return sendPagedToStream(ctx, cur, stream, "log", pageSize, page, func(l *commonpb.Log) string {
-		apply := l.GetPayload().GetApply()
-		if apply == nil {
-			return ""
-		}
-
-		return strconv.FormatUint(apply.GetLog().GetId(), 10)
-	})
+	return sendPageToStream(ctx, page, stream, "log")
 }
 
 func (impl *BucketServiceServerImpl) GetEventsSinks(ctx context.Context, _ *servicepb.GetEventsSinksRequest) (*servicepb.GetEventsSinksResponse, error) {
@@ -972,43 +874,16 @@ func (impl *BucketServiceServerImpl) ListSigningKeys(req *servicepb.ListSigningK
 	ctx, span := bucketTracer.Start(stream.Context(), "grpc.ListSigningKeys")
 	defer span.End()
 
-	opts := req.GetOptions()
-
-	if err := ValidateListOptions(opts, ListOptionsSupport{Reverse: true}); err != nil {
+	if err := ValidateListOptions(req.GetOptions(), ListOptionsSupport{Reverse: true}); err != nil {
 		return err
 	}
 
-	raw, err := impl.ctrl.ListSigningKeys(ctx)
+	page, err := impl.ctrl.ListSigningKeys(ctx, req)
 	if err != nil {
 		return fmt.Errorf("listing signing keys: %w", err)
 	}
 
-	// ReadSigningKeysCursor ranges over a Go map (random order). Sort by KeyId
-	// before applying the opaque-cursor pagination so resume tokens stay
-	// stable across requests — otherwise pages skip or duplicate keys.
-	keys, err := cursor.Collect(raw)
-	if err != nil {
-		return fmt.Errorf("collecting signing keys: %w", err)
-	}
-
-	sort.Slice(keys, func(i, j int) bool { return keys[i].GetKeyId() < keys[j].GetKeyId() })
-
-	page, err := query.DecodeCursor(opts.GetCursor())
-	if err != nil {
-		return err
-	}
-
-	reverse := page.ReadReverse(opts.GetReverse())
-	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
-
-	keyID := func(k *commonpb.SigningKey) string { return k.GetKeyId() }
-
-	c, err := ApplyHandlerPagination(cursor.NewSliceCursor(keys), skipByStringKey(page.Key, reverse, keyID), reverse)
-	if err != nil {
-		return fmt.Errorf("paginating signing keys: %w", err)
-	}
-
-	return sendPagedToStream(ctx, c, stream, "signing key", pageSize, page, keyID)
+	return sendPageToStream(ctx, page, stream, "signing key")
 }
 
 func (impl *BucketServiceServerImpl) GetMetadataSchemaStatus(ctx context.Context, req *servicepb.GetMetadataSchemaStatusRequest) (*servicepb.GetMetadataSchemaStatusResponse, error) {
@@ -1178,43 +1053,23 @@ func (impl *BucketServiceServerImpl) ListNumscripts(req *servicepb.ListNumscript
 	defer span.End()
 
 	opts := req.GetOptions()
-	read := opts.GetRead()
 
 	if err := ValidateListOptions(opts, ListOptionsSupport{Reverse: true, CheckpointID: true}); err != nil {
 		return err
 	}
 
-	c, cleanup, err := impl.readController(ctx, read.GetCheckpointId())
+	c, cleanup, err := impl.readController(ctx, opts.GetRead().GetCheckpointId())
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 
-	scripts, err := c.ListNumscripts(ctx, req.GetLedger())
+	page, err := c.ListNumscripts(ctx, req)
 	if err != nil {
 		return fmt.Errorf("listing numscripts: %w", err)
 	}
 
-	// Sort by name so the opaque cursor stays stable across requests; the
-	// underlying store iteration order is not guaranteed.
-	sort.Slice(scripts, func(i, j int) bool { return scripts[i].GetName() < scripts[j].GetName() })
-
-	page, err := query.DecodeCursor(opts.GetCursor())
-	if err != nil {
-		return err
-	}
-
-	reverse := page.ReadReverse(opts.GetReverse())
-	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
-
-	name := func(n *commonpb.NumscriptInfo) string { return n.GetName() }
-
-	paginated, err := ApplyHandlerPagination(cursor.NewSliceCursor(scripts), skipByStringKey(page.Key, reverse, name), reverse)
-	if err != nil {
-		return fmt.Errorf("paginating numscripts: %w", err)
-	}
-
-	return sendPagedToStream(ctx, paginated, stream, "numscript", pageSize, page, name)
+	return sendPageToStream(ctx, page, stream, "numscript")
 }
 
 func (impl *BucketServiceServerImpl) ListNumscriptVersions(ctx context.Context, req *servicepb.ListNumscriptVersionsRequest) (*servicepb.ListNumscriptVersionsResponse, error) {
@@ -1374,13 +1229,4 @@ func profileToMetadata(profile *query.QueryProfile) metadata.MD {
 
 func RegisterBucketService(registrar ggrpc.ServiceRegistrar, ledgerServiceServer servicepb.BucketServiceServer) {
 	servicepb.RegisterBucketServiceServer(registrar, ledgerServiceServer)
-}
-
-// transactionAfterID keeps an explicit zero distinct from an empty cursor.
-func transactionAfterID(key string, id uint64) *uint64 {
-	if key == "" {
-		return nil
-	}
-
-	return &id
 }

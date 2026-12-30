@@ -14,6 +14,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -56,7 +57,7 @@ func TestDefaultController_LedgerNotFound(t *testing.T) {
 			return err
 		},
 		"ListNumscripts": func(ctrl *DefaultController) error {
-			_, err := ctrl.ListNumscripts(context.Background(), ledger)
+			_, err := ctrl.ListNumscripts(context.Background(), &servicepb.ListNumscriptsRequest{Ledger: ledger})
 
 			return err
 		},

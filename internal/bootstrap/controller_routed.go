@@ -202,13 +202,13 @@ func (b *RoutedController) GetLedgerByName(ctx context.Context, name string) (*c
 	return c.GetLedgerByName(ctx, name)
 }
 
-func (b *RoutedController) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+func (b *RoutedController) ListLedgers(ctx context.Context, req *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error) {
 	c, _, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.ListLedgers(ctx, filter)
+	return c.ListLedgers(ctx, req)
 }
 
 func (b *RoutedController) GetTransaction(ctx context.Context, ledgerName string, transactionID uint64) (*commonpb.Transaction, error) {
@@ -239,22 +239,22 @@ func (b *RoutedController) GetTransaction(ctx context.Context, ledgerName string
 	return tx, err
 }
 
-func (b *RoutedController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
+func (b *RoutedController) ListTransactions(ctx context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
 	c, barrier, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.ListTransactions(b.withLocalBarrierHorizon(ctx, c, barrier), ledgerName, pageSize, afterTxID, filter, reverse)
+	return c.ListTransactions(b.withLocalBarrierHorizon(ctx, c, barrier), req)
 }
 
-func (b *RoutedController) ListLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+func (b *RoutedController) ListLogs(ctx context.Context, req *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
 	c, barrier, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.ListLogs(b.withLocalBarrierHorizon(ctx, c, barrier), ledgerName, afterSequence, pageSize, filter, reverse)
+	return c.ListLogs(b.withLocalBarrierHorizon(ctx, c, barrier), req)
 }
 
 func (b *RoutedController) GetLog(ctx context.Context, sequence uint64) (*commonpb.Log, error) {
@@ -266,13 +266,13 @@ func (b *RoutedController) GetLog(ctx context.Context, sequence uint64) (*common
 	return c.GetLog(ctx, sequence)
 }
 
-func (b *RoutedController) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+func (b *RoutedController) ListAuditEntries(ctx context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
 	c, barrier, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.ListAuditEntries(b.withLocalBarrierHorizon(ctx, c, barrier), pageSize, afterSequence, filter, reverse)
+	return c.ListAuditEntries(b.withLocalBarrierHorizon(ctx, c, barrier), req)
 }
 
 func (b *RoutedController) GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntryView, error) {
@@ -305,7 +305,7 @@ func (b *RoutedController) GetAccount(ctx context.Context, ledgerName string, ad
 	return c.GetAccount(ctx, ledgerName, address, opts)
 }
 
-func (b *RoutedController) ListAccounts(ctx context.Context, ledgerName string, pageSize uint32, afterAddress string, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Account], error) {
+func (b *RoutedController) ListAccounts(ctx context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
 	c, barrier, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
@@ -314,7 +314,7 @@ func (b *RoutedController) ListAccounts(ctx context.Context, ledgerName string, 
 	if barrier != nil && b.Node != nil && b.Logger() != nil {
 		b.Node.Logger().WithFields(map[string]any{
 			"op":             "ListAccounts",
-			"ledger":         ledgerName,
+			"ledger":         req.GetLedger(),
 			"commitIndex":    barrier.CommitIndex,
 			"persistedAfter": barrier.PersistedAfter,
 			"currentPersist": b.Node.LastPersistedIndex(),
@@ -322,7 +322,7 @@ func (b *RoutedController) ListAccounts(ctx context.Context, ledgerName string, 
 		}).Infof("read barrier for ListAccounts")
 	}
 
-	return c.ListAccounts(b.withLocalBarrierHorizon(ctx, c, barrier), ledgerName, pageSize, afterAddress, filter, reverse)
+	return c.ListAccounts(b.withLocalBarrierHorizon(ctx, c, barrier), req)
 }
 
 func (b *RoutedController) AggregateVolumes(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, opts query.AggregateOptions) (*commonpb.AggregateResult, error) {
@@ -334,13 +334,13 @@ func (b *RoutedController) AggregateVolumes(ctx context.Context, ledgerName stri
 	return c.AggregateVolumes(b.withLocalBarrierHorizon(ctx, c, barrier), ledgerName, filter, opts)
 }
 
-func (b *RoutedController) ListSigningKeys(ctx context.Context) (cursor.Cursor[*commonpb.SigningKey], error) {
+func (b *RoutedController) ListSigningKeys(ctx context.Context, req *servicepb.ListSigningKeysRequest) (query.Page[*commonpb.SigningKey], error) {
 	c, _, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.ListSigningKeys(ctx)
+	return c.ListSigningKeys(ctx, req)
 }
 
 func (b *RoutedController) GetSigningConfig(ctx context.Context) (bool, error) {
@@ -415,13 +415,13 @@ func (b *RoutedController) GetNumscript(ctx context.Context, ledger, name string
 	return c.GetNumscript(ctx, ledger, name, version)
 }
 
-func (b *RoutedController) ListNumscripts(ctx context.Context, ledger string) ([]*commonpb.NumscriptInfo, error) {
+func (b *RoutedController) ListNumscripts(ctx context.Context, req *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error) {
 	c, _, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.ListNumscripts(ctx, ledger)
+	return c.ListNumscripts(ctx, req)
 }
 
 func (b *RoutedController) GetTemplateUsage(ctx context.Context, ledger, name string) (*commonpb.TemplateUsage, error) {

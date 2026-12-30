@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
 // handleListAccounts handles GET /{ledgerName}/accounts to list accounts.
@@ -17,7 +18,7 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, ok := parsePageQuery(w, r)
+	opts, ok := parsePageOptions(w, r)
 	if !ok {
 		return
 	}
@@ -26,13 +27,13 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	// or the structured v2 JSON DSL (EN-1511). An address-prefix selection is
 	// expressed through it as the textual `address ^= "<prefix>"` (or structured
 	// `{"$match":{"address":"<prefix>:"}}`); there is no separate `prefix` alias.
-	filter, ok := parseListFilter(w, r, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
+	opts.Filter, ok = parseListFilter(w, r, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
 	if !ok {
 		return
 	}
 
 	profile.EnterExecute()
-	cursor, err := s.backend.ListAccounts(ctx, ledgerName, page.fetchSize(), page.cursor.Key, filter, page.reverse)
+	page, err := s.backend.ListAccounts(ctx, &servicepb.ListAccountsRequest{Ledger: ledgerName, Options: opts})
 	profile.LeaveExecute()
 
 	if err != nil {
@@ -41,7 +42,7 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accounts, links, ok := drainPage(w, r, page, cursor, func(a *commonpb.Account) string { return a.GetAddress() })
+	accounts, links, ok := drainPage(w, r, page)
 	if !ok {
 		return
 	}

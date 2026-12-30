@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
@@ -42,10 +44,8 @@ const (
 	// queries (number of items rendered per page).
 	MaxPageSize uint32 = query.MaxPageSize
 	// MaxFetchSize is the internal cap on what the controller can fetch from
-	// the read store. It is MaxPageSize+1 to give the gRPC handler one extra
-	// item for peek-ahead — sendPagedToStream uses that extra item to decide
-	// whether to publish an x-next-cursor trailer without ever sending it to
-	// the client.
+	// the read store. It is MaxPageSize+1 for the peek-ahead row
+	// query.Paginate reads to decide whether a next page exists.
 	MaxFetchSize uint32 = MaxPageSize + 1
 )
 
@@ -80,10 +80,7 @@ func ClampPageSize(pageSize uint32) uint32 {
 }
 
 // ClampFetchSize is the internal variant used by controllers to size their
-// actual read-store query. It allows one extra item past MaxPageSize so the
-// gRPC handler can peek-ahead: sendPagedToStream uses the extra item to
-// decide whether to publish an x-next-cursor trailer without ever sending it
-// to the client.
+// actual read-store query. It allows the peek-ahead row past MaxPageSize.
 func ClampFetchSize(pageSize uint32) uint32 {
 	if pageSize == 0 {
 		return DefaultPageSize
@@ -166,8 +163,16 @@ func NewDefaultController(
 	}
 }
 
-// ListLedgers returns active (non-deleted) ledgers matching the optional filter.
-func (ctrl *DefaultController) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+// ListLedgers returns a page of active (non-deleted) ledgers matching the
+// optional filter, keyed by name.
+func (ctrl *DefaultController) ListLedgers(ctx context.Context, req *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error) {
+	filter := req.GetOptions().GetFilter()
+
+	page, err := query.ParsePageRequest(req.GetOptions())
+	if err != nil {
+		return nil, err
+	}
+
 	predicate, err := query.CompileLedgerFilter(filter)
 	if err != nil {
 		return nil, err
@@ -185,7 +190,14 @@ func (ctrl *DefaultController) ListLedgers(ctx context.Context, filter *commonpb
 		return nil, err
 	}
 
-	return &ledgerInfoCursor{Cursor: cursor.NewClosingCursor(c, handle), ctx: ctx, handle: handle, attrs: ctrl.attrs, predicate: predicate, filtered: filter != nil}, nil
+	ledgers := &ledgerInfoCursor{Cursor: cursor.NewClosingCursor(c, handle), ctx: ctx, handle: handle, attrs: ctrl.attrs, predicate: predicate, filtered: filter != nil}
+
+	return query.PaginateSorted[*commonpb.LedgerInfo](ledgers, page, ledgerKey)
+}
+
+// ledgerKey returns a ledger's cursor key: its name.
+func ledgerKey(l *commonpb.LedgerInfo) string {
+	return l.GetName()
 }
 
 // WithStores returns a shallow copy of the controller whose reads are served
@@ -308,10 +320,41 @@ func assembleTransactionFromState(ctx context.Context, reader dal.PebbleReader, 
 	return tx, nil
 }
 
-// ListTransactions returns a cursor over transactions for a ledger.
+// ListTransactions returns a page of a ledger's transactions, keyed by id.
 // API convention: reverse=false means newest-first (descending), reverse=true means oldest-first.
-// Internally listEntities uses reverse=true for descending, so we invert the flag here.
-func (ctrl *DefaultController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
+func (ctrl *DefaultController) ListTransactions(ctx context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
+	page, err := query.ParsePageRequest(req.GetOptions())
+	if err != nil {
+		return nil, err
+	}
+
+	afterTxID, err := query.CursorUint64(page.Cursor)
+	if err != nil {
+		return nil, err
+	}
+
+	var after *uint64
+	if page.Cursor.Key != "" {
+		after = &afterTxID
+	}
+
+	c, err := ctrl.listTransactions(ctx, req.GetLedger(), page.FetchSize(), after, req.GetOptions().GetFilter(), page.Reverse)
+	if err != nil {
+		return nil, err
+	}
+
+	return query.Paginate(c, page, transactionKey), nil
+}
+
+// transactionKey returns a transaction's cursor key: its id in decimal.
+func transactionKey(tx *commonpb.Transaction) string {
+	return strconv.FormatUint(tx.GetId(), 10)
+}
+
+// listTransactions reads up to pageSize transactions after afterTxID, in the
+// API order described on ListTransactions. Internally listEntities uses
+// reverse=true for descending, so the flag is inverted here.
+func (ctrl *DefaultController) listTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
 	ctx, span := tracer.Start(ctx, "ctrl.list_transactions",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
@@ -406,10 +449,30 @@ func (ctrl *DefaultController) ListTransactions(ctx context.Context, ledgerName 
 	return cursor.NewClosingCursor(cursor.NewSliceCursor(txns), releasingCloser{handle: handle, release: releaseHold}), nil
 }
 
-// ListAccounts returns a cursor over accounts for a ledger.
+// ListAccounts returns a page of a ledger's accounts, keyed by address.
 // Default order (reverse=false) is ascending (A→Z); reverse=true gives reverse-alphabetical (Z→A).
-// Uses the Pebble read index for entity discovery and Pebble for enrichment.
-func (ctrl *DefaultController) ListAccounts(ctx context.Context, ledgerName string, pageSize uint32, afterAddress string, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Account], error) {
+func (ctrl *DefaultController) ListAccounts(ctx context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+	page, err := query.ParsePageRequest(req.GetOptions())
+	if err != nil {
+		return nil, err
+	}
+
+	c, err := ctrl.listAccounts(ctx, req.GetLedger(), page.FetchSize(), page.Cursor.Key, req.GetOptions().GetFilter(), page.Reverse)
+	if err != nil {
+		return nil, err
+	}
+
+	return query.Paginate(c, page, accountKey), nil
+}
+
+// accountKey returns an account's cursor key: its address.
+func accountKey(a *commonpb.Account) string {
+	return a.GetAddress()
+}
+
+// listAccounts reads up to pageSize accounts after afterAddress. Uses the
+// Pebble read index for entity discovery and Pebble for enrichment.
+func (ctrl *DefaultController) listAccounts(ctx context.Context, ledgerName string, pageSize uint32, afterAddress string, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Account], error) {
 	ctx, span := tracer.Start(ctx, "ctrl.list_accounts",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
@@ -1647,12 +1710,47 @@ func indexIDFromBackfillEntry(e readstore.BackfillEntry) *commonpb.IndexID {
 	return nil
 }
 
-// ListLogs returns a cursor over logs for a specific ledger, ordered by
-// ledger-local log ID, ascending unless reverse. afterSequence is exclusive
-// in either order. The per-ledger log index is unconditionally maintained by
-// the indexbuilder, so every read uses the Compile framework — boolean
-// filters and date ranges are honored on the single code path.
-func (ctrl *DefaultController) ListLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+// ListLogs returns a page of a ledger's logs, ordered by ledger-local log
+// ID, ascending unless reverse.
+func (ctrl *DefaultController) ListLogs(ctx context.Context, req *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
+	page, err := query.ParsePageRequest(req.GetOptions())
+	if err != nil {
+		return nil, err
+	}
+
+	afterSequence, err := query.CursorUint64(page.Cursor)
+	if err != nil {
+		return nil, err
+	}
+
+	c, err := ctrl.listLogs(ctx, req.GetLedger(), afterSequence, page.FetchSize(), req.GetOptions().GetFilter(), page.Reverse)
+	if err != nil {
+		return nil, err
+	}
+
+	return query.Paginate(c, page, logKey), nil
+}
+
+// logKey returns a log's cursor key: its ledger-local LedgerLog.Id, which
+// listLogs seeks past. The global raft sequence (Log.Sequence) would skip
+// valid ledger logs on the next page as soon as the two diverge. A log
+// without an apply payload yields an empty key, so no link is published
+// through it instead of a bogus "0" that would loop the client.
+func logKey(l *commonpb.Log) string {
+	apply := l.GetPayload().GetApply()
+	if apply == nil {
+		return ""
+	}
+
+	return strconv.FormatUint(apply.GetLog().GetId(), 10)
+}
+
+// listLogs reads up to pageSize logs of a ledger, ordered by ledger-local log
+// ID, ascending unless reverse. afterSequence is exclusive in either order.
+// The per-ledger log index is unconditionally maintained by the indexbuilder,
+// so every read uses the Compile framework — boolean filters and date ranges
+// are honored on the single code path.
+func (ctrl *DefaultController) listLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
 	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, ctrl.store, filter, commonpb.QueryTarget_QUERY_TARGET_LOGS)
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -1766,9 +1864,9 @@ func (ctrl *DefaultController) paginateLogIDs(handle *dal.ReadHandle, snap *pebb
 	return logIDs, nil
 }
 
-// ListAuditEntries returns a cursor over audit entries against the live store,
-// honoring the shared list contract (filter, reverse, cursor, page size). It
-// delegates to ListAuditEntriesFrom bound to the controller's own stores.
+// ListAuditEntries returns a page of audit entries against the live store,
+// keyed by sequence. It delegates to ListAuditEntriesFrom bound to the
+// controller's own stores.
 //
 // Audit has no dedicated top-level filters: ledger scope and outcome selection
 // are expressed entirely through filter (bare audit fields: ledger, outcome, …).
@@ -1777,17 +1875,43 @@ func (ctrl *DefaultController) paginateLogIDs(handle *dal.ReadHandle, snap *pebb
 // iterates ascending by sequence (oldest first) — this is the audit trail's
 // natural read order and is preserved from the pre-ListOptions behavior.
 // reverse=true iterates descending (newest first).
-func (ctrl *DefaultController) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
-	return ctrl.ListAuditEntriesFrom(ctx, ctrl.store, ctrl.readStore, pageSize, afterSequence, filter, reverse)
+func (ctrl *DefaultController) ListAuditEntries(ctx context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+	return ctrl.ListAuditEntriesFrom(ctx, ctrl.store, ctrl.readStore, req)
 }
 
-// ListAuditEntriesFrom returns a cursor over audit entries using the provided
-// stores (live or query checkpoint). Nil and sequence-only filters scan the
+// ListAuditEntriesFrom returns a page of audit entries using the provided
+// stores (live or query checkpoint).
+func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+	page, err := query.ParsePageRequest(req.GetOptions())
+	if err != nil {
+		return nil, err
+	}
+
+	afterSequence, err := query.CursorUint64(page.Cursor)
+	if err != nil {
+		return nil, err
+	}
+
+	c, err := ctrl.listAuditEntriesFrom(ctx, store, rs, page.FetchSize(), afterSequence, req.GetOptions().GetFilter(), page.Reverse)
+	if err != nil {
+		return nil, err
+	}
+
+	return query.Paginate(c, page, auditEntryKey), nil
+}
+
+// auditEntryKey returns an audit entry's cursor key: its sequence in decimal.
+func auditEntryKey(e *auditpb.AuditEntryView) string {
+	return strconv.FormatUint(e.GetSequence(), 10)
+}
+
+// listAuditEntriesFrom reads up to pageSize audit entries after
+// afterSequence from the provided stores. Nil and sequence-only filters scan the
 // authoritative audit zone directly. Indexed filters use a certificate-gated
 // readstore snapshot (EN-1339), then trim candidates to the main snapshot's
 // audit horizon. There is no scan-time predicate fallback for unsupported
 // expressions; they are rejected with InvalidArgument.
-func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+func (ctrl *DefaultController) listAuditEntriesFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
 	ctx, span := tracer.Start(ctx, "ctrl.list_audit_entries",
 		trace.WithAttributes(
 			attribute.Int("page_size", int(pageSize)),
@@ -1969,8 +2093,14 @@ func (ctrl *DefaultController) GetAuditEntry(ctx context.Context, sequence uint6
 	return sensitive.ProjectAuditEntry(ctrl.redactor, entry, items), nil
 }
 
-// ListSigningKeys returns a cursor over all registered signing keys.
-func (ctrl *DefaultController) ListSigningKeys(ctx context.Context) (cursor.Cursor[*commonpb.SigningKey], error) {
+// ListSigningKeys returns a page of the registered signing keys, keyed by
+// key id.
+func (ctrl *DefaultController) ListSigningKeys(ctx context.Context, req *servicepb.ListSigningKeysRequest) (query.Page[*commonpb.SigningKey], error) {
+	page, err := query.ParsePageRequest(req.GetOptions())
+	if err != nil {
+		return nil, err
+	}
+
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -1983,7 +2113,20 @@ func (ctrl *DefaultController) ListSigningKeys(ctx context.Context) (cursor.Curs
 		return nil, err
 	}
 
-	return cursor.NewClosingCursor(c, handle), nil
+	// ReadSigningKeysCursor ranges over a Go map: sort for stable tokens.
+	keys, err := cursor.Collect(cursor.NewClosingCursor(c, handle))
+	if err != nil {
+		return nil, fmt.Errorf("collecting signing keys: %w", err)
+	}
+
+	slices.SortFunc(keys, func(a, b *commonpb.SigningKey) int { return strings.Compare(signingKeyID(a), signingKeyID(b)) })
+
+	return query.PaginateSorted(cursor.NewSliceCursor(keys), page, signingKeyID)
+}
+
+// signingKeyID returns a signing key's cursor key: its key id.
+func signingKeyID(k *commonpb.SigningKey) string {
+	return k.GetKeyId()
 }
 
 // GetSigningConfig reads the persisted require-signatures flag; it is false
@@ -2104,8 +2247,32 @@ func (ctrl *DefaultController) GetTemplateUsage(ctx context.Context, ledger, nam
 	return usage, nil
 }
 
-// ListNumscripts returns the greatest version of every numscript for a ledger.
-func (ctrl *DefaultController) ListNumscripts(ctx context.Context, ledger string) ([]*commonpb.NumscriptInfo, error) {
+// ListNumscripts returns a page of the greatest version of every numscript
+// for a ledger, keyed by name.
+func (ctrl *DefaultController) ListNumscripts(ctx context.Context, req *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error) {
+	page, err := query.ParsePageRequest(req.GetOptions())
+	if err != nil {
+		return nil, err
+	}
+
+	scripts, err := ctrl.readNumscripts(ctx, req.GetLedger())
+	if err != nil {
+		return nil, err
+	}
+
+	// The store iteration order is not guaranteed: sort for stable tokens.
+	slices.SortFunc(scripts, func(a, b *commonpb.NumscriptInfo) int { return strings.Compare(numscriptName(a), numscriptName(b)) })
+
+	return query.PaginateSorted(cursor.NewSliceCursor(scripts), page, numscriptName)
+}
+
+// numscriptName returns a numscript's cursor key: its name.
+func numscriptName(n *commonpb.NumscriptInfo) string {
+	return n.GetName()
+}
+
+// readNumscripts reads the greatest version of every numscript for a ledger.
+func (ctrl *DefaultController) readNumscripts(ctx context.Context, ledger string) ([]*commonpb.NumscriptInfo, error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)

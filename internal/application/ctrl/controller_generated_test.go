@@ -361,33 +361,33 @@ func (mr *MockControllerMockRecorder) InspectIndex(ctx, req any) *gomock.Call {
 }
 
 // ListAccounts mocks base method.
-func (m *MockController) ListAccounts(ctx context.Context, ledgerName string, pageSize uint32, afterAddress string, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Account], error) {
+func (m *MockController) ListAccounts(ctx context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListAccounts", ctx, ledgerName, pageSize, afterAddress, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.Account])
+	ret := m.ctrl.Call(m, "ListAccounts", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.Account])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListAccounts indicates an expected call of ListAccounts.
-func (mr *MockControllerMockRecorder) ListAccounts(ctx, ledgerName, pageSize, afterAddress, filter, reverse any) *gomock.Call {
+func (mr *MockControllerMockRecorder) ListAccounts(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAccounts", reflect.TypeOf((*MockController)(nil).ListAccounts), ctx, ledgerName, pageSize, afterAddress, filter, reverse)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAccounts", reflect.TypeOf((*MockController)(nil).ListAccounts), ctx, req)
 }
 
 // ListAuditEntries mocks base method.
-func (m *MockController) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+func (m *MockController) ListAuditEntries(ctx context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListAuditEntries", ctx, pageSize, afterSequence, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*auditpb.AuditEntryView])
+	ret := m.ctrl.Call(m, "ListAuditEntries", ctx, req)
+	ret0, _ := ret[0].(query.Page[*auditpb.AuditEntryView])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListAuditEntries indicates an expected call of ListAuditEntries.
-func (mr *MockControllerMockRecorder) ListAuditEntries(ctx, pageSize, afterSequence, filter, reverse any) *gomock.Call {
+func (mr *MockControllerMockRecorder) ListAuditEntries(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAuditEntries", reflect.TypeOf((*MockController)(nil).ListAuditEntries), ctx, pageSize, afterSequence, filter, reverse)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAuditEntries", reflect.TypeOf((*MockController)(nil).ListAuditEntries), ctx, req)
 }
 
 // ListIndexes mocks base method.
@@ -406,33 +406,33 @@ func (mr *MockControllerMockRecorder) ListIndexes(ctx, req any) *gomock.Call {
 }
 
 // ListLedgers mocks base method.
-func (m *MockController) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+func (m *MockController) ListLedgers(ctx context.Context, req *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListLedgers", ctx, filter)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.LedgerInfo])
+	ret := m.ctrl.Call(m, "ListLedgers", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.LedgerInfo])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListLedgers indicates an expected call of ListLedgers.
-func (mr *MockControllerMockRecorder) ListLedgers(ctx, filter any) *gomock.Call {
+func (mr *MockControllerMockRecorder) ListLedgers(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLedgers", reflect.TypeOf((*MockController)(nil).ListLedgers), ctx, filter)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLedgers", reflect.TypeOf((*MockController)(nil).ListLedgers), ctx, req)
 }
 
 // ListLogs mocks base method.
-func (m *MockController) ListLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+func (m *MockController) ListLogs(ctx context.Context, req *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListLogs", ctx, ledgerName, afterSequence, pageSize, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.Log])
+	ret := m.ctrl.Call(m, "ListLogs", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.Log])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListLogs indicates an expected call of ListLogs.
-func (mr *MockControllerMockRecorder) ListLogs(ctx, ledgerName, afterSequence, pageSize, filter, reverse any) *gomock.Call {
+func (mr *MockControllerMockRecorder) ListLogs(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLogs", reflect.TypeOf((*MockController)(nil).ListLogs), ctx, ledgerName, afterSequence, pageSize, filter, reverse)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLogs", reflect.TypeOf((*MockController)(nil).ListLogs), ctx, req)
 }
 
 // ListNumscriptVersions mocks base method.
@@ -452,18 +452,18 @@ func (mr *MockControllerMockRecorder) ListNumscriptVersions(ctx, ledger, name an
 }
 
 // ListNumscripts mocks base method.
-func (m *MockController) ListNumscripts(ctx context.Context, ledger string) ([]*commonpb.NumscriptInfo, error) {
+func (m *MockController) ListNumscripts(ctx context.Context, req *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListNumscripts", ctx, ledger)
-	ret0, _ := ret[0].([]*commonpb.NumscriptInfo)
+	ret := m.ctrl.Call(m, "ListNumscripts", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.NumscriptInfo])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListNumscripts indicates an expected call of ListNumscripts.
-func (mr *MockControllerMockRecorder) ListNumscripts(ctx, ledger any) *gomock.Call {
+func (mr *MockControllerMockRecorder) ListNumscripts(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListNumscripts", reflect.TypeOf((*MockController)(nil).ListNumscripts), ctx, ledger)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListNumscripts", reflect.TypeOf((*MockController)(nil).ListNumscripts), ctx, req)
 }
 
 // ListPreparedQueries mocks base method.
@@ -482,31 +482,31 @@ func (mr *MockControllerMockRecorder) ListPreparedQueries(ctx, ledger any) *gomo
 }
 
 // ListSigningKeys mocks base method.
-func (m *MockController) ListSigningKeys(ctx context.Context) (cursor.Cursor[*commonpb.SigningKey], error) {
+func (m *MockController) ListSigningKeys(ctx context.Context, req *servicepb.ListSigningKeysRequest) (query.Page[*commonpb.SigningKey], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListSigningKeys", ctx)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.SigningKey])
+	ret := m.ctrl.Call(m, "ListSigningKeys", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.SigningKey])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListSigningKeys indicates an expected call of ListSigningKeys.
-func (mr *MockControllerMockRecorder) ListSigningKeys(ctx any) *gomock.Call {
+func (mr *MockControllerMockRecorder) ListSigningKeys(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSigningKeys", reflect.TypeOf((*MockController)(nil).ListSigningKeys), ctx)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSigningKeys", reflect.TypeOf((*MockController)(nil).ListSigningKeys), ctx, req)
 }
 
 // ListTransactions mocks base method.
-func (m *MockController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
+func (m *MockController) ListTransactions(ctx context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListTransactions", ctx, ledgerName, pageSize, afterTxID, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.Transaction])
+	ret := m.ctrl.Call(m, "ListTransactions", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.Transaction])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListTransactions indicates an expected call of ListTransactions.
-func (mr *MockControllerMockRecorder) ListTransactions(ctx, ledgerName, pageSize, afterTxID, filter, reverse any) *gomock.Call {
+func (mr *MockControllerMockRecorder) ListTransactions(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTransactions", reflect.TypeOf((*MockController)(nil).ListTransactions), ctx, ledgerName, pageSize, afterTxID, filter, reverse)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTransactions", reflect.TypeOf((*MockController)(nil).ListTransactions), ctx, req)
 }

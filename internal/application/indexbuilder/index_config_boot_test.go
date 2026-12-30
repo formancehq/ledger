@@ -20,6 +20,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -108,7 +109,7 @@ func TestBootInitPreservesAddressQueryPinnedBeforeDrop(t *testing.T) {
 	afterTxID := uint64(111)
 	go func() {
 		defer close(readDone)
-		cur, err := c.ListTransactions(observed, ledger, 3, &afterTxID, filter, true)
+		cur, err := c.ListTransactions(observed, &servicepb.ListTransactionsRequest{Ledger: ledger, Options: &commonpb.ListOptions{PageSize: 3, Cursor: pageToken(afterTxID), Filter: filter, Reverse: true}})
 		if err != nil {
 			results <- result{err: err}
 

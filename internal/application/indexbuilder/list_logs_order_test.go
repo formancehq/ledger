@@ -1,6 +1,7 @@
 package indexbuilder
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -12,7 +13,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
 // TestListLogsPagesInBothOrders folds four ledger logs through the real index
@@ -65,7 +68,7 @@ func TestListLogsPagesInBothOrders(t *testing.T) {
 	ids := func(after uint64, pageSize uint32, reverse bool) []uint64 {
 		t.Helper()
 
-		cur, err := c.ListLogs(query.WithReadBarrierHorizon(t.Context(), 5), ledger, after, pageSize, nil, reverse)
+		cur, err := c.ListLogs(query.WithReadBarrierHorizon(t.Context(), 5), &servicepb.ListLogsRequest{Ledger: ledger, Options: &commonpb.ListOptions{PageSize: pageSize, Cursor: pageToken(after), Reverse: reverse}})
 		require.NoError(t, err)
 
 		page, err := cursor.Collect(cur)
@@ -84,4 +87,14 @@ func TestListLogsPagesInBothOrders(t *testing.T) {
 	require.Equal(t, []uint64{4, 3, 2}, ids(0, 3, true))
 	require.Equal(t, []uint64{2, 1}, ids(3, 3, true))
 	require.Empty(t, ids(1, 3, true))
+}
+
+// pageToken is the forward page token resuming after id; zero is the first
+// page.
+func pageToken(id uint64) string {
+	if id == 0 {
+		return ""
+	}
+
+	return pagecursor.Cursor{Key: strconv.FormatUint(id, 10)}.Encode()
 }

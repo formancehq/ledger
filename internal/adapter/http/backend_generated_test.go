@@ -1020,18 +1020,18 @@ func (c *MockBackendIsReadyCall) DoAndReturn(f func() bool) *MockBackendIsReadyC
 }
 
 // ListAccounts mocks base method.
-func (m *MockBackend) ListAccounts(ctx context.Context, ledgerName string, pageSize uint32, afterAddress string, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Account], error) {
+func (m *MockBackend) ListAccounts(ctx context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListAccounts", ctx, ledgerName, pageSize, afterAddress, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.Account])
+	ret := m.ctrl.Call(m, "ListAccounts", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.Account])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListAccounts indicates an expected call of ListAccounts.
-func (mr *MockBackendMockRecorder) ListAccounts(ctx, ledgerName, pageSize, afterAddress, filter, reverse any) *MockBackendListAccountsCall {
+func (mr *MockBackendMockRecorder) ListAccounts(ctx, req any) *MockBackendListAccountsCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAccounts", reflect.TypeOf((*MockBackend)(nil).ListAccounts), ctx, ledgerName, pageSize, afterAddress, filter, reverse)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAccounts", reflect.TypeOf((*MockBackend)(nil).ListAccounts), ctx, req)
 	return &MockBackendListAccountsCall{Call: call}
 }
 
@@ -1041,36 +1041,36 @@ type MockBackendListAccountsCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockBackendListAccountsCall) Return(arg0 cursor.Cursor[*commonpb.Account], arg1 error) *MockBackendListAccountsCall {
+func (c *MockBackendListAccountsCall) Return(arg0 query.Page[*commonpb.Account], arg1 error) *MockBackendListAccountsCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBackendListAccountsCall) Do(f func(context.Context, string, uint32, string, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Account], error)) *MockBackendListAccountsCall {
+func (c *MockBackendListAccountsCall) Do(f func(context.Context, *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error)) *MockBackendListAccountsCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBackendListAccountsCall) DoAndReturn(f func(context.Context, string, uint32, string, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Account], error)) *MockBackendListAccountsCall {
+func (c *MockBackendListAccountsCall) DoAndReturn(f func(context.Context, *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error)) *MockBackendListAccountsCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // ListAuditEntries mocks base method.
-func (m *MockBackend) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+func (m *MockBackend) ListAuditEntries(ctx context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListAuditEntries", ctx, pageSize, afterSequence, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*auditpb.AuditEntryView])
+	ret := m.ctrl.Call(m, "ListAuditEntries", ctx, req)
+	ret0, _ := ret[0].(query.Page[*auditpb.AuditEntryView])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListAuditEntries indicates an expected call of ListAuditEntries.
-func (mr *MockBackendMockRecorder) ListAuditEntries(ctx, pageSize, afterSequence, filter, reverse any) *MockBackendListAuditEntriesCall {
+func (mr *MockBackendMockRecorder) ListAuditEntries(ctx, req any) *MockBackendListAuditEntriesCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAuditEntries", reflect.TypeOf((*MockBackend)(nil).ListAuditEntries), ctx, pageSize, afterSequence, filter, reverse)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAuditEntries", reflect.TypeOf((*MockBackend)(nil).ListAuditEntries), ctx, req)
 	return &MockBackendListAuditEntriesCall{Call: call}
 }
 
@@ -1080,19 +1080,19 @@ type MockBackendListAuditEntriesCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockBackendListAuditEntriesCall) Return(arg0 cursor.Cursor[*auditpb.AuditEntryView], arg1 error) *MockBackendListAuditEntriesCall {
+func (c *MockBackendListAuditEntriesCall) Return(arg0 query.Page[*auditpb.AuditEntryView], arg1 error) *MockBackendListAuditEntriesCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBackendListAuditEntriesCall) Do(f func(context.Context, uint32, uint64, *commonpb.QueryFilter, bool) (cursor.Cursor[*auditpb.AuditEntryView], error)) *MockBackendListAuditEntriesCall {
+func (c *MockBackendListAuditEntriesCall) Do(f func(context.Context, *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error)) *MockBackendListAuditEntriesCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBackendListAuditEntriesCall) DoAndReturn(f func(context.Context, uint32, uint64, *commonpb.QueryFilter, bool) (cursor.Cursor[*auditpb.AuditEntryView], error)) *MockBackendListAuditEntriesCall {
+func (c *MockBackendListAuditEntriesCall) DoAndReturn(f func(context.Context, *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error)) *MockBackendListAuditEntriesCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -1137,18 +1137,18 @@ func (c *MockBackendListIndexesCall) DoAndReturn(f func(context.Context, *servic
 }
 
 // ListLedgers mocks base method.
-func (m *MockBackend) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
+func (m *MockBackend) ListLedgers(ctx context.Context, req *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListLedgers", ctx, filter)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.LedgerInfo])
+	ret := m.ctrl.Call(m, "ListLedgers", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.LedgerInfo])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListLedgers indicates an expected call of ListLedgers.
-func (mr *MockBackendMockRecorder) ListLedgers(ctx, filter any) *MockBackendListLedgersCall {
+func (mr *MockBackendMockRecorder) ListLedgers(ctx, req any) *MockBackendListLedgersCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLedgers", reflect.TypeOf((*MockBackend)(nil).ListLedgers), ctx, filter)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLedgers", reflect.TypeOf((*MockBackend)(nil).ListLedgers), ctx, req)
 	return &MockBackendListLedgersCall{Call: call}
 }
 
@@ -1158,36 +1158,36 @@ type MockBackendListLedgersCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockBackendListLedgersCall) Return(arg0 cursor.Cursor[*commonpb.LedgerInfo], arg1 error) *MockBackendListLedgersCall {
+func (c *MockBackendListLedgersCall) Return(arg0 query.Page[*commonpb.LedgerInfo], arg1 error) *MockBackendListLedgersCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBackendListLedgersCall) Do(f func(context.Context, *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockBackendListLedgersCall {
+func (c *MockBackendListLedgersCall) Do(f func(context.Context, *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error)) *MockBackendListLedgersCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBackendListLedgersCall) DoAndReturn(f func(context.Context, *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error)) *MockBackendListLedgersCall {
+func (c *MockBackendListLedgersCall) DoAndReturn(f func(context.Context, *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error)) *MockBackendListLedgersCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // ListLogs mocks base method.
-func (m *MockBackend) ListLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+func (m *MockBackend) ListLogs(ctx context.Context, req *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListLogs", ctx, ledgerName, afterSequence, pageSize, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.Log])
+	ret := m.ctrl.Call(m, "ListLogs", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.Log])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListLogs indicates an expected call of ListLogs.
-func (mr *MockBackendMockRecorder) ListLogs(ctx, ledgerName, afterSequence, pageSize, filter, reverse any) *MockBackendListLogsCall {
+func (mr *MockBackendMockRecorder) ListLogs(ctx, req any) *MockBackendListLogsCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLogs", reflect.TypeOf((*MockBackend)(nil).ListLogs), ctx, ledgerName, afterSequence, pageSize, filter, reverse)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLogs", reflect.TypeOf((*MockBackend)(nil).ListLogs), ctx, req)
 	return &MockBackendListLogsCall{Call: call}
 }
 
@@ -1197,19 +1197,19 @@ type MockBackendListLogsCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockBackendListLogsCall) Return(arg0 cursor.Cursor[*commonpb.Log], arg1 error) *MockBackendListLogsCall {
+func (c *MockBackendListLogsCall) Return(arg0 query.Page[*commonpb.Log], arg1 error) *MockBackendListLogsCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBackendListLogsCall) Do(f func(context.Context, string, uint64, uint32, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Log], error)) *MockBackendListLogsCall {
+func (c *MockBackendListLogsCall) Do(f func(context.Context, *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error)) *MockBackendListLogsCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBackendListLogsCall) DoAndReturn(f func(context.Context, string, uint64, uint32, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Log], error)) *MockBackendListLogsCall {
+func (c *MockBackendListLogsCall) DoAndReturn(f func(context.Context, *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error)) *MockBackendListLogsCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -1255,18 +1255,18 @@ func (c *MockBackendListNumscriptVersionsCall) DoAndReturn(f func(context.Contex
 }
 
 // ListNumscripts mocks base method.
-func (m *MockBackend) ListNumscripts(ctx context.Context, ledger string) ([]*commonpb.NumscriptInfo, error) {
+func (m *MockBackend) ListNumscripts(ctx context.Context, req *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListNumscripts", ctx, ledger)
-	ret0, _ := ret[0].([]*commonpb.NumscriptInfo)
+	ret := m.ctrl.Call(m, "ListNumscripts", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.NumscriptInfo])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListNumscripts indicates an expected call of ListNumscripts.
-func (mr *MockBackendMockRecorder) ListNumscripts(ctx, ledger any) *MockBackendListNumscriptsCall {
+func (mr *MockBackendMockRecorder) ListNumscripts(ctx, req any) *MockBackendListNumscriptsCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListNumscripts", reflect.TypeOf((*MockBackend)(nil).ListNumscripts), ctx, ledger)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListNumscripts", reflect.TypeOf((*MockBackend)(nil).ListNumscripts), ctx, req)
 	return &MockBackendListNumscriptsCall{Call: call}
 }
 
@@ -1276,19 +1276,19 @@ type MockBackendListNumscriptsCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockBackendListNumscriptsCall) Return(arg0 []*commonpb.NumscriptInfo, arg1 error) *MockBackendListNumscriptsCall {
+func (c *MockBackendListNumscriptsCall) Return(arg0 query.Page[*commonpb.NumscriptInfo], arg1 error) *MockBackendListNumscriptsCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBackendListNumscriptsCall) Do(f func(context.Context, string) ([]*commonpb.NumscriptInfo, error)) *MockBackendListNumscriptsCall {
+func (c *MockBackendListNumscriptsCall) Do(f func(context.Context, *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error)) *MockBackendListNumscriptsCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBackendListNumscriptsCall) DoAndReturn(f func(context.Context, string) ([]*commonpb.NumscriptInfo, error)) *MockBackendListNumscriptsCall {
+func (c *MockBackendListNumscriptsCall) DoAndReturn(f func(context.Context, *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error)) *MockBackendListNumscriptsCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -1333,18 +1333,18 @@ func (c *MockBackendListPreparedQueriesCall) DoAndReturn(f func(context.Context,
 }
 
 // ListSigningKeys mocks base method.
-func (m *MockBackend) ListSigningKeys(ctx context.Context) (cursor.Cursor[*commonpb.SigningKey], error) {
+func (m *MockBackend) ListSigningKeys(ctx context.Context, req *servicepb.ListSigningKeysRequest) (query.Page[*commonpb.SigningKey], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListSigningKeys", ctx)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.SigningKey])
+	ret := m.ctrl.Call(m, "ListSigningKeys", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.SigningKey])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListSigningKeys indicates an expected call of ListSigningKeys.
-func (mr *MockBackendMockRecorder) ListSigningKeys(ctx any) *MockBackendListSigningKeysCall {
+func (mr *MockBackendMockRecorder) ListSigningKeys(ctx, req any) *MockBackendListSigningKeysCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSigningKeys", reflect.TypeOf((*MockBackend)(nil).ListSigningKeys), ctx)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSigningKeys", reflect.TypeOf((*MockBackend)(nil).ListSigningKeys), ctx, req)
 	return &MockBackendListSigningKeysCall{Call: call}
 }
 
@@ -1354,36 +1354,36 @@ type MockBackendListSigningKeysCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockBackendListSigningKeysCall) Return(arg0 cursor.Cursor[*commonpb.SigningKey], arg1 error) *MockBackendListSigningKeysCall {
+func (c *MockBackendListSigningKeysCall) Return(arg0 query.Page[*commonpb.SigningKey], arg1 error) *MockBackendListSigningKeysCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBackendListSigningKeysCall) Do(f func(context.Context) (cursor.Cursor[*commonpb.SigningKey], error)) *MockBackendListSigningKeysCall {
+func (c *MockBackendListSigningKeysCall) Do(f func(context.Context, *servicepb.ListSigningKeysRequest) (query.Page[*commonpb.SigningKey], error)) *MockBackendListSigningKeysCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBackendListSigningKeysCall) DoAndReturn(f func(context.Context) (cursor.Cursor[*commonpb.SigningKey], error)) *MockBackendListSigningKeysCall {
+func (c *MockBackendListSigningKeysCall) DoAndReturn(f func(context.Context, *servicepb.ListSigningKeysRequest) (query.Page[*commonpb.SigningKey], error)) *MockBackendListSigningKeysCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // ListTransactions mocks base method.
-func (m *MockBackend) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
+func (m *MockBackend) ListTransactions(ctx context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListTransactions", ctx, ledgerName, pageSize, afterTxID, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.Transaction])
+	ret := m.ctrl.Call(m, "ListTransactions", ctx, req)
+	ret0, _ := ret[0].(query.Page[*commonpb.Transaction])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListTransactions indicates an expected call of ListTransactions.
-func (mr *MockBackendMockRecorder) ListTransactions(ctx, ledgerName, pageSize, afterTxID, filter, reverse any) *MockBackendListTransactionsCall {
+func (mr *MockBackendMockRecorder) ListTransactions(ctx, req any) *MockBackendListTransactionsCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTransactions", reflect.TypeOf((*MockBackend)(nil).ListTransactions), ctx, ledgerName, pageSize, afterTxID, filter, reverse)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTransactions", reflect.TypeOf((*MockBackend)(nil).ListTransactions), ctx, req)
 	return &MockBackendListTransactionsCall{Call: call}
 }
 
@@ -1393,19 +1393,19 @@ type MockBackendListTransactionsCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockBackendListTransactionsCall) Return(arg0 cursor.Cursor[*commonpb.Transaction], arg1 error) *MockBackendListTransactionsCall {
+func (c *MockBackendListTransactionsCall) Return(arg0 query.Page[*commonpb.Transaction], arg1 error) *MockBackendListTransactionsCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockBackendListTransactionsCall) Do(f func(context.Context, string, uint32, *uint64, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Transaction], error)) *MockBackendListTransactionsCall {
+func (c *MockBackendListTransactionsCall) Do(f func(context.Context, *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error)) *MockBackendListTransactionsCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBackendListTransactionsCall) DoAndReturn(f func(context.Context, string, uint32, *uint64, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Transaction], error)) *MockBackendListTransactionsCall {
+func (c *MockBackendListTransactionsCall) DoAndReturn(f func(context.Context, *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error)) *MockBackendListTransactionsCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

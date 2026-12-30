@@ -88,8 +88,8 @@ do not take that path. The cursor owns its snapshot through Close and propagates
 mirror read errors. Existing ledger/metadata scanning is unchanged. No new
 persisted projection, WAL write, FSM capability or Raft work is introduced.
 External cloning/redaction is linear in each returned configuration's size.
-Progress enrichment precedes transport pagination. HTTP consumes the full list;
-gRPC may consume skipped rows, reverse traversal and a lookahead row. Each
+Progress enrichment precedes pagination. A page may consume skipped rows,
+reverse traversal and a lookahead row. Each
 consumed mirror adds three point reads, including rows outside the returned page.
 
 

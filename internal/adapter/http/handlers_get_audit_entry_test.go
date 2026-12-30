@@ -12,10 +12,11 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 )
 
 func TestHandleGetAuditEntry_Success(t *testing.T) {
@@ -122,9 +123,9 @@ func TestAuditRoutes_FullRouteIntegration(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
-			return cursor.NewSliceCursor([]*auditpb.AuditEntryView{{Sequence: 1}}), nil
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			return pageOf([]*auditpb.AuditEntryView{{Sequence: 1}}), nil
 		}).AnyTimes()
 	backend.EXPECT().GetAuditEntry(gomock.Any(), uint64(1)).DoAndReturn(
 		func(_ context.Context, _ uint64) (*auditpb.AuditEntryView, error) {

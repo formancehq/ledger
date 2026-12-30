@@ -2,11 +2,9 @@ package http
 
 import (
 	"net/http"
-	"strconv"
 
-	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
 // handleListAuditEntries handles GET /v3/_/audit-entries.
@@ -42,33 +40,24 @@ import (
 // is added to HTTP later, wire it through the same controller entry points the
 // gRPC path uses (impl.openCheckpointStores / Raft-horizon gating).
 func (s *Server) handleListAuditEntries(w http.ResponseWriter, r *http.Request) {
-	page, ok := parsePageQuery(w, r)
+	opts, ok := parseDecimalPageOptions(w, r)
 	if !ok {
 		return
 	}
 
-	afterSequence, err := query.CursorUint64(page.cursor)
-	if err != nil {
-		writeBadRequest(w, "INVALID_REQUEST", err)
-
-		return
-	}
-
-	filter, ok := parseAuditFilter(w, r)
+	opts.Filter, ok = parseAuditFilter(w, r)
 	if !ok {
 		return
 	}
 
-	cursor, err := s.backend.ListAuditEntries(r.Context(), page.fetchSize(), afterSequence, filter, page.reverse)
+	page, err := s.backend.ListAuditEntries(r.Context(), &servicepb.ListAuditEntriesRequest{Options: opts})
 	if err != nil {
 		handleError(w, r, err)
 
 		return
 	}
 
-	entries, links, ok := drainPage(w, r, page, cursor, func(e *auditpb.AuditEntryView) string {
-		return strconv.FormatUint(e.GetSequence(), 10)
-	})
+	entries, links, ok := drainPage(w, r, page)
 	if !ok {
 		return
 	}

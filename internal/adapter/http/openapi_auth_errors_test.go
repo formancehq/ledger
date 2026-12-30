@@ -18,6 +18,7 @@ import (
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
 // Validate the bodies emitted by the real router, rather than only checking
@@ -78,7 +79,9 @@ func TestOpenAPI_NumscriptAuthentication(t *testing.T) {
 						case strings.HasSuffix(operation.path, "/{name}"):
 							backend.EXPECT().GetNumscript(gomock.Any(), "ledger1", "script", "").Return(nil, failure)
 						default:
-							backend.EXPECT().ListNumscripts(gomock.Any(), "ledger1").Return(nil, failure)
+							backend.EXPECT().ListNumscripts(gomock.Any(), gomock.Cond(func(req *servicepb.ListNumscriptsRequest) bool {
+								return req.GetLedger() == "ledger1"
+							})).Return(nil, failure)
 						}
 					}
 					mapping := internalauth.DefaultMapping("ledger")

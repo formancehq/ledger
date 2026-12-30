@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"testing"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -22,6 +23,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 )
 
 // TestBigintOperations runs the real generated TypeScript SDK against the real
@@ -76,33 +78,48 @@ func TestBigintOperations(t *testing.T) {
 			}
 			return sdkAccount(address, amount), nil
 		}).Times(2)
-	backend.EXPECT().ListTransactions(gomock.Any(), "ledger1", uint32(2), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, after *uint64, _ *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
+	backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
+			page, after, err := sdkPageRequest(req.GetLedger(), req.GetOptions())
+			if err != nil {
+				return nil, err
+			}
 			first, second := sdkTransaction(exact), sdkTransaction(exact)
 			first.Id, second.Id = 3, 2
-			if after == nil && !reverse {
-				return cursor.NewSliceCursor([]*commonpb.Transaction{first, second}), nil
+			key := func(tx *commonpb.Transaction) string { return strconv.FormatUint(tx.GetId(), 10) }
+			if after == "" && !page.Reverse {
+				return query.Paginate(cursor.NewSliceCursor([]*commonpb.Transaction{first, second}), page, key), nil
 			}
-			if after != nil && *after == 3 && !reverse {
-				return cursor.NewSliceCursor([]*commonpb.Transaction{second}), nil
+			if after == "3" && !page.Reverse {
+				return query.Paginate(cursor.NewSliceCursor([]*commonpb.Transaction{second}), page, key), nil
 			}
-			if after != nil && *after == 2 && reverse {
-				return cursor.NewSliceCursor([]*commonpb.Transaction{first}), nil
+			if after == "2" && page.Reverse {
+				return query.Paginate(cursor.NewSliceCursor([]*commonpb.Transaction{first}), page, key), nil
 			}
-			return nil, fmt.Errorf("unexpected SDK transaction page after=%v reverse=%v", after, reverse)
+			return nil, fmt.Errorf("unexpected SDK transaction page after=%q reverse=%v", after, page.Reverse)
 		}).Times(3)
-	backend.EXPECT().ListLogs(gomock.Any(), "ledger1", gomock.Any(), uint32(2), gomock.Any(), false).DoAndReturn(
-		func(_ context.Context, _ string, after uint64, _ uint32, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
+	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
+			page, after, err := sdkPageRequest(req.GetLedger(), req.GetOptions())
+			if err != nil {
+				return nil, err
+			}
+			if page.Reverse {
+				return nil, fmt.Errorf("unexpected reversed SDK ledger log page")
+			}
 			first, second := sdkLog(exact), sdkLog(exact)
 			second.Sequence = 8
 			second.GetPayload().GetApply().GetLog().Id = 8
-			if after == 0 {
-				return cursor.NewSliceCursor([]*commonpb.Log{first, second}), nil
+			key := func(l *commonpb.Log) string {
+				return strconv.FormatUint(l.GetPayload().GetApply().GetLog().GetId(), 10)
 			}
-			if after == 7 {
-				return cursor.NewSliceCursor([]*commonpb.Log{second}), nil
+			if after == "" {
+				return query.Paginate(cursor.NewSliceCursor([]*commonpb.Log{first, second}), page, key), nil
 			}
-			return nil, fmt.Errorf("unexpected SDK ledger log page after=%d", after)
+			if after == "7" {
+				return query.Paginate(cursor.NewSliceCursor([]*commonpb.Log{second}), page, key), nil
+			}
+			return nil, fmt.Errorf("unexpected SDK ledger log page after=%q", after)
 		}).Times(2)
 
 	backend.EXPECT().GetLog(gomock.Any(), uint64(7)).Return(sdkLog(exact), nil)
@@ -126,13 +143,21 @@ func TestBigintOperations(t *testing.T) {
 		}).Times(4)
 
 	backend.EXPECT().AggregateVolumes(gomock.Any(), "ledger1", gomock.Any(), gomock.Any()).Return(sdkAggregate(exact), nil)
-	backend.EXPECT().ListAccounts(gomock.Any(), "ledger1", uint32(2), gomock.Any(), gomock.Any(), false).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, after string, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+			page, after, err := sdkPageRequest(req.GetLedger(), req.GetOptions())
+			if err != nil {
+				return nil, err
+			}
+			if page.Reverse {
+				return nil, fmt.Errorf("unexpected reversed SDK account page")
+			}
+			key := func(a *commonpb.Account) string { return a.GetAddress() }
 			if after == "" {
-				return cursor.NewSliceCursor([]*commonpb.Account{sdkAccount("alice", exact), sdkAccount("bob", exact)}), nil
+				return query.Paginate(cursor.NewSliceCursor([]*commonpb.Account{sdkAccount("alice", exact), sdkAccount("bob", exact)}), page, key), nil
 			}
 			if after == "alice" {
-				return cursor.NewSliceCursor([]*commonpb.Account{sdkAccount("bob", exact)}), nil
+				return query.Paginate(cursor.NewSliceCursor([]*commonpb.Account{sdkAccount("bob", exact)}), page, key), nil
 			}
 			return nil, fmt.Errorf("unexpected SDK account page after=%q", after)
 		}).Times(2)
@@ -154,6 +179,19 @@ func TestBigintOperations(t *testing.T) {
 	command := exec.CommandContext(t.Context(), "node", script, server.URL)
 	output, err := command.CombinedOutput()
 	require.NoError(t, err, "%s", output)
+}
+
+// sdkPageRequest decodes a list request the SDK sent for ledger1 with a page
+// size of 1, returning its page and resume key.
+func sdkPageRequest(ledger string, opts *commonpb.ListOptions) (query.PageRequest, string, error) {
+	if ledger != "ledger1" || opts.GetPageSize() != 1 {
+		return query.PageRequest{}, "", fmt.Errorf("unexpected SDK list request ledger=%q pageSize=%d", ledger, opts.GetPageSize())
+	}
+	page, err := query.ParsePageRequest(opts)
+	if err != nil {
+		return query.PageRequest{}, "", err
+	}
+	return page, page.Cursor.Key, nil
 }
 
 func sdkTransaction(amount string) *commonpb.Transaction {

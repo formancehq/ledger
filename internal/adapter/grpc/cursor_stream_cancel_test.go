@@ -66,12 +66,12 @@ func dialBucketServer(t *testing.T, srv servicepb.BucketServiceServer) servicepb
 	return servicepb.NewBucketServiceClient(conn)
 }
 
-// drainPeekCursor consumes the cursor to its terminal error, the way
-// sendPagedToStream does, returning the items and that error.
-func drainPeekCursor(t *testing.T, ctx context.Context, stream ggrpc.ServerStreamingClient[commonpb.Account]) ([]*commonpb.Account, error) {
+// drainForwardedPage consumes a forwarded page to its terminal error, the way
+// sendPageToStream does, returning the items and that error.
+func drainForwardedPage(t *testing.T, ctx context.Context, stream ggrpc.ServerStreamingClient[commonpb.Account]) ([]*commonpb.Account, error) {
 	t.Helper()
 
-	cur := NewUpstreamPeekCursor(ctx, stream)
+	cur := newForwardedPage(ctx, stream)
 
 	var items []*commonpb.Account
 
@@ -85,12 +85,12 @@ func drainPeekCursor(t *testing.T, ctx context.Context, stream ggrpc.ServerStrea
 	}
 }
 
-// TestUpstreamPeekCursorStreamDeath exercises the cursor against a real gRPC
+// TestForwardedPageStreamDeath exercises the cursor against a real gRPC
 // stream, not a fake: the discriminator between a dead transfer and a
 // consumer-side teardown lives in grpc-go's context plumbing, which a fake
 // cannot reproduce (the stream-derived context is canceled on EVERY
 // termination — see normalizeStreamEnd).
-func TestUpstreamPeekCursorStreamDeath(t *testing.T) {
+func TestForwardedPageStreamDeath(t *testing.T) {
 	t.Run("mid-stream cancellation under a live caller propagates", func(t *testing.T) {
 		client := dialBucketServer(t, &endingBucketServer{rows: 2, endErr: status.Error(codes.Canceled, "serving node torn down")})
 
@@ -101,7 +101,7 @@ func TestUpstreamPeekCursorStreamDeath(t *testing.T) {
 			t.Fatalf("opening stream: %v", err)
 		}
 
-		items, err := drainPeekCursor(t, ctx, stream)
+		items, err := drainForwardedPage(t, ctx, stream)
 		if len(items) != 2 {
 			t.Fatalf("want the 2 rows sent before the death, got %d", len(items))
 		}
@@ -135,7 +135,7 @@ func TestUpstreamPeekCursorStreamDeath(t *testing.T) {
 			t.Fatalf("opening stream: %v", err)
 		}
 
-		items, err := drainPeekCursor(t, ctx, stream)
+		items, err := drainForwardedPage(t, ctx, stream)
 		if len(items) != 2 || !errors.Is(err, io.EOF) {
 			t.Fatalf("want 2 rows then io.EOF, got %d rows, err %v", len(items), err)
 		}
@@ -153,7 +153,7 @@ func TestUpstreamPeekCursorStreamDeath(t *testing.T) {
 
 		cancel()
 
-		_, err = drainPeekCursor(t, ctx, stream)
+		_, err = drainForwardedPage(t, ctx, stream)
 		if !errors.Is(err, io.EOF) {
 			t.Fatalf("a consumer tearing down its own read must see clean EOF, got %v", err)
 		}
