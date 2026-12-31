@@ -161,8 +161,13 @@ configuration test preserves the accepted non-IAM trigger.
 ClickHouse and HTTP sink field registrations;
 `internal/application/mirror/public_redaction.go` declares the PostgreSQL and
 HTTP mirror field registrations. At startup, `internal/bootstrap/module.go`
-passes both `PublicRedactionStrategies` registries to
-`sensitive.NewService`, which rejects duplicate or nil strategies.
+composes `module_api.go: provideRedactor`, which passes both
+`PublicRedactionStrategies` registries to `sensitive.NewService`; that service
+rejects duplicate or nil strategies. Follow the same API file for redactor
+injection into controllers and HTTP/gRPC boundaries, `module_background.go` for
+backup credential-cipher construction and worker injection, and
+`module_consensus.go` for peer credential wiring. These paths preserve the
+existing confidentiality boundaries.
 Enumerate all `sensitive_url`
 declarations independently and require a safe representative output for each;
 an unregistered annotated field must be fully masked. PostgreSQL keyword syntax

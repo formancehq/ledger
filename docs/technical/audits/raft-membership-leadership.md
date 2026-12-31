@@ -38,6 +38,15 @@ reconnection, retained-log catch-up, and snapshot send/install. A test helper or
 admin-only RPC is evidence only if the production entry is reachable under its
 documented preconditions.
 
+The bootstrap scope includes `internal/bootstrap/module.go` for composition and
+join/configuration helpers, `module_consensus.go` for node, membership,
+transport, recovery and Raft service wiring, `module_api.go` for server policies
+and service construction, `module_background.go` for leader-only reconciler
+lifecycle registration, and `module_storage.go` for store/spool construction and
+storage lifecycle wiring. Follow these paths as entry points to the same
+consensus evidence chain, without extending this domain into generic storage or
+worker-lifecycle audits.
+
 ## Proof and rejection standard
 
 Every finding must establish all of the following from the audited SHA:
@@ -78,7 +87,7 @@ question rather than inventing a membership guarantee.
 ### Capability evidence and policy activation
 
 `internal/infra/capabilities/` owns capability decisions, bootstrap wiring lives
-in `internal/bootstrap/module.go`, and
+in `internal/bootstrap/module.go` and its named providers, and
 `internal/application/admission/capability_activation_retry_test.go` covers
 pre-submission retry ownership. RC.7 advertises no negotiable capability IDs.
 The activation scenarios below describe the retained framework and its

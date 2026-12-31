@@ -8,6 +8,8 @@
     "internal/adapter/http/**",
     "internal/adapter/grpc/**",
     "internal/bootstrap/module.go",
+    "internal/bootstrap/module_api.go",
+    "internal/bootstrap/module_consensus.go",
     "internal/bootstrap/module_restore.go",
     "internal/bootstrap/config.go",
     "internal/application/admission/admission.go",

@@ -5,76 +5,47 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.uber.org/fx"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	ggrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/health"
-	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/go-libs/v5/pkg/authn/oidc"
 	oidcclient "github.com/formancehq/go-libs/v5/pkg/authn/oidc/client"
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	otlpmetrics "github.com/formancehq/go-libs/v5/pkg/observe/metrics"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	grpcadp "github.com/formancehq/ledger/v3/internal/adapter/grpc"
-	httpcompat "github.com/formancehq/ledger/v3/internal/adapter/http"
-	"github.com/formancehq/ledger/v3/internal/application/admission"
-	backupapp "github.com/formancehq/ledger/v3/internal/application/backup"
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/application/events"
-	"github.com/formancehq/ledger/v3/internal/application/indexbuilder"
-	"github.com/formancehq/ledger/v3/internal/application/logintegrity"
-	"github.com/formancehq/ledger/v3/internal/application/membership"
-	"github.com/formancehq/ledger/v3/internal/application/mirror"
-	"github.com/formancehq/ledger/v3/internal/application/usagebuilder"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
-	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/infra/bloom"
-	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
-	clusterhealth "github.com/formancehq/ledger/v3/internal/infra/health"
 	raftmembership "github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/infra/monitoring/diskusage"
-	"github.com/formancehq/ledger/v3/internal/infra/monitoring/flightrecorder"
-	"github.com/formancehq/ledger/v3/internal/infra/monitoring/otlplogs"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
-	"github.com/formancehq/ledger/v3/internal/pkg/network"
 	"github.com/formancehq/ledger/v3/internal/pkg/reconciler"
-	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
-	"github.com/formancehq/ledger/v3/internal/pkg/version"
-	"github.com/formancehq/ledger/v3/internal/pkg/worker"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterbootstrappb"
-	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/proto/rafttransportpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/snapshotpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
-	"github.com/formancehq/ledger/v3/internal/storage/spool"
 	"github.com/formancehq/ledger/v3/internal/storage/usagestore"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
@@ -135,431 +106,57 @@ func newForceRemovalReconciler(raftNode *node.Node, logger logging.Logger) *forc
 	}, clusterPolicyReconcileInterval)}
 }
 
+// Module keeps the dependency graph and lifecycle registration order explicit.
+// Providers retain their dependencies because construction can also append hooks;
+// Fx starts hooks in append order and stops them in reverse order.
 func Module() fx.Option {
 	return fx.Options(
 		transport.Module(),
 		attributes.Module(),
 		fx.Provide(
-			fx.Annotate(func(
-				cfg Config,
-				logger logging.Logger,
-				raftPool *transport.ConnectionPool,
-				meterProvider metric.MeterProvider,
-			) *node.DefaultTransport {
-				return node.NewTransport(
-					logger,
-					raftPool,
-					meterProvider,
-					cfg.RaftConfig.NodeID,
-					cfg.TransportConfig,
-					cfg.ClusterID,
-					cfg.RaftConfig.TransportBufferSize,
-					cfg.RaftConfig.AdvertiseAddr,
-					cfg.PeerServiceAdvertiseAddr(),
-				)
-			}, fx.ParamTags(``, ``, `name:"raft"`, ``)),
-			func(cfg Config, meterProvider metric.MeterProvider, logger logging.Logger) (*dal.Store, error) {
-				if !cfg.Restore {
-					if err := validateRestoredStorageSchema(cfg.DataDir); err != nil {
-						return nil, fmt.Errorf("configuration safety check failed: %w", err)
-					}
-				}
-				store, err := dal.NewStore(
-					cfg.DataDir,
-					logger,
-					meterProvider.Meter("pebble.runtime_store"),
-					cfg.PebbleConfig,
-				)
-				if err != nil {
-					return nil, err
-				}
-
-				if !cfg.Restore {
-					logger.Infof("Validating persisted configuration...")
-
-					configStart := time.Now()
-
-					err := ValidateOrPersistConfig(store, cfg, logger, cfg.UnsafeSkipConfigValidation)
-					if err != nil {
-						_ = store.Close()
-
-						return nil, fmt.Errorf("configuration safety check failed: %w", err)
-					}
-
-					logger.WithFields(map[string]any{
-						"duration": time.Since(configStart).String(),
-					}).Infof("Configuration validation done")
-				}
-
-				return store, nil
-			},
+			fx.Annotate(provideRaftTransport, fx.ParamTags(``, ``, `name:"raft"`, ``)),
+			provideMainStore,
 			provideWAL,
-			func(cfg Config, logger logging.Logger) (*spool.Default, error) {
-				return spool.NewDefault(spool.DefaultSpoolConfig{
-					Dir:             filepath.Join(cfg.DataDir, "spool"),
-					SegmentMaxBytes: cfg.SpoolSegmentMaxBytes,
-					Logger: logger.WithFields(map[string]any{
-						"cmp": "spool",
-					}),
-				})
-			},
-			func(cfg Config, transport *node.DefaultTransport, logger logging.Logger) state.SnapshotFetcherProvider {
-				return ctrl.GRPCSnapshotFetcherProvider(
-					transport,
-					logger,
-					cfg.RaftConfig.NodeID,
-					cfg.SnapshotSyncConfig.Parallelism,
-					cfg.SnapshotSyncConfig.RetryCount,
-					cfg.SnapshotSyncConfig.FileRetryCount,
-				)
-			},
+			provideSpool,
+			provideSnapshotFetcher,
 			node.NewLocalResponses,
-			func(
-				cfg node.NodeConfig,
-				logger logging.Logger,
-				store *dal.Store,
-				meterProvider metric.MeterProvider,
-				sp *spool.Default,
-				w *wal.DefaultWAL,
-				snapshotFetcherProvider state.SnapshotFetcherProvider,
-				machine *state.Machine,
-				recovery *state.Recovery,
-				synchronizer *state.Synchronizer,
-				membership *raftmembership.Membership,
-				localResponses node.LocalResponses,
-			) (*node.Applier, error) {
-				return node.NewApplier(
-					machine,
-					recovery,
-					synchronizer,
-					sp,
-					store,
-					w,
-					logger,
-					meterProvider.Meter("raft.node"),
-					cfg.CompactionMargin,
-					cfg.ReplayBatchSize,
-					snapshotFetcherProvider,
-					membership,
-					localResponses,
-				)
-			},
-			// Recovery owns the Pebble read capability for boot/post-sync rehydrate.
-			// The FSM Machine never holds this capability — the structural guarantee
-			// of I1 depends on Recovery being the sole holder.
-			//
-			// We hydrate the Machine here (RecoverState) so the rest of the wiring
-			// — applier, node, background workers — observes the FSM at its
-			// recovered state. NewMachine deliberately skips this step so it does
-			// not perform any Pebble read itself.
-			func(machine *state.Machine, store *dal.Store) (*state.Recovery, error) {
-				recovery := state.NewRecovery(machine, store)
-				if err := recovery.RecoverState(); err != nil {
-					return nil, fmt.Errorf("recovering FSM state at boot: %w", err)
-				}
-
-				return recovery, nil
-			},
-			// Synchronizer owns the IncomingRestoreFactory (prepare/install/cleanup
-			// sequence) and coordinates follower-sync from a leader checkpoint.
-			func(machine *state.Machine, recovery *state.Recovery, store *dal.Store) *state.Synchronizer {
-				return state.NewSynchronizer(machine, recovery, dal.NewIncomingRestoreFactory(store))
-			},
+			provideApplier,
+			provideRecovery,
+			provideSynchronizer,
 			// Membership wires the durable WAL routes to the transport and service pool.
-			fx.Annotate(func(
-				registry *wal.DefaultWAL,
-				defaultTransport *node.DefaultTransport,
-				servicePool *transport.ConnectionPool,
-				cfg node.NodeConfig,
-				durableStore *dal.Store,
-				logger logging.Logger,
-			) (*raftmembership.Membership, error) {
-				policyProvider := func() (*commonpb.CapabilityState, error) {
-					return query.ReadCapabilityState(durableStore)
-				}
-
-				return raftmembership.NewMembership(registry, defaultTransport, servicePool, cfg.NodeID, cfg.InstanceID, logger, policyProvider)
-			}, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``)),
-			// Provide events.Proposer from the Raft node (used by event emitter to replicate cursor).
-			// Events go through Builder.Run, which already holds the IndexTracker
-			// mutex around its proposer.Propose call. Wrapping the node in a
-			// LockedProposer would re-lock the same mutex (sync.Mutex is
-			// non-reentrant) and deadlock the emitter.
-			func(n *node.Node) events.Proposer {
-				return n
-			},
-			func(cfg node.NodeConfig, store *dal.Store, meterProvider metric.MeterProvider) (*cache.Cache, error) {
-				threshold := cfg.RotationThreshold
-				if clusterState, err := query.ReadClusterState(store); err == nil && clusterState != nil {
-					threshold = clusterState.GetConfig().GetRotationThreshold()
-				}
-
-				return cache.New(threshold, meterProvider.Meter("cache"))
-			},
+			fx.Annotate(provideMembership, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``)),
+			provideEventsProposer,
+			provideCache,
 			newCommittedBloomFilterSet,
-			func(cfg Config, n *node.Node, c *cache.Cache, attrs *attributes.Attributes, store *dal.Store, bloomFilters *bloom.FilterSet, logger logging.Logger) *plan.Builder {
-				return plan.NewBuilder(n.IndexTracker(), c, attrs, store, bloomFilters, logger, cfg.MaxExecutionPlanSize)
-			},
-			fx.Annotate(func(
-				cfg Config,
-				logger logging.Logger,
-				store *dal.Store,
-				meterProvider metric.MeterProvider,
-				c *cache.Cache,
-				attrs *attributes.Attributes,
-				ks *keystore.KeyStore,
-				ss *state.SharedState,
-				eventNotifications *signal.Notifications,
-				mirrorNotifications *signal.Notifications,
-				indexNotifications *signal.Notifications,
-				usageNotifications *signal.Notifications,
-				bloomFilters *bloom.FilterSet,
-			) (*state.Machine, error) {
-				machineStart := time.Now()
-
-				// Fan-out: Machine emits to a single Notifier; FanOut dispatches
-				// to the per-consumer Notifications (events, mirror, index, usage).
-				fanOut := signal.NewFanOut(eventNotifications, mirrorNotifications, indexNotifications, usageNotifications)
-
-				// Sub-objects built in-line so NewMachine receives them pre-built.
-				registry := state.NewStateRegistry(c, attrs)
-				snapshotter := state.NewCacheSnapshotter(logger, registry, bloomFilters)
-
-				m, err := state.NewMachine(
-					logger,
-					registry,
-					snapshotter,
-					store, // FSMFileArtifacts
-					dal.NewSentinelFactory(store, cfg.SentinelMode),
-					meterProvider,
-					ks,
-					ss,
-					fanOut,
-					bloomFilters,
-					"", // Audit key is loaded from replicated state during recovery.
-					cfg.NumscriptCacheSize,
-					raftmembership.ValidateConfChange,
-				)
-				if err != nil {
-					return nil, err
-				}
-
-				logger.WithFields(map[string]any{
-					"duration": time.Since(machineStart).String(),
-				}).Infof("FSM Machine created")
-
-				return m, nil
-			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, `name:"events"`, `name:"mirror"`, `name:"index"`, `name:"usage"`, ``)),
-			func(
-				params struct {
-					fx.In
-
-					NodeConfig     node.NodeConfig
-					Logger         logging.Logger
-					Transport      *node.DefaultTransport
-					MeterProvider  metric.MeterProvider
-					WAL            *wal.DefaultWAL
-					Applier        *node.Applier
-					Machine        *state.Machine
-					Recovery       *state.Recovery
-					Synchronizer   *state.Synchronizer
-					Membership     *raftmembership.Membership
-					Store          *dal.Store
-					LocalResponses node.LocalResponses
-				},
-			) (nodeProvideResult, error) {
-				params.NodeConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
-				// Check WAL emptiness before NewNode writes the initial snapshot.
-				snapshot := params.WAL.SnapshotMetadata()
-
-				_, confState, err := params.WAL.InitialState()
-				if err != nil {
-					return nodeProvideResult{}, fmt.Errorf("reading initial membership: %w", err)
-				}
-				freshStart := walFreshStart(len(confState.GetVoters()) == 0)
-				params.Logger.WithFields(map[string]any{
-					"freshStart":    freshStart,
-					"walVoters":     confState.GetVoters(),
-					"walLearners":   confState.GetLearners(),
-					"snapshotIndex": snapshot.GetIndex(),
-					"snapshotTerm":  snapshot.GetTerm(),
-				}).Infof("WAL fresh start detection")
-
-				n, err := node.NewNode(
-					params.NodeConfig,
-					params.Transport,
-					params.Applier,
-					params.Logger,
-					params.MeterProvider.Meter("raft.node"),
-					params.WAL,
-					params.Machine,
-					params.Recovery,
-					params.Synchronizer,
-					params.Membership,
-					params.LocalResponses,
-				)
-				if err != nil {
-					return nodeProvideResult{}, err
-				}
-
-				return nodeProvideResult{Node: n, FreshStart: freshStart}, nil
-			},
+			providePlanBuilder,
+			fx.Annotate(provideMachine, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, `name:"events"`, `name:"mirror"`, `name:"index"`, `name:"usage"`, ``)),
+			provideNode,
 			buildResponseSigner,
 			provideNodeConfig,
-			func(cfg Config) node.TransportConfig {
-				return cfg.TransportConfig
-			},
-			func(cfg Config) transport.PoolConfig {
-				poolCfg := cfg.PoolConfig
-				if cfg.ClusterSecret != "" {
-					poolCfg.AuthToken = cfg.ClusterSecret
-				}
-
-				return poolCfg
-			},
-			func(cfg Config, lc fx.Lifecycle, logger logging.Logger) (transport.TLSPolicy, error) {
-				tlsCfg, reloader, err := ClientTLSConfig(cfg.TLSConfig)
-				if err != nil {
-					return transport.TLSPolicy{}, err
-				}
-
-				RegisterCertReloaderLifecycle(lc, reloader, logger)
-
-				return transport.TLSPolicy{
-					TLSConfig: tlsCfg,
-					Strict:    cfg.TLSConfig.Mode != TLSModeOptional,
-				}, nil
-			},
+			provideTransportConfig,
+			providePoolConfig,
+			provideClientTLSPolicy,
 			// RaftServer for internal inter-node communication (Raft transport + Snapshot)
-			func(cfg Config, lc fx.Lifecycle, logger logging.Logger, bindings network.Bindings) (*grpcadp.RaftServer, error) {
-				_, raftPort, err := net.SplitHostPort(cfg.RaftConfig.BindAddr)
-				if err != nil {
-					return nil, fmt.Errorf("invalid bind address format: %w", err)
-				}
-
-				port, err := strconv.Atoi(raftPort)
-				if err != nil {
-					return nil, fmt.Errorf("invalid port in bind address: %w", err)
-				}
-
-				tlsCfg, reloader, err := ServerTLSConfig(cfg.TLSConfig)
-				if err != nil {
-					return nil, fmt.Errorf("loading TLS config for raft server: %w", err)
-				}
-
-				RegisterCertReloaderLifecycle(lc, reloader, logger)
-
-				return grpcadp.NewRaftServer(port, logger, tlsCfg, cfg.TLSConfig.Mode.AllowsPlaintext(), cfg.ClusterSecret,
-					listenerOptions(bindings.Raft)...)
-			},
+			provideRaftServer,
 			// ServiceServer for external client-facing API
-			func(cfg Config, lc fx.Lifecycle, logger logging.Logger, bindings network.Bindings, authCfg internalauth.AuthConfig) (*grpcadp.ServiceServer, error) {
-				tlsCfg, reloader, err := ServerTLSConfig(cfg.TLSConfig)
-				if err != nil {
-					return nil, fmt.Errorf("loading TLS config for service server: %w", err)
-				}
-
-				RegisterCertReloaderLifecycle(lc, reloader, logger)
-
-				return grpcadp.NewServiceServer(grpcadp.ServiceAuthPolicyPublic, authCfg, "", cfg.GRPCPort, logger, cfg.Debug, cfg.GRPCSlowThreshold, tlsCfg, cfg.TLSConfig.Mode.AllowsPlaintext(),
-					listenerOptions(bindings.Service)...)
-			},
-			fx.Annotate(func(cfg Config, lc fx.Lifecycle, logger logging.Logger, authCfg internalauth.AuthConfig, bindings network.Bindings) (*grpcadp.ServiceServer, error) {
-				tlsCfg, reloader, err := ServerTLSConfig(cfg.TLSConfig)
-				if err != nil {
-					return nil, fmt.Errorf("loading TLS config for peer service server: %w", err)
-				}
-
-				RegisterCertReloaderLifecycle(lc, reloader, logger)
-
-				peerPort := cfg.PeerGRPCPort()
-				// Tests that inject the public listener without a peer binding use
-				// an ephemeral peer port to avoid sharing the production default.
-				if bindings.Service != nil && bindings.Peer == nil {
-					peerPort = 0
-				}
-
-				return grpcadp.NewServiceServer(grpcadp.ServiceAuthPolicyPeer, authCfg, "", peerPort, logger, cfg.Debug, cfg.GRPCSlowThreshold, tlsCfg, cfg.TLSConfig.Mode.AllowsPlaintext(), listenerOptions(bindings.Peer)...)
-			}, fx.ResultTags(`name:"peer"`)),
+			provideServiceServer,
+			fx.Annotate(providePeerServiceServer, fx.ResultTags(`name:"peer"`)),
 			// Provide a single AuthConfig used by gRPC and HTTP handlers.
 			fx.Annotate(buildAuthConfig, fx.ParamTags(``, ``, `optional:"true"`)),
-			func() *sensitive.Service {
-				return sensitive.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
-			},
-			fx.Annotate(func(cfg Config, logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, respSigner *signing.ResponseSigner, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service) servicepb.BucketServiceServer {
-				return grpcadp.NewBucketServiceServer(logger, c, localCtrl, s, rs, attrs, respSigner, cfg.QueryProfileThreshold, meterProvider, n, servicePool, info, redactor, cfg.ExperimentalStoreCheck)
-			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, ``, ``, `name:"service"`, ``, ``)),
-			func(cfg Config, logger logging.Logger, s *dal.Store, applier *node.Applier) snapshotpb.SnapshotServiceServer {
-				return grpcadp.NewSnapshotServiceServer(logger, s, cfg.SnapshotSyncConfig.SessionTTL, applier)
-			},
-			func(s *dal.Store, applier *node.Applier) rafttransportpb.LogIntegrityServiceServer {
-				return grpcadp.NewLogIntegrityServiceServer(s, applier.WaitForCheckpointable)
-			},
-			func(s *dal.Store, n *node.Node, transport *node.DefaultTransport, local rafttransportpb.LogIntegrityServiceServer, logger logging.Logger, provider metric.MeterProvider) *logintegrity.Observer {
-				return logintegrity.NewObserver(s, n, transport, local, logger, provider.Meter("ledger.log_integrity"))
-			},
-			func(cfg Config, meterProvider metric.MeterProvider) *diskusage.Collector {
-				return diskusage.NewCollector(
-					cfg.RaftConfig.WalDir,
-					cfg.DataDir,
-					5*time.Second,
-					meterProvider.Meter("storage"),
-				)
-			},
-			func(n *node.Node, infraMembership *raftmembership.Membership, cfg Config, logger logging.Logger) *membership.Service {
-				return membership.NewService(
-					n, infraMembership, logger,
-					cfg.RaftConfig.AdvertiseAddr,
-					cfg.PeerServiceAdvertiseAddr(),
-				)
-			},
-			func(cfg Config) (*backupapp.CredentialCipher, error) {
-				return backupapp.NewCredentialCipher(cfg.BackupCredentialsKey)
-			},
-			func(builder *plan.Builder, n *node.Node, store *dal.Store, fsm *state.Machine, cfg Config, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Orchestrator {
-				orchestrator := backupapp.NewOrchestrator(
-					newBackupProposer(builder, n), store, logger, n.GetNodeID(),
-					backupapp.NewExecutorRegistry(), fsm.Registry.BackupJobs, n.MemberIDs, credentialCipher,
-				)
-				orchestrator.SetLeaderReadyWaiter(n.WaitLeaderReady)
-
-				return orchestrator
-			},
-			func(n *node.Node, fsm *state.Machine, store *dal.Store, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Worker {
-				return backupapp.NewWorker(fsm.Registry.BackupJobs, n, fsm, store, logger, n.GetNodeID(), credentialCipher)
-			},
-			func(builder *plan.Builder, n *node.Node, fsm *state.Machine, orchestrator *backupapp.Orchestrator, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Cleanup {
-				return backupapp.NewCleanup(fsm.Registry.BackupJobs, newBackupProposer(builder, n), n, orchestrator.Registry(), logger, backupapp.WithCredentialCipher(credentialCipher))
-			},
-			fx.Annotate(func(n *node.Node, raftTransport *node.DefaultTransport, servicePool *transport.ConnectionPool, collector *diskusage.Collector, store *dal.Store, c *cache.Cache, ss *state.SharedState, ib *indexbuilder.Builder, rs *readstore.Store, ms *membership.Service, bo *backupapp.Orchestrator, logger logging.Logger, cfg Config, info version.Info) clusterpb.ClusterServiceServer {
-				return grpcadp.NewClusterServiceServer(n, raftTransport, servicePool, collector, store, c, ss, ib, rs, ms, bo, logger,
-					cfg.RaftConfig.AdvertiseAddr,
-					cfg.PeerServiceAdvertiseAddr(),
-					cfg.ClusterID,
-					info,
-				)
-			}, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``, ``, ``, ``, ``, ``, ``, ``, ``)),
-			func(n *node.Node, raftTransport *node.DefaultTransport, ms *membership.Service, cfg Config, logger logging.Logger) clusterbootstrappb.ClusterBootstrapServiceServer {
-				return grpcadp.NewClusterBootstrapServiceServer(
-					n, raftTransport, ms, logger,
-					cfg.ClusterID,
-				)
-			},
-			fx.Annotate(func(n *node.Node, collector *diskusage.Collector, servicePool *transport.ConnectionPool, cfg Config, logger logging.Logger, meterProvider metric.MeterProvider) *clusterhealth.HealthChecker {
-				return clusterhealth.NewHealthChecker(
-					n, collector, servicePool,
-					logger,
-					cfg.HealthConfig.Interval,
-					clusterhealth.Thresholds{
-						WALBlock:   cfg.HealthConfig.WALThreshold,
-						WALResume:  cfg.HealthConfig.WALResumeThreshold,
-						DataBlock:  cfg.HealthConfig.DataThreshold,
-						DataResume: cfg.HealthConfig.DataResumeThreshold,
-					},
-					cfg.HealthConfig.ClockSkewThreshold,
-					meterProvider.Meter("health"),
-				)
-			}, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``)),
+			provideRedactor,
+			fx.Annotate(provideBucketService, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, ``, ``, `name:"service"`, ``, ``)),
+			provideSnapshotService,
+			provideLogIntegrityService,
+			provideLogIntegrityObserver,
+			provideDiskUsageCollector,
+			provideMembershipService,
+			provideBackupCredentialCipher,
+			provideBackupOrchestrator,
+			provideBackupWorker,
+			provideBackupCleanup,
+			fx.Annotate(provideClusterService, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``, ``, ``, ``, ``, ``, ``, ``, ``)),
+			provideClusterBootstrapService,
+			fx.Annotate(provideHealthChecker, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``)),
 			keystore.NewKeyStore,
 			state.NewSharedState,
 			fx.Annotate(signal.NewNotifications, fx.ResultTags(`name:"events"`)),
@@ -567,647 +164,184 @@ func Module() fx.Option {
 			fx.Annotate(signal.NewNotifications, fx.ResultTags(`name:"mirror"`)),
 			fx.Annotate(signal.NewNotifications, fx.ResultTags(`name:"index"`)),
 			fx.Annotate(signal.NewNotifications, fx.ResultTags(`name:"usage"`)),
-			fx.Annotate(func(store *dal.Store, proposer mirror.Proposer, builder *plan.Builder, logger logging.Logger, notifications *signal.Notifications, meterProvider metric.MeterProvider, cfg Config) *mirror.Manager {
-				return mirror.NewManager(store, proposer, builder, logger, notifications, meterProvider, cfg.MirrorMaxBatchSize)
-			}, fx.ParamTags(``, ``, ``, ``, `name:"mirror"`, ``, ``)),
+			fx.Annotate(provideMirrorManager, fx.ParamTags(``, ``, ``, ``, `name:"mirror"`, ``, ``)),
 			// Provide mirror.Proposer from the Raft node
-			func(n *node.Node) mirror.Proposer {
-				return n
-			},
+			provideMirrorProposer,
 			// Read index store (Pebble) — always enabled
-			func(cfg Config, logger logging.Logger) (*readstore.Store, error) {
-				dir := cfg.ReadIndexConfig.Dir
-				if dir == "" {
-					dir = filepath.Join(cfg.DataDir, "read-indexes")
-				}
-
-				return readstore.New(dir, logger, cfg.ReadIndexConfig.PebbleConfig)
-			},
+			provideReadStore,
 			// One builder folds business and audit search indexes together.
-			func(store *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *indexbuilder.Builder {
-				builder := indexbuilder.NewBuilder(store, rs, attrs, logger, meterProvider.Meter("index.builder"), cfg.ReadIndexConfig.BatchSize)
-				builder.ConfigureAuditSearch(cfg.AuditIndexConfig.BatchSize)
-
-				return builder
-			},
-			// Usage store (Pebble) — dedicated secondary store for the
-			// usagebuilder projections. Kept physically separate from the
-			// readstore so an operational reset is just a directory drop and
-			// the builder re-derives every counter from the audit chain.
-			func(cfg Config, logger logging.Logger) (*usagestore.Store, error) {
-				dir := filepath.Join(cfg.DataDir, "usage")
-
-				return usagestore.New(dir, logger, usagestore.DefaultConfig())
-			},
-			// Usage builder — tails the FSM audit chain to populate the usage
-			// store (template usage + per-ledger event counters). Notifications
-			// arrive via the dedicated `name:"usage"` FanOut target.
-			fx.Annotate(func(store *dal.Store, us *usagestore.Store, notifications *signal.Notifications, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *usagebuilder.Builder {
-				// Final arg is batchSize; 0 selects usagebuilder.DefaultBatchSize.
-				// The builder handles catch-up durability and rewinds its peer-store
-				// projection when a primary restore leaves the usage cursor ahead.
-				return usagebuilder.NewBuilder(store, us, notifications, logger, meterProvider.Meter("usage.builder"), 0)
-			}, fx.ParamTags(``, ``, `name:"usage"`, ``, ``, ``)),
-			func(cfg Config, logger logging.Logger, backend httpcompat.Backend, authCfg internalauth.AuthConfig, info version.Info, applyService servicepb.BucketServiceServer, redactor *sensitive.Service) http.Handler {
-				return httpcompat.NewHandler(logger, backend, authCfg, info, applyService, httpcompat.WithRedactor(redactor))
-			},
-			func(node *node.Node, ctrl ctrl.Controller) httpcompat.Backend {
-				return httpcompat.NewDefaultBackend(node, ctrl)
-			},
-			func(
-				cfg Config,
-				node *node.Node,
-				store *dal.Store,
-				logger logging.Logger,
-				builder *plan.Builder,
-				meterProvider metric.MeterProvider,
-				hc *clusterhealth.HealthChecker,
-				ks *keystore.KeyStore,
-				ss *state.SharedState,
-				attrs *attributes.Attributes,
-			) *admission.Admission {
-				var opts []func(*admission.Admission)
-				if cfg.AdmissionMetrics {
-					opts = append(opts, admission.WithMetrics())
-				}
-
-				return admission.NewAdmission(
-					store,
-					logger,
-					node,
-					node.MembershipCoordinator(),
-					builder,
-					meterProvider,
-					hc,
-					ks,
-					ss,
-					attrs,
-					numscript.NewNumscriptCache(cfg.NumscriptCacheSize),
-					node.WaitLeaderReady,
-					opts...,
-				)
-			},
-			func(
-				logger logging.Logger,
-				machine *state.Machine,
-				admissionHandler ctrl.Admission,
-				raftNode *node.Node,
-			) *state.QueryCheckpointScheduler {
-				return state.NewQueryCheckpointScheduler(
-					logger,
-					raftNode.IsLeader,
-					machine.QueryCheckpointSchedule,
-					func() error {
-						_, err := admissionHandler.Admit(internalauth.WithSystemActor(context.Background(), commands.ComponentQueryCheckpoint), servicepb.UnsignedApplyRequest("", &servicepb.Request{
-							Type: &servicepb.Request_CreateQueryCheckpoint{
-								CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{},
-							},
-						}))
-
-						return err
-					},
-					machine.QueryCheckpointScheduleChanged(),
-				)
-			},
-			fx.Annotate(func(
-				raftNode *node.Node,
-				servicePool *transport.ConnectionPool,
-				admission ctrl.Admission,
-				store *dal.Store,
-				logger logging.Logger,
-				attrs *attributes.Attributes,
-				rs *readstore.Store,
-				us *usagestore.Store,
-				meterProvider metric.MeterProvider,
-				cfg Config,
-				redactor *sensitive.Service,
-			) (ctrl.Controller, *ctrl.DefaultController) {
-				defaultCtrl := ctrl.NewDefaultController(admission, store, logger, attrs, rs, us, meterProvider.Meter("ctrl"), redactor)
-
-				return NewRoutedController(
-					defaultCtrl,
-					raftNode,
-					servicePool,
-				), defaultCtrl
-			}, fx.ParamTags(``, `name:"service"`, ``, ``, ``, ``, ``, ``, ``, ``)),
-			func(serviceServer *grpcadp.ServiceServer, n *node.Node, store *dal.Store, rs *readstore.Store) *clusterhealth.GRPCHealthUpdater {
-				hs := health.NewServer()
-				healthpb.RegisterHealthServer(serviceServer.GetServer(), hs)
-
-				clusterPolicyReady := func() bool {
-					policy, err := query.ReadClusterPolicy(store)
-
-					return err == nil && policy.GetRevision() > 0
-				}
-
-				return clusterhealth.NewGRPCHealthUpdater(n, hs, clusterPolicyReady, rs.ReadProjectionHealthy)
-			},
-			func(service *admission.Admission) ctrl.Admission { return service },
+			provideIndexBuilder,
+			provideUsageStore,
+			fx.Annotate(provideUsageBuilder, fx.ParamTags(``, ``, `name:"usage"`, ``, ``, ``)),
+			provideHTTPHandler,
+			provideHTTPBackend,
+			provideAdmission,
+			provideQueryCheckpointScheduler,
+			fx.Annotate(provideControllers, fx.ParamTags(``, `name:"service"`, ``, ``, ``, ``, ``, ``, ``, ``)),
+			provideGRPCHealthUpdater,
+			provideControllerAdmission,
 			newClusterPolicyReconciler,
 			newForceRemovalReconciler,
 		),
-		fx.Decorate(func(
-			params struct {
-				fx.In
-
-				Handler        http.Handler
-				MeterProvider  *sdkmetric.MeterProvider      `optional:"true"`
-				Exporter       *otlpmetrics.InMemoryExporter `optional:"true"`
-				FlightRecorder *flightrecorder.Recorder      `optional:"true"`
-			},
-		) http.Handler {
-			mux := http.NewServeMux()
-			mux.Handle("/", params.Handler)
-
-			if params.Exporter != nil && params.MeterProvider != nil {
-				mux.Handle("/metrics", otlpmetrics.NewInMemoryExporterHandler(params.MeterProvider, params.Exporter))
-			}
-
-			if params.FlightRecorder != nil {
-				mux.Handle("/debug/flight-recorder", flightrecorder.SnapshotHandler(params.FlightRecorder))
-			}
-
-			return mux
-		}),
+		fx.Decorate(decorateHTTPHandler),
 		fx.Invoke(
 			// Registered first so it runs last on stop: every injected listener
 			// is released once the servers that adopted them have stopped. Every
 			// binding is consumed in normal mode, so this is a safety net here
 			// and the actual release in restore mode.
-			func(lc fx.Lifecycle, bindings network.Bindings) {
-				lc.Append(releaseBindingsHook(bindings))
-			},
-			func(
-				lc fx.Lifecycle,
-				runtime *dal.Store,
-				wal *wal.DefaultWAL,
-				rs *readstore.Store,
-				us *usagestore.Store,
-				sp *spool.Default,
-				cfg Config,
-				logger logging.Logger,
-			) {
-				lc.Append(fx.Hook{
-					OnStop: func(ctx context.Context) error {
-						return wal.Close()
-					},
-				})
-				lc.Append(fx.Hook{
-					OnStop: func(_ context.Context) error {
-						return runtime.Close()
-					},
-				})
-				lc.Append(fx.Hook{
-					OnStop: func(_ context.Context) error {
-						return rs.Close()
-					},
-				})
-				lc.Append(fx.Hook{
-					OnStop: func(_ context.Context) error {
-						return us.Close()
-					},
-				})
-			},
-			// Bloom-rebuild dispatcher: the Machine signals on its
-			// BloomRebuildCh when a cluster-config change requires a rebuild;
-			// Recovery (which owns the Pebble reader) consumes that signal and
-			// invokes StartAsyncBloomPopulate. Without this dispatcher, the
-			// Machine would have to hold a reader itself, which would
-			// re-introduce the I1 hot-path read leak.
-			func(lc fx.Lifecycle, recovery *state.Recovery) {
-				stop := make(chan struct{})
-				lc.Append(fx.Hook{
-					OnStart: func(_ context.Context) error {
-						go recovery.DispatchBloomRebuilds(stop)
-
-						return nil
-					},
-					OnStop: func(_ context.Context) error {
-						close(stop)
-
-						return nil
-					},
-				})
-			},
-			// Join preflight (EN-1436): register this node as a learner on the
+			registerBindingsLifecycle,
+			registerStorageLifecycle,
+			registerBloomRebuildLifecycle,
+			// Join preflight: register this node as a learner on the
 			// leader and fail fast on stale raft Progress. Registered FIRST
 			// among the Raft startup hooks so its OnStart runs (and, on stale
 			// Progress, aborts boot) BEFORE any hook that lets inbound Raft
 			// traffic reach rawNode.Step — the Raft gRPC server start +
 			// membership.Start() and node.Run() below. fx runs OnStart hooks in
-			// Append order; keeping this closure ahead of those enforces the
+			// Append order; keeping this registration ahead of those enforces the
 			// ordering the fail-fast depends on. See joinPreflightHook for the
 			// inbound-vs-outbound / no-deadlock rationale.
-			func(
-				lc fx.Lifecycle,
-				cfg Config,
-				logger logging.Logger,
-				termination startupTerminationParams,
-			) {
-				if !shouldRunJoinPreflight(cfg, logger) {
-					return
-				}
-
-				hook := joinPreflightHook(cfg, logger)
-				if termination.Termination != nil {
-					hook = termination.Termination.hook(hook)
-				}
-				lc.Append(hook)
-			},
-			func(
-				lc fx.Lifecycle,
-				t *node.DefaultTransport,
-				logger logging.Logger,
-			) {
-				var wait func()
-
-				lc.Append(fx.Hook{
-					OnStart: func(ctx context.Context) error {
-						wait = otlplogs.GoWait(func() {
-							t.Start(context.WithoutCancel(ctx))
-						}, logger)
-
-						return nil
-					},
-					OnStop: func(ctx context.Context) error {
-						logger.Infof("Stopping raft transport")
-
-						err := t.Stop(ctx)
-						wait()
-
-						return err
-					},
-				})
-			},
+			registerJoinPreflight,
+			registerTransportLifecycle,
 			// Register Raft transport and Snapshot services on RaftServer (internal)
-			func(raftServer *grpcadp.RaftServer, transport *node.DefaultTransport) error {
-				node.RegisterRaftTransportService(raftServer.GetServer(), transport)
-
-				return nil
-			},
-			func(raftServer *grpcadp.RaftServer, bootstrapServer clusterbootstrappb.ClusterBootstrapServiceServer) error {
-				grpcadp.RegisterClusterBootstrapService(raftServer.GetServer(), bootstrapServer)
-
-				return nil
-			},
-			func(lc fx.Lifecycle, raftServer *grpcadp.RaftServer, snapshotServiceServer snapshotpb.SnapshotServiceServer) error {
-				grpcadp.RegisterSnapshotService(raftServer.GetServer(), snapshotServiceServer)
-				registerSnapshotServiceLifecycle(lc, snapshotServiceServer)
-
-				return nil
-			},
-			func(raftServer *grpcadp.RaftServer, service rafttransportpb.LogIntegrityServiceServer) {
-				rafttransportpb.RegisterLogIntegrityServiceServer(raftServer.GetServer(), service)
-			},
+			registerRaftTransportService,
+			registerClusterBootstrapService,
+			registerSnapshotService,
+			registerLogIntegrityService,
 			// Register business services on ServiceServer (external)
-			func(raftServer *grpcadp.RaftServer) error {
-				hs := health.NewServer()
-				healthpb.RegisterHealthServer(raftServer.GetServer(), hs)
-				hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-
-				return nil
-			},
-			func(serviceServer *grpcadp.ServiceServer, bucketServiceServer servicepb.BucketServiceServer) error {
-				grpcadp.RegisterBucketService(serviceServer.GetServer(), bucketServiceServer)
-
-				return nil
-			},
-			func(serviceServer *grpcadp.ServiceServer, clusterServiceServer clusterpb.ClusterServiceServer) error {
-				grpcadp.RegisterClusterService(serviceServer.GetServer(), clusterServiceServer)
-
-				return nil
-			},
-			fx.Annotate(func(serviceServer *grpcadp.ServiceServer, bucketServiceServer servicepb.BucketServiceServer) error {
-				grpcadp.RegisterBucketService(serviceServer.GetServer(), bucketServiceServer)
-
-				return nil
-			}, fx.ParamTags(`name:"peer"`, ``)),
-			fx.Annotate(func(serviceServer *grpcadp.ServiceServer, clusterServiceServer clusterpb.ClusterServiceServer) error {
-				grpcadp.RegisterClusterService(serviceServer.GetServer(), clusterServiceServer)
-
-				return nil
-			}, fx.ParamTags(`name:"peer"`, ``)),
-			// Backup cleanup loop: leader-only, fails stale jobs so a
-			// crashed executor doesn't permanently lock the destination.
-			// Run is leader-aware itself so this just needs lifecycle.
-			func(lc fx.Lifecycle, cleanup *backupapp.Cleanup, logger logging.Logger) {
-				ctx, cancel := context.WithCancel(context.Background())
-				done := make(chan struct{})
-
-				lc.Append(fx.Hook{
-					OnStart: func(_ context.Context) error {
-						go func() {
-							defer close(done)
-							cleanup.Run(ctx)
-						}()
-
-						return nil
-					},
-					OnStop: func(stopCtx context.Context) error {
-						cancel()
-
-						// Wait for the loop to drain a propose-in-flight rather
-						// than leak it. Bounded by the fx Stop deadline so we
-						// never block forever.
-						select {
-						case <-done:
-						case <-stopCtx.Done():
-							logger.Infof("backup cleanup loop did not exit before stop deadline")
-						}
-
-						return nil
-					},
-				})
-			},
-			func(lc fx.Lifecycle, worker *backupapp.Worker, logger logging.Logger) {
-				ctx, cancel := context.WithCancel(context.Background())
-				done := make(chan struct{})
-				lc.Append(fx.Hook{
-					OnStart: func(_ context.Context) error {
-						go func() { defer close(done); worker.Run(ctx) }()
-
-						return nil
-					},
-					OnStop: func(stopCtx context.Context) error {
-						cancel()
-						select {
-						case <-done:
-						case <-stopCtx.Done():
-							logger.Infof("backup worker did not exit before stop deadline")
-						}
-
-						return nil
-					},
-				})
-			},
+			registerRaftHealthService,
+			registerBucketService,
+			registerClusterService,
+			fx.Annotate(registerBucketService, fx.ParamTags(`name:"peer"`, ``)),
+			fx.Annotate(registerClusterService, fx.ParamTags(`name:"peer"`, ``)),
+			registerBackupCleanupLifecycle,
+			registerBackupWorkerLifecycle,
 			// Start Raft server (internal). Peer wiring (transport +
 			// service pool) is owned by Membership; the initial wire
 			// runs here in OnStart AFTER the local Raft gRPC server is
 			// listening — that way ConnectionPool.AddPeer's optional-
 			// TLS probe against a remote pod has a fair chance to
 			// succeed. Post-Start, runtime Set / Remove wire inline.
-			// (EN-1413)
-			func(
-				lc fx.Lifecycle,
-				raftServer *grpcadp.RaftServer,
-				logger logging.Logger,
-				membership *raftmembership.Membership,
-				shutdowner fx.Shutdowner,
-			) {
-				lc.Append(grpcServerHook(grpcServerHookConfig{
-					Server:          raftServer,
-					Name:            "Raft gRPC server",
-					Logger:          logger,
-					AfterListen:     membership.Start,
-					RequestShutdown: shutdownRequester(shutdowner),
-				}))
-			},
+			registerRaftServerLifecycle,
 			// Wire the Raft observer for leadership and durable forced removals.
 			// Membership owns transport / service-pool wiring.
-			func(
-				n *node.Node,
-				store *dal.Store,
-				builder *plan.Builder,
-				cfg Config,
-				logger logging.Logger,
-				eventsManager *events.Manager,
-				mirrorManager *mirror.Manager,
-				backupOrchestrator *backupapp.Orchestrator,
-				healthChecker *clusterhealth.HealthChecker,
-				reconciler *reconciler.Reconciler,
-				forcedRemovals *forceRemovalReconciler,
-			) {
-				n.SetObserver(node.NewObserver(func(event any) {
-					switch e := event.(type) {
-					case node.LeadershipChangeEvent:
-						// Disk evidence is leader-term local. Invalidate it inline,
-						// before admission can observe the new leadership term.
-						healthChecker.OnLeadershipChange(e.IsLeader)
-
-						// The backup orchestrator's OnLeadershipChange is cheap
-						// (it just swaps a context) and must observe leadership
-						// transitions IN ORDER: a stale goroutine landing
-						// OnLeadershipChange(false) after a newer (true) would
-						// leave leaderCtx cancelled while node.IsLeader()==true,
-						// failing every subsequent Backup RPC with ctx
-						// cancellation. Apply it inline.
-						backupOrchestrator.OnLeadershipChange(e.IsLeader)
-
-						// Record a leadership loss for the events / mirror
-						// managers inline so it cannot be reordered behind a
-						// later transition; a gain reaches them through
-						// LeaderReadyEvent. The managers only update their
-						// desired generation here; their lifecycle-owned loops
-						// perform the potentially slow Pebble reconciliation
-						// asynchronously.
-						handleLeadershipChangeEvent(e, eventsManager, mirrorManager, logger)
-					case node.LeaderReadyEvent:
-						healthChecker.OnLeaderReady()
-						// Record the ready generation before starting background work.
-						handleLeaderReadyEvent(eventsManager, mirrorManager, logger)
-						forcedRemovals.Trigger()
-					case node.ForcedRemovalPersistedEvent:
-						forcedRemovals.Trigger()
-					default:
-						logger.Errorf("Unknown observer event type: %T", event)
-					}
-				}))
-			},
-			func(lc fx.Lifecycle, node *node.Node, defaultTransport *node.DefaultTransport, membership *raftmembership.Membership, cfg Config, logger logging.Logger) (*node.Node, error) {
-				lc.Append(nodeHook(node, logger))
-
-				// A WAL that already joined the cluster must not take the learner
-				// bootstrap path again. It does, however, need to publish the
-				// capabilities of the restarted binary and any changed endpoints.
-				// This hook runs after the Raft server, transport and node are live;
-				// an UpdateNode for an existing voter may need that node to contribute
-				// to the commit quorum.
-				if shouldRunMembershipRefresh(cfg, logger) {
-					lc.Append(membershipRefreshHook(cfg, membership, logger))
-				}
-
-				return node, nil
-			},
-			func(lc fx.Lifecycle, observer *logintegrity.Observer) {
-				ctx, cancel := context.WithCancel(context.Background())
-				done := make(chan struct{})
-				lc.Append(fx.Hook{
-					OnStart: func(context.Context) error {
-						go func() {
-							defer close(done)
-							observer.Run(ctx)
-						}()
-
-						return nil
-					},
-					OnStop: func(stopCtx context.Context) error {
-						cancel()
-						select {
-						case <-done:
-						case <-stopCtx.Done():
-						}
-
-						return nil
-					},
-				})
-			},
+			registerNodeObserver,
+			registerNodeLifecycle,
+			registerLogIntegrityLifecycle,
 			// Start Service server (external).
 			// Registered AFTER the Raft node so that fx stops it BEFORE the node
 			// (fx runs OnStop in reverse order). This ensures the gRPC server
 			// stops accepting client requests before the Raft node begins its
 			// shutdown sequence, preventing requests from being processed while
 			// the node is draining.
-			func(
-				lc fx.Lifecycle,
-				serviceServer *grpcadp.ServiceServer,
-				logger logging.Logger,
-				shutdowner fx.Shutdowner,
-			) {
-				lc.Append(grpcServerHook(grpcServerHookConfig{
-					Server:          serviceServer,
-					Name:            "Service gRPC server",
-					Logger:          logger,
-					RequestShutdown: shutdownRequester(shutdowner),
-				}))
-			},
-			fx.Annotate(func(
-				lc fx.Lifecycle,
-				serviceServer *grpcadp.ServiceServer,
-				logger logging.Logger,
-				shutdowner fx.Shutdowner,
-			) {
-				lc.Append(grpcServerHook(grpcServerHookConfig{
-					Server:          serviceServer,
-					Name:            "Peer service gRPC server",
-					Logger:          logger,
-					RequestShutdown: shutdownRequester(shutdowner),
-				}))
-			}, fx.ParamTags(``, `name:"peer"`, ``, ``)),
+			registerServiceServerLifecycle,
+			fx.Annotate(registerPeerServiceServerLifecycle, fx.ParamTags(``, `name:"peer"`, ``, ``)),
 			// Join mode preflight is registered EARLIER (before the Raft
 			// transport/server/node startup hooks) so it runs before any inbound
-			// Raft traffic can be stepped — see the joinPreflightHook closure
-			// above and its doc comment for the EN-1436 ordering rationale.
-			func(lc fx.Lifecycle, cfg Config, handler http.Handler, bindings network.Bindings, logger logging.Logger, shutdowner fx.Shutdowner) {
-				lc.Append(httpServerHook(handler, bindings.HTTP, fmt.Sprintf(":%d", cfg.HTTPPort), logger, shutdownRequester(shutdowner)))
-			},
-			func(lc fx.Lifecycle, collector *diskusage.Collector) {
-				lc.Append(worker.FxHook(collector))
-			},
-			func(lc fx.Lifecycle, hc *clusterhealth.HealthChecker) {
-				lc.Append(worker.FxHook(hc))
-			},
-			func(lc fx.Lifecycle, updater *clusterhealth.GRPCHealthUpdater) {
-				lc.Append(worker.FxHook(updater))
-			},
-			func(lc fx.Lifecycle, manager *events.Manager) {
-				lc.Append(worker.FxHook(manager))
-			},
-			func(lc fx.Lifecycle, manager *mirror.Manager) {
-				lc.Append(worker.FxHook(manager))
-			},
-			func(lc fx.Lifecycle, reconciler *reconciler.Reconciler) {
-				lc.Append(worker.FxHook(reconciler))
-			},
-			func(lc fx.Lifecycle, forcedRemovals *forceRemovalReconciler) {
-				lc.Append(worker.FxHook(forcedRemovals))
-			},
-			func(lc fx.Lifecycle, cfg Config, logger logging.Logger, raftNode *node.Node, store *dal.Store, machine *state.Machine, builder *plan.Builder) {
-				if cfg.IdempotencyEvictionInterval > 0 {
-					scheduler := state.NewIdempotencyEvictionScheduler(
-						logger,
-						raftNode.IsLeader,
-						func(ctx context.Context, cutoffMicros uint64, lastScannedTimeIndexKey []byte, pebbleKeyHashes [][]byte) {
-							proposal := commands.NewTechnicalCommand()
-							proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentIdempotencyEvict)
-							proposal.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
-								Kind: &raftcmdpb.TechnicalUpdate_IdempotencyEviction{
-									IdempotencyEviction: &raftcmdpb.IdempotencyEviction{
-										CutoffMicros:            cutoffMicros,
-										PebbleKeyHashes:         pebbleKeyHashes,
-										LastScannedTimeIndexKey: lastScannedTimeIndexKey,
-									},
-								},
-							}}
-							// ctx comes from the scheduler's loop and is
-							// cancelled by Stop(). No bounded timeout: a
-							// timeout firing after Raft has accepted the
-							// proposal would force a retry on the next tick
-							// with the same Pebble main-key hashes; the
-							// applied FSM uses SingleDelete, whose
-							// write-once/delete-once contract forbids
-							// re-deleting an already-deleted key.
-							//
-							// applyIdempotencyEviction works through
-							// Registry.Idempotency.Evict (no cache-keyed
-							// Registry.Get); no preload needed. One
-							// WriteOperation with nil Coverage so the runner
-							// takes the fast path.
-							operations := []plan.WriteOperation{{
-								Target: &proposal.GetBatch().GetTechnicalUpdates()[0].CoverageBits,
-							}}
-
-							if err := proposeTechnical(ctx, builder, raftNode, proposal, operations); err != nil {
-								logger.Errorf("Failed to propose idempotency eviction: %v", err)
-							}
-						},
-						store,
-						machine.Registry.Idempotency,
-						cfg.IdempotencyEvictionInterval,
-					)
-					lc.Append(fx.Hook{
-						OnStart: func(_ context.Context) error {
-							scheduler.Start()
-
-							return nil
-						},
-						OnStop: func(_ context.Context) error {
-							scheduler.Stop()
-
-							return nil
-						},
-					})
-				}
-			},
-			func(lc fx.Lifecycle, scheduler *state.QueryCheckpointScheduler) {
-				lc.Append(worker.FxHook(scheduler))
-			},
-			func(lc fx.Lifecycle, machine *state.Machine) {
-				lc.Append(fx.Hook{
-					OnStop: func(_ context.Context) error {
-						machine.Close()
-
-						return nil
-					},
-				})
-			},
+			// Raft traffic can be stepped — see registerJoinPreflight
+			// above and joinPreflightHook for the ordering rationale.
+			registerHTTPServerLifecycle,
+			registerDiskUsageLifecycle,
+			registerHealthCheckerLifecycle,
+			registerGRPCHealthLifecycle,
+			registerEventsLifecycle,
+			registerMirrorLifecycle,
+			registerClusterPolicyReconcilerLifecycle,
+			registerForceRemovalLifecycle,
+			registerIdempotencyEvictionLifecycle,
+			registerQueryCheckpointLifecycle,
+			registerMachineLifecycle,
 			// Register Pebble read index metrics and unregister on stop.
-			func(lc fx.Lifecycle, rs *readstore.Store, meterProvider metric.MeterProvider) error {
-				registerReadStoreMetricsLifecycle(lc, rs, meterProvider)
-
-				return nil
-			},
+			registerReadStoreMetrics,
 			// Register Pebble usage store metrics and unregister on stop.
-			func(lc fx.Lifecycle, us *usagestore.Store, meterProvider metric.MeterProvider) error {
-				registerUsageStoreMetricsLifecycle(lc, us, meterProvider)
-
-				return nil
-			},
+			registerUsageStoreMetrics,
 			registerClusterPolicyMetricsLifecycle,
-			// Start and stop the index builder.
-			// The builder has its own dedicated Notifications signal to receive
-			// log-committed events from the FSM without competing with other consumers.
-			fx.Annotate(func(lc fx.Lifecycle, indexBuilder *indexbuilder.Builder, notifications *signal.Notifications) {
-				indexBuilder.SetNotifications(notifications)
-				lc.Append(worker.FxHook(indexBuilder))
-			}, fx.ParamTags(``, ``, `name:"index"`)),
-			// Start and stop the usage builder. Notifications are already
-			// wired at construction time (constructor injection), so this
-			// hook only needs the lifecycle wiring.
-			func(lc fx.Lifecycle, usageBuilder *usagebuilder.Builder) {
-				lc.Append(worker.FxHook(usageBuilder))
-			},
+			fx.Annotate(registerIndexBuilderLifecycle, fx.ParamTags(``, ``, `name:"index"`)),
+			registerUsageBuilderLifecycle,
 		),
 	)
+}
+
+// System producers stay in this file to retain the caller-attribution allowlist.
+func provideQueryCheckpointScheduler(
+	logger logging.Logger,
+	machine *state.Machine,
+	admissionHandler ctrl.Admission,
+	raftNode *node.Node,
+) *state.QueryCheckpointScheduler {
+	return state.NewQueryCheckpointScheduler(
+		logger,
+		raftNode.IsLeader,
+		machine.QueryCheckpointSchedule,
+		func() error {
+			_, err := admissionHandler.Admit(internalauth.WithSystemActor(context.Background(), commands.ComponentQueryCheckpoint), servicepb.UnsignedApplyRequest("", &servicepb.Request{
+				Type: &servicepb.Request_CreateQueryCheckpoint{
+					CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{},
+				},
+			}))
+
+			return err
+		},
+		machine.QueryCheckpointScheduleChanged(),
+	)
+}
+
+func registerIdempotencyEvictionLifecycle(lc fx.Lifecycle, cfg Config, logger logging.Logger, raftNode *node.Node, store *dal.Store, machine *state.Machine, builder *plan.Builder) {
+	if cfg.IdempotencyEvictionInterval > 0 {
+		scheduler := state.NewIdempotencyEvictionScheduler(
+			logger,
+			raftNode.IsLeader,
+			func(ctx context.Context, cutoffMicros uint64, lastScannedTimeIndexKey []byte, pebbleKeyHashes [][]byte) {
+				proposal := commands.NewTechnicalCommand()
+				proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentIdempotencyEvict)
+				proposal.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
+					Kind: &raftcmdpb.TechnicalUpdate_IdempotencyEviction{
+						IdempotencyEviction: &raftcmdpb.IdempotencyEviction{
+							CutoffMicros:            cutoffMicros,
+							PebbleKeyHashes:         pebbleKeyHashes,
+							LastScannedTimeIndexKey: lastScannedTimeIndexKey,
+						},
+					},
+				}}
+				// ctx comes from the scheduler's loop and is
+				// cancelled by Stop(). No bounded timeout: a
+				// timeout firing after Raft has accepted the
+				// proposal would force a retry on the next tick
+				// with the same Pebble main-key hashes; the
+				// applied FSM uses SingleDelete, whose
+				// write-once/delete-once contract forbids
+				// re-deleting an already-deleted key.
+				//
+				// applyIdempotencyEviction works through
+				// Registry.Idempotency.Evict (no cache-keyed
+				// Registry.Get); no preload needed. One
+				// WriteOperation with nil Coverage so the runner
+				// takes the fast path.
+				operations := []plan.WriteOperation{{
+					Target: &proposal.GetBatch().GetTechnicalUpdates()[0].CoverageBits,
+				}}
+
+				if err := proposeTechnical(ctx, builder, raftNode, proposal, operations); err != nil {
+					logger.Errorf("Failed to propose idempotency eviction: %v", err)
+				}
+			},
+			store,
+			machine.Registry.Idempotency,
+			cfg.IdempotencyEvictionInterval,
+		)
+		lc.Append(fx.Hook{
+			OnStart: func(_ context.Context) error {
+				scheduler.Start()
+
+				return nil
+			},
+			OnStop: func(_ context.Context) error {
+				scheduler.Stop()
+
+				return nil
+			},
+		})
+	}
 }
 
 // JoinAuthError is returned when a joining node is rejected by the target
