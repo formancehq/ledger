@@ -59,6 +59,17 @@ spec:
   # grace period is still SIGKILLed and surfaces as an unexpected exit.
   terminationGracePeriodSeconds: 600
 
+  # Every policy change rolls the pods one at a time, each waiting on these
+  # probes; 1s periods keep the default 5 min startup budget and 15s
+  # readiness tolerance. The operator ignores a zero initial delay.
+  startupProbe:
+    periodSeconds: 1
+    failureThreshold: 300
+  readinessProbe:
+    initialDelaySeconds: 1
+    periodSeconds: 1
+    failureThreshold: 15
+
   # Extra env vars not yet in the CRD spec.
   extraEnv:
   - name: INSECURE
