@@ -114,9 +114,12 @@ contract. Connections are created lazily when needed.
 `internal/infra/transport/module.go`
 
 The service pool connects to the peer service address advertised in membership,
-including its configured peer port. When a follower receives a request that
-must run on the leader, it uses this pool to forward the call to the leader's
-`BucketService` or `ClusterService`. It does not dial the public service port.
+including its configured peer port. `NewServiceConnectionPool` attaches the
+OpenTelemetry gRPC client stats handler (`otelgrpc.NewClientHandler()`) so
+forwarded calls propagate trace context to the leader. When a follower receives
+a request that must run on the leader, it uses this pool to forward the call to
+the leader's `BucketService` or `ClusterService`. It does not dial the public
+service port.
 
 ### Transport Layer
 
