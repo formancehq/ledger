@@ -109,6 +109,50 @@ func TestBloomCommittedEnableDisableAndRecovery(t *testing.T) {
 	require.False(t, filters.Enabled())
 }
 
+func TestBloomBlocksOnThresholdChange(t *testing.T) {
+	t.Parallel()
+	bloomConfig := func(threshold, expectedKeys uint64) *commonpb.ClusterConfig {
+		return &commonpb.ClusterConfig{
+			RotationThreshold: threshold,
+			BloomVolumes:      &commonpb.BloomTypeConfig{ExpectedKeys: expectedKeys, FpRate: 0.01},
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		ready      bool
+		next       *commonpb.ClusterConfig
+		wantBlocks bool
+	}{
+		{name: "ready filter", ready: true, next: bloomConfig(10, 1000), wantBlocks: true},
+		{name: "populating filter", next: bloomConfig(10, 1000)},
+		{name: "resized filter", ready: true, next: bloomConfig(10, 2000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			machine, store, _ := newTestMachine(t)
+			current := bloomConfig(machine.Registry.Cache.GenerationThreshold(), 1000)
+			machine.State.UpdateClusterConfig(current)
+			filters := bloom.NewFilterSet(current, noop.NewMeterProvider().Meter("test"))
+			machine.BloomFilters = filters
+			machine.cacheSnapshotter.bloomFilters = filters
+			filters.AddCanonicalKeys(&bloom.BloomUpdates{
+				Volumes: []attributes.U128{attributes.HashU128([]byte("dirty-key"))},
+			})
+			filters.SetReady(tc.ready)
+
+			batch := store.OpenWriteSession()
+			require.NoError(t, machine.applyClusterConfig(batch, 1, tc.next))
+			require.NoError(t, batch.Commit())
+
+			if tc.wantBlocks {
+				require.NotEmpty(t, bloomNamespaceBytes(t, store))
+			} else {
+				require.Empty(t, bloomNamespaceBytes(t, store))
+			}
+		})
+	}
+}
+
 func TestBloomProjectionSealTracksAppliedIndex(t *testing.T) {
 	t.Parallel()
 	machine, store, _ := newTestMachine(t)

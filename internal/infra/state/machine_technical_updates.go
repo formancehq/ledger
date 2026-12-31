@@ -128,7 +128,9 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 // When the rotation threshold changes, the generation boundaries shift and the
 // alternating-byte persistence scheme in 0xFF can lose data on even-generation
 // skips. Reset the cache and purge 0xFF entirely — the preloader falls back to
-// Pebble reads (0xF1) and the cache rebuilds naturally.
+// Pebble reads (0xF1) and the cache rebuilds naturally. The Bloom blocks still
+// dirty are persisted in the same batch, because a restart recovers their keys
+// from 0xFF.
 func (fsm *Machine) applyClusterConfig(batch *dal.WriteSession, raftIndex uint64, cfg *commonpb.ClusterConfig) error {
 	oldThreshold := fsm.Registry.Cache.GenerationThreshold()
 	newThreshold := cfg.GetRotationThreshold()
@@ -139,6 +141,13 @@ func (fsm *Machine) applyClusterConfig(batch *dal.WriteSession, raftIndex uint64
 			"newThreshold": newThreshold,
 			"raftIndex":    raftIndex,
 		}).Infof("Applying cluster config change: resetting cache and purging 0xFF")
+
+		// A not-ready filter is unsealed, so a restart rescans the attributes.
+		if fsm.BloomFilters != nil && fsm.BloomFilters.IsReady() {
+			if err := fsm.BloomFilters.PersistDirtyBlocks(batch); err != nil {
+				return fmt.Errorf("persisting bloom dirty blocks: %w", err)
+			}
+		}
 
 		// ResetWithThreshold atomically resets caches, bumps the epoch, sets
 		// the new threshold, AND realigns currentGeneration + BaseIndex to

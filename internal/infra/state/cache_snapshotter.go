@@ -552,7 +552,7 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 	}).Infof("Restored cache from Pebble")
 
 	// Restore bloom filters: load persisted blocks from Pebble, then replay
-	// cache gen0+gen1 entries to fill the gap since the last rotation flush.
+	// cache gen0+gen1 entries to fill the gap since the last flush.
 	// If no persisted blocks exist (first boot), fall back to a full attribute scan.
 	// On the persisted-blocks (restart) path, restoreBloomFilters runs the
 	// rebuild synchronously and returns once IsReady() is true -- closes
@@ -820,7 +820,7 @@ func (s *CacheSnapshotter) restoreBloomFilters(store dal.RecoveryReader) error {
 }
 
 // restoreBloomFromBlocks loads the persisted blocks, then adds the keys written
-// since the last rotation flushed them: the restored cache still holds those.
+// since the last flush: the restored cache still holds those.
 func (s *CacheSnapshotter) restoreBloomFromBlocks(ctx context.Context, reader dal.PebbleReader) error {
 	if err := s.bloomFilters.RestoreFromStore(ctx, reader); err != nil {
 		return err
@@ -987,7 +987,7 @@ func (s *CacheSnapshotter) hasPersistedBloomBlocks(store dal.RecoveryReader) (bo
 }
 
 // replayBloomFromCache adds canonical-keyed cache slots from gen0 and gen1
-// to the Bloom filters, filling gaps since the last rotation flush.
+// to the Bloom filters, filling gaps since the last flush.
 // Adding duplicates is harmless for a bloom filter.
 //
 // The filter snapshot is captured once so that all attribute types are resolved
