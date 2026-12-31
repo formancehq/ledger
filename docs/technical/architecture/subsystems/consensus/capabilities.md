@@ -775,3 +775,12 @@ order encodings, FSM validation/apply results, audit bytes and persisted state
 are unchanged. No capability ID or activation is needed. Upgrade serving
 members before clients use the new read filters; see
 [ledger list filter rollout](../../../../ops/upgrades.md#ledger-list-filters).
+
+## Applier shutdown join
+
+The applier cancels and joins its running maintenance task
+[before exiting](raft-consensus.md#node-shutdown). This only orders local
+goroutine termination against store closure. Entries the task leaves unapplied
+stay in the Raft WAL and apply on restart with the same results. Proposal and
+audit encodings, FSM semantics, and persisted formats are unchanged, so no
+capability declaration is required.

@@ -154,8 +154,10 @@ wait for the same `Run` completion.
 
 `Run` owns task termination: it closes the task stop channels and joins the
 orchestrator, ready processor, maintenance loop, and applier. During applier
-exit, any pending commit is drained, the commit queue is closed, the committer
-is joined, and the decoder is cancelled and joined. Once the ready processor
+exit, for any reason, a running maintenance task (checkpoint, leader sync, or
+spool replay) is cancelled and joined, any pending commit is drained, the
+commit queue is closed, the committer is joined, and the decoder is cancelled
+and joined. Once the ready processor
 has exited and can no longer replace the readiness generation, `Run` cancels
 and joins the final leader-ready waiter, including any synchronous observer
 callback already executing. It then stops FSM background tasks and publishes
