@@ -221,7 +221,11 @@ cache rotations.
 
 Canonical cache IDs must reconstruct canonical Bloom membership at recovery.
 Compare restored values after rotation and restart against original totals and
-metadata, rather than treating readiness alone as proof of coverage.
+metadata, rather than treating readiness alone as proof of coverage. A batch
+that drops cache entries must persist the dirty Bloom blocks of a ready filter,
+at a rotation and at a rotation-threshold change alike.
+Use `TestBloomRestartAfterThresholdChangeKeepsEarlierWrites` in plan as the
+focused entry point for the threshold change.
 
 Treat persisted Bloom blocks as a complete projection only when the projection
 seal matches the durable applied index and the committed filter shape. A missing
