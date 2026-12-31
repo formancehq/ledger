@@ -139,7 +139,7 @@ spec:
         - name: MODEL_BLOOM_RESP
           value: /var/run/restore/bloom-resp
         - name: MODEL_BLOOM_INTERVAL
-          value: "240"
+          value: "60"
         - name: MODEL_BLOOM_TIMEOUT
           value: "900"
         volumeMounts:

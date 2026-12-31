@@ -3,9 +3,12 @@
 package antithesis_test
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -124,4 +127,80 @@ printf '%s' "$CYCLE_FAILURE"
 			}
 		})
 	}
+}
+
+// TestPodStopsRecordStopTimeBuckets pins the stop-time measurement: a ledger
+// pod counts from its deletion request, not its grace deadline, until it is
+// gone; a failed listing records nothing; other pods are ignored.
+func TestPodStopsRecordStopTimeBuckets(t *testing.T) {
+	t.Parallel()
+
+	script, err := filepath.Abs(filepath.Join("workload", "restore-orchestrator.sh"))
+	require.NoError(t, err)
+	require.FileExists(t, script)
+
+	requested := time.Date(2026, 12, 30, 16, 0, 0, 0, time.UTC)
+	deadline := requested.Add(30 * time.Second).Format(time.RFC3339)
+	outDir := t.TempDir()
+
+	probe := `
+source "$RESTORE_SCRIPT"
+k() {
+  [ "${LISTING:-}" != fail ] || return 1
+  printf '%s' "$PODS"
+}
+PODS='{"items":[
+  {"metadata":{"uid":"a","name":"ledger-ledger-0","deletionTimestamp":"'"$DEADLINE"'","deletionGracePeriodSeconds":30}},
+  {"metadata":{"uid":"b","name":"ledger-ledger-1"}},
+  {"metadata":{"uid":"c","name":"minio-0","deletionTimestamp":"'"$DEADLINE"'","deletionGracePeriodSeconds":30}}]}'
+poll_pod_stops $(( REQUESTED + 1 ))
+LISTING=fail poll_pod_stops $(( REQUESTED + 3 ))
+PODS='{"items":[{"metadata":{"uid":"b","name":"ledger-ledger-1"}}]}'
+poll_pod_stops $(( REQUESTED + 7 ))
+poll_pod_stops $(( REQUESTED + 9 ))
+`
+	cmd := exec.Command("bash", "-e", "-c", probe)
+	cmd.Env = append(cmd.Environ(),
+		"MODEL_RESTORE_REQ=/tmp/restore-request",
+		"MODEL_RESTORE_RESP=/tmp/restore-response",
+		"RESTORE_SCRIPT="+script,
+		"ANTITHESIS_OUTPUT_DIR="+outDir,
+		"DEADLINE="+deadline,
+		"REQUESTED="+strconv.FormatInt(requested.Unix(), 10),
+	)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	emitted, err := os.ReadFile(filepath.Join(outDir, "sdk.jsonl"))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"antithesis_assert":{
+		"id":"ledger pod stop took 5-10s","message":"ledger pod stop took 5-10s",
+		"assert_type":"always","display_type":"AlwaysOrUnreachable",
+		"hit":true,"must_hit":false,"condition":true,
+		"details":{"pod":"ledger-ledger-0","seconds":7},
+		"location":{"class":"","function":"poll_pod_stops","file":"tests/antithesis/workload/restore-orchestrator.sh","begin_line":0,"begin_column":0}}}`,
+		string(emitted))
+}
+
+func TestStopBucketBounds(t *testing.T) {
+	t.Parallel()
+
+	script, err := filepath.Abs(filepath.Join("workload", "restore-orchestrator.sh"))
+	require.NoError(t, err)
+
+	cmd := exec.Command("bash", "-e", "-c", `source "$RESTORE_SCRIPT"; for s in 0 1 2 24 25 400; do stop_bucket "$s"; done`)
+	cmd.Env = append(cmd.Environ(),
+		"MODEL_RESTORE_REQ=/tmp/restore-request",
+		"MODEL_RESTORE_RESP=/tmp/restore-response",
+		"RESTORE_SCRIPT="+script,
+	)
+	out, err := cmd.Output()
+	require.NoError(t, err)
+	require.Equal(t, `ledger pod stop took 0-2s
+ledger pod stop took 0-2s
+ledger pod stop took 2-5s
+ledger pod stop took 10-25s
+ledger pod stop took 25s or more
+ledger pod stop took 25s or more
+`, string(out))
 }
