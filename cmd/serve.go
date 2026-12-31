@@ -231,7 +231,7 @@ func NewServeCommand() *cobra.Command {
 	cmd.Flags().Bool(DisableLedgerScopeOptimizationFlag, false, "Always emit the `ledger = ?` predicate on read queries, disabling the alone-in-bucket optimization that skips it when a ledger is the only one in its bucket")
 
 	addWorkerFlags(cmd)
-	connect.AddFlags(cmd.Flags())
+	addConnectFlags(cmd.Flags())
 	observe.AddFlags(cmd.Flags())
 	metrics.AddFlags(cmd.Flags())
 	traces.AddFlags(cmd.Flags())
