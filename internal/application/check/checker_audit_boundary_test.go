@@ -52,13 +52,13 @@ func TestVerifyCheckAuditPropagatesLogIteratorFailure(t *testing.T) {
 		}
 	}
 	injected := errors.New("opening Pebble log iterator failed")
-	_, _, verified, err := checker.verifyCheckAudit(t.Context(), auditLogIteratorFault{handle, injected}, record)
+	_, verified, err := checker.verifyCheckAudit(t.Context(), auditLogIteratorFault{handle, injected}, record)
 	require.ErrorIs(t, err, injected)
 	require.ErrorContains(t, err, "verifying committed effects for audit entry 1")
 	require.Nil(t, verified)
 	require.Empty(t, findings)
 
-	_, _, verified, err = checker.verifyCheckAudit(t.Context(), handle, record)
+	_, verified, err = checker.verifyCheckAudit(t.Context(), handle, record)
 	require.NoError(t, err)
 	require.NotNil(t, verified)
 	require.Empty(t, findings)
