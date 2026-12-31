@@ -512,6 +512,11 @@ The Go apply path decodes each order's preparation journal into private
 per-order state. This refactor preserves the journal bytes, coverage checks,
 verdict precedence and audit replay. It requires no capability activation.
 
+The optional read-index inventory in a [checkpoint backup](../backup/README.md#read-index-recovery)
+and its local `RESTORED` generation require no capability. They change how
+one node recovers a derived store before boot. They do not change a committed
+order, its replay, Raft membership, or the service protocol revision.
+
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
 defines service response types that no order carries, and `internal/infra/plan`

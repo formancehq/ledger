@@ -27,20 +27,31 @@ func ValidatePreparedBackup(ctx context.Context, storage Storage, bucketID strin
 				next.LastAppliedIndex, old.LastAppliedIndex, next.LastLogSequence, old.LastLogSequence, next.LastAuditSequence, old.LastAuditSequence)
 		}
 	}
-	keys := make([]string, 0, len(prepared.Checkpoint.Files))
 	for name, file := range prepared.Checkpoint.Files {
 		hash, hasHash := checkpointKeyHash(file.Key)
 		if !filepath.IsLocal(filepath.FromSlash(name)) || !hasHash || file.Key != CheckpointFileKey(bucketID, name, hash) || file.Size < 0 {
 			return fmt.Errorf("invalid prepared checkpoint file %q", name)
 		}
-		keys = append(keys, file.Key)
 	}
 
+	if seed := prepared.Checkpoint.ReadIndex; seed != nil {
+		if err := prepared.Checkpoint.validateReadIndex(bucketID); err != nil {
+			return err
+		}
+		// Reserve space for the executor ID and a subsequent leadership fence
+		// before committing the intent. Recovery must still fit the restore budget.
+		fenced := *prepared
+		fenced.ExecutorNodeID = executorNodeID
+		fenced.PublicationFence = "0000000000000000-0000000000000000"
+		if _, err := marshalManifest(&fenced, MaxRestoreManifestFiles, MaxRestoreManifestBytes); err != nil {
+			return err
+		}
+	}
 	// Verify every referenced object before the publication intent, but bound
 	// concurrent requests so a large checkpoint does not serialize all HEADs.
 	checks, checkCtx := errgroup.WithContext(ctx)
 	checks.SetLimit(preparedObjectCheckConcurrency)
-	for _, key := range keys {
+	for key := range checkpointKeySet(prepared) {
 		if err := checkCtx.Err(); err != nil {
 			break
 		}

@@ -67,7 +67,7 @@ func TestValidateRestoredStorageSchema(t *testing.T) {
 				require.True(t, published)
 			}
 
-			err := validateRestoredStorageSchema(dataDir)
+			_, err := validatedRestoreMarker(dataDir)
 			if tt.errContains != "" {
 				require.ErrorContains(t, err, tt.errContains)
 

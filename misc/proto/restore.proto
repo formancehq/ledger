@@ -46,6 +46,9 @@ service RestoreService {
 message StartDownloadBackupRequest {
   string bucket_id = 1;             // Namespace prefix for backup files (default: cluster-id from server config)
   common.BackupStorage storage = 2; // Backup storage backend (s3 or azure)
+  // Ignore the optional index inventory and rebuild from validated primary
+  // history on first startup. By default, a damaged supported index fails restore.
+  bool rebuild_read_index = 3;
 }
 
 message StartDownloadBackupResponse {

@@ -19,5 +19,6 @@ uses this contract to resolve the servable index version at its fixed pin.
 ## Related
 
 - [Read path](../read-path/) — query consumer of the inverted index.
+- [Read-index recovery](../backup/README.md#read-index-recovery) — how a restored node resumes indexing from a physical backup.
 - [Storage](../storage/) — the read store is a separate Pebble DB with WAL disabled.
 - [Attributes](../attributes/) — the same source attributes the indexer projects from.

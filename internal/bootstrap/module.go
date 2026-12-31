@@ -104,6 +104,66 @@ func provideWAL(cfg node.NodeConfig, logger logging.Logger, meterProvider metric
 	return wal.New(cfg.WalDir, logger, meterProvider.Meter("wal"))
 }
 
+// A failed restored index open must leave checkpoint 0 eligible for offline
+// rebuild. Only openPrimaryStore can create live/, so defer it until Pebble
+// accepts the installed index. Normal boots validate the primary first.
+func provideStores(cfg Config, meterProvider metric.MeterProvider, logger logging.Logger, ready restoredReadIndexReady) (*dal.Store, *readstore.Store, error) {
+	openIndex := func() (*readstore.Store, error) {
+		return readstore.New(cfg.readIndexDir(), logger, cfg.ReadIndexConfig.PebbleConfig)
+	}
+	if ready.installed {
+		index, err := openIndex()
+		if err != nil {
+			return nil, nil, err
+		}
+		primary, err := openPrimaryStore(cfg, meterProvider, logger)
+		if err != nil {
+			return nil, nil, errors.Join(err, index.Close())
+		}
+
+		return primary, index, nil
+	}
+	primary, err := openPrimaryStore(cfg, meterProvider, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	index, err := openIndex()
+	if err != nil {
+		return nil, nil, errors.Join(err, primary.Close())
+	}
+
+	return primary, index, nil
+}
+
+func openPrimaryStore(cfg Config, meterProvider metric.MeterProvider, logger logging.Logger) (*dal.Store, error) {
+	store, err := dal.NewStore(
+		cfg.DataDir,
+		logger,
+		meterProvider.Meter("pebble.runtime_store"),
+		cfg.PebbleConfig,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if !cfg.Restore {
+		logger.Infof("Validating persisted configuration...")
+
+		configStart := time.Now()
+
+		err := ValidateOrPersistConfig(store, cfg, logger, cfg.UnsafeSkipConfigValidation)
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("configuration safety check failed: %w", err), store.Close())
+		}
+
+		logger.WithFields(map[string]any{
+			"duration": time.Since(configStart).String(),
+		}).Infof("Configuration validation done")
+	}
+
+	return store, nil
+}
+
 // newClusterPolicyReconciler wires the leader-only policy maintenance into the
 // generic periodic reconciler. Keeping this assembly in a named provider keeps
 // the Fx graph readable while leaving the policy logic in dedicated helpers.
@@ -140,6 +200,7 @@ func Module() fx.Option {
 		transport.Module(),
 		attributes.Module(),
 		fx.Provide(
+			prepareRestoredReadIndex,
 			fx.Annotate(func(
 				cfg Config,
 				logger logging.Logger,
@@ -158,41 +219,7 @@ func Module() fx.Option {
 					cfg.PeerServiceAdvertiseAddr(),
 				)
 			}, fx.ParamTags(``, ``, `name:"raft"`, ``)),
-			func(cfg Config, meterProvider metric.MeterProvider, logger logging.Logger) (*dal.Store, error) {
-				if !cfg.Restore {
-					if err := validateRestoredStorageSchema(cfg.DataDir); err != nil {
-						return nil, fmt.Errorf("configuration safety check failed: %w", err)
-					}
-				}
-				store, err := dal.NewStore(
-					cfg.DataDir,
-					logger,
-					meterProvider.Meter("pebble.runtime_store"),
-					cfg.PebbleConfig,
-				)
-				if err != nil {
-					return nil, err
-				}
-
-				if !cfg.Restore {
-					logger.Infof("Validating persisted configuration...")
-
-					configStart := time.Now()
-
-					err := ValidateOrPersistConfig(store, cfg, logger, cfg.UnsafeSkipConfigValidation)
-					if err != nil {
-						_ = store.Close()
-
-						return nil, fmt.Errorf("configuration safety check failed: %w", err)
-					}
-
-					logger.WithFields(map[string]any{
-						"duration": time.Since(configStart).String(),
-					}).Infof("Configuration validation done")
-				}
-
-				return store, nil
-			},
+			provideStores,
 			provideWAL,
 			func(cfg Config, logger logging.Logger) (*spool.Default, error) {
 				return spool.NewDefault(spool.DefaultSpoolConfig{
@@ -516,17 +543,17 @@ func Module() fx.Option {
 			func(cfg Config) (*backupapp.CredentialCipher, error) {
 				return backupapp.NewCredentialCipher(cfg.BackupCredentialsKey)
 			},
-			func(builder *plan.Builder, n *node.Node, store *dal.Store, fsm *state.Machine, cfg Config, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Orchestrator {
+			func(builder *plan.Builder, n *node.Node, store *dal.Store, rs *readstore.Store, fsm *state.Machine, cfg Config, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Orchestrator {
 				orchestrator := backupapp.NewOrchestrator(
-					newBackupProposer(builder, n), store, logger, n.GetNodeID(),
+					newBackupProposer(builder, n), store, rs, logger, n.GetNodeID(),
 					backupapp.NewExecutorRegistry(), fsm.Registry.BackupJobs, n.MemberIDs, credentialCipher,
 				)
 				orchestrator.SetLeaderReadyWaiter(n.WaitLeaderReady)
 
 				return orchestrator
 			},
-			func(n *node.Node, fsm *state.Machine, store *dal.Store, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Worker {
-				return backupapp.NewWorker(fsm.Registry.BackupJobs, n, fsm, store, logger, n.GetNodeID(), credentialCipher)
+			func(n *node.Node, fsm *state.Machine, store *dal.Store, rs *readstore.Store, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Worker {
+				return backupapp.NewWorker(fsm.Registry.BackupJobs, n, fsm, store, rs, logger, n.GetNodeID(), credentialCipher)
 			},
 			func(builder *plan.Builder, n *node.Node, fsm *state.Machine, orchestrator *backupapp.Orchestrator, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Cleanup {
 				return backupapp.NewCleanup(fsm.Registry.BackupJobs, newBackupProposer(builder, n), n, orchestrator.Registry(), logger, backupapp.WithCredentialCipher(credentialCipher))
@@ -573,15 +600,6 @@ func Module() fx.Option {
 			// Provide mirror.Proposer from the Raft node
 			func(n *node.Node) mirror.Proposer {
 				return n
-			},
-			// Read index store (Pebble) — always enabled
-			func(cfg Config, logger logging.Logger) (*readstore.Store, error) {
-				dir := cfg.ReadIndexConfig.Dir
-				if dir == "" {
-					dir = filepath.Join(cfg.DataDir, "read-indexes")
-				}
-
-				return readstore.New(dir, logger, cfg.ReadIndexConfig.PebbleConfig)
 			},
 			// One builder folds business and audit search indexes together.
 			func(store *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *indexbuilder.Builder {

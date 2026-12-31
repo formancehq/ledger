@@ -74,8 +74,10 @@ flushes the copy before publishing the directory's readiness marker. See the
 [checkpoint capture limits](../read-path/query-checkpoints.md#creation-flow)
 for how the builder handles an incomplete frozen field.
 
-Backups capture the primary registry and audit history. After restore, the
-destination rebuilds its declared fields and issues fresh local certificates.
+Backups capture the primary registry and audit history. A [paired backup](../backup/README.md#read-index-recovery) also captures the
+local audit-search rows. The destination resumes the shared fold, completes
+any missing backfills and issues fresh local certificates. Without a supported
+read index it rebuilds all declared fields.
 The offline `ledgerctl store rebuild-audit-index` command derives the same
 set from the primary registry and flushes before it reports success.
 

@@ -1,20 +1,20 @@
 package grpc
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/formancehq/ledger/v3/internal/application/restoreseed"
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -41,15 +41,18 @@ func defaultStorageFactory(req *restorepb.StartDownloadBackupRequest) (backup.St
 // them without contending with status pollers; the remaining fields are
 // guarded by the parent server's mu.
 type downloadJob struct {
-	id     string
-	cancel context.CancelFunc
-	done   chan struct{} // closed when the job goroutine returns
+	beforeSync func(*os.File)
+	id         string
+	cancel     context.CancelFunc
+	done       chan struct{} // closed when the job goroutine returns
 
 	filesDownloaded atomic.Uint64
 	bytesDownloaded atomic.Uint64
 	totalFiles      atomic.Uint64
 	totalBytes      atomic.Uint64
 	currentFile     atomic.Pointer[string]
+	// Staged by the worker, published under the server lock by finishJob.
+	readIndexGeneration string
 
 	// Fields below are protected by RestoreServiceServerImpl.mu.
 	state      restorepb.DownloadState
@@ -183,9 +186,8 @@ func (s *RestoreServiceServerImpl) CancelDownload(_ context.Context, req *restor
 		return &restorepb.CancelDownloadResponse{}, nil
 	}
 
-	s.mu.Unlock()
-
 	job.cancel()
+	s.mu.Unlock()
 
 	// Wait briefly for the goroutine to drain so callers see a CANCELED status
 	// on their next poll. We cap the wait so a stuck storage client does not block
@@ -215,13 +217,13 @@ func (s *RestoreServiceServerImpl) runDownloadJob(
 
 	storage, manifest, err := s.prepareDownload(ctx, req, factory)
 	if err != nil {
-		s.finishJob(job, err, nil)
+		s.finishJob(ctx, job, err, nil)
 
 		return
 	}
 
-	stagingStore, err := s.executeDownload(ctx, job, storage, manifest)
-	s.finishJob(job, err, stagingStore)
+	stagingStore, err := s.executeDownload(ctx, job, storage, manifest, cmp.Or(req.GetBucketId(), s.clusterID))
+	s.finishJob(ctx, job, err, stagingStore)
 }
 
 // prepareDownload performs all blocking I/O that must succeed before workers
@@ -263,7 +265,7 @@ func (s *RestoreServiceServerImpl) prepareDownload(
 			"backup manifest exceeds %d bytes; refusing to read", maxRestoreManifestBytes)
 	}
 
-	manifestPtr, err := backup.DecodeManifest(manifestData)
+	manifestPtr, err := backup.DecodeManifestForRestore(manifestData, req.GetRebuildReadIndex())
 	if err != nil {
 		return nil, nil, status.Errorf(codes.FailedPrecondition, "parsing manifest: %v", err)
 	}
@@ -279,6 +281,9 @@ func (s *RestoreServiceServerImpl) prepareDownload(
 			len(manifest.Checkpoint.Files), maxRestoreManifestFiles)
 	}
 
+	if seed := manifest.Checkpoint.ReadIndex; seed != nil && seed.Version == backup.ReadIndexVersion && len(seed.Files) > maxRestoreManifestFiles {
+		return nil, nil, status.Errorf(codes.FailedPrecondition, "backup manifest declares %d read-index files (max %d); refusing to download", len(seed.Files), maxRestoreManifestFiles)
+	}
 	stagingDir := s.stagingDir()
 
 	if err := os.RemoveAll(stagingDir); err != nil {
@@ -293,37 +298,45 @@ func (s *RestoreServiceServerImpl) prepareDownload(
 }
 
 // executeDownload transitions the job to RUNNING, downloads every checkpoint
-// file in parallel, then opens the complete staging store. The returned store
-// is non-nil only on success.
+// file in parallel, opens the primary, and stages its optional read index.
+// The returned store is non-nil only on success.
 func (s *RestoreServiceServerImpl) executeDownload(
 	ctx context.Context,
 	job *downloadJob,
 	storage backup.Storage,
 	manifest *backup.Manifest,
+	bucketID string,
 ) (*dal.Store, error) {
 	stagingDir := s.stagingDir()
 
-	if manifest.Checkpoint != nil {
-		job.totalFiles.Store(uint64(len(manifest.Checkpoint.Files)))
+	checkpoint := manifest.Checkpoint
+	job.totalFiles.Store(uint64(len(checkpoint.Files)))
 
-		var totalBytes uint64
-		for _, cf := range manifest.Checkpoint.Files {
+	var totalBytes uint64
+	for _, cf := range checkpoint.Files {
+		if cf.Size > 0 {
+			totalBytes += uint64(cf.Size)
+		}
+	}
+
+	seed := checkpoint.ReadIndex
+	hasSupportedSeed := seed != nil && seed.Version == backup.ReadIndexVersion
+	if hasSupportedSeed {
+		job.totalFiles.Add(uint64(len(seed.Files)))
+		for _, cf := range seed.Files {
 			if cf.Size > 0 {
 				totalBytes += uint64(cf.Size)
 			}
 		}
-
-		job.totalBytes.Store(totalBytes)
 	}
+	job.totalBytes.Store(totalBytes)
 
 	s.mu.Lock()
 	job.state = restorepb.DownloadState_DOWNLOAD_STATE_RUNNING
 	s.mu.Unlock()
 
-	if manifest.Checkpoint != nil {
-		if err := s.downloadCheckpointFiles(ctx, job, storage, manifest, stagingDir); err != nil {
-			return nil, err
-		}
+	if err := s.downloadCheckpointFiles(ctx, job, storage, manifest, stagingDir); err != nil {
+		return nil, err
 	}
 
 	stagingStore, err := dal.OpenDirect(stagingDir, s.logger)
@@ -331,12 +344,29 @@ func (s *RestoreServiceServerImpl) executeDownload(
 		return nil, fmt.Errorf("opening staging store: %w", err)
 	}
 
+	options := job.downloadOptions(s.parallelism, "read index/")
+	job.readIndexGeneration, err = restoreseed.Stage(ctx, s.dataDir, bucketID, storage, checkpoint, stagingStore, options, s.logger)
+	if err != nil {
+		return nil, errors.Join(err, stagingStore.Close())
+	}
+
 	return stagingStore, nil
 }
 
-// downloadCheckpointFiles fans out checkpoint downloads across a worker pool
-// sized by s.parallelism. The first error cancels the group; the remaining
-// workers exit at their next ctx check.
+func (job *downloadJob) recordDownloadedFile(size int64) {
+	job.filesDownloaded.Add(1)
+	job.bytesDownloaded.Add(uint64(size)) // #nosec G115 -- CopyVerified reports a nonnegative byte count on success.
+}
+
+func (job *downloadJob) downloadOptions(parallelism int, prefix string) backup.DownloadOptions {
+	return backup.DownloadOptions{
+		Parallelism:  parallelism,
+		BeforeSync:   job.beforeSync,
+		FileStarted:  func(name string) { current := prefix + name; job.currentFile.Store(&current) },
+		FileVerified: job.recordDownloadedFile,
+	}
+}
+
 func (s *RestoreServiceServerImpl) downloadCheckpointFiles(
 	ctx context.Context,
 	job *downloadJob,
@@ -350,107 +380,38 @@ func (s *RestoreServiceServerImpl) downloadCheckpointFiles(
 	}
 	defer func() { retErr = errors.Join(retErr, root.Close()) }()
 
-	names := make(map[string]string, len(manifest.Checkpoint.Files))
-	for filename := range manifest.Checkpoint.Files {
-		name, err := safeStagingName(filename)
-		if err != nil {
-			return status.Errorf(codes.InvalidArgument, "invalid manifest entry: %v", err)
-		}
-		if previous, ok := names[name]; ok {
-			return status.Errorf(codes.InvalidArgument, "manifest entries %q and %q have the same staging name", previous, filename)
-		}
-		names[name] = filename
-	}
-
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(s.parallelism)
-
-	for localName, filename := range names {
-		g.Go(func() error {
-			if err := gctx.Err(); err != nil {
-				return err
-			}
-
-			return s.downloadOneFile(gctx, job, storage, root, localName, filename, manifest.Checkpoint.Files[filename])
-		})
-	}
-
-	if err := g.Wait(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return errCanceled
-		}
-
+	err = backup.DownloadCheckpointFiles(ctx, storage, manifest.Checkpoint.Files, root, job.downloadOptions(s.parallelism, ""))
+	switch {
+	case errors.Is(err, backup.ErrInvalidStagingName):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, context.Canceled):
+		return errCanceled
+	default:
 		return err
 	}
-
-	return nil
-}
-
-// downloadOneFile resolves the destination path, fetches the object, streams
-// it to disk while verifying its size and sha256 against the manifest entry,
-// and bumps the job counters. Workers call this concurrently.
-func (s *RestoreServiceServerImpl) downloadOneFile(
-	ctx context.Context,
-	job *downloadJob,
-	storage backup.Storage,
-	root *os.Root,
-	localName string,
-	filename string,
-	cf backup.CheckpointFile,
-) error {
-	if err := root.MkdirAll(filepath.Dir(localName), 0o750); err != nil {
-		return fmt.Errorf("creating directory for %s: %w", filename, err)
-	}
-
-	name := filename
-	job.currentFile.Store(&name)
-
-	// cf.Key is the content-addressed object key recorded in the manifest;
-	// downloads resolve by that key, never by reconstructing prefix+filename,
-	// and CopyVerified checks the bytes against the hash the key embeds, so a
-	// damaged or replaced object fails the job instead of reaching staging.
-	reader, err := storage.GetFile(ctx, cf.Key)
-	if err != nil {
-		return fmt.Errorf("downloading %s: %w", filename, err)
-	}
-
-	defer func() { _ = reader.Close() }()
-
-	outFile, err := root.OpenFile(localName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return fmt.Errorf("creating file %s: %w", filename, err)
-	}
-
-	n, err := cf.CopyVerified(outFile, reader)
-	closeErr := outFile.Close()
-
-	if err != nil {
-		return fmt.Errorf("writing file %s: %w", filename, err)
-	}
-
-	if closeErr != nil {
-		return fmt.Errorf("closing file %s: %w", filename, closeErr)
-	}
-
-	job.filesDownloaded.Add(1)
-	job.bytesDownloaded.Add(uint64(n)) // #nosec G115 -- CopyVerified returns a nonnegative byte count on success.
-
-	return nil
 }
 
 // finishJob applies the terminal state under the lock. On success the staging
 // store is published; on failure or cancel the staging directory is wiped so
 // a retry starts from a clean slate. downloading is reset either way; downloaded
 // is set only on success.
-func (s *RestoreServiceServerImpl) finishJob(job *downloadJob, runErr error, stagingStore *dal.Store) {
+func (s *RestoreServiceServerImpl) finishJob(ctx context.Context, job *downloadJob, runErr error, stagingStore *dal.Store) {
 	finished := time.Now().Unix()
 
-	switch {
-	case runErr == nil:
-		s.mu.Lock()
+	// Serialize terminal success with cancellation and shutdown. An accepted
+	// cancellation must win even if the final file just finished writing.
+	s.mu.Lock()
+	if runErr == nil {
+		runErr = ctx.Err()
+		if runErr == nil && s.stopping {
+			runErr = errCanceled
+		}
+	}
+	if runErr == nil {
 		job.state = restorepb.DownloadState_DOWNLOAD_STATE_SUCCEEDED
 		job.finishedAt = finished
 		s.stagingStore = stagingStore
+		s.readIndexGeneration = job.readIndexGeneration
 		s.downloading = false
 		s.downloaded = true
 		s.finalizing = false
@@ -461,12 +422,16 @@ func (s *RestoreServiceServerImpl) finishJob(job *downloadJob, runErr error, sta
 			"totalBytes":      job.bytesDownloaded.Load(),
 		}).Infof("Backup downloaded successfully")
 
+		return
+	}
+	s.mu.Unlock()
+	switch {
 	case errors.Is(runErr, errCanceled) || errors.Is(runErr, context.Canceled):
 		if stagingStore != nil {
 			_ = stagingStore.Close()
 		}
 
-		if err := os.RemoveAll(s.stagingDir()); err != nil {
+		if err := errors.Join(os.RemoveAll(s.stagingDir()), restoreseed.Discard(s.dataDir)); err != nil {
 			s.logger.WithFields(map[string]any{"error": err}).Errorf("Failed to clean staging directory after cancel")
 		}
 
@@ -483,7 +448,7 @@ func (s *RestoreServiceServerImpl) finishJob(job *downloadJob, runErr error, sta
 			_ = stagingStore.Close()
 		}
 
-		if err := os.RemoveAll(s.stagingDir()); err != nil {
+		if err := errors.Join(os.RemoveAll(s.stagingDir()), restoreseed.Discard(s.dataDir)); err != nil {
 			s.logger.WithFields(map[string]any{"error": err}).Errorf("Failed to clean staging directory after failure")
 		}
 

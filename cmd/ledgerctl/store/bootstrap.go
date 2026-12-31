@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
+	"github.com/formancehq/ledger/v3/internal/application/restoreseed"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
@@ -34,7 +36,7 @@ func NewBootstrapCommand() *cobra.Command {
 directory and finalize with checkpoint + RESTORED marker.
 
 This is a purely offline operation — no server needed.`,
-		RunE:              runBootstrap,
+		RunE:              bootstrapRunner{}.runBootstrap,
 		Args:              cobra.ExactArgs(0),
 		ValidArgsFunction: cobra.NoFileCompletions,
 	}
@@ -42,6 +44,8 @@ This is a purely offline operation — no server needed.`,
 	cmdutil.AddBackupStorageFlags(cmd)
 	cmd.Flags().String("bucket-id", "", "Namespace prefix for backup files (default: uses cluster-id from config)")
 	cmd.Flags().String("data-dir", "", "Target data directory (required, must be fresh)")
+	cmd.Flags().Int64("max-manifest-bytes", backup.MaxRestoreManifestBytes, "Maximum backup manifest size in bytes (increase only for a trusted oversized backup)")
+	cmd.Flags().Bool("rebuild-read-index", false, "Ignore the backed-up read index and rebuild it from primary history on startup")
 	cmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
 
 	_ = cmd.MarkFlagRequired("data-dir")
@@ -49,12 +53,22 @@ This is a purely offline operation — no server needed.`,
 	return cmd
 }
 
-func runBootstrap(cmd *cobra.Command, _ []string) error {
+type bootstrapRunner struct {
+	beforeSync func(*os.File)
+}
+
+func (r bootstrapRunner) runBootstrap(cmd *cobra.Command, _ []string) error {
 	var (
-		bucketID, _ = cmd.Flags().GetString("bucket-id")
-		dataDir, _  = cmd.Flags().GetString("data-dir")
-		yes, _      = cmd.Flags().GetBool("yes")
+		bucketID, _         = cmd.Flags().GetString("bucket-id")
+		dataDir, _          = cmd.Flags().GetString("data-dir")
+		maxManifestBytes, _ = cmd.Flags().GetInt64("max-manifest-bytes")
+		rebuildReadIndex, _ = cmd.Flags().GetBool("rebuild-read-index")
+		yes, _              = cmd.Flags().GetBool("yes")
 	)
+
+	if maxManifestBytes <= 0 || maxManifestBytes == math.MaxInt64 {
+		return fmt.Errorf("--max-manifest-bytes must be between 1 and %d", int64(math.MaxInt64-1))
+	}
 
 	// Ensure the data directory is fresh: no RESTORED marker, no live/
 	// database, no checkpoints (normal startup prefers live/ over the
@@ -98,20 +112,12 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 		return cmdutil.Displayed(fmt.Errorf("reading backup manifest: %w", err))
 	}
 
-	manifestData, err := io.ReadAll(manifestReader)
-	_ = manifestReader.Close()
-
+	manifestPtr, err := readBootstrapManifest(manifestReader, maxManifestBytes, rebuildReadIndex)
+	err = errors.Join(err, manifestReader.Close())
 	if err != nil {
-		spinner.Fail("Failed to read manifest")
+		spinner.Fail("Failed to read backup manifest")
 
-		return cmdutil.Displayed(fmt.Errorf("reading manifest data: %w", err))
-	}
-
-	manifestPtr, err := backup.DecodeManifest(manifestData)
-	if err != nil {
-		spinner.Fail("Failed to parse manifest")
-
-		return cmdutil.Displayed(fmt.Errorf("parsing manifest: %w", err))
+		return cmdutil.Displayed(err)
 	}
 
 	manifest := *manifestPtr
@@ -121,21 +127,21 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 		return cmdutil.Displayed(err)
 	}
 
-	var checkpointFiles int
-	if manifest.Checkpoint != nil {
-		checkpointFiles = len(manifest.Checkpoint.Files)
+	files := manifest.Checkpoint.Files
+	checkpointFiles := len(files)
+	if seed := manifest.Checkpoint.ReadIndex; seed != nil && seed.Version == backup.ReadIndexVersion &&
+		(checkpointFiles > backup.MaxRestoreManifestFiles || len(seed.Files) > backup.MaxRestoreManifestFiles) {
+		spinner.Fail("Backup manifest has too many files")
+
+		return cmdutil.Displayed(fmt.Errorf("backup exceeds %d checkpoint files per store", backup.MaxRestoreManifestFiles))
 	}
 
 	spinner.Success(fmt.Sprintf("Manifest loaded: %d checkpoint files", checkpointFiles))
 
 	stagingDir := filepath.Join(dataDir, "restore-staging")
-	var files map[string]backup.CheckpointFile
-	if manifest.Checkpoint != nil {
-		files = manifest.Checkpoint.Files
-	}
 
 	dlSpinner := cmdutil.StartSpinner("Downloading checkpoint files...")
-	totalBytes, err := downloadBootstrapCheckpoint(cmd.Context(), storage, dataDir, files)
+	totalBytes, err := r.downloadBootstrapCheckpoint(cmd.Context(), storage, dataDir, files)
 	if err != nil {
 		dlSpinner.Fail("Failed to download checkpoint files")
 
@@ -183,14 +189,11 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(answer)), "y") {
 			pterm.Info.Println("Bootstrap cancelled")
 
-			_ = os.RemoveAll(stagingDir)
-
-			return nil
+			return errors.Join(os.RemoveAll(stagingDir), restoreseed.Discard(dataDir))
 		}
 	}
 
-	// Clear source cluster-local zones and cache without compacting attributes.
-	prepareSpinner := cmdutil.StartSpinner("Preparing attributes for restore compatibility...")
+	prepareSpinner := cmdutil.StartSpinner("Preparing restored stores...")
 
 	prepareStore, err := dal.OpenDirect(stagingDir, logger)
 	if err != nil {
@@ -199,6 +202,16 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 		return cmdutil.Displayed(fmt.Errorf("opening staging for backup preparation: %w", err))
 	}
 
+	// Pair the seed with the unmodified checkpoint before clearing source state.
+	var indexBytes uint64
+	generation, err := restoreseed.Stage(cmd.Context(), dataDir, bucketID, storage, manifest.Checkpoint, prepareStore, bootstrapDownloadOptions(&indexBytes), logger)
+	if err != nil {
+		prepareSpinner.Fail("Failed to prepare read-index backup")
+
+		return cmdutil.Displayed(fmt.Errorf("preparing read-index backup: %w", errors.Join(err, prepareStore.Close())))
+	}
+
+	// Clear source cluster-local zones and cache without compacting attributes.
 	if err := attributes.PrepareForBackup(prepareStore); err != nil {
 		_ = prepareStore.Close()
 		prepareSpinner.Fail("Failed to prepare attributes for backup")
@@ -212,7 +225,11 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 		return cmdutil.Displayed(fmt.Errorf("closing prepared staging: %w", err))
 	}
 
-	prepareSpinner.Success("Attributes prepared for backup")
+	if seed := manifest.Checkpoint.ReadIndex; seed != nil && seed.Version == backup.ReadIndexVersion {
+		prepareSpinner.Success(fmt.Sprintf("Restored stores prepared, downloaded %d read-index files (%s)", len(seed.Files), cmdutil.FormatBytes(indexBytes)))
+	} else {
+		prepareSpinner.Success("Restored stores prepared with a fresh read index")
+	}
 
 	// Re-read metadata after backup preparation
 	store, err = dal.OpenReadOnly(stagingDir, logger)
@@ -245,6 +262,7 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	if published, err := node.WriteRestoredMarker(dataDir, node.RestoredMarker{
 		LastAppliedIndex:     lastAppliedIndex,
 		LastAppliedTimestamp: lastAppliedTimestamp,
+		ReadIndexGeneration:  generation,
 		StorageSchemaVersion: dal.CurrentStorageSchemaVersion,
 	}); err != nil {
 		// Roll back only before the marker rename. A published marker
@@ -285,6 +303,20 @@ func checkBootstrapSourceConfig(store *dal.Store) error {
 	}
 
 	return nil
+}
+
+// The offline reader can opt into a larger manifest than the bounded
+// restore server. Read at most one byte beyond its configured limit.
+func readBootstrapManifest(reader io.Reader, maxBytes int64, rebuildReadIndex bool) (*backup.Manifest, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading manifest: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("manifest exceeds %d bytes; increase --max-manifest-bytes only for a trusted backup", maxBytes)
+	}
+
+	return backup.DecodeManifestForRestore(data, rebuildReadIndex)
 }
 
 // readBootstrapPreviewData reads metadata and ledger names from a store.
@@ -359,7 +391,7 @@ func printBootstrapPreview(lastAppliedIndex, lastAppliedTimestamp uint64, ledger
 // previously rebuilt projections, before downloading the checkpoint seed.
 // Staging must be a real directory because later Pebble/finalization operations
 // use its pathname. Failed attempts may leave staging; the next attempt resets it.
-func downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, dataDir string, files map[string]backup.CheckpointFile) (_ uint64, retErr error) {
+func (r bootstrapRunner) downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, dataDir string, files map[string]backup.CheckpointFile) (_ uint64, retErr error) {
 	// dataDir is selected by the local operator, not by the backup manifest.
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return 0, fmt.Errorf("creating data directory: %w", err)
@@ -399,39 +431,16 @@ func downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, da
 	defer func() { retErr = errors.Join(retErr, stagingRoot.Close()) }()
 
 	var totalBytes uint64
-	for filename, cf := range files {
-		localName := filepath.FromSlash(filename)
-		if !filepath.IsLocal(localName) {
-			return 0, fmt.Errorf("non-local checkpoint filename %q", filename)
-		}
-		if err := stagingRoot.MkdirAll(filepath.Dir(localName), 0o755); err != nil {
-			return 0, fmt.Errorf("creating directory for %s: %w", filename, err)
-		}
+	options := bootstrapDownloadOptions(&totalBytes)
+	options.BeforeSync = r.beforeSync
+	err = backup.DownloadCheckpointFiles(ctx, storage, files, stagingRoot, options)
 
-		// Resolve the exact content-addressed object selected by the manifest.
-		// CopyVerified checks its bytes, but does not authenticate the manifest
-		// or constrain destination paths; the root capability does the latter.
-		reader, err := storage.GetFile(ctx, cf.Key)
-		if err != nil {
-			return 0, fmt.Errorf("downloading %s: %w", filename, err)
-		}
-		outFile, err := stagingRoot.Create(localName)
-		if err != nil {
-			_ = reader.Close() // Best-effort cleanup after destination creation failed.
+	return totalBytes, err
+}
 
-			return 0, fmt.Errorf("creating file %s: %w", filename, err)
-		}
-
-		n, err := cf.CopyVerified(outFile, reader)
-		_ = reader.Close() // Read-only object cleanup; copy reports read failures.
-		if closeErr := outFile.Close(); err == nil && closeErr != nil {
-			err = closeErr
-		}
-		if err != nil {
-			return 0, fmt.Errorf("writing file %s: %w", filename, err)
-		}
-		totalBytes += uint64(n) // #nosec G115 -- The byte count returned by io.Copy is nonnegative.
-	}
-
-	return totalBytes, nil
+// Offline bootstrap downloads serially, so the counter needs no locking.
+func bootstrapDownloadOptions(totalBytes *uint64) backup.DownloadOptions {
+	return backup.DownloadOptions{Sequential: true, FileVerified: func(size int64) {
+		*totalBytes += uint64(size) // #nosec G115 -- CopyVerified checks the size against the bytes written.
+	}}
 }

@@ -24,6 +24,10 @@ failure path; successful events and the protobuf contract are unchanged.
 
 ### Restore-mode service lifetime
 
+`StartDownloadBackupRequest.rebuild_read_index` selects a primary-only
+download and a fresh read-index generation. Omission retains strict validation
+of supported index seeds. See [recovery without the index](../../../../ops/backup-restore.md#recover-without-the-read-index).
+
 `RestoreService.StartDownloadBackup` deliberately detaches the transfer from
 the initiating RPC so multi-hour downloads survive intermediary timeouts. The
 job remains a child of the restore-mode application's lifetime. On Fx shutdown,

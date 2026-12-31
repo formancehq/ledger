@@ -82,11 +82,14 @@ func (DownloadState) EnumDescriptor() ([]byte, []int) {
 }
 
 type StartDownloadBackupRequest struct {
-	state         protoimpl.MessageState  `protogen:"open.v1"`
-	BucketId      string                  `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"` // Namespace prefix for backup files (default: cluster-id from server config)
-	Storage       *commonpb.BackupStorage `protobuf:"bytes,2,opt,name=storage,proto3" json:"storage,omitempty"`                   // Backup storage backend (s3 or azure)
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState  `protogen:"open.v1"`
+	BucketId string                  `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"` // Namespace prefix for backup files (default: cluster-id from server config)
+	Storage  *commonpb.BackupStorage `protobuf:"bytes,2,opt,name=storage,proto3" json:"storage,omitempty"`                   // Backup storage backend (s3 or azure)
+	// Ignore the optional index inventory and rebuild from validated primary
+	// history on first startup. By default, a damaged supported index fails restore.
+	RebuildReadIndex bool `protobuf:"varint,3,opt,name=rebuild_read_index,json=rebuildReadIndex,proto3" json:"rebuild_read_index,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *StartDownloadBackupRequest) Reset() {
@@ -131,6 +134,13 @@ func (x *StartDownloadBackupRequest) GetStorage() *commonpb.BackupStorage {
 		return x.Storage
 	}
 	return nil
+}
+
+func (x *StartDownloadBackupRequest) GetRebuildReadIndex() bool {
+	if x != nil {
+		return x.RebuildReadIndex
+	}
+	return false
 }
 
 type StartDownloadBackupResponse struct {
@@ -605,10 +615,11 @@ var File_restore_proto protoreflect.FileDescriptor
 
 const file_restore_proto_rawDesc = "" +
 	"\n" +
-	"\rrestore.proto\x12\arestore\x1a\fcommon.proto\"j\n" +
+	"\rrestore.proto\x12\arestore\x1a\fcommon.proto\"\x98\x01\n" +
 	"\x1aStartDownloadBackupRequest\x12\x1b\n" +
 	"\tbucket_id\x18\x01 \x01(\tR\bbucketId\x12/\n" +
-	"\astorage\x18\x02 \x01(\v2\x15.common.BackupStorageR\astorage\"4\n" +
+	"\astorage\x18\x02 \x01(\v2\x15.common.BackupStorageR\astorage\x12,\n" +
+	"\x12rebuild_read_index\x18\x03 \x01(\bR\x10rebuildReadIndex\"4\n" +
 	"\x1bStartDownloadBackupResponse\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"1\n" +
 	"\x18GetDownloadStatusRequest\x12\x15\n" +

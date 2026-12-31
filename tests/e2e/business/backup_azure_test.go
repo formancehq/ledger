@@ -186,5 +186,13 @@ var _ = Describe("Azure Blob Backup", Ordered, func() {
 		for _, file := range after.Checkpoint.Files {
 			Expect(azureBlobExists(ctx, azureClient, file.Key)).To(BeTrue())
 		}
+		seed := after.Checkpoint.ReadIndex
+		Expect(seed).NotTo(BeNil())
+		Expect(seed.Version).To(Equal(uint32(backup.ReadIndexVersion)))
+		Expect(seed.Files).NotTo(BeEmpty())
+		for _, file := range seed.Files {
+			Expect(azureBlobExists(ctx, azureClient, file.Key)).To(BeTrue(),
+				"read-index object %s must survive checkpoint replacement", file.Key)
+		}
 	})
 })
