@@ -2,16 +2,19 @@ package http
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/adapter/json"
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
@@ -24,27 +27,27 @@ type pagedBody struct {
 	HasMore  bool   `json:"hasMore"`
 }
 
-func decodeToken(t *testing.T, token string) pagecursor.Cursor {
-	t.Helper()
-
-	c, err := pagecursor.Decode(token)
-	require.NoError(t, err)
-
-	return c
-}
-
 func TestHandleListAccounts_PageLinks(t *testing.T) {
 	t.Parallel()
 
+	token := pagecursor.Cursor{Key: "a"}.Encode()
+	next := pagecursor.Cursor{Key: "c"}.Encode()
+	previous := pagecursor.Cursor{Key: "b", Back: true}.Encode()
+
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAccounts(gomock.Any(), "ledger1", uint32(3), "a", gomock.Any(), false).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, _ string, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
-			return cursor.NewSliceCursor([]*commonpb.Account{{Address: "b"}, {Address: "c"}, {Address: "d"}}), nil
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+			require.Equal(t, "ledger1", req.GetLedger())
+			require.Equal(t, uint32(2), req.GetOptions().GetPageSize())
+			require.Equal(t, token, req.GetOptions().GetCursor())
+			require.False(t, req.GetOptions().GetReverse())
+
+			return pageOf([]*commonpb.Account{{Address: "b"}, {Address: "c"}}).withLinks(next, previous), nil
 		}).Times(1)
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/accounts?pageSize=2&cursor="+pagecursor.Cursor{Key: "a"}.Encode(), nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/accounts?pageSize=2&cursor="+token, nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
@@ -58,24 +61,30 @@ func TestHandleListAccounts_PageLinks(t *testing.T) {
 	require.Equal(t, "b", body.Data[0].Address)
 	require.Equal(t, "c", body.Data[1].Address)
 	require.True(t, body.HasMore)
-	require.Equal(t, pagecursor.Cursor{Key: "c"}, decodeToken(t, body.Next))
-	require.Equal(t, pagecursor.Cursor{Key: "b", Back: true}, decodeToken(t, body.Previous))
+	require.Equal(t, next, body.Next)
+	require.Equal(t, previous, body.Previous)
 }
 
 func TestHandleListAccounts_BackPage(t *testing.T) {
 	t.Parallel()
 
-	// A back page reads the opposite order from its key and is returned in
-	// query order.
+	// The back token and reverse flag reach the controller as sent; the page
+	// it returns is served in its order.
+	token := pagecursor.Cursor{Key: "d", Back: true}.Encode()
+	next := pagecursor.Cursor{Key: "c"}.Encode()
+
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAccounts(gomock.Any(), "ledger1", uint32(3), "d", gomock.Any(), true).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, _ string, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
-			return cursor.NewSliceCursor([]*commonpb.Account{{Address: "c"}, {Address: "b"}}), nil
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+			require.Equal(t, token, req.GetOptions().GetCursor())
+			require.True(t, req.GetOptions().GetReverse())
+
+			return pageOf([]*commonpb.Account{{Address: "b"}, {Address: "c"}}).withLinks(next, ""), nil
 		}).Times(1)
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/accounts?pageSize=2&cursor="+pagecursor.Cursor{Key: "d", Back: true}.Encode(), nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/accounts?pageSize=2&reverse=true&cursor="+token, nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
@@ -88,8 +97,8 @@ func TestHandleListAccounts_BackPage(t *testing.T) {
 	require.Len(t, body.Data, 2)
 	require.Equal(t, "b", body.Data[0].Address)
 	require.Equal(t, "c", body.Data[1].Address)
-	require.Equal(t, pagecursor.Cursor{Key: "c"}, decodeToken(t, body.Next))
-	require.Empty(t, body.Previous, "no row before b was read")
+	require.Equal(t, next, body.Next)
+	require.Empty(t, body.Previous)
 }
 
 func TestHandleListAccounts_InvalidCursor(t *testing.T) {
@@ -105,82 +114,82 @@ func TestHandleListAccounts_InvalidCursor(t *testing.T) {
 	srv.handleListAccounts(w, r)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.Contains(t, w.Body.String(), `"errorCode":"INVALID_REQUEST"`)
+	require.Contains(t, w.Body.String(), "invalid cursor")
 }
 
-func TestPageSorted(t *testing.T) {
+func TestHandleListAccounts_EmptyPageHasEmptyData(t *testing.T) {
 	t.Parallel()
 
-	rows := []string{"a", "b", "c", "d", "e"}
-	key := func(s string) string { return s }
+	backend := NewMockBackend(gomock.NewController(t))
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).Return(pageOf[*commonpb.Account](nil), nil).Times(1)
+	srv := newTestServer(t, backend)
+
+	w := httptest.NewRecorder()
+	r := newRequest(t, http.MethodGet, "/ledger1/accounts", nil, map[string]string{
+		"ledgerName": "ledger1",
+	})
+
+	srv.handleListAccounts(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	require.JSONEq(t, `{"data":[],"hasMore":false}`, w.Body.String())
+}
+
+func TestParsePageOptions(t *testing.T) {
+	t.Parallel()
+
+	token := pagecursor.Cursor{Key: "k", Back: true}.Encode()
 
 	for _, tc := range []struct {
-		name     string
-		query    pageQuery
-		page     []string
-		next     *pagecursor.Cursor
-		previous *pagecursor.Cursor
+		name   string
+		target string
+		want   *commonpb.ListOptions
 	}{
+		{name: "defaults", target: "/x", want: &commonpb.ListOptions{PageSize: query.DefaultPageSize}},
+		{name: "clamped", target: "/x?pageSize=5000", want: &commonpb.ListOptions{PageSize: query.MaxPageSize}},
 		{
-			name:  "first page",
-			query: pageQuery{size: 2},
-			page:  []string{"a", "b"},
-			next:  &pagecursor.Cursor{Key: "b"},
-		},
-		{
-			name:     "resumed page",
-			query:    pageQuery{size: 2, cursor: pagecursor.Cursor{Key: "b"}},
-			page:     []string{"c", "d"},
-			next:     &pagecursor.Cursor{Key: "d"},
-			previous: &pagecursor.Cursor{Key: "c", Back: true},
-		},
-		{
-			name:     "back page",
-			query:    pageQuery{size: 2, cursor: pagecursor.Cursor{Key: "c", Back: true}, reverse: true},
-			page:     []string{"a", "b"},
-			next:     &pagecursor.Cursor{Key: "b"},
-			previous: nil,
-		},
-		{
-			name:     "last page",
-			query:    pageQuery{size: 2, cursor: pagecursor.Cursor{Back: true}, reverse: true},
-			page:     []string{"d", "e"},
-			previous: &pagecursor.Cursor{Key: "d", Back: true},
-		},
-		{
-			name:     "reverse order",
-			query:    pageQuery{size: 2, cursor: pagecursor.Cursor{Key: "d"}, reverse: true},
-			page:     []string{"c", "b"},
-			next:     &pagecursor.Cursor{Key: "b"},
-			previous: &pagecursor.Cursor{Key: "c", Back: true},
-		},
-		{
-			name:     "cursor past the end",
-			query:    pageQuery{size: 2, cursor: pagecursor.Cursor{Key: "z"}},
-			page:     []string{},
-			previous: &pagecursor.Cursor{Back: true},
+			name:   "verbatim",
+			target: "/x?pageSize=7&reverse=true&cursor=" + token,
+			want:   &commonpb.ListOptions{PageSize: 7, Reverse: true, Cursor: token},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			page, links := pageSorted(tc.query, rows, key)
-			require.Equal(t, tc.page, page)
-
-			if tc.next == nil {
-				require.Empty(t, links.Next)
-			} else {
-				require.Equal(t, *tc.next, decodeToken(t, links.Next))
-			}
-
-			require.Equal(t, links.Next != "", links.HasMore)
-
-			if tc.previous == nil {
-				require.Empty(t, links.Previous)
-			} else {
-				require.Equal(t, *tc.previous, decodeToken(t, links.Previous))
-			}
+			w := httptest.NewRecorder()
+			opts, ok := parsePageOptions(w, httptest.NewRequest(http.MethodGet, tc.target, nil))
+			require.True(t, ok)
+			require.True(t, proto.Equal(tc.want, opts), "got %v", opts)
 		})
 	}
 
-	require.Equal(t, []string{"a", "b", "c", "d", "e"}, rows, "pageSorted must not reorder its input")
+	for _, target := range []string{"/x?pageSize=abc", "/x?cursor=notacursor"} {
+		w := httptest.NewRecorder()
+		_, ok := parsePageOptions(w, httptest.NewRequest(http.MethodGet, target, nil))
+		require.False(t, ok, target)
+		require.Equal(t, http.StatusBadRequest, w.Code, target)
+		require.Contains(t, w.Body.String(), `"errorCode":"INVALID_REQUEST"`, target)
+	}
+
+	w := httptest.NewRecorder()
+	_, ok := parsePageOptions(w, httptest.NewRequest(http.MethodGet, "/x?cursor="+pagecursor.Cursor{Key: "users:1"}.Encode(), nil))
+	require.True(t, ok, "a string key is valid outside decimal-keyed endpoints")
+
+	w = httptest.NewRecorder()
+	_, ok = parseDecimalPageOptions(w, httptest.NewRequest(http.MethodGet, "/x?cursor="+pagecursor.Cursor{Key: "users:1"}.Encode(), nil))
+	require.False(t, ok)
+	require.Contains(t, w.Body.String(), `is not a decimal id`)
+}
+
+func TestDrainPageClosesAndPropagatesFailure(t *testing.T) {
+	t.Parallel()
+
+	page := pageOf([]int{1, 2}).failingWith(errors.New("boom")).withLinks("next", "")
+
+	w := httptest.NewRecorder()
+	_, _, ok := drainPage[int](w, httptest.NewRequest(http.MethodGet, "/x", nil), page)
+	require.False(t, ok)
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.True(t, page.closed)
 }

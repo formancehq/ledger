@@ -2,10 +2,9 @@ package http
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
 // handleListTransactions handles GET /{ledgerName}/transactions to list a
@@ -49,15 +48,8 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	page, ok := parsePageQuery(w, r)
+	opts, ok := parseDecimalPageOptions(w, r)
 	if !ok {
-		return
-	}
-
-	afterTxID, err := query.CursorUint64(page.cursor)
-	if err != nil {
-		writeBadRequest(w, "INVALID_REQUEST", err)
-
 		return
 	}
 
@@ -108,10 +100,10 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) 
 
 	filters = append(filters, generic)
 
-	filter := combineFilters(filters...)
+	opts.Filter = combineFilters(filters...)
 
 	profile.EnterExecute()
-	cursor, err := s.backend.ListTransactions(ctx, ledgerName, page.fetchSize(), transactionAfterID(page.cursor.Key, afterTxID), filter, page.reverse)
+	page, err := s.backend.ListTransactions(ctx, &servicepb.ListTransactionsRequest{Ledger: ledgerName, Options: opts})
 	profile.LeaveExecute()
 
 	if err != nil {
@@ -120,22 +112,11 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	transactions, links, ok := drainPage(w, r, page, cursor, func(tx *commonpb.Transaction) string {
-		return strconv.FormatUint(tx.GetId(), 10)
-	})
+	transactions, links, ok := drainPage(w, r, page)
 	if !ok {
 		return
 	}
 
 	finishProfile(w, r, profile)
 	writePageOK(w, r, transactions, links)
-}
-
-// transactionAfterID keeps an explicit zero distinct from an empty cursor.
-func transactionAfterID(key string, id uint64) *uint64 {
-	if key == "" {
-		return nil
-	}
-
-	return &id
 }

@@ -305,8 +305,8 @@ Filtering and enrichment use the same main snapshot. A filtered read propagates
 metadata-read failures instead of returning a successful incomplete selection.
 There is no index build or projection wait. The scan costs O(L × (M + C)) for L
 examined ledgers, M metadata entries per ledger and C filter nodes; compilation
-retains O(C) predicates. HTTP retains the existing materialized name sort;
-gRPC stops after the page/lookahead unless reverse traversal requires collection.
+retains O(C) predicates. Both transports stop after the page and its
+lookahead row unless reverse traversal requires collection.
 The existing listing scan and snapshot lifetime remain the resource boundary.
 Cancellation is checked between candidate rows. Revisit this scan strategy if
 ledger count or per-ledger metadata makes it insufficient for the workload.

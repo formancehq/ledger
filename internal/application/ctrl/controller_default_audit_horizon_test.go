@@ -57,7 +57,7 @@ func TestListAuditEntriesTrimsProjectionAheadOfMainSnapshot(t *testing.T) {
 	}}}
 	ctrl := NewDefaultController(nil, store, logger, attributes.New(), rs, nil, meter, nil)
 
-	c, err := ctrl.ListAuditEntriesFrom(context.Background(), store, rs, 10, 0, filter, false)
+	c, err := ctrl.listAuditEntriesFrom(context.Background(), store, rs, 10, 0, filter, false)
 	require.NoError(t, err)
 
 	entries, err := cursor.Collect(c)
@@ -65,6 +65,6 @@ func TestListAuditEntriesTrimsProjectionAheadOfMainSnapshot(t *testing.T) {
 	require.Len(t, entries, 1, "audit candidates beyond the main-store audit head must be trimmed before materialization")
 	require.Equal(t, uint64(1), entries[0].GetSequence())
 
-	_, err = ctrl.ListAuditEntriesFrom(context.Background(), store, rs, 10, 0, &commonpb.QueryFilter{}, false)
+	_, err = ctrl.listAuditEntriesFrom(context.Background(), store, rs, 10, 0, &commonpb.QueryFilter{}, false)
 	require.Equal(t, codes.InvalidArgument, status.Code(err), "a malformed filter must fail in audit-filter compilation")
 }

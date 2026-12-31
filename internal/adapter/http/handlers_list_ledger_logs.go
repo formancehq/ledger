@@ -2,10 +2,9 @@ package http
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
 // handleListLedgerLogs handles GET /{ledgerName}/logs to list logs for a
@@ -17,15 +16,8 @@ func (s *Server) handleListLedgerLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, ok := parsePageQuery(w, r)
+	opts, ok := parseDecimalPageOptions(w, r)
 	if !ok {
-		return
-	}
-
-	afterLogID, err := query.CursorUint64(page.cursor)
-	if err != nil {
-		writeBadRequest(w, "INVALID_REQUEST", err)
-
 		return
 	}
 
@@ -77,23 +69,16 @@ func (s *Server) handleListLedgerLogs(w http.ResponseWriter, r *http.Request) {
 
 	filters = append(filters, generic)
 
-	filter := combineFilters(filters...)
+	opts.Filter = combineFilters(filters...)
 
-	cursor, err := s.backend.ListLogs(r.Context(), ledgerName, afterLogID, page.fetchSize(), filter, page.reverse)
+	page, err := s.backend.ListLogs(r.Context(), &servicepb.ListLogsRequest{Ledger: ledgerName, Options: opts})
 	if err != nil {
 		handleError(w, r, err)
 
 		return
 	}
 
-	logs, links, ok := drainPage(w, r, page, cursor, func(l *commonpb.Log) string {
-		apply := l.GetPayload().GetApply()
-		if apply == nil {
-			return ""
-		}
-
-		return strconv.FormatUint(apply.GetLog().GetId(), 10)
-	})
+	logs, links, ok := drainPage(w, r, page)
 	if !ok {
 		return
 	}

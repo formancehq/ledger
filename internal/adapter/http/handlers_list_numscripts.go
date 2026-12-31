@@ -2,10 +2,8 @@ package http
 
 import (
 	"net/http"
-	"slices"
-	"strings"
 
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
 // handleListNumscripts handles GET /{ledgerName}/numscripts to list the greatest
@@ -16,21 +14,22 @@ func (s *Server) handleListNumscripts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, ok := parsePageQuery(w, r)
+	opts, ok := parsePageOptions(w, r)
 	if !ok {
 		return
 	}
 
-	scripts, err := s.backend.ListNumscripts(r.Context(), ledgerName)
+	page, err := s.backend.ListNumscripts(r.Context(), &servicepb.ListNumscriptsRequest{Ledger: ledgerName, Options: opts})
 	if err != nil {
 		handleError(w, r, err)
 
 		return
 	}
 
-	name := func(n *commonpb.NumscriptInfo) string { return n.GetName() }
-	slices.SortFunc(scripts, func(a, b *commonpb.NumscriptInfo) int { return strings.Compare(name(a), name(b)) })
+	scripts, links, ok := drainPage(w, r, page)
+	if !ok {
+		return
+	}
 
-	scripts, links := pageSorted(page, scripts, name)
 	writePageOK(w, r, scripts, links)
 }

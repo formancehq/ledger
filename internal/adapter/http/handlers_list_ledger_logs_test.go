@@ -11,8 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
@@ -20,9 +21,9 @@ func TestHandleListLedgerLogs_Success(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint64, _ uint32, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
-			return cursor.NewSliceCursor([]*commonpb.Log{
+	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
+			return pageOf([]*commonpb.Log{
 				{Sequence: 1},
 				{Sequence: 2},
 			}), nil
@@ -47,8 +48,8 @@ func TestHandleListLedgerLogs_JSONOutput(t *testing.T) {
 		Metadata: map[string]*commonpb.MetadataValue{"tier": commonpb.NewStringValue("gold")},
 	}}}}
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(
-		cursor.NewSliceCursor([]*commonpb.Log{{Sequence: 7, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{LedgerName: "ledger1", Log: wantLog}}}}}), nil,
+	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any()).Return(
+		pageOf([]*commonpb.Log{{Sequence: 7, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{LedgerName: "ledger1", Log: wantLog}}}}}), nil,
 	)
 	srv := newTestServer(t, backend)
 	w := httptest.NewRecorder()
@@ -78,9 +79,9 @@ func TestHandleListLedgerLogs_Empty(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint64, _ uint32, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
-			return cursor.NewSliceCursor[*commonpb.Log](nil), nil
+	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
+			return pageOf[*commonpb.Log](nil), nil
 		},
 	).AnyTimes()
 	srv := newTestServer(t, backend)
@@ -139,6 +140,8 @@ func TestHandleListLedgerLogs_InvalidCursor(t *testing.T) {
 		srv.handleListLedgerLogs(w, r)
 
 		require.Equal(t, http.StatusBadRequest, w.Code, token)
+		require.Contains(t, w.Body.String(), `"errorCode":"INVALID_REQUEST"`, token)
+		require.Contains(t, w.Body.String(), "invalid cursor", token)
 	}
 }
 
@@ -176,9 +179,9 @@ func TestHandleListLedgerLogs_WithDateFilters(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint64, _ uint32, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
-			return cursor.NewSliceCursor[*commonpb.Log](nil), nil
+	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
+			return pageOf[*commonpb.Log](nil), nil
 		},
 	).AnyTimes()
 	srv := newTestServer(t, backend)
@@ -327,17 +330,18 @@ func TestHandleListLedgerLogs_DateBounds(t *testing.T) {
 
 			backend := NewMockBackend(gomock.NewController(t))
 			if tc.wantBackend {
-				backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-					func(_ context.Context, _ string, _ uint64, _ uint32, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
+				backend.EXPECT().ListLogs(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, req *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
+						filter := req.GetOptions().GetFilter()
 						capturedFilter = filter
 
-						return cursor.NewSliceCursor[*commonpb.Log](nil), nil
+						return pageOf[*commonpb.Log](nil), nil
 					},
 				).Times(1)
 			} else {
 				// On a validation error the backend must never be reached: any
 				// call fails the test.
-				backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+				backend.EXPECT().ListLogs(gomock.Any(), gomock.Any()).Times(0)
 			}
 
 			srv := newTestServer(t, backend)
@@ -390,16 +394,23 @@ func TestHandleListLedgerLogs_DateBounds(t *testing.T) {
 func TestHandleListLedgerLogs_WithCursor(t *testing.T) {
 	t.Parallel()
 
+	token := pagecursor.Cursor{Key: "42", Back: true}.Encode()
+
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), "ledger1", uint64(42), uint32(11), gomock.Any(), true).DoAndReturn(
-		func(_ context.Context, _ string, _ uint64, _ uint32, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
-			return cursor.NewSliceCursor[*commonpb.Log](nil), nil
+	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
+			require.Equal(t, "ledger1", req.GetLedger())
+			require.Equal(t, uint32(10), req.GetOptions().GetPageSize())
+			require.Equal(t, token, req.GetOptions().GetCursor())
+			require.False(t, req.GetOptions().GetReverse())
+
+			return pageOf[*commonpb.Log](nil), nil
 		},
 	).Times(1)
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/logs?pageSize=10&cursor="+pagecursor.Cursor{Key: "42", Back: true}.Encode(), nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/logs?pageSize=10&cursor="+token, nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 

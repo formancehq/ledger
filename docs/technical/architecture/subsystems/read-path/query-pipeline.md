@@ -362,12 +362,14 @@ A token that does not decode, or whose key is not a valid position for the endpo
 
 ### Serving a page
 
-`Cursor.ReadReverse(reverse)` gives the order the source is read in: the requested order for a forward token, the opposite order for a back token. Either way the source resumes from the same exclusive key and is sized `pageSize + 1`; the extra row is a *peek* that proves a further page exists without advertising a phantom one on a result of exactly `pageSize` rows. The streamer (`sendPagedToStream`, `internal/adapter/grpc/stream_helper.go`) then:
+Controller list methods take the transport request (`servicepb.List*Request`) as-is and return a `query.Page`: the page's rows in requested order, then its adjacent-page tokens, available once the rows are exhausted (`internal/query/page.go`). Transports only render it: gRPC streams the rows and publishes the tokens as trailers (`sendPageToStream`, `internal/adapter/grpc/stream_helper.go`); HTTP returns them beside `data` (`internal/adapter/http/pagination.go`).
 
-1. **Forward page:** streams rows as they are read, up to `pageSize`.
-2. **Back page:** buffers at most `pageSize + 1` rows, drops the peek, and sends the page reversed, so it reaches the client in the requested order.
+`query.ParsePageRequest` decodes the token and clamps the page size. `Cursor.ReadReverse(reverse)` gives the order the source is read in: the requested order for a forward token, the opposite order for a back token. Either way the source resumes from the same exclusive key and is sized `pageSize + 1`; the extra row is a *peek* that proves a further page exists without advertising a phantom one on a result of exactly `pageSize` rows. `query.Paginate` then serves:
 
-HTTP list handlers do the same through `pagecursor.Page` (`internal/adapter/http/pagination.go`). Ledgers, signing keys and numscripts are small collections: the handler sorts them by key and pages the slice in memory (`pageSorted` over HTTP, `ApplyHandlerPagination` over gRPC).
+1. **Forward page:** rows as they are read, up to `pageSize`.
+2. **Back page:** buffers at most `pageSize + 1` rows, drops the peek, and serves the page reversed, so it reaches the client in the requested order.
+
+Ledgers, signing keys and numscripts are small collections read from the start in key order: `query.PaginateSorted` collects them for a reverse read and skips to the cursor key.
 
 ### Links
 
@@ -384,7 +386,7 @@ HTTP list handlers do the same through `pagecursor.Page` (`internal/adapter/http
 
 ### Routed reads
 
-A follower that routes a read to the leader (`BucketGrpcClient`) has already resolved the token: it forwards the exclusive position as a forward token, with the read direction it computed as `reverse`, and builds the links itself from the rows it receives. The leader caps its response at its own page limit, so a follower that asked for `MaxPageSize + 1` rows can see a full page end in EOF. The routed cursor (`upstreamPeekCursor`) therefore treats the leader's `x-next-cursor` trailer only as a "more rows exist" signal, exposed through `cursor.MoreReporter` (`internal/pkg/cursor/cursor.go`) and read with `cursor.SourceHasMore`; the leader's token itself is never relayed.
+A follower that routes a read to the leader (`BucketGrpcClient`) forwards the request unchanged and relays the leader's page: its rows as received, then its `x-next-cursor` and `x-previous-cursor` trailers as the page's tokens (`forwardedPage`, `internal/adapter/grpc/cursor.go`). Nothing is re-paged on the follower, so every list option reaches the leader without per-endpoint code.
 
 ## Special read paths
 

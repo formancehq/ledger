@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strconv"
 
 	ggrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -17,7 +16,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
-	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
 // BucketGrpcClient implements Controller by forwarding requests via gRPC to the leader.
@@ -89,21 +87,13 @@ func (g *BucketGrpcClient) GetTransaction(ctx context.Context, ledgerName string
 	return resp.GetTransaction(), nil
 }
 
-func (g *BucketGrpcClient) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
-	stream, err := g.client.ListTransactions(ctx, &servicepb.ListTransactionsRequest{
-		Ledger: ledgerName,
-		Options: &commonpb.ListOptions{
-			PageSize: pageSize,
-			Cursor:   transactionResumeToken(afterTxID),
-			Reverse:  reverse,
-			Filter:   filter,
-		},
-	})
+func (g *BucketGrpcClient) ListTransactions(ctx context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
+	stream, err := g.client.ListTransactions(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 
-	return NewUpstreamPeekCursor(ctx, stream), nil
+	return newForwardedPage(ctx, stream), nil
 }
 
 func (g *BucketGrpcClient) GetAccount(ctx context.Context, ledgerName string, address string, opts ctrl.GetAccountOptions) (*commonpb.Account, error) {
@@ -114,80 +104,31 @@ func (g *BucketGrpcClient) GetAccount(ctx context.Context, ledgerName string, ad
 	})
 }
 
-func (g *BucketGrpcClient) ListAccounts(ctx context.Context, ledgerName string, pageSize uint32, afterAddress string, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Account], error) {
-	stream, err := g.client.ListAccounts(ctx, &servicepb.ListAccountsRequest{
-		Ledger: ledgerName,
-		Options: &commonpb.ListOptions{
-			PageSize: pageSize,
-			Cursor:   resumeToken(afterAddress),
-			Reverse:  reverse,
-			Filter:   filter,
-		},
-	})
+func (g *BucketGrpcClient) ListAccounts(ctx context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+	stream, err := g.client.ListAccounts(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 
-	return NewUpstreamPeekCursor(ctx, stream), nil
+	return newForwardedPage(ctx, stream), nil
 }
 
-func (g *BucketGrpcClient) ListLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
-	stream, err := g.client.ListLogs(ctx, &servicepb.ListLogsRequest{
-		Ledger: ledgerName,
-		Options: &commonpb.ListOptions{
-			PageSize: pageSize,
-			Cursor:   uint64ResumeToken(afterSequence),
-			Reverse:  reverse,
-			Filter:   filter,
-		},
-	})
+func (g *BucketGrpcClient) ListLogs(ctx context.Context, req *servicepb.ListLogsRequest) (query.Page[*commonpb.Log], error) {
+	stream, err := g.client.ListLogs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 
-	return NewUpstreamPeekCursor(ctx, stream), nil
+	return newForwardedPage(ctx, stream), nil
 }
 
-func (g *BucketGrpcClient) ListLedgers(ctx context.Context, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
-	// Drain every leader page via x-next-cursor. The Controller.ListLedgers
-	// interface does not propagate the caller's cursor to the leader, so a
-	// trailer-peek shim would only ever see the first leader page and the
-	// follower-side skip predicate would never reach later ledgers. See
-	// ListSigningKeys / ListNumscripts for the same pattern.
-	var (
-		ledgers []*commonpb.LedgerInfo
-		nextCur string
-	)
-
-	for {
-		stream, err := g.client.ListLedgers(ctx, &servicepb.ListLedgersRequest{
-			Options: &commonpb.ListOptions{Cursor: nextCur, Filter: filter},
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		for {
-			ledger, recvErr := stream.Recv()
-			if errors.Is(recvErr, io.EOF) {
-				break
-			}
-
-			if recvErr != nil {
-				return nil, recvErr
-			}
-
-			ledgers = append(ledgers, ledger)
-		}
-
-		if next := nextCursorFromTrailer(stream.Trailer()); next != "" {
-			nextCur = next
-
-			continue
-		}
-
-		return cursor.NewSliceCursor(ledgers), nil
+func (g *BucketGrpcClient) ListLedgers(ctx context.Context, req *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error) {
+	stream, err := g.client.ListLedgers(ctx, req)
+	if err != nil {
+		return nil, err
 	}
+
+	return newForwardedPage(ctx, stream), nil
 }
 
 func (g *BucketGrpcClient) GetLedgerByName(ctx context.Context, name string) (*commonpb.LedgerInfo, error) {
@@ -196,20 +137,13 @@ func (g *BucketGrpcClient) GetLedgerByName(ctx context.Context, name string) (*c
 	})
 }
 
-func (g *BucketGrpcClient) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
-	stream, err := g.client.ListAuditEntries(ctx, &servicepb.ListAuditEntriesRequest{
-		Options: &commonpb.ListOptions{
-			PageSize: pageSize,
-			Cursor:   uint64ResumeToken(afterSequence),
-			Reverse:  reverse,
-			Filter:   filter,
-		},
-	})
+func (g *BucketGrpcClient) ListAuditEntries(ctx context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+	stream, err := g.client.ListAuditEntries(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 
-	return NewUpstreamPeekCursor(ctx, stream), nil
+	return newForwardedPage(ctx, stream), nil
 }
 
 func (g *BucketGrpcClient) GetLog(ctx context.Context, sequence uint64) (*commonpb.Log, error) {
@@ -224,75 +158,13 @@ func (g *BucketGrpcClient) GetAuditEntry(ctx context.Context, sequence uint64) (
 	})
 }
 
-func (g *BucketGrpcClient) ListSigningKeys(ctx context.Context) (cursor.Cursor[*commonpb.SigningKey], error) {
-	// Follow x-next-cursor across pages — when this client wraps a routed
-	// (leader) controller the upstream caps each call at the server's
-	// default page, so a single stream would only ever return one page.
-	var (
-		keys    []*commonpb.SigningKey
-		nextCur string
-	)
-
-	for {
-		stream, err := g.client.ListSigningKeys(ctx, &servicepb.ListSigningKeysRequest{
-			Options: &commonpb.ListOptions{Cursor: nextCur},
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		for {
-			key, recvErr := stream.Recv()
-			if errors.Is(recvErr, io.EOF) {
-				break
-			}
-
-			if recvErr != nil {
-				return nil, recvErr
-			}
-
-			keys = append(keys, key)
-		}
-
-		if next := nextCursorFromTrailer(stream.Trailer()); next != "" {
-			nextCur = next
-
-			continue
-		}
-
-		return cursor.NewSliceCursor(keys), nil
-	}
-}
-
-// resumeToken forwards a controller-level exclusive position as a forward
-// page token in the order the caller already resolved. The empty key is no
-// position.
-func resumeToken(after string) string {
-	if after == "" {
-		return ""
+func (g *BucketGrpcClient) ListSigningKeys(ctx context.Context, req *servicepb.ListSigningKeysRequest) (query.Page[*commonpb.SigningKey], error) {
+	stream, err := g.client.ListSigningKeys(ctx, req)
+	if err != nil {
+		return nil, err
 	}
 
-	return pagecursor.Cursor{Key: after}.Encode()
-}
-
-// uint64ResumeToken is resumeToken for endpoints keyed by a decimal id; zero
-// is no position.
-func uint64ResumeToken(after uint64) string {
-	if after == 0 {
-		return ""
-	}
-
-	return resumeToken(strconv.FormatUint(after, 10))
-}
-
-// nextCursorFromTrailer mirrors cmdutil.NextCursorFromTrailer without
-// pulling the CLI package into the gRPC adapter.
-func nextCursorFromTrailer(trailer metadata.MD) string {
-	if vals := trailer.Get(NextCursorTrailerKey); len(vals) > 0 {
-		return vals[0]
-	}
-
-	return ""
+	return newForwardedPage(ctx, stream), nil
 }
 
 func (g *BucketGrpcClient) GetMetadataSchemaStatus(ctx context.Context, ledgerName string) (*servicepb.GetMetadataSchemaStatusResponse, error) {
@@ -407,45 +279,13 @@ func (g *BucketGrpcClient) GetTemplateUsage(ctx context.Context, ledger, name st
 	})
 }
 
-func (g *BucketGrpcClient) ListNumscripts(ctx context.Context, ledger string) ([]*commonpb.NumscriptInfo, error) {
-	// Follow x-next-cursor across pages — see ListSigningKeys for the
-	// rationale (this client may wrap a routed leader controller whose
-	// per-call response is capped at the server default page).
-	var (
-		scripts []*commonpb.NumscriptInfo
-		nextCur string
-	)
-
-	for {
-		stream, err := g.client.ListNumscripts(ctx, &servicepb.ListNumscriptsRequest{
-			Ledger:  ledger,
-			Options: &commonpb.ListOptions{Cursor: nextCur},
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		for {
-			info, recvErr := stream.Recv()
-			if errors.Is(recvErr, io.EOF) {
-				break
-			}
-
-			if recvErr != nil {
-				return nil, recvErr
-			}
-
-			scripts = append(scripts, info)
-		}
-
-		if next := nextCursorFromTrailer(stream.Trailer()); next != "" {
-			nextCur = next
-
-			continue
-		}
-
-		return scripts, nil
+func (g *BucketGrpcClient) ListNumscripts(ctx context.Context, req *servicepb.ListNumscriptsRequest) (query.Page[*commonpb.NumscriptInfo], error) {
+	stream, err := g.client.ListNumscripts(ctx, req)
+	if err != nil {
+		return nil, err
 	}
+
+	return newForwardedPage(ctx, stream), nil
 }
 
 func (g *BucketGrpcClient) ListNumscriptVersions(ctx context.Context, ledger, name string) (string, []*commonpb.NumscriptVersionEntry, error) {
@@ -501,20 +341,10 @@ func (g *BucketGrpcClient) ListIndexes(ctx context.Context, req *servicepb.ListI
 	}
 
 	// Stream lazily rather than draining the whole registry into a slice on
-	// the follower: NewUpstreamPeekCursor yields each Index as Recv delivers
-	// it, so the first item is available before the leader sends EOF and peak
-	// memory is O(1) instead of O(total). Matches ListTransactions /
-	// ListAccounts / ListLogs.
-	return NewUpstreamPeekCursor(ctx, stream), nil
+	// the follower: each Index is yielded as Recv delivers it, so the first
+	// item is available before the leader sends EOF and peak memory is O(1)
+	// instead of O(total).
+	return NewGRPCIdentityCursor(ctx, stream), nil
 }
 
 var _ ctrl.Controller = (*BucketGrpcClient)(nil)
-
-// transactionResumeToken preserves an explicit transaction ID zero.
-func transactionResumeToken(after *uint64) string {
-	if after == nil {
-		return ""
-	}
-
-	return pagecursor.Cursor{Key: strconv.FormatUint(*after, 10)}.Encode()
-}

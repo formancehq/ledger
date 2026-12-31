@@ -17,10 +17,10 @@ import (
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 )
 
 // --------------------------------------------------------------------------
@@ -61,9 +61,9 @@ func TestNewHandler_SystemRoutesUnderReservedSegment(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListSigningKeys(gomock.Any()).DoAndReturn(
-		func(_ context.Context) (cursor.Cursor[*commonpb.SigningKey], error) {
-			return cursor.NewSliceCursor([]*commonpb.SigningKey{{KeyId: "k1"}}), nil
+	backend.EXPECT().ListSigningKeys(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListSigningKeysRequest) (query.Page[*commonpb.SigningKey], error) {
+			return pageOf([]*commonpb.SigningKey{{KeyId: "k1"}}), nil
 		}).AnyTimes()
 	// The pre-move `/v3/signing-keys` falls through to `/v3/{ledgerName}`
 	// (handleGetLedger with ledgerName="signing-keys"); stub GetLedgerByName so
@@ -764,8 +764,8 @@ func TestHandleListAccounts_BackendError(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, _ string, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
 			return nil, commonpb.ErrNoLeader
 		}).AnyTimes()
 	srv := newTestServer(t, backend)
@@ -784,9 +784,9 @@ func TestHandleListAccounts_CursorIterationError(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, _ string, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
-			return &errorCursor[*commonpb.Account]{err: errors.New("cursor iteration failed")}, nil
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+			return pageOf[*commonpb.Account](nil).failingWith(errors.New("cursor iteration failed")), nil
 		}).AnyTimes()
 	srv := newTestServer(t, backend)
 
@@ -813,9 +813,9 @@ func TestHandleListAllLedgers_CursorIterationError(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLedgers(gomock.Any(), nil).DoAndReturn(
-		func(_ context.Context, _ *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
-			return &errorCursor[*commonpb.LedgerInfo]{err: errors.New("cursor error")}, nil
+	backend.EXPECT().ListLedgers(gomock.Any(), unfilteredLedgers()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error) {
+			return pageOf[*commonpb.LedgerInfo](nil).failingWith(errors.New("cursor error")), nil
 		}).AnyTimes()
 	srv := newTestServer(t, backend)
 
@@ -1399,9 +1399,9 @@ func TestNewHandler_ListAllLedgersRoute(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLedgers(gomock.Any(), nil).DoAndReturn(
-		func(_ context.Context, _ *commonpb.QueryFilter) (cursor.Cursor[*commonpb.LedgerInfo], error) {
-			return cursor.NewSliceCursor[*commonpb.LedgerInfo](nil), nil
+	backend.EXPECT().ListLedgers(gomock.Any(), unfilteredLedgers()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListLedgersRequest) (query.Page[*commonpb.LedgerInfo], error) {
+			return pageOf[*commonpb.LedgerInfo](nil), nil
 		}).AnyTimes()
 
 	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
@@ -1413,27 +1413,6 @@ func TestNewHandler_ListAllLedgersRoute(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 }
-
-// --------------------------------------------------------------------------
-// errorCursor helper for testing cursor iteration errors
-// --------------------------------------------------------------------------
-
-// errorCursor is a cursor that returns an error on the first Next() call.
-type errorCursor[T any] struct {
-	err error
-}
-
-func (c *errorCursor[T]) Next() (T, error) {
-	var zero T
-
-	return zero, c.err
-}
-
-func (c *errorCursor[T]) Close() error {
-	return nil
-}
-
-var _ cursor.Cursor[any] = (*errorCursor[any])(nil)
 
 // --------------------------------------------------------------------------
 // handlers_bulk.go: writeBulkResponse with log that has Data with created transaction

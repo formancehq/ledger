@@ -19,7 +19,6 @@ import (
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	v2 "github.com/formancehq/ledger/v3/internal/adapter/v2"
 	"github.com/formancehq/ledger/v3/internal/adapter/v2/celrewrite"
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
@@ -54,7 +53,7 @@ func TestLedgerInfoReadResponsesRedactCredentials(t *testing.T) {
 				original := proto.Clone(ledger)
 				backend := NewMockBackend(gomock.NewController(t))
 				if path == "/v3/" {
-					backend.EXPECT().ListLedgers(gomock.Any(), nil).Return(cursor.NewSliceCursor([]*commonpb.LedgerInfo{ledger}), nil)
+					backend.EXPECT().ListLedgers(gomock.Any(), unfilteredLedgers()).Return(pageOf([]*commonpb.LedgerInfo{ledger}), nil)
 				} else {
 					backend.EXPECT().GetLedgerByName(gomock.Any(), "mirror").Return(ledger, nil)
 				}
@@ -89,7 +88,7 @@ func TestLedgerInfoReadWithoutRedactorLeavesResponseUntouched(t *testing.T) {
 			ledger := &commonpb.LedgerInfo{Name: "mirror", MirrorSource: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: endpoint}}}}
 			backend := NewMockBackend(gomock.NewController(t))
 			if path == "/v3/" {
-				backend.EXPECT().ListLedgers(gomock.Any(), nil).Return(cursor.NewSliceCursor([]*commonpb.LedgerInfo{ledger}), nil)
+				backend.EXPECT().ListLedgers(gomock.Any(), unfilteredLedgers()).Return(pageOf([]*commonpb.LedgerInfo{ledger}), nil)
 			} else {
 				backend.EXPECT().GetLedgerByName(gomock.Any(), "mirror").Return(ledger, nil)
 			}
@@ -107,7 +106,7 @@ func TestLedgerInfoReadMarshalFailureReturnsInternalError(t *testing.T) {
 			backend := NewMockBackend(gomock.NewController(t))
 			ledger := &commonpb.LedgerInfo{Name: "mirror", Mode: commonpb.LedgerMode(999)}
 			if path == "/v3/" {
-				backend.EXPECT().ListLedgers(gomock.Any(), nil).Return(cursor.NewSliceCursor([]*commonpb.LedgerInfo{ledger}), nil)
+				backend.EXPECT().ListLedgers(gomock.Any(), unfilteredLedgers()).Return(pageOf([]*commonpb.LedgerInfo{ledger}), nil)
 			} else {
 				backend.EXPECT().GetLedgerByName(gomock.Any(), "mirror").Return(ledger, nil)
 			}
@@ -158,7 +157,7 @@ func TestLedgerInfoReadRewriteRules(t *testing.T) {
 			ledger := &commonpb.LedgerInfo{Name: "mirror", Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: source}
 			backend := NewMockBackend(gomock.NewController(t))
 			if tc.path == "/v3/" {
-				backend.EXPECT().ListLedgers(gomock.Any(), nil).Return(cursor.NewSliceCursor([]*commonpb.LedgerInfo{ledger}), nil)
+				backend.EXPECT().ListLedgers(gomock.Any(), unfilteredLedgers()).Return(pageOf([]*commonpb.LedgerInfo{ledger}), nil)
 			} else {
 				backend.EXPECT().GetLedgerByName(gomock.Any(), "mirror").Return(ledger, nil)
 			}

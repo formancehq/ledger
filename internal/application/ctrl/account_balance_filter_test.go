@@ -91,7 +91,7 @@ func TestListAccountsBalanceFilters(t *testing.T) {
 			filter, err := filterexpr.Parse(tc.expr, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
 			require.NoError(t, err)
 			collect := func(reverse bool, after string, size uint32) []string {
-				page, err := controller.ListAccounts(t.Context(), ledger, size, after, filter, reverse)
+				page, err := controller.listAccounts(t.Context(), ledger, size, after, filter, reverse)
 				require.NoError(t, err)
 				rows, err := cursor.Collect(page)
 				require.NoError(t, err)

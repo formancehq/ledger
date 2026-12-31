@@ -10,12 +10,14 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/go-libs/v5/pkg/authn/oidc"
 
 	"github.com/formancehq/ledger/v3/internal/adapter/auth"
 	appctrl "github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/domain/attribution"
+	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -26,11 +28,11 @@ import (
 // newRecvStream returns a generated mock ServerStreamingClient[T] that yields
 // each item from items in order then io.EOF. If recvErr is non-nil, Recv
 // returns (nil, recvErr) on every call instead. Trailer() returns an empty
-// metadata.MD by default so the cursor-pagination helpers in
-// BucketGrpcClient see "no more pages" rather than panicking.
+// metadata.MD, so a forwarded page carries no links.
 func newRecvStream[T any](ctrl *gomock.Controller, items []*T, recvErr error) *MockServerStreamingClient[T] {
 	stream := NewMockServerStreamingClient[T](ctrl)
 	stream.EXPECT().Trailer().Return(metadata.MD{}).AnyTimes()
+	stream.EXPECT().CloseSend().Return(nil).AnyTimes()
 	if recvErr != nil {
 		stream.EXPECT().Recv().DoAndReturn(func() (*T, error) {
 			return nil, recvErr
@@ -95,7 +97,7 @@ func TestListTransactions_Success(t *testing.T) {
 	mock.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).Return(stream, nil)
 
 	client := NewLedgerGrpcClient(mock)
-	cursor, err := client.ListTransactions(context.Background(), "ledger1", 10, nil, nil, false)
+	cursor, err := client.ListTransactions(context.Background(), &servicepb.ListTransactionsRequest{Ledger: "ledger1", Options: &commonpb.ListOptions{PageSize: 10}})
 	require.NoError(t, err)
 
 	tx1, err := cursor.Next()
@@ -114,21 +116,19 @@ func TestListTransactions_ForwardZeroCursor(t *testing.T) {
 	t.Parallel()
 	controller := gomock.NewController(t)
 	mock := NewMockBucketServiceClient(controller)
-	zero := uint64(0)
+	token := pagecursor.Cursor{Key: "0", Back: true}.Encode()
 	mock.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, req *servicepb.ListTransactionsRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[commonpb.Transaction], error) {
-			decoded, err := pagecursor.Decode(req.GetOptions().GetCursor())
-			require.NoError(t, err)
-			require.Equal(t, "0", decoded.Key)
+			require.Equal(t, token, req.GetOptions().GetCursor())
 
-			stream := newRecvStream[commonpb.Transaction](controller, nil, nil)
-			stream.EXPECT().CloseSend().Return(nil)
-
-			return stream, nil
+			return newRecvStream[commonpb.Transaction](controller, nil, nil), nil
 		},
 	)
 	client := NewLedgerGrpcClient(mock)
-	page, err := client.ListTransactions(t.Context(), "ledger1", 10, &zero, nil, true)
+	page, err := client.ListTransactions(t.Context(), &servicepb.ListTransactionsRequest{
+		Ledger:  "ledger1",
+		Options: &commonpb.ListOptions{PageSize: 10, Cursor: token, Reverse: true},
+	})
 	require.NoError(t, err)
 	require.NoError(t, page.Close())
 }
@@ -141,7 +141,7 @@ func TestListTransactions_StreamError(t *testing.T) {
 	mock.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).Return(nil, errors.New("stream init failed"))
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListTransactions(context.Background(), "ledger1", 10, nil, nil, false)
+	_, err := client.ListTransactions(context.Background(), &servicepb.ListTransactionsRequest{Ledger: "ledger1", Options: &commonpb.ListOptions{PageSize: 10}})
 	require.Error(t, err)
 }
 
@@ -250,7 +250,7 @@ func TestListAccounts_Success(t *testing.T) {
 	mock.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).Return(stream, nil)
 
 	client := NewLedgerGrpcClient(mock)
-	cursor, err := client.ListAccounts(context.Background(), "ledger1", 10, "", nil, false)
+	cursor, err := client.ListAccounts(context.Background(), &servicepb.ListAccountsRequest{Ledger: "ledger1", Options: &commonpb.ListOptions{PageSize: 10}})
 	require.NoError(t, err)
 
 	acc1, err := cursor.Next()
@@ -270,7 +270,7 @@ func TestListAccounts_StreamError(t *testing.T) {
 	mock.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).Return(nil, errors.New("stream error"))
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListAccounts(context.Background(), "ledger1", 10, "", nil, false)
+	_, err := client.ListAccounts(context.Background(), &servicepb.ListAccountsRequest{Ledger: "ledger1", Options: &commonpb.ListOptions{PageSize: 10}})
 	require.Error(t, err)
 }
 
@@ -292,16 +292,14 @@ func TestListLogs_Success(t *testing.T) {
 		})
 
 	client := NewLedgerGrpcClient(mock)
-	cursor, err := client.ListLogs(context.Background(), "ledger1", 0, 10, nil, false)
+	cursor, err := client.ListLogs(context.Background(), &servicepb.ListLogsRequest{Ledger: "ledger1", Options: &commonpb.ListOptions{PageSize: 10}})
 	require.NoError(t, err)
 
 	log1, err := cursor.Next()
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), log1.GetSequence())
 
-	// Verify cursor is not set when afterSequence is 0
 	require.Empty(t, capturedListLogsReq.GetOptions().GetCursor())
-	// Verify ledger is set
 	require.Equal(t, "ledger1", capturedListLogsReq.GetLedger())
 }
 
@@ -320,12 +318,12 @@ func TestListLogs_WithAfterSequence(t *testing.T) {
 		})
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListLogs(context.Background(), "ledger1", 3, 10, nil, false)
+	token := pagecursor.Cursor{Key: "3"}.Encode()
+	_, err := client.ListLogs(context.Background(), &servicepb.ListLogsRequest{Ledger: "ledger1", Options: &commonpb.ListOptions{PageSize: 10, Cursor: token}})
 	require.NoError(t, err)
 
-	// The client forwards the typed afterSequence as a forward page token keyed
-	// by the decimal id — the server decodes it back.
-	require.Equal(t, pagecursor.Cursor{Key: "3"}.Encode(), capturedListLogsReq.GetOptions().GetCursor())
+	// The caller's token reaches the leader as-is; the leader decodes it.
+	require.Equal(t, token, capturedListLogsReq.GetOptions().GetCursor())
 }
 
 func TestListLogs_StreamError(t *testing.T) {
@@ -336,7 +334,7 @@ func TestListLogs_StreamError(t *testing.T) {
 	mock.EXPECT().ListLogs(gomock.Any(), gomock.Any()).Return(nil, errors.New("list logs failed"))
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListLogs(context.Background(), "ledger1", 0, 10, nil, false)
+	_, err := client.ListLogs(context.Background(), &servicepb.ListLogsRequest{Ledger: "ledger1", Options: &commonpb.ListOptions{PageSize: 10}})
 	require.Error(t, err)
 }
 
@@ -352,7 +350,7 @@ func TestListLedgers_Success(t *testing.T) {
 	mock.EXPECT().ListLedgers(gomock.Any(), gomock.Any()).Return(stream, nil)
 
 	client := NewLedgerGrpcClient(mock)
-	cursor, err := client.ListLedgers(context.Background(), nil)
+	cursor, err := client.ListLedgers(context.Background(), &servicepb.ListLedgersRequest{})
 	require.NoError(t, err)
 
 	info1, err := cursor.Next()
@@ -368,7 +366,7 @@ func TestListLedgers_StreamError(t *testing.T) {
 	mock.EXPECT().ListLedgers(gomock.Any(), gomock.Any()).Return(nil, errors.New("list ledgers failed"))
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListLedgers(context.Background(), nil)
+	_, err := client.ListLedgers(context.Background(), &servicepb.ListLedgersRequest{})
 	require.Error(t, err)
 }
 
@@ -415,7 +413,7 @@ func TestListAuditEntries_Success(t *testing.T) {
 	)
 
 	client := NewLedgerGrpcClient(mock)
-	cursor, err := client.ListAuditEntries(context.Background(), 10, 5, nil, false)
+	cursor, err := client.ListAuditEntries(context.Background(), &servicepb.ListAuditEntriesRequest{Options: &commonpb.ListOptions{PageSize: 10, Cursor: pagecursor.Cursor{Key: "5"}.Encode()}})
 	require.NoError(t, err)
 
 	entry, err := cursor.Next()
@@ -431,7 +429,7 @@ func TestListAuditEntries_StreamError(t *testing.T) {
 	mock.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).Return(nil, errors.New("audit error"))
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListAuditEntries(context.Background(), 10, 0, nil, false)
+	_, err := client.ListAuditEntries(context.Background(), &servicepb.ListAuditEntriesRequest{Options: &commonpb.ListOptions{PageSize: 10}})
 	require.Error(t, err)
 }
 
@@ -498,7 +496,7 @@ func TestListSigningKeys_Success(t *testing.T) {
 	mock.EXPECT().ListSigningKeys(gomock.Any(), gomock.Any()).Return(stream, nil)
 
 	client := NewLedgerGrpcClient(mock)
-	cursor, err := client.ListSigningKeys(context.Background())
+	cursor, err := client.ListSigningKeys(context.Background(), &servicepb.ListSigningKeysRequest{})
 	require.NoError(t, err)
 
 	key, err := cursor.Next()
@@ -515,7 +513,7 @@ func TestListSigningKeys_StreamError(t *testing.T) {
 	mock.EXPECT().ListSigningKeys(gomock.Any(), gomock.Any()).Return(nil, wantErr)
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListSigningKeys(context.Background())
+	_, err := client.ListSigningKeys(context.Background(), &servicepb.ListSigningKeysRequest{})
 	require.Error(t, err)
 	require.ErrorIs(t, err, wantErr)
 	require.Equal(t, wantErr.Error(), err.Error(),
@@ -901,7 +899,9 @@ func TestListNumscripts_Success(t *testing.T) {
 	mock.EXPECT().ListNumscripts(gomock.Any(), gomock.Any()).Return(stream, nil)
 
 	client := NewLedgerGrpcClient(mock)
-	scripts, err := client.ListNumscripts(context.Background(), "ledger1")
+	page, err := client.ListNumscripts(context.Background(), &servicepb.ListNumscriptsRequest{Ledger: "ledger1"})
+	require.NoError(t, err)
+	scripts, err := cursor.Collect[*commonpb.NumscriptInfo](page)
 	require.NoError(t, err)
 	require.Len(t, scripts, 2)
 	require.Equal(t, "script1", scripts[0].GetName())
@@ -917,7 +917,7 @@ func TestListNumscripts_StreamInitError(t *testing.T) {
 	mock.EXPECT().ListNumscripts(gomock.Any(), gomock.Any()).Return(nil, wantErr)
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListNumscripts(context.Background(), "ledger1")
+	_, err := client.ListNumscripts(context.Background(), &servicepb.ListNumscriptsRequest{Ledger: "ledger1"})
 	require.Error(t, err)
 	require.ErrorIs(t, err, wantErr)
 	require.Equal(t, wantErr.Error(), err.Error(),
@@ -934,7 +934,9 @@ func TestListNumscripts_StreamRecvError(t *testing.T) {
 	mock.EXPECT().ListNumscripts(gomock.Any(), gomock.Any()).Return(stream, nil)
 
 	client := NewLedgerGrpcClient(mock)
-	_, err := client.ListNumscripts(context.Background(), "ledger1")
+	page, err := client.ListNumscripts(context.Background(), &servicepb.ListNumscriptsRequest{Ledger: "ledger1"})
+	require.NoError(t, err)
+	_, err = page.Next()
 	require.Error(t, err)
 	require.ErrorIs(t, err, wantErr)
 	require.Equal(t, wantErr.Error(), err.Error(),
@@ -950,7 +952,9 @@ func TestListNumscripts_EmptyStream(t *testing.T) {
 	mock.EXPECT().ListNumscripts(gomock.Any(), gomock.Any()).Return(stream, nil)
 
 	client := NewLedgerGrpcClient(mock)
-	scripts, err := client.ListNumscripts(context.Background(), "ledger1")
+	page, err := client.ListNumscripts(context.Background(), &servicepb.ListNumscriptsRequest{Ledger: "ledger1"})
+	require.NoError(t, err)
+	scripts, err := cursor.Collect[*commonpb.NumscriptInfo](page)
 	require.NoError(t, err)
 	require.Empty(t, scripts)
 }
@@ -1170,32 +1174,149 @@ func TestApply_RequiresLeaderExecutionProvenance(t *testing.T) {
 	}
 }
 
-func TestListLedgersForwardsFilterAcrossLeaderPages(t *testing.T) {
+// TestListLedgersForwardsRequestVerbatim pins the forwarding contract: the
+// leader receives the caller's request unchanged and its page reaches the
+// caller unchanged, rows and both adjacent-page tokens included.
+func TestListLedgersForwardsRequestVerbatim(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
 	mock := NewMockBucketServiceClient(mockController)
 	filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_LedgerName{LedgerName: &commonpb.LedgerNameCondition{Match: &commonpb.LedgerNameCondition_Contains{Contains: "customer"}}}}
-	token := pagecursor.Cursor{Key: "customer-a"}.Encode()
-	first := NewMockServerStreamingClient[commonpb.LedgerInfo](mockController)
+	req := &servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{
+		PageSize: 2,
+		Cursor:   pagecursor.Cursor{Key: "customer-c", Back: true}.Encode(),
+		Reverse:  true,
+		Filter:   filter,
+	}}
+	next := pagecursor.Cursor{Key: "customer-b"}.Encode()
+	previous := pagecursor.Cursor{Key: "customer-a", Back: true}.Encode()
+	stream := NewMockServerStreamingClient[commonpb.LedgerInfo](mockController)
 	gomock.InOrder(
-		first.EXPECT().Recv().Return(&commonpb.LedgerInfo{Name: "customer-a"}, nil),
-		first.EXPECT().Recv().Return(nil, io.EOF),
+		stream.EXPECT().Recv().Return(&commonpb.LedgerInfo{Name: "customer-a"}, nil),
+		stream.EXPECT().Recv().Return(&commonpb.LedgerInfo{Name: "customer-b"}, nil),
+		stream.EXPECT().Recv().Return(nil, io.EOF),
 	)
-	first.EXPECT().Trailer().Return(metadata.Pairs(NextCursorTrailerKey, token))
-	second := newRecvStream(mockController, []*commonpb.LedgerInfo{{Name: "customer-b"}}, nil)
-	gomock.InOrder(
-		mock.EXPECT().ListLedgers(gomock.Any(), &servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{Filter: filter}}).Return(first, nil),
-		mock.EXPECT().ListLedgers(gomock.Any(), &servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{Filter: filter, Cursor: token}}).Return(second, nil),
-	)
+	stream.EXPECT().Trailer().Return(metadata.Pairs(NextCursorTrailerKey, next, PreviousCursorTrailerKey, previous)).AnyTimes()
+	stream.EXPECT().CloseSend().Return(nil)
+	mock.EXPECT().ListLedgers(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, got *servicepb.ListLedgersRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[commonpb.LedgerInfo], error) {
+			require.True(t, proto.Equal(req, got), "the leader must receive the request unchanged")
+
+			return stream, nil
+		})
 	client := NewLedgerGrpcClient(mock)
-	listing, err := client.ListLedgers(t.Context(), filter)
+	page, err := client.ListLedgers(t.Context(), req)
 	require.NoError(t, err)
-	defer func() { require.NoError(t, listing.Close()) }()
-	a, err := listing.Next()
+	defer func() { require.NoError(t, page.Close()) }()
+	a, err := page.Next()
 	require.NoError(t, err)
-	b, err := listing.Next()
+	b, err := page.Next()
 	require.NoError(t, err)
 	require.Equal(t, []string{"customer-a", "customer-b"}, []string{a.GetName(), b.GetName()})
-	_, err = listing.Next()
+	_, err = page.Next()
 	require.ErrorIs(t, err, io.EOF)
+	gotNext, gotPrevious := page.Links()
+	require.Equal(t, next, gotNext)
+	require.Equal(t, previous, gotPrevious)
+}
+
+// TestListMethodsForwardRequestVerbatim covers every forwarded list method:
+// each hands the caller's request to the leader's RPC unchanged.
+func TestListMethodsForwardRequestVerbatim(t *testing.T) {
+	t.Parallel()
+	opts := &commonpb.ListOptions{
+		PageSize: 7,
+		Cursor:   pagecursor.Cursor{Key: "42", Back: true}.Encode(),
+		Reverse:  true,
+		Read:     &commonpb.ReadOptions{CheckpointId: 3},
+	}
+	check := func(t *testing.T, want, got proto.Message) {
+		t.Helper()
+		require.True(t, proto.Equal(want, got), "want %v, got %v", want, got)
+	}
+
+	t.Run("transactions", func(t *testing.T) {
+		t.Parallel()
+		c := gomock.NewController(t)
+		mock := NewMockBucketServiceClient(c)
+		req := &servicepb.ListTransactionsRequest{Ledger: "l", Options: opts}
+		mock.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, got *servicepb.ListTransactionsRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[commonpb.Transaction], error) {
+				check(t, req, got)
+
+				return newRecvStream[commonpb.Transaction](c, nil, nil), nil
+			})
+		_, err := NewLedgerGrpcClient(mock).ListTransactions(t.Context(), req)
+		require.NoError(t, err)
+	})
+	t.Run("accounts", func(t *testing.T) {
+		t.Parallel()
+		c := gomock.NewController(t)
+		mock := NewMockBucketServiceClient(c)
+		req := &servicepb.ListAccountsRequest{Ledger: "l", Options: opts}
+		mock.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, got *servicepb.ListAccountsRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[commonpb.Account], error) {
+				check(t, req, got)
+
+				return newRecvStream[commonpb.Account](c, nil, nil), nil
+			})
+		_, err := NewLedgerGrpcClient(mock).ListAccounts(t.Context(), req)
+		require.NoError(t, err)
+	})
+	t.Run("logs", func(t *testing.T) {
+		t.Parallel()
+		c := gomock.NewController(t)
+		mock := NewMockBucketServiceClient(c)
+		req := &servicepb.ListLogsRequest{Ledger: "l", Options: opts}
+		mock.EXPECT().ListLogs(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, got *servicepb.ListLogsRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[commonpb.Log], error) {
+				check(t, req, got)
+
+				return newRecvStream[commonpb.Log](c, nil, nil), nil
+			})
+		_, err := NewLedgerGrpcClient(mock).ListLogs(t.Context(), req)
+		require.NoError(t, err)
+	})
+	t.Run("audit entries", func(t *testing.T) {
+		t.Parallel()
+		c := gomock.NewController(t)
+		mock := NewMockBucketServiceClient(c)
+		req := &servicepb.ListAuditEntriesRequest{Options: opts}
+		mock.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, got *servicepb.ListAuditEntriesRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[auditpb.AuditEntryView], error) {
+				check(t, req, got)
+
+				return newRecvStream[auditpb.AuditEntryView](c, nil, nil), nil
+			})
+		_, err := NewLedgerGrpcClient(mock).ListAuditEntries(t.Context(), req)
+		require.NoError(t, err)
+	})
+	t.Run("signing keys", func(t *testing.T) {
+		t.Parallel()
+		c := gomock.NewController(t)
+		mock := NewMockBucketServiceClient(c)
+		req := &servicepb.ListSigningKeysRequest{Options: opts}
+		mock.EXPECT().ListSigningKeys(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, got *servicepb.ListSigningKeysRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[commonpb.SigningKey], error) {
+				check(t, req, got)
+
+				return newRecvStream[commonpb.SigningKey](c, nil, nil), nil
+			})
+		_, err := NewLedgerGrpcClient(mock).ListSigningKeys(t.Context(), req)
+		require.NoError(t, err)
+	})
+	t.Run("numscripts", func(t *testing.T) {
+		t.Parallel()
+		c := gomock.NewController(t)
+		mock := NewMockBucketServiceClient(c)
+		req := &servicepb.ListNumscriptsRequest{Ledger: "l", Options: opts}
+		mock.EXPECT().ListNumscripts(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, got *servicepb.ListNumscriptsRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[commonpb.NumscriptInfo], error) {
+				check(t, req, got)
+
+				return newRecvStream[commonpb.NumscriptInfo](c, nil, nil), nil
+			})
+		_, err := NewLedgerGrpcClient(mock).ListNumscripts(t.Context(), req)
+		require.NoError(t, err)
+	})
 }

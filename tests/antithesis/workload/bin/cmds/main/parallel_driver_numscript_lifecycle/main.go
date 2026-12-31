@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	ledgergrpc "github.com/formancehq/ledger/v3/internal/adapter/grpc"
+	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/semver"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
@@ -136,19 +139,34 @@ func runNumscriptLifecycle(ctx context.Context, client servicepb.BucketServiceCl
 }
 
 // numscriptIsListed only returns a definitive result after every page succeeds.
-// The routed client follows x-next-cursor using the server's default page size.
+// It follows x-next-cursor using the server's default page size.
 func numscriptIsListed(ctx context.Context, client servicepb.BucketServiceClient, ledger, name string) (bool, error) {
-	scripts, err := ledgergrpc.NewLedgerGrpcClient(client).ListNumscripts(ctx, ledger)
-	if err != nil {
-		return false, err
-	}
-	for _, script := range scripts {
-		if script.GetName() == name {
-			return true, nil
-		}
-	}
+	lister := ledgergrpc.NewLedgerGrpcClient(client)
+	req := &servicepb.ListNumscriptsRequest{Ledger: ledger, Options: &commonpb.ListOptions{}}
+	found := false
 
-	return false, nil
+	for {
+		page, err := lister.ListNumscripts(ctx, req)
+		if err != nil {
+			return false, err
+		}
+
+		scripts, err := cursor.Collect[*commonpb.NumscriptInfo](page)
+		if err != nil {
+			return false, err
+		}
+
+		found = found || slices.ContainsFunc(scripts, func(script *commonpb.NumscriptInfo) bool {
+			return script.GetName() == name
+		})
+
+		next, _ := page.Links()
+		if next == "" {
+			return found, nil
+		}
+
+		req.Options.Cursor = next
+	}
 }
 
 const transferScript = `

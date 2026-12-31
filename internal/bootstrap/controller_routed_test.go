@@ -11,8 +11,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/application/ctrl/ctrlmock"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
-	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -125,6 +123,12 @@ func TestRoutedController_WithLocalBarrierHorizon(t *testing.T) {
 func TestRoutedController_IndexedReadsForwardLocalBarrierHorizon(t *testing.T) {
 	t.Parallel()
 
+	options := &commonpb.ListOptions{PageSize: 10}
+	listTransactionsReq := &servicepb.ListTransactionsRequest{Ledger: "ledger", Options: options}
+	listLogsReq := &servicepb.ListLogsRequest{Ledger: "ledger", Options: options}
+	listAuditEntriesReq := &servicepb.ListAuditEntriesRequest{Options: options}
+	listAccountsReq := &servicepb.ListAccountsRequest{Ledger: "ledger", Options: options}
+
 	for _, tc := range []struct {
 		name   string
 		expect func(*ctrlmock.MockController)
@@ -133,11 +137,10 @@ func TestRoutedController_IndexedReadsForwardLocalBarrierHorizon(t *testing.T) {
 		{
 			name: "list transactions",
 			expect: func(local *ctrlmock.MockController) {
-				local.EXPECT().ListTransactions(barrierHorizonMatcher(42), "ledger", uint32(10), nil, nil, false).
-					Return(cursor.NewSliceCursor([]*commonpb.Transaction{}), nil)
+				local.EXPECT().ListTransactions(barrierHorizonMatcher(42), listTransactionsReq).Return(nil, nil)
 			},
 			call: func(ctx context.Context, routed *RoutedController) error {
-				_, err := routed.ListTransactions(ctx, "ledger", 10, nil, nil, false)
+				_, err := routed.ListTransactions(ctx, listTransactionsReq)
 
 				return err
 			},
@@ -145,11 +148,10 @@ func TestRoutedController_IndexedReadsForwardLocalBarrierHorizon(t *testing.T) {
 		{
 			name: "list logs",
 			expect: func(local *ctrlmock.MockController) {
-				local.EXPECT().ListLogs(barrierHorizonMatcher(42), "ledger", uint64(0), uint32(10), nil, false).
-					Return(cursor.NewSliceCursor([]*commonpb.Log{}), nil)
+				local.EXPECT().ListLogs(barrierHorizonMatcher(42), listLogsReq).Return(nil, nil)
 			},
 			call: func(ctx context.Context, routed *RoutedController) error {
-				_, err := routed.ListLogs(ctx, "ledger", 0, 10, nil, false)
+				_, err := routed.ListLogs(ctx, listLogsReq)
 
 				return err
 			},
@@ -157,11 +159,10 @@ func TestRoutedController_IndexedReadsForwardLocalBarrierHorizon(t *testing.T) {
 		{
 			name: "list audit entries",
 			expect: func(local *ctrlmock.MockController) {
-				local.EXPECT().ListAuditEntries(barrierHorizonMatcher(42), uint32(10), uint64(0), nil, false).
-					Return(cursor.NewSliceCursor([]*auditpb.AuditEntryView{}), nil)
+				local.EXPECT().ListAuditEntries(barrierHorizonMatcher(42), listAuditEntriesReq).Return(nil, nil)
 			},
 			call: func(ctx context.Context, routed *RoutedController) error {
-				_, err := routed.ListAuditEntries(ctx, 10, 0, nil, false)
+				_, err := routed.ListAuditEntries(ctx, listAuditEntriesReq)
 
 				return err
 			},
@@ -169,11 +170,10 @@ func TestRoutedController_IndexedReadsForwardLocalBarrierHorizon(t *testing.T) {
 		{
 			name: "list accounts",
 			expect: func(local *ctrlmock.MockController) {
-				local.EXPECT().ListAccounts(barrierHorizonMatcher(42), "ledger", uint32(10), "", nil, false).
-					Return(cursor.NewSliceCursor([]*commonpb.Account{}), nil)
+				local.EXPECT().ListAccounts(barrierHorizonMatcher(42), listAccountsReq).Return(nil, nil)
 			},
 			call: func(ctx context.Context, routed *RoutedController) error {
-				_, err := routed.ListAccounts(ctx, "ledger", 10, "", nil, false)
+				_, err := routed.ListAccounts(ctx, listAccountsReq)
 
 				return err
 			},

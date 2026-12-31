@@ -14,7 +14,6 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -25,9 +24,9 @@ func TestHandleListAccounts_Success(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, _ string, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
-			return cursor.NewSliceCursor([]*commonpb.Account{
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+			return pageOf([]*commonpb.Account{
 				{Address: "users:001"},
 				{Address: "users:002"},
 			}), nil
@@ -47,31 +46,30 @@ func TestHandleListAccounts_Success(t *testing.T) {
 func TestHandleListAccounts_WithPagination(t *testing.T) {
 	t.Parallel()
 
-	var (
-		capturedPageSize uint32
-		capturedAfter    string
-	)
+	token := pagecursor.Cursor{Key: "users:005"}.Encode()
+
+	var captured *servicepb.ListAccountsRequest
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, pageSize uint32, afterAddress string, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
-			capturedPageSize = pageSize
-			capturedAfter = afterAddress
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+			captured = req
 
-			return cursor.NewSliceCursor[*commonpb.Account](nil), nil
+			return pageOf[*commonpb.Account](nil), nil
 		}).AnyTimes()
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/accounts?pageSize=10&cursor="+pagecursor.Cursor{Key: "users:005"}.Encode(), nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/accounts?pageSize=10&cursor="+token, nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
 	srv.handleListAccounts(w, r)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	require.Equal(t, uint32(11), capturedPageSize, "one row beyond the page detects a next page")
-	require.Equal(t, "users:005", capturedAfter)
+	require.Equal(t, "ledger1", captured.GetLedger())
+	require.Equal(t, uint32(10), captured.GetOptions().GetPageSize())
+	require.Equal(t, token, captured.GetOptions().GetCursor(), "the page token reaches the controller as sent")
 }
 
 // TestHandleListAccounts_PrefixFilterCanonicalReplacement proves the canonical
@@ -88,11 +86,12 @@ func TestHandleListAccounts_PrefixFilterCanonicalReplacement(t *testing.T) {
 		var captured *commonpb.QueryFilter
 
 		backend := NewMockBackend(gomock.NewController(t))
-		backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-			func(_ context.Context, _ string, _ uint32, _ string, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
+		backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+				filter := req.GetOptions().GetFilter()
 				captured = filter
 
-				return cursor.NewSliceCursor[*commonpb.Account](nil), nil
+				return pageOf[*commonpb.Account](nil), nil
 			}).AnyTimes()
 		srv := newTestServer(t, backend)
 
@@ -147,15 +146,15 @@ func TestHandleListAccounts_WithProfileHeader(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, _ string, _ uint32, _ string, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, _ *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
 			// Simulate what the real controller does: populate the profile from context
 			if profile := query.ProfileFromContext(ctx); profile != nil {
 				profile.IndexDuration = 2 * time.Millisecond
 				profile.ItemsCollected = 1
 			}
 
-			return cursor.NewSliceCursor([]*commonpb.Account{
+			return pageOf([]*commonpb.Account{
 				{Address: "alice"},
 			}), nil
 		}).AnyTimes()
@@ -207,9 +206,9 @@ func TestHandleListAccounts_WithoutProfileHeader(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, _ string, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Account], error) {
-			return cursor.NewSliceCursor([]*commonpb.Account{
+	backend.EXPECT().ListAccounts(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListAccountsRequest) (query.Page[*commonpb.Account], error) {
+			return pageOf([]*commonpb.Account{
 				{Address: "alice"},
 			}), nil
 		}).AnyTimes()

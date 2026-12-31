@@ -12,9 +12,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
@@ -22,9 +23,9 @@ func TestHandleListAuditEntries_Success(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
-			return cursor.NewSliceCursor([]*auditpb.AuditEntryView{
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			return pageOf([]*auditpb.AuditEntryView{
 				{Sequence: 1},
 				{Sequence: 2},
 			}), nil
@@ -48,9 +49,9 @@ func TestHandleListAuditEntries_Empty(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
-			return cursor.NewSliceCursor[*auditpb.AuditEntryView](nil), nil
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			return pageOf[*auditpb.AuditEntryView](nil), nil
 		}).AnyTimes()
 	srv := newTestServer(t, backend)
 
@@ -68,18 +69,20 @@ func TestHandleListAuditEntries_Empty(t *testing.T) {
 func TestHandleListAuditEntries_Pagination(t *testing.T) {
 	t.Parallel()
 
-	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), uint32(11), uint64(42), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, pageSize uint32, afterSequence uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
-			require.EqualValues(t, 11, pageSize)
-			require.EqualValues(t, 42, afterSequence)
+	token := pagecursor.Cursor{Key: "42"}.Encode()
 
-			return cursor.NewSliceCursor[*auditpb.AuditEntryView](nil), nil
+	backend := NewMockBackend(gomock.NewController(t))
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			require.EqualValues(t, 10, req.GetOptions().GetPageSize())
+			require.Equal(t, token, req.GetOptions().GetCursor())
+
+			return pageOf[*auditpb.AuditEntryView](nil), nil
 		}).Times(1)
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/_/audit-entries?pageSize=10&cursor="+pagecursor.Cursor{Key: "42"}.Encode(), nil, nil)
+	r := newRequest(t, http.MethodGet, "/_/audit-entries?pageSize=10&cursor="+token, nil, nil)
 
 	srv.handleListAuditEntries(w, r)
 
@@ -90,11 +93,12 @@ func TestHandleListAuditEntries_Reverse(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), true).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, _ *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			reverse := req.GetOptions().GetReverse()
 			require.True(t, reverse)
 
-			return cursor.NewSliceCursor[*auditpb.AuditEntryView](nil), nil
+			return pageOf[*auditpb.AuditEntryView](nil), nil
 		}).Times(1)
 	srv := newTestServer(t, backend)
 
@@ -115,9 +119,9 @@ func TestHandleListAuditEntries_MarshalFailureIsClean500(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
-			return cursor.NewSliceCursor([]*auditpb.AuditEntryView{
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			return pageOf([]*auditpb.AuditEntryView{
 				{
 					Sequence: 1,
 					CallerSnapshot: &commonpb.CallerSnapshot{Principal: &commonpb.CallerSnapshot_Anonymous{
@@ -151,6 +155,8 @@ func TestHandleListAuditEntries_InvalidCursor(t *testing.T) {
 		srv.handleListAuditEntries(w, r)
 
 		require.Equal(t, http.StatusBadRequest, w.Code, token)
+		require.Contains(t, w.Body.String(), `"errorCode":"INVALID_REQUEST"`, token)
+		require.Contains(t, w.Body.String(), "invalid cursor", token)
 	}
 }
 
@@ -174,15 +180,16 @@ func TestHandleListAuditEntries_LedgerFilter(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			filter := req.GetOptions().GetFilter()
 			require.NotNil(t, filter)
 			audit := filter.GetAudit()
 			require.NotNil(t, audit)
 			require.Equal(t, commonpb.AuditField_AUDIT_FIELD_LEDGER, audit.GetField())
 			require.Equal(t, "main", audit.GetStringCond().GetHardcoded())
 
-			return cursor.NewSliceCursor[*auditpb.AuditEntryView](nil), nil
+			return pageOf[*auditpb.AuditEntryView](nil), nil
 		}).Times(1)
 	srv := newTestServer(t, backend)
 
@@ -200,12 +207,13 @@ func TestHandleListAuditEntries_OutcomeFilter(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			filter := req.GetOptions().GetFilter()
 			require.NotNil(t, filter)
 			require.Equal(t, commonpb.AuditField_AUDIT_FIELD_OUTCOME, filter.GetAudit().GetField())
 
-			return cursor.NewSliceCursor[*auditpb.AuditEntryView](nil), nil
+			return pageOf[*auditpb.AuditEntryView](nil), nil
 		}).Times(1)
 	srv := newTestServer(t, backend)
 
@@ -224,13 +232,14 @@ func TestHandleListAuditEntries_StructuredOutcomeFilter(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			filter := req.GetOptions().GetFilter()
 			require.NotNil(t, filter)
 			require.Equal(t, commonpb.AuditField_AUDIT_FIELD_OUTCOME, filter.GetAudit().GetField())
 			require.Equal(t, "failure", filter.GetAudit().GetStringCond().GetHardcoded())
 
-			return cursor.NewSliceCursor[*auditpb.AuditEntryView](nil), nil
+			return pageOf[*auditpb.AuditEntryView](nil), nil
 		}).Times(1)
 	srv := newTestServer(t, backend)
 
@@ -246,14 +255,15 @@ func TestHandleListAuditEntries_IdempotencyKeyPrefixFilter(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
+			filter := req.GetOptions().GetFilter()
 			audit := filter.GetAudit()
 			require.NotNil(t, audit)
 			require.Equal(t, commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY, audit.GetField())
 			require.Equal(t, "import-2026-", audit.GetStringPrefix())
 
-			return cursor.NewSliceCursor[*auditpb.AuditEntryView](nil), nil
+			return pageOf[*auditpb.AuditEntryView](nil), nil
 		}).Times(1)
 	srv := newTestServer(t, backend)
 
@@ -286,8 +296,8 @@ func TestHandleListAuditEntries_UnsupportedFilterMapsTo400(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListAuditEntriesRequest) (query.Page[*auditpb.AuditEntryView], error) {
 			return nil, status.Error(codes.InvalidArgument, "unsupported filter for audit entries")
 		}).Times(1)
 	srv := newTestServer(t, backend)

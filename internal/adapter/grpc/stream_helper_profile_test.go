@@ -9,10 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/query"
-	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
-// spinCursor emits a fixed number of items, burning a measurable amount of
+// spinCursor is a page that emits a fixed number of items, burning a measurable amount of
 // wall-clock inside each Next(). It stands in for the routed-read case where
 // rows are produced lazily from the leader's stream *inside* the send loop:
 // that cost is query execution, not delivery, and the profile has to say so.
@@ -39,11 +38,12 @@ func (c *spinCursor) Next() (*stringItem, error) {
 	return &stringItem{name: "item"}, nil
 }
 
-func (c *spinCursor) Close() error { return nil }
+func (c *spinCursor) Links() (next, previous string) { return "", "" }
+func (c *spinCursor) Close() error                   { return nil }
 
 const spinPerItem = 2 * time.Millisecond
 
-func TestSendPagedToStream_ProfilePhaseAttribution(t *testing.T) {
+func TestSendPageToStream_ProfilePhaseAttribution(t *testing.T) {
 	t.Parallel()
 
 	t.Run("lazy row production is charged to execution and stays in the server total", func(t *testing.T) {
@@ -54,7 +54,7 @@ func TestSendPagedToStream_ProfilePhaseAttribution(t *testing.T) {
 		// an earlier revision gated the per-row split on the caller having asked
 		// for the profile and charged the whole loop to delivery otherwise. Since
 		// Finish() subtracts delivery, a forwarded read that spent seconds inside
-		// cur.Next() reported a sub-millisecond ServerDuration — the log was blind
+		// page.Next() reported a sub-millisecond ServerDuration — the log was blind
 		// in the exact configuration that uses it.
 		ctx, profile := query.WithProfile(context.Background())
 		profile.EnterExecute()
@@ -62,15 +62,15 @@ func TestSendPagedToStream_ProfilePhaseAttribution(t *testing.T) {
 
 		stream := newFakeServerStream[stringItem](t)
 
-		err := sendPagedToStream(
-			ctx, &spinCursor{remaining: 3, per: spinPerItem}, stream, "item", 0, pagecursor.Cursor{}, nil,
+		err := sendPageToStream(
+			ctx, &spinCursor{remaining: 3, per: spinPerItem}, stream, "item",
 		)
 		require.NoError(t, err)
 		require.Len(t, stream.sent, 3)
 
 		// 3 items + the EOF probe all spin, so at least 3 spins are attributed.
 		require.GreaterOrEqual(t, profile.ExecuteDuration, 3*spinPerItem,
-			"cur.Next() time must be attributed to the execution phase")
+			"page.Next() time must be attributed to the execution phase")
 
 		profile.Finish()
 
@@ -96,8 +96,8 @@ func TestSendPagedToStream_ProfilePhaseAttribution(t *testing.T) {
 		stream := newFakeServerStream[stringItem](t)
 		stream.sendDelay = spinPerItem
 
-		err := sendPagedToStream(
-			ctx, &spinCursor{remaining: 3, per: 0}, stream, "item", 0, pagecursor.Cursor{}, nil,
+		err := sendPageToStream(
+			ctx, &spinCursor{remaining: 3, per: 0}, stream, "item",
 		)
 		require.NoError(t, err)
 
@@ -121,8 +121,8 @@ func TestSendPagedToStream_ProfilePhaseAttribution(t *testing.T) {
 
 		stream := newFakeServerStream[stringItem](t)
 
-		err := sendPagedToStream(
-			context.Background(), &spinCursor{remaining: 2, per: 0}, stream, "item", 0, pagecursor.Cursor{}, nil,
+		err := sendPageToStream(
+			context.Background(), &spinCursor{remaining: 2, per: 0}, stream, "item",
 		)
 		require.NoError(t, err)
 		require.Len(t, stream.sent, 2)

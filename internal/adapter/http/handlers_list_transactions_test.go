@@ -13,8 +13,9 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
@@ -22,9 +23,9 @@ func TestHandleListTransactions_Success(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, _ *uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Transaction], error) {
-			return cursor.NewSliceCursor([]*commonpb.Transaction{
+	backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
+			return pageOf([]*commonpb.Transaction{
 				{Id: 1, RevertedByTransaction: 7},
 				{Id: 2},
 			}), nil
@@ -57,46 +58,49 @@ func TestHandleListTransactions_Success(t *testing.T) {
 func TestHandleListTransactions_WithPaginationAndReverse(t *testing.T) {
 	t.Parallel()
 
-	var (
-		capturedPageSize uint32
-		capturedAfter    *uint64
-		capturedReverse  bool
-	)
+	token := pagecursor.Cursor{Key: "42"}.Encode()
+
+	var captured *servicepb.ListTransactionsRequest
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, pageSize uint32, afterTxID *uint64, _ *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
-			capturedPageSize = pageSize
-			capturedAfter = afterTxID
-			capturedReverse = reverse
+	backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
+			captured = req
 
-			return cursor.NewSliceCursor[*commonpb.Transaction](nil), nil
+			return pageOf[*commonpb.Transaction](nil), nil
 		}).AnyTimes()
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/transactions?pageSize=25&reverse=true&cursor="+pagecursor.Cursor{Key: "42"}.Encode(), nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/transactions?pageSize=25&reverse=true&cursor="+token, nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
 	srv.handleListTransactions(w, r)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	require.Equal(t, uint32(26), capturedPageSize, "one row beyond the page detects a next page")
-	require.Equal(t, uint64(42), *capturedAfter)
-	require.True(t, capturedReverse)
+	require.Equal(t, "ledger1", captured.GetLedger())
+	require.Equal(t, uint32(25), captured.GetOptions().GetPageSize())
+	require.Equal(t, token, captured.GetOptions().GetCursor())
+	require.True(t, captured.GetOptions().GetReverse())
 }
 
 func TestHandleListTransactions_ZeroCursorForwarded(t *testing.T) {
 	t.Parallel()
 
+	token := pagecursor.Cursor{Key: "0"}.Encode()
+
 	backend := NewMockBackend(gomock.NewController(t))
-	zero := uint64(0)
-	backend.EXPECT().ListTransactions(gomock.Any(), "ledger1", gomock.Any(), &zero, gomock.Any(), true).
-		Return(cursor.NewSliceCursor[*commonpb.Transaction](nil), nil)
+	backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
+			require.Equal(t, token, req.GetOptions().GetCursor())
+			require.True(t, req.GetOptions().GetReverse())
+
+			return pageOf[*commonpb.Transaction](nil), nil
+		})
 	srv := newTestServer(t, backend)
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/transactions?reverse=true&cursor="+pagecursor.Cursor{Key: "0"}.Encode(), nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/ledger1/transactions?reverse=true&cursor="+token, nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 	srv.handleListTransactions(w, r)
@@ -117,11 +121,12 @@ func TestHandleListTransactions_ReferenceFilterAndDateRange(t *testing.T) {
 		var capturedFilter *commonpb.QueryFilter
 
 		backend := NewMockBackend(gomock.NewController(t))
-		backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-			func(_ context.Context, _ string, _ uint32, _ *uint64, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Transaction], error) {
+		backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
+				filter := req.GetOptions().GetFilter()
 				capturedFilter = filter
 
-				return cursor.NewSliceCursor[*commonpb.Transaction](nil), nil
+				return pageOf[*commonpb.Transaction](nil), nil
 			}).AnyTimes()
 		srv := newTestServer(t, backend)
 
@@ -161,8 +166,10 @@ func TestHandleListTransactions_FractionalDateBounds(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListTransactions(gomock.Any(), "ledger1", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, _ *uint64, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Transaction], error) {
+	backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
+			require.Equal(t, "ledger1", req.GetLedger())
+			filter := req.GetOptions().GetFilter()
 			cond := filter.GetBuiltinUint()
 			require.Equal(t, commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP, cond.GetField())
 			bounds := cond.GetCond()
@@ -172,7 +179,7 @@ func TestHandleListTransactions_FractionalDateBounds(t *testing.T) {
 			require.Equal(t, uint64(123458), bounds.GetMax())
 			require.True(t, bounds.GetMaxExclusive())
 
-			return cursor.NewSliceCursor[*commonpb.Transaction](nil), nil
+			return pageOf[*commonpb.Transaction](nil), nil
 		})
 
 	w := httptest.NewRecorder()
@@ -197,11 +204,12 @@ func TestHandleListTransactions_DualFormatFilter(t *testing.T) {
 		var captured *commonpb.QueryFilter
 
 		backend := NewMockBackend(gomock.NewController(t))
-		backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-			func(_ context.Context, _ string, _ uint32, _ *uint64, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Transaction], error) {
+		backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
+				filter := req.GetOptions().GetFilter()
 				captured = filter
 
-				return cursor.NewSliceCursor[*commonpb.Transaction](nil), nil
+				return pageOf[*commonpb.Transaction](nil), nil
 			}).AnyTimes()
 		srv := newTestServer(t, backend)
 
@@ -256,6 +264,8 @@ func TestHandleListTransactions_InvalidCursor(t *testing.T) {
 		srv.handleListTransactions(w, r)
 
 		require.Equal(t, http.StatusBadRequest, w.Code, token)
+		require.Contains(t, w.Body.String(), `"errorCode":"INVALID_REQUEST"`, token)
+		require.Contains(t, w.Body.String(), "invalid cursor", token)
 	}
 }
 
@@ -318,8 +328,8 @@ func TestHandleListTransactions_BackendError(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, _ uint32, _ *uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Transaction], error) {
+	backend.EXPECT().ListTransactions(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ *servicepb.ListTransactionsRequest) (query.Page[*commonpb.Transaction], error) {
 			return nil, errors.New("backend broke")
 		}).AnyTimes()
 	srv := newTestServer(t, backend)

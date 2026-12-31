@@ -74,10 +74,10 @@ partial final pages, keys equal to/between/outside matches, and a backward
 cursor with no key. Require exclusive continuation, unchanged query order,
 complete traversal and page round trips. An empty resumed forward page links
 back to the tail; an empty resumed backward page links to the head. Follow
-those links to verify the recovery window. Check one-row lookahead and an
-upstream source capped exactly at page size with `MoreReporter` evidence;
-trace whether each real wrapper preserves the evidence its consumer needs.
-Do not treat a source cap as clean complete exhaustion.
+those links to verify the recovery window. Check one-row lookahead and that
+`query.Paginate` reads no more than it; trace each controller's source and
+wrapper chain into it. A routed read relays the leader's page and tokens
+unchanged, so it must not be re-paged on the follower.
 
 Inject iteration failure before the first row, after a partial page and during
 lookahead through supported `FilteredCursor`, `SkipWhileCursor`, `Reverse`,

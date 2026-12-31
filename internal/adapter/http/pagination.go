@@ -2,51 +2,60 @@ package http
 
 import (
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/formancehq/ledger/v3/internal/adapter/json"
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
-// pageQuery is the paging part of a list request: the pageSize, cursor and
-// reverse query parameters.
-type pageQuery struct {
-	size   uint32
-	cursor pagecursor.Cursor
-	// reverse is the order the source must be read in: the requested order
-	// with the cursor's direction applied.
-	reverse bool
+// parsePageOptions parses the pageSize, cursor and reverse query parameters
+// into the paging part of a ListOptions, writing a 400 on a malformed value.
+// The controller serving the page decodes the cursor again; checking it here
+// keeps the decode error in the response.
+func parsePageOptions(w http.ResponseWriter, r *http.Request) (*commonpb.ListOptions, bool) {
+	opts, _, ok := parsePageOptionsCursor(w, r)
+
+	return opts, ok
 }
 
-// fetchSize asks the source for one row beyond the page, so a further page
-// is detected without a spurious empty round-trip.
-func (q pageQuery) fetchSize() uint32 {
-	return q.size + 1
-}
-
-// parsePageQuery parses pageSize, cursor and reverse, writing a 400 on a
-// malformed value.
-func parsePageQuery(w http.ResponseWriter, r *http.Request) (pageQuery, bool) {
-	size, ok := parsePageSize(w, r)
+// parseDecimalPageOptions is parsePageOptions for endpoints keyed by a
+// decimal id.
+func parseDecimalPageOptions(w http.ResponseWriter, r *http.Request) (*commonpb.ListOptions, bool) {
+	opts, c, ok := parsePageOptionsCursor(w, r)
 	if !ok {
-		return pageQuery{}, false
+		return nil, false
 	}
 
-	c, err := query.DecodeCursor(r.URL.Query().Get("cursor"))
+	if _, err := query.CursorUint64(c); err != nil {
+		writeBadRequest(w, "INVALID_REQUEST", err)
+
+		return nil, false
+	}
+
+	return opts, true
+}
+
+func parsePageOptionsCursor(w http.ResponseWriter, r *http.Request) (*commonpb.ListOptions, pagecursor.Cursor, bool) {
+	size, ok := parsePageSize(w, r)
+	if !ok {
+		return nil, pagecursor.Cursor{}, false
+	}
+
+	token := r.URL.Query().Get("cursor")
+
+	c, err := query.DecodeCursor(token)
 	if err != nil {
 		writeBadRequest(w, "INVALID_REQUEST", err)
 
-		return pageQuery{}, false
+		return nil, pagecursor.Cursor{}, false
 	}
 
-	return pageQuery{
-		size:    size,
-		cursor:  c,
-		reverse: c.ReadReverse(queryParamBool(r, "reverse")),
-	}, true
+	return &commonpb.ListOptions{
+		PageSize: size,
+		Cursor:   token,
+		Reverse:  queryParamBool(r, "reverse"),
+	}, c, true
 }
 
 // pageLinks are the adjacent-page tokens of a paged list response. HasMore
@@ -65,59 +74,17 @@ type pagedResponse struct {
 	HasMore  bool   `json:"hasMore"`
 }
 
-// buildPage turns rows read in q.reverse order into the requested page, in
-// query order, with its links. more reports a further row known to the
-// source beyond the rows it delivered.
-func buildPage[T any](q pageQuery, rows []T, more bool, keyOf func(T) string) ([]T, pageLinks) {
-	page, next, previous := pagecursor.Page(q.cursor, rows, q.size, more, keyOf)
-	if page == nil {
-		page = []T{}
-	}
-
-	return page, pageLinks{Next: next, Previous: previous, HasMore: next != ""}
-}
-
-// drainPage drains a source read in q.reverse order and builds the page.
-// It writes the error response and returns false when the source fails.
-func drainPage[T any](w http.ResponseWriter, r *http.Request, q pageQuery, c cursor.Cursor[T], keyOf func(T) string) ([]T, pageLinks, bool) {
-	rows, ok := drainCursor(w, r, c)
+// drainPage drains a page and returns its rows with its links. It writes the
+// error response and returns false when the page fails.
+func drainPage[T any](w http.ResponseWriter, r *http.Request, page query.Page[T]) ([]T, pageLinks, bool) {
+	rows, ok := drainCursor(w, r, page)
 	if !ok {
 		return nil, pageLinks{}, false
 	}
 
-	page, links := buildPage(q, rows, cursor.SourceHasMore(c), keyOf)
+	next, previous := page.Links()
 
-	return page, links, true
-}
-
-// pageSorted serves q from rows already sorted ascending by keyOf, for
-// collections small enough to be listed whole.
-func pageSorted[T any](q pageQuery, rows []T, keyOf func(T) string) ([]T, pageLinks) {
-	if q.reverse {
-		rows = slices.Clone(rows)
-		slices.Reverse(rows)
-	}
-
-	if key := q.cursor.Key; key != "" {
-		start := len(rows)
-
-		for i, row := range rows {
-			cmp := strings.Compare(keyOf(row), key)
-			if q.reverse && cmp < 0 || !q.reverse && cmp > 0 {
-				start = i
-
-				break
-			}
-		}
-
-		rows = rows[start:]
-	}
-
-	if uint64(len(rows)) > uint64(q.fetchSize()) {
-		rows = rows[:q.fetchSize()]
-	}
-
-	return buildPage(q, rows, false, keyOf)
+	return rows, pageLinks{Next: next, Previous: previous, HasMore: next != ""}, true
 }
 
 // writePageOK writes a 200 paged list response. The body is marshaled before
