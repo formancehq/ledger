@@ -30,6 +30,9 @@
 # set: one request names a cluster policy setting and the revision to carry it,
 # so the leader commits it while the driver keeps writing. Both rendezvous are
 # served by one loop, so a policy change never overlaps a restore.
+#
+# In the background, it times every ledger pod stop, from the deletion request
+# until the pod is gone, as hits of one assertion per stop-time bucket.
 set -uo pipefail
 
 NS="${NAMESPACE:-default}"
@@ -62,6 +65,87 @@ BACKUP_ARGS=(--driver s3 "${S3_ARGS[@]}" --sync)
 log() { echo "[restore-orchestrator] $*"; }
 
 k() { kubectl -n "$NS" "$@"; }
+
+# Upper bounds, in seconds, of the ledger pod stop-time buckets. The last is
+# the ledger's default --total-stop-timeout.
+STOP_BUCKETS=(2 5 10 25)
+# Ledger pods being deleted, one "UID REQUESTED NAME" line each, REQUESTED
+# being when their deletion was requested.
+STOP_PENDING=""
+
+# stop_bucket SECONDS -- prints the assertion message of SECONDS' bucket.
+stop_bucket() {
+	local lo=0 hi
+	for hi in "${STOP_BUCKETS[@]}"; do
+		if [ "$1" -lt "$hi" ]; then
+			printf 'ledger pod stop took %s-%ss\n' "$lo" "$hi"
+			return
+		fi
+		lo="$hi"
+	done
+	printf 'ledger pod stop took %ss or more\n' "$lo"
+}
+
+# emit_assertion MESSAGE HIT DETAILS -- writes an always-true assertion to the
+# Antithesis SDK fallback output, so its example count is how often MESSAGE
+# was reached and it never fails a run. HIT=false only declares it.
+emit_assertion() {
+	[ -n "${ANTITHESIS_OUTPUT_DIR:-}" ] || return 0
+	jq -nc --arg m "$1" --argjson hit "$2" --argjson d "$3" '{antithesis_assert: {
+		id: $m, message: $m, assert_type: "always", display_type: "AlwaysOrUnreachable",
+		hit: $hit, must_hit: false, condition: true, details: $d,
+		location: {class: "", function: "poll_pod_stops", file: "tests/antithesis/workload/restore-orchestrator.sh",
+			begin_line: 0, begin_column: 0}}}' >> "$ANTITHESIS_OUTPUT_DIR/sdk.jsonl"
+}
+
+declare_stop_buckets() {
+	local lo=0 hi
+	for hi in "${STOP_BUCKETS[@]}"; do
+		emit_assertion "$(stop_bucket "$lo")" false '{}'
+		lo="$hi"
+	done
+	emit_assertion "$(stop_bucket "$lo")" false '{}'
+}
+
+# poll_pod_stops NOW -- records each ledger pod that finished stopping since
+# the last poll as one hit of its stop-time bucket: from the deletion request
+# until the pod is gone, which is what a rollout or a teardown waits per pod.
+# deletionTimestamp is the grace deadline, so the request is that minus the
+# grace period.
+poll_pod_stops() {
+	local now="$1" out uid at pod line seconds deleting=""
+	out=$(k get pods -o json | jq -r --arg prefix "$POD_PREFIX-" '.items[]
+		| select((.metadata.name | startswith($prefix)) and .metadata.deletionTimestamp != null)
+		| "\(.metadata.uid) \((.metadata.deletionTimestamp | fromdateiso8601) - (.metadata.deletionGracePeriodSeconds // 0)) \(.metadata.name)"') || return 0
+	while read -r uid at pod; do
+		[ -n "$uid" ] || continue
+		if line=$(grep -m1 "^$uid " <<< "$STOP_PENDING"); then
+			deleting+="$line"$'\n'
+		else
+			deleting+="$uid $at $pod"$'\n'
+		fi
+	done <<< "$out"
+	while read -r uid at pod; do
+		[ -n "$uid" ] || continue
+		if grep -q "^$uid " <<< "$deleting"; then
+			continue
+		fi
+		seconds=$(( now - at ))
+		[ "$seconds" -ge 0 ] || seconds=0
+		log "pod $pod stopped in ${seconds}s"
+		emit_assertion "$(stop_bucket "$seconds")" true \
+			"$(jq -nc --arg pod "$pod" --argjson s "$seconds" '{pod: $pod, seconds: $s}')"
+	done <<< "$STOP_PENDING"
+	STOP_PENDING="$deleting"
+}
+
+watch_pod_stops() {
+	declare_stop_buckets
+	while true; do
+		poll_pod_stops "$(date +%s)"
+		sleep 1
+	done
+}
 
 # exec_ledgerctl POD ARGS... -- runs ledgerctl inside a ledger pod with the
 # pod-local server address and cluster credentials (the operator-e2e idiom).
@@ -412,6 +496,8 @@ service_policy_request() {
 }
 
 main() {
+	watch_pod_stops &
+
 	log "waiting for $STS to reach $REPLICAS ready replicas"
 	wait_ready_replicas "$REPLICAS" 1800 || log "WARNING: cluster not ready at startup; continuing"
 

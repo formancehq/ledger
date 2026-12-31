@@ -14,12 +14,11 @@ import (
 )
 
 // entityListParams holds the parameters for a generic entity listing.
-// T is the entity identifier type ([]byte for both txIDs and account addresses).
+// T is the resume-position type (string addresses or uint64 IDs).
 //
-// Note: there is deliberately no `indexVersionFor` field on this struct.
-// listEntities builds its own resolver bound to the snapshot it
-// iterates — see the comment on listEntities for why the resolver
-// MUST share the iteration snapshot.
+// listEntities fills indexVersionFor with a resolver bound to its iteration
+// snapshot. Callers must not supply a resolver from another view — see the
+// comment on listEntities for why the resolver must share that snapshot.
 type entityListParams[T interface{ ~string | ~uint64 }] struct {
 	target       commonpb.QueryTarget
 	ledgerName   string
@@ -50,6 +49,24 @@ type entityListParams[T interface{ ~string | ~uint64 }] struct {
 	// have folded entities committed after the main handle (see
 	// query.AlignedIndexSnapshot). nil admits everything.
 	horizonKeep func([]byte) (bool, error)
+}
+
+// compileOptions borrows the resolved inputs for one compilation. Each call
+// gets a fresh KeyBuilder; snapshot and lease ownership stays with the caller.
+func (p entityListParams[T]) compileOptions(indexReader dal.PebbleReader) query.CompileOptions {
+	return query.CompileOptions{
+		IndexReader:     indexReader,
+		KeyBuilder:      dal.NewKeyBuilder(),
+		Target:          p.target,
+		LedgerName:      p.ledgerName,
+		Schema:          p.schema,
+		LedgerInfo:      p.info,
+		IndexRegistry:   p.indexRegistry,
+		IndexVersionFor: p.indexVersionFor,
+		Profile:         p.profile,
+		MainReader:      p.pebbleReader,
+		Pin:             p.pin,
+	}
 }
 
 // entityListResult holds the result of a listEntities call.
@@ -146,21 +163,7 @@ func listWithoutIndex[T interface{ ~string | ~uint64 }](snap dal.PebbleReader, p
 
 // listAscending returns entities in natural ascending order using the compiled iterator.
 func listAscending[T interface{ ~string | ~uint64 }](indexReader dal.PebbleReader, params entityListParams[T], out *[][]byte) error {
-	kb := dal.NewKeyBuilder()
-
-	compiled, err := query.Compile(params.filter, query.CompileOptions{
-		IndexReader:     indexReader,
-		KeyBuilder:      kb,
-		Target:          params.target,
-		LedgerName:      params.ledgerName,
-		Schema:          params.schema,
-		LedgerInfo:      params.info,
-		IndexRegistry:   params.indexRegistry,
-		IndexVersionFor: params.indexVersionFor,
-		Profile:         params.profile,
-		MainReader:      params.pebbleReader,
-		Pin:             params.pin,
-	})
+	compiled, err := query.Compile(params.filter, params.compileOptions(indexReader))
 	if err != nil {
 		return domain.WrapCompileError(err)
 	}
@@ -289,21 +292,7 @@ func newReverseIterator[T interface{ ~string | ~uint64 }](indexReader dal.Pebble
 // seeking to the first entity <= before and stepping over an exact match, so
 // the wire cursor keeps its meaning.
 func listDescFiltered[T interface{ ~string | ~uint64 }](indexReader dal.PebbleReader, params entityListParams[T], out *[][]byte) error {
-	kb := dal.NewKeyBuilder()
-
-	compiled, err := query.CompileReverse(params.filter, query.CompileOptions{
-		IndexReader:     indexReader,
-		KeyBuilder:      kb,
-		Target:          params.target,
-		LedgerName:      params.ledgerName,
-		Schema:          params.schema,
-		LedgerInfo:      params.info,
-		IndexRegistry:   params.indexRegistry,
-		IndexVersionFor: params.indexVersionFor,
-		Profile:         params.profile,
-		MainReader:      params.pebbleReader,
-		Pin:             params.pin,
-	})
+	compiled, err := query.CompileReverse(params.filter, params.compileOptions(indexReader))
 	if err != nil {
 		return domain.WrapCompileError(err)
 	}

@@ -139,7 +139,7 @@ spec:
         - name: MODEL_POLICY_RESP
           value: /var/run/restore/policy-resp
         - name: MODEL_POLICY_INTERVAL
-          value: "240"
+          value: "60"
         - name: MODEL_POLICY_TIMEOUT
           value: "900"
         volumeMounts:

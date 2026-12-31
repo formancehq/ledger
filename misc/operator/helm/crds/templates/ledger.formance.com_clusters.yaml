@@ -3941,6 +3941,14 @@ spec:
                     format: int32
                     type: integer
                 type: object
+              terminationGracePeriodSeconds:
+                description: |-
+                  TerminationGracePeriodSeconds is the time Kubernetes waits after sending
+                  SIGTERM before it kills a ledger container. Keep it above the server's
+                  --total-stop-timeout. Kubernetes applies its default when omitted.
+                format: int64
+                minimum: 0
+                type: integer
               tls:
                 description: TLS configuration for gRPC connections.
                 properties:

@@ -959,6 +959,10 @@ func buildPodTemplate(ledger *ledgerv1alpha1.Cluster, specHash string, credentia
 		Tolerations:        ledger.Spec.Tolerations,
 	}
 
+	if ledger.Spec.TerminationGracePeriodSeconds != nil {
+		podSpec.TerminationGracePeriodSeconds = new(*ledger.Spec.TerminationGracePeriodSeconds)
+	}
+
 	if ledger.Spec.PodSecurityContext != nil {
 		podSpec.SecurityContext = ledger.Spec.PodSecurityContext
 	}
