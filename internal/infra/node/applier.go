@@ -820,6 +820,10 @@ func (a *Applier) Run(ctx context.Context, stop chan struct{}) error {
 	}()
 
 	defer func() {
+		// The store may close as soon as Run returns, so a maintenance task
+		// must not outlive it.
+		a.taskExecutor.Interrupt()
+
 		// Drain any pending commit, then shut down the committer.
 		if a.pending != nil {
 			_ = a.waitPendingCommit(ctx)
@@ -1062,9 +1066,7 @@ func (a *Applier) Run(ctx context.Context, stop chan struct{}) error {
 			a.unspoolDurationHistogram.Record(context.Background(), time.Since(unspoolStart).Seconds())
 			waitStart = time.Now()
 		case <-stop:
-			a.taskExecutor.Interrupt()
-
-			return nil // defer handles pending commit drain and committer shutdown
+			return nil // defer handles maintenance task, pending commit drain and committer shutdown
 		}
 	}
 }
