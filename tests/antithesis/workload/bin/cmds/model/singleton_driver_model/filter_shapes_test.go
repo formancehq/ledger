@@ -31,56 +31,62 @@ var listTargets = []commonpb.QueryTarget{
 // window functions, so each target's window only sees what that target accepts.
 func TestAnyFilterShapeIsTotal(t *testing.T) {
 	t.Parallel()
-	hegel.Test(t, func(ht *hegel.T) {
-		src := generation.NewSource(ht)
 
+	// Give Hegel one filter per input so its generation health check sees
+	// progress while the race detector is running. Run keeps the full budget
+	// even under -short and returns the engine's diagnostic on failure.
+	const shapeCount = 5_000
+	var checked int
+	var sawAccepted, sawRefused bool
+	err := hegel.Run(func(tc hegel.TestCase) {
+		src := generation.NewSource(tc)
 		ls := buildLedger(t,
 			oracletest.TxReq("world", "acc:1", "USD/2", 1),
 			oracletest.AddAccountMetaReq("acc:1", "k0", commonpb.NewStringValue("x")),
 		)
-		kinds := map[string]bool{}
 
-		for range 5000 {
-			f := mutateFilter(src, genAccountFilter(src, nil))
-			if oneIn(src, 2) {
-				f = genAnyFilter(src, 0)
-			}
-
-			raw, err := f.MarshalVT()
-			require.NoError(t, err)
-			wire := &commonpb.QueryFilter{}
-			require.NoError(t, wire.UnmarshalVT(raw))
-
-			for _, target := range listTargets {
-				local := domain.ValidateFilterForTarget(f, target)
-				remote := domain.ValidateFilterForTarget(wire, target)
-				require.Equal(t, local == nil, remote == nil, "filter %s target %v", describeFilter(f), target)
-				kinds[map[bool]string{true: "accepted", false: "refused"}[local == nil]] = true
-
-				neededIndexCanonicals(f, target, map[string]struct{}{})
-				if classifyRejectedFilter(f, target).rejected {
-					continue
-				}
-
-				switch target {
-				case commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS:
-					accountWindow(ls, f, "", 10, oneIn(src, 2))
-				case commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS:
-					transactionWindowRows(ls, f, 0, oneIn(src, 2))
-				default:
-					logWindowRows(ls, "L", f, 0, oneIn(src, 2))
-				}
-			}
-
-			describeFilter(f)
-			collectParams(f)
-			substituteParams(f, preparedParams{"p0": uintParam(1), "p1": stringParam("a")})
-			parameterizeFilter(src, f, preparedParams{})
-			neededLogIndexes(f)
+		f := mutateFilter(src, genAccountFilter(src, nil))
+		if oneIn(src, 2) {
+			f = genAnyFilter(src, 0)
 		}
 
-		require.True(t, kinds["accepted"] && kinds["refused"], "the walker must roll both accepted and refused shapes")
-	}, hegel.WithTestCases(1), hegel.WithDatabase(""), hegel.WithBackend(hegel.BackendURandom))
+		raw, err := f.MarshalVT()
+		require.NoError(tc, err)
+		wire := &commonpb.QueryFilter{}
+		require.NoError(tc, wire.UnmarshalVT(raw))
+
+		for _, target := range listTargets {
+			local := domain.ValidateFilterForTarget(f, target)
+			remote := domain.ValidateFilterForTarget(wire, target)
+			require.Equal(tc, local == nil, remote == nil, "filter %s target %v", describeFilter(f), target)
+			sawAccepted = sawAccepted || local == nil
+			sawRefused = sawRefused || local != nil
+
+			neededIndexCanonicals(f, target, map[string]struct{}{})
+			if classifyRejectedFilter(f, target).rejected {
+				continue
+			}
+
+			switch target {
+			case commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS:
+				accountWindow(ls, f, "", 10, oneIn(src, 2))
+			case commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS:
+				transactionWindowRows(ls, f, 0, oneIn(src, 2))
+			default:
+				logWindowRows(ls, "L", f, 0, oneIn(src, 2))
+			}
+		}
+
+		describeFilter(f)
+		collectParams(f)
+		substituteParams(f, preparedParams{"p0": uintParam(1), "p1": stringParam("a")})
+		parameterizeFilter(src, f, preparedParams{})
+		neededLogIndexes(f)
+		checked++
+	}, hegel.WithTestCases(shapeCount), hegel.WithDatabase(""), hegel.WithBackend(hegel.BackendURandom))
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, checked, shapeCount, "every generated shape must complete all checks")
+	require.True(t, sawAccepted && sawRefused, "the walker must roll both accepted and refused shapes")
 }
 
 func TestClassifyRejectedFilter(t *testing.T) {
