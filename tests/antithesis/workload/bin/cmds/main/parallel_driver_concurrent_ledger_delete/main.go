@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -70,14 +72,8 @@ func main() {
 					},
 				}))
 				if err != nil {
-					if internal.IsLedgerDeleted(err) || internal.IsNotFound(err) {
+					if isLedgerRejection(err) {
 						deletedSeen = true
-
-						return
-					}
-
-					if internal.IsTransient(err) || internal.IsLedgerDeleted(err) {
-						writeErr = err
 
 						return
 					}
@@ -140,34 +136,36 @@ func main() {
 			},
 		}))
 
-		if err == nil {
-			assert.Unreachable("write after delete should fail",
-				details.With(internal.Details{
-					"deletedSeen":   deletedSeen,
-					"writeAttempts": writeAttempts,
-				}))
-
-			return
-		}
-
-		if internal.IsTransient(err) || internal.IsLedgerDeleted(err) {
-			assert.Reachable("concurrent ledger delete: post-delete write inconclusive (transient)", details)
-
-			return
-		}
-
-		isDeletedOrNotFound := internal.HasErrorReason(err, domain.ErrReasonLedgerDeleted) ||
-			internal.HasErrorReason(err, domain.ErrReasonLedgerNotFound) ||
-			internal.IsNotFound(err)
-		assert.AlwaysOrUnreachable(isDeletedOrNotFound,
-			"write to deleted ledger should return LEDGER_DELETED or LEDGER_NOT_FOUND",
-			details.With(internal.Details{
-				"error":         err,
-				"deletedSeen":   deletedSeen,
-				"writeErr":      writeErr,
-				"writeAttempts": writeAttempts,
-			}))
-
-		assert.Reachable("concurrent ledger delete: post-delete write rejected", details)
+		checkPostDeleteWrite(err, details.With(internal.Details{
+			"deletedSeen":   deletedSeen,
+			"writeErr":      writeErr,
+			"writeAttempts": writeAttempts,
+		}))
 	})
+}
+
+func isLedgerRejection(err error) bool {
+	return (status.Code(err) == codes.FailedPrecondition && internal.IsLedgerDeleted(err)) ||
+		(internal.IsNotFound(err) && internal.HasErrorReason(err, domain.ErrReasonLedgerNotFound))
+}
+
+func checkPostDeleteWrite(err error, details internal.Details) {
+	if err == nil {
+		assert.Unreachable("write after delete should fail", details)
+
+		return
+	}
+	details["error"] = err.Error()
+	if internal.IsTolerated(err) {
+		assert.Reachable("concurrent ledger delete: post-delete write inconclusive (transient)", details)
+
+		return
+	}
+
+	rejected := isLedgerRejection(err)
+	assert.AlwaysOrUnreachable(rejected,
+		"write to deleted ledger should return LEDGER_DELETED or LEDGER_NOT_FOUND", details)
+	if rejected {
+		assert.Reachable("concurrent ledger delete: post-delete write rejected", details)
+	}
 }

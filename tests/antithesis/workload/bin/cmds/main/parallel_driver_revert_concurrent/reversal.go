@@ -31,8 +31,9 @@ func validateReversal(resp *servicepb.ApplyResponse, ledger string, txID uint64,
 	if len(tx.GetPostings()) != len(postings) {
 		return fmt.Errorf("expected %d reversed postings, got %d", len(postings), len(tx.GetPostings()))
 	}
-	for i, original := range postings {
-		actual := tx.GetPostings()[i]
+	// Ledger unwinds the last posting first, swapping both endpoints.
+	for i, actual := range tx.GetPostings() {
+		original := postings[len(postings)-1-i]
 		if actual == nil || original == nil || actual.GetAmount() == nil || original.GetAmount() == nil {
 			return fmt.Errorf("posting %d is incomplete", i)
 		}

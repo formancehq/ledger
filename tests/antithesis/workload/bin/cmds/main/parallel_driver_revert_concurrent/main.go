@@ -33,7 +33,10 @@ func main() {
 			},
 		}))
 
-		assert.Sometimes(internal.IsTolerated(err),
+		if err != nil && internal.IsTolerated(err) {
+			return
+		}
+		assert.Sometimes(err == nil,
 			"should be able to create a transaction for concurrent revert",
 			internal.Details{"ledger": ledger, "error": err})
 		if err != nil {

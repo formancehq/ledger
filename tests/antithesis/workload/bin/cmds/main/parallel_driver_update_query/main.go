@@ -5,115 +5,75 @@ import (
 	"fmt"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/generation"
 )
 
+type filterChange struct {
+	before, after *commonpb.QueryFilter
+}
+
+// Only addresses ending in ':' round-trip as prefixes in prepared query JSON.
+func filterChanges() []filterChange {
+	return []filterChange{
+		{actions.AddressPrefixFilter("users:"), actions.AddressExactFilter("world")},
+		{actions.AddressExactFilter("world"), actions.AddressPrefixFilter("users:")},
+		{actions.AddressExactFilter("users:0"), actions.AddressExactFilter("users:1")},
+		{actions.AddressPrefixFilter("users:"), actions.AddressPrefixFilter("world:")},
+	}
+}
+
 func main() {
 	internal.RunGeneratedDriver("parallel_driver_update_query", func(ctx context.Context, client servicepb.BucketServiceClient, ledger string, src *generation.Source) {
-		r := internal.Rand()
-		queryName := fmt.Sprintf("upd-q-%d", r.Uint64())
-		prefixes := generation.Choice(src, [][2]string{
-			{"users:", "world"},
-			{"world", "users:"},
-			{"users:0", "users:1"},
-		})
-
-		details := internal.Details{"ledger": ledger, "queryName": queryName}
-
-		// 1. Create the initial prefix filter.
-		_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", &servicepb.Request{
-			Type: &servicepb.Request_CreatePreparedQuery{
-				CreatePreparedQuery: &servicepb.CreatePreparedQueryRequest{
-					Ledger: ledger,
-
-					Query: &commonpb.PreparedQuery{
-						Name:   queryName,
-						Target: commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
-						Filter: &commonpb.QueryFilter{
-							Filter: &commonpb.QueryFilter_Address{
-								Address: &commonpb.AddressMatch{
-									Match: &commonpb.AddressMatch_HardcodedPrefix{
-										HardcodedPrefix: prefixes[0],
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		}))
-		if err != nil {
-			if internal.IsTolerated(err) {
-				return
-			}
-
-			st, _ := status.FromError(err)
-			if st.Code() != codes.AlreadyExists {
-				assert.Unreachable("prepared query creation returned unexpected error",
-					details.With(internal.Details{"error": err}))
-
-				return
-			}
-		}
-
-		// 2. Update to a distinct prefix, retaining the original users/world case.
-		_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("", &servicepb.Request{
-			Type: &servicepb.Request_UpdatePreparedQuery{
-				UpdatePreparedQuery: &servicepb.UpdatePreparedQueryRequest{
-					Ledger: ledger,
-					Name:   queryName,
-					Target: commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS.Enum(),
-					Filter: &commonpb.QueryFilter{
-						Filter: &commonpb.QueryFilter_Address{
-							Address: &commonpb.AddressMatch{
-								Match: &commonpb.AddressMatch_HardcodedPrefix{
-									HardcodedPrefix: prefixes[1],
-								},
-							},
-						},
-					},
-				},
-			},
-		}))
-
-		assert.Sometimes(internal.IsTolerated(err),
-			"should be able to update prepared query",
-			details.With(internal.Details{"error": err}))
-		if err != nil {
-			return
-		}
-
-		// 3. Execute the updated query.
-		execResp, err := client.ExecutePreparedQuery(ctx, &servicepb.ExecutePreparedQueryRequest{
-			Ledger:    ledger,
-			QueryName: queryName,
-			PageSize:  100,
-		})
-		if err != nil {
-			internal.LogCleanupError(fmt.Sprintf("execute prepared query %q", queryName), err)
-
-			return
-		}
-
-		assert.AlwaysOrUnreachable(execResp != nil, "updated query should return a response", details)
-
-		// 4. Cleanup.
-		if _, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", &servicepb.Request{
-			Type: &servicepb.Request_DeletePreparedQuery{
-				DeletePreparedQuery: &servicepb.DeletePreparedQueryRequest{
-					Ledger: ledger,
-					Name:   queryName,
-				},
-			},
-		})); err != nil {
-			internal.LogCleanupError(fmt.Sprintf("delete prepared query %q", queryName), err)
-		}
+		name := fmt.Sprintf("upd-q-%d", internal.Rand().Uint64())
+		runUpdate(ctx, client, ledger, name, generation.Choice(src, filterChanges()))
 	})
+}
+
+func runUpdate(ctx context.Context, client servicepb.BucketServiceClient, ledger, name string, change filterChange) {
+	const target = commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS
+	details := internal.Details{"ledger": ledger, "queryName": name, "before": change.before, "after": change.after}
+
+	err := actions.CreatePreparedQuery(ctx, client, name, ledger, target, change.before)
+	if err != nil {
+		// A name collision does not give us ownership of the existing query.
+		if !internal.IsTolerated(err) && !internal.IsAlreadyExists(err) {
+			assert.Unreachable("prepared query creation for update returned unexpected error",
+				details.With(internal.Details{"error": err.Error()}))
+		}
+
+		return
+	}
+	defer func() {
+		err := actions.DeletePreparedQuery(ctx, client, ledger, name)
+		internal.LogCleanupError(fmt.Sprintf("delete prepared query %q", name), err)
+	}()
+
+	err = actions.UpdatePreparedQuery(ctx, client, ledger, name, target, change.after)
+	if err != nil && internal.IsTolerated(err) {
+		return
+	}
+	assert.Sometimes(err == nil, "should be able to update prepared query", details)
+	if err != nil {
+		assert.Unreachable("prepared query update returned unexpected error",
+			details.With(internal.Details{"error": err.Error()}))
+
+		return
+	}
+
+	resp, err := actions.ExecutePreparedQuery(ctx, client, ledger, name, commonpb.QueryMode_QUERY_MODE_LIST, 100)
+	if err != nil {
+		if !internal.IsTolerated(err) {
+			assert.Unreachable("updated query execution returned unexpected error",
+				details.With(internal.Details{"error": err.Error()}))
+		}
+
+		return
+	}
+	assert.AlwaysOrUnreachable(resp.GetCursor() != nil, "updated query should return a response", details)
 }
