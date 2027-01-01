@@ -174,6 +174,23 @@ and checkpoint-creation batches are covered by oracle unit tests only. Exercisin
 that admitted wire shape requires capturing the model state immediately before
 the creation order within the batch, rather than after the whole response drains.
 
+## Parallel driver checks
+
+- `parallel_driver_update_query` uses exact matches for `world`, `users:0` and
+  `users:1`. Only colon-terminated prefixes survive the prepared query JSON
+  round trip. A successful update satisfies coverage. A maintenance refusal
+  leaves it inconclusive. The driver checks the list cursor and attempts to
+  delete the query on every exit after acknowledged creation.
+- `parallel_driver_revert_concurrent` checks each acknowledged reversal against
+  the original postings from last to first. Each posting swaps the accounts
+  and preserves amount, asset and color. The two workers may report at most
+  one success.
+- `parallel_driver_concurrent_ledger_delete` probes a fresh write after an
+  acknowledged delete. Only `FailedPrecondition` with `LEDGER_DELETED` or
+  `NotFound` with `LEDGER_NOT_FOUND` satisfies rejection coverage. A successful
+  write or a different business error fails the check. Transport failures
+  leave the probe inconclusive.
+
 ## Deleted-ledger isolation
 
 `main/parallel_driver_ledger_recreate` keeps its discovery name, but exercises
