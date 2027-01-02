@@ -22,11 +22,22 @@ images include the same texts under `/usr/share/licenses/ledger/`.
 ### Software bills of materials
 
 For a tag, including a release candidate, GoReleaser uses Syft from the
-`nix develop .#release` shell to attach one `<archive>.spdx.json` asset per
-Ledger archive. BuildKit attaches an SPDX SBOM for each platform of each
-image. Inspect the image SBOM by digest with
+`nix develop .#release` shell to attach one `<archive>.spdx.json` (SPDX 2.3)
+and one `<archive>.cdx.json` (CycloneDX 1.5) asset per Ledger archive.
+BuildKit attaches an SPDX SBOM for each platform of each image. Inspect the
+image SBOM by digest with
 `docker buildx imagetools inspect <repository>@<digest> --format '{{json .SBOM}}'`.
 PR and nightly builds do not generate SBOMs.
+
+### Signing and provenance
+
+Release OCI images carry SLSA provenance attestations (`--provenance=mode=max`)
+and are signed with cosign keyless signing (Sigstore Fulcio + Rekor). Archive
+SBOMs are signed with `cosign sign-blob`. Build provenance is attested through
+the GitHub Attestations API.
+
+Verification instructions are in
+[supply-chain-verification.md](../security/supply-chain-verification.md).
 
 ## Development versions
 

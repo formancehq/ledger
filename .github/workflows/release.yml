@@ -9,6 +9,8 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write
+  attestations: write
 
 jobs:
   GoReleaser:
@@ -30,11 +32,47 @@ jobs:
           registry: ghcr.io
           username: NumaryBot
           password: ${{ secrets.NUMARY_GITHUB_TOKEN }}
-      - run: >
+      - name: Build and release with GoReleaser
+        id: goreleaser
+        run: >
           nix develop .#release --command just release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+      - name: Validate SBOMs
+        run: nix develop .#release --command just release-validate-sboms
+      - name: Extract image digests
+        id: digests
+        run: |
+          digest_output=$(nix develop .#release --command just release-extract-digests)
+          readarray -t lines <<< "$digest_output"
+          echo "ledger=${lines[0]}" >> "$GITHUB_OUTPUT"
+          echo "operator=${lines[1]:-}" >> "$GITHUB_OUTPUT"
+      - name: Sign OCI images with cosign
+        run: >
+          nix develop .#release --command just release-sign-images
+          "${{ steps.digests.outputs.ledger }}"
+          "${{ steps.digests.outputs.operator }}"
+      - name: Sign SBOMs
+        run: nix develop .#release --command just release-sign-sboms
+      - name: Upload signing bundles to release
+        run: nix develop .#release --command just release-upload-bundles "${{ github.ref_name }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Attest checksums provenance
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v2
+        with:
+          subject-path: build/release/checksums.txt
+      - name: Attest archive provenance
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v2
+        with:
+          subject-path: |
+            build/release/*.tar.gz
+            build/release/*.zip
+      - name: Attest SBOM provenance
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v2
+        with:
+          subject-path: build/release/*.spdx.json
       - name: Publish operator Helm charts
         env:
           GITHUB_TOKEN: ${{ secrets.NUMARY_GITHUB_TOKEN }}

@@ -173,8 +173,12 @@ sboms:
 - id: archive-spdx
   artifacts: archive
   documents: ["${artifact}.spdx.json"]
-  # Inventory the archive without network enrichment during release.
   args: ["$artifact", "--output", "spdx-json=$document"]
+  disable: "{{ .IsNightly }}"
+- id: archive-cdx
+  artifacts: archive
+  documents: ["${artifact}.cdx.json"]
+  args: ["$artifact", "--output", "cyclonedx-json=$document"]
   disable: "{{ .IsNightly }}"
 
 checksum:
@@ -227,8 +231,7 @@ dockers_v2:
   - linux/arm64
   sbom: "{{ not .IsNightly }}"
   flags:
-  # PR image builds enable provenance; retain the existing release default.
-  - '--provenance={{ envOrDefault "IMAGE_PROVENANCE" "false" }}'
+  - '--provenance={{ envOrDefault "IMAGE_PROVENANCE" "mode=max" }}'
   labels:
     org.opencontainers.image.title: ledger
     org.opencontainers.image.description: ledger
@@ -254,7 +257,7 @@ dockers_v2:
   - linux/arm64
   sbom: "{{ not .IsNightly }}"
   flags:
-  - '--provenance={{ envOrDefault "IMAGE_PROVENANCE" "false" }}'
+  - '--provenance={{ envOrDefault "IMAGE_PROVENANCE" "mode=max" }}'
   labels:
     org.opencontainers.image.title: ledger-operator
     org.opencontainers.image.description: ledger-operator
